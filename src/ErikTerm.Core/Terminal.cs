@@ -1904,7 +1904,7 @@ public sealed class Terminal : ISynchronizedOutputTarget, ILinkedRows, ITerminal
     /// <summary>The TERM the program runs with; XTGETTCAP <c>TN</c> answers it.</summary>
     public string TerminalName { get; set; } = TermCapabilities.BaseEntry;
 
-    /// <summary>DECSET 2031: the program wants <c>CSI ? 997 ; 1|2 n</c> whenever the background turns dark or light.</summary>
+    /// <summary>DECSET 2031: the program wants <c>CSI ? 997 ; 1|2 n</c> whenever the color scheme changes.</summary>
     public bool ColorSchemeUpdates => _colors.ColorSchemeUpdates;
 
     /// <summary>DECSET 2048: the program wants <c>CSI 48 ; rows ; cols ; height ; width t</c> on every resize.</summary>
@@ -1912,12 +1912,13 @@ public sealed class Terminal : ISynchronizedOutputTarget, ILinkedRows, ITerminal
 
     /// <summary>
     /// Call after changing <see cref="Palette"/> from outside (a color scheme, <c>:theme</c> preview, config reload):
-    /// with DECSET 2031 on, a background that flipped between dark and light is reported to the program.
+    /// with DECSET 2031 on, a change of the scheme's colors is reported to the program (<c>CSI ? 997 ; 1|2 n</c>, 1 for
+    /// a dark background), so it can ask for the new colors.
     /// </summary>
     public void ColorsChanged()
     {
         Dirty = true;
-        _colors.PaletteChanged();
+        _colors.SchemeChanged();
     }
 
     private void OscResetDynamic(DynamicColor which)

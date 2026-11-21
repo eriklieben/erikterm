@@ -1543,7 +1543,7 @@ internal sealed unsafe class TermWindow
     private void ApplySchemeTo(Terminal term)
     {
         (_settings with { Colors = Scheme }).ApplyTo(term.Palette);
-        term.ColorsChanged(); // DECSET 2031: tells the program when the background turns dark / light
+        term.ColorsChanged(); // DECSET 2031: tells the program its colors changed
     }
 
     internal void ApplyScheme()

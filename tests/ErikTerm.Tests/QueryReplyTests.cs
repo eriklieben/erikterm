@@ -452,16 +452,77 @@ public class QueryReplyTests
     }
 
     [Test]
-    public async Task Mode2031StaysQuietWhenTheBackgroundStaysDark()
+    public async Task Mode2031ReportsASwitchBetweenTwoDarkSchemes()
     {
         // Arrange
         var (t, replies) = Setup();
         t.Palette.Background = 0x101010;
         Feed(t, "\e[?2031h");
 
-        // Act
+        // Act: the user picks another dark scheme, so a program following the colors asks for them again
         t.Palette.Background = 0x202020;
         t.ColorsChanged();
+
+        // Assert
+        await Assert.That(replies).IsEquivalentTo(["\e[?997;1n"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task Mode2031ReportsAChangedAnsiColor()
+    {
+        // Arrange
+        var (t, replies) = Setup();
+        Feed(t, "\e[?2031h");
+
+        // Act: a scheme with the same background but another blue
+        t.Palette[4] = 0x123456;
+        t.ColorsChanged();
+
+        // Assert
+        await Assert.That(replies).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Mode2031StaysQuietWhenTheColorsStayTheSame()
+    {
+        // Arrange
+        var (t, replies) = Setup();
+        t.Palette.Background = 0x101010;
+        Feed(t, "\e[?2031h");
+
+        // Act: a config reload that changed something else
+        t.ColorsChanged();
+
+        // Assert
+        await Assert.That(replies).IsEmpty();
+    }
+
+    [Test]
+    public async Task Mode2031DoesNotReportTheProgramsOwnColorsBackLater()
+    {
+        // Arrange
+        var (t, replies) = Setup();
+        t.Palette.Background = 0x101010;
+        Feed(t, "\e[?2031h");
+        Feed(t, "\e]4;1;#ff0000\a");
+
+        // Act: a config reload that left the scheme alone
+        t.ColorsChanged();
+
+        // Assert
+        await Assert.That(replies).IsEmpty();
+    }
+
+    [Test]
+    public async Task Mode2031StaysQuietWhenTheProgramsOwnBackgroundStaysDark()
+    {
+        // Arrange
+        var (t, replies) = Setup();
+        t.Palette.Background = 0x101010;
+        Feed(t, "\e[?2031h");
+
+        // Act: the program sets its own (still dark) background; it knows, so no echo
+        Feed(t, "\e]11;#202020\a");
 
         // Assert
         await Assert.That(replies).IsEmpty();
