@@ -31,6 +31,9 @@ public class BoxDrawingTests
     [Test]
     [Arguments(0x2500, true)]
     [Arguments(0x259F, true)]
+    [Arguments(0x25B0, true)]
+    [Arguments(0x25B1, true)]
+    [Arguments(0x25B2, false)] // ▲ comes from the font
     [Arguments(0x25E2, true)]
     [Arguments(0x28FF, true)]
     [Arguments(0xE0B0, true)]
@@ -85,6 +88,7 @@ public class BoxDrawingTests
         static IEnumerable<int> All()
         {
             for (int cp = 0x2500; cp <= 0x259F; cp++) yield return cp;
+            for (int cp = 0x25B0; cp <= 0x25B1; cp++) yield return cp;
             for (int cp = 0x25E2; cp <= 0x25E5; cp++) yield return cp;
             for (int cp = 0x2801; cp <= 0x28FF; cp++) yield return cp;
             for (int cp = 0xE0B0; cp <= 0xE0BF; cp++) yield return cp;
@@ -225,6 +229,32 @@ public class BoxDrawingTests
         foreach (int col in new[] { w / 4, w * 3 / 4 })
             for (int row = 1; row < 8; row += 2)
                 await Assert.That(all[(h * row / 8) * w + col]).IsGreaterThan((byte)0).Because($"missing dot at column {col}, row {row / 2}");
+    }
+
+    [Test]
+    [MethodDataSource(nameof(Cells))]
+    public async Task ProgressBarParallelogramsShareOneOutline(int w, int h, int t)
+    {
+        // Act
+        var filled = Render(0x25B0, w, h, t);
+        var empty = Render(0x25B1, w, h, t);
+
+        // Assert
+        int[] filledRows = [.. Enumerable.Range(0, h).Where(y => Row(filled, w, y).Any(b => b > 0))];
+        int[] emptyRows = [.. Enumerable.Range(0, h).Where(y => Row(empty, w, y).Any(b => b > 0))];
+        await Assert.That(emptyRows).IsEquivalentTo(filledRows).Because("▰ and ▱ must line up in one bar");
+        int top = filledRows[0], bottom = h - 1 - filledRows[^1];
+        await Assert.That(Math.Abs(top - bottom)).IsLessThanOrEqualTo(1).Because("the bar is vertically centred");
+        for (int y = 0; y < h; y++)
+        {
+            await Assert.That(filled[y * w]).IsLessThan((byte)255).Because("a gap separates neighbouring segments");
+            await Assert.That(filled[y * w + w - 1]).IsLessThan((byte)255).Because("a gap separates neighbouring segments");
+        }
+        await Assert.That(Enumerable.Range(0, w * h).All(i => empty[i] <= filled[i])).IsTrue().Because("▱'s outline stays inside ▰");
+        int mid = (filledRows[0] + filledRows[^1]) / 2;
+        await Assert.That(filled[mid * w + w / 2]).IsEqualTo((byte)255);
+        if (filledRows.Length >= 2 * t + 3 && w >= 9)
+            await Assert.That(empty[mid * w + w / 2]).IsEqualTo((byte)0).Because("▱ is hollow");
     }
 
     [Test]

@@ -1,8 +1,8 @@
 namespace ErikTerm.App.Rendering;
 
 /// <summary>
-/// Draws box-drawing (U+2500–257F), block elements (U+2580–259F), the black triangles U+25E2–25E5,
-/// braille (U+2800–28FF) and the powerline separators (U+E0B0–E0BF) procedurally, as coverage
+/// Draws box-drawing (U+2500–257F), block elements (U+2580–259F), the parallelograms U+25B0–25B1 (the
+/// ▰▱ progress bars of TUIs), the black triangles U+25E2–25E5, braille (U+2800–28FF) and the powerline separators (U+E0B0–E0BF) procedurally, as coverage
 /// bitmaps at the exact cell size. Font glyphs for these rarely fill the cell — with line_height &gt; 1
 /// they leave gaps between rows — so like kitty and wezterm we draw them ourselves.
 /// Straight strokes are pixel-snapped (crisp, and identical in every cell so lines join); curves,
@@ -14,7 +14,7 @@ internal static class BoxDrawing
     public const int None = 0, Light = 1, Heavy = 2, Double = 3;
 
     public static bool Handles(int cp) =>
-        cp is (>= 0x2500 and <= 0x259F) or (>= 0x25E2 and <= 0x25E5) or (>= 0x2800 and <= 0x28FF) or (>= 0xE0B0 and <= 0xE0BF);
+        cp is (>= 0x2500 and <= 0x259F) or (>= 0x25B0 and <= 0x25B1) or (>= 0x25E2 and <= 0x25E5) or (>= 0x2800 and <= 0x28FF) or (>= 0xE0B0 and <= 0xE0BF);
 
     private static byte PackArms(int l, int r, int u, int d) => (byte)(l | r << 2 | u << 4 | d << 6);
 
@@ -132,6 +132,8 @@ internal static class BoxDrawing
         int w = c.W, h = c.H;
         switch (cp)
         {
+            case 0x25B0: Parallelogram(ref c, t, false); return true; // ▰
+            case 0x25B1: Parallelogram(ref c, t, true); return true;  // ▱
             case 0x25E2: c.Fill(new Triangle(w, 0, w, h, 0, h)); return true; // ◢
             case 0x25E3: c.Fill(new Triangle(0, 0, w, h, 0, h)); return true; // ◣
             case 0x25E4: c.Fill(new Triangle(0, 0, w, 0, 0, h)); return true; // ◤
@@ -158,6 +160,27 @@ internal static class BoxDrawing
             case 0xE0BF: c.Fill(new Band(0, 0, w, h, t / 2.0)); return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// ▰ / ▱: a slanted bar, vertically centred, spanning the cell less a small gap, so a run of them reads as one
+    /// segmented progress bar. Both have the same outline, so filled and empty segments line up; top and bottom are
+    /// pixel-snapped, the slanted sides anti-aliased. The outline's stroke is <paramref name="t"/> thick across.
+    /// </summary>
+    private static void Parallelogram(ref Canvas c, int t, bool outline)
+    {
+        int w = c.W, h = c.H;
+        int height = Math.Min(h, Math.Max(2 * t + 2, (int)Math.Round(h * 0.4)));
+        int y0 = BandStart(h, height), y1 = y0 + height;
+        int gap = Math.Max(1, (int)Math.Round(w * 0.12));
+        int left = gap / 2;
+        double slant = Math.Min(height * 0.4, w * 0.35);
+        double width = w - gap - slant;
+        var outer = new Slanted(left, y0, y1, width, slant);
+        if (!outline) { c.Fill(outer); return; }
+        double dx = t * Math.Sqrt(1 + slant * slant / ((double)height * height)); // horizontal inset for a stroke t thick across
+        var inner = new Slanted(left + dx + slant * t / height, y0 + t, y1 - t, width - 2 * dx, slant * (height - 2.0 * t) / height);
+        c.Fill(new Outline<Slanted>(outer, inner));
     }
 
     // ---- Lines --------------------------------------------------------------------------------
@@ -439,6 +462,33 @@ internal static class BoxDrawing
             bool neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
             return !(neg && pos);
         }
+    }
+
+    /// <summary>
+    /// A parallelogram from <paramref name="y0"/> (top) to <paramref name="y1"/> (bottom), leaning right: its bottom edge
+    /// starts at <paramref name="left"/>, its top edge <paramref name="slant"/> further right; both are <paramref name="width"/> wide.
+    /// </summary>
+    internal readonly struct Slanted(double left, double y0, double y1, double width, double slant) : IShape
+    {
+        public void Bounds(out double x0, out double by0, out double x1, out double by1)
+        {
+            x0 = left; x1 = left + slant + width; by0 = y0; by1 = y1;
+        }
+
+        public bool Inside(double x, double y)
+        {
+            if (y < y0 || y > y1) return false;
+            double start = left + slant * (y1 - y) / (y1 - y0);
+            return x >= start && x <= start + width;
+        }
+    }
+
+    /// <summary>The part of <paramref name="outer"/> outside <paramref name="inner"/>.</summary>
+    internal readonly struct Outline<T>(T outer, T inner) : IShape where T : struct, IShape
+    {
+        public void Bounds(out double x0, out double y0, out double x1, out double y1) => outer.Bounds(out x0, out y0, out x1, out y1);
+
+        public bool Inside(double x, double y) => outer.Inside(x, y) && !inner.Inside(x, y);
     }
 
     /// <summary>A stroke along the infinite line through two points (diagonals that continue across cells).</summary>
