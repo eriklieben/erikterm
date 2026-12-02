@@ -200,6 +200,20 @@ public class TeammateLayoutTests
     }
 
     [Test]
+    public async Task OpenedTeammatesComeFirstWhenThePillsOverflow()
+    {
+        // Arrange
+        var mates = Enumerable.Range(2, 5).Select(id => new P(id, new Teammate { LeadId = 1, Parked = id is not (4 or 6) })).ToList();
+        var order = new List<P>();
+
+        // Act
+        TeamRoster.OpenFirst(mates, p => !p.LayoutHidden, order);
+
+        // Assert
+        await Assert.That(order.Select(p => p.Id)).IsEquivalentTo([4, 6, 2, 3, 5], CollectionOrdering.Matching);
+    }
+
+    [Test]
     public async Task ParkedTeammatesTakeNoRoom()
     {
         // Arrange

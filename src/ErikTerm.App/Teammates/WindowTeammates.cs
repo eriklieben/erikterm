@@ -27,6 +27,7 @@ namespace ErikTerm.App.Teammates;
 internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) where TPane : class, ITeammatePane<TPane>
 {
     private readonly List<(TPane Pane, RectI Rect)> _parkedRects = [];
+    private readonly List<TPane> _pillOrder = []; // scratch: a strip's pills, opened first, when they don't all fit
     private Teammate? _hoverPill;
 
     private static long Now => Environment.TickCount64;
@@ -39,6 +40,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     private static readonly Func<TPane, int> TeamPaneId = p => p.Id;
     private static readonly Func<TPane, Teammate?> PaneTeammate = p => p.Teammate;
     private static readonly Func<TPane, List<TPane>> PaneTeammates = p => p.Teammates;
+    private static readonly Func<TPane, bool> PaneOpen = p => !p.LayoutHidden;
 
     /// <summary>
     /// Rebuilds each lead's teammate list (layout order) for one tab. A teammate without its lead in the tab is an
@@ -310,8 +312,16 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
             dl.Rect(strip, th.PanelBg, 0.55f * a);
             dl.Rect(strip with { H = MathF.Max(1, MathF.Round(th.S(1))) }, th.Split, 0.35f * a);
             dl.PushClip(strip);
-            float x = strip.X + th.S(6) + MathF.Max(0, strip.W - th.S(12) - PillsWidth(dl, pane)); // right-aligned
-            DrawPills(dl, pane.Teammates, x, strip, a, now);
+            float room = strip.W - th.S(12), width = PillsWidth(dl, pane);
+            var pills = pane.Teammates;
+            if (width > room) // some end up behind "+N": the opened ones go first, so their ✕ stays in reach
+            {
+                TeamRoster.OpenFirst(pills, PaneOpen, _pillOrder);
+                pills = _pillOrder;
+            }
+            float x = strip.X + th.S(6) + MathF.Max(0, room - width); // right-aligned
+            DrawPills(dl, pills, x, strip, a, now);
+            _pillOrder.Clear();
             dl.PopClip();
         }
     }

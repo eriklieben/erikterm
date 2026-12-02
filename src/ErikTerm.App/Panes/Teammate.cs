@@ -56,6 +56,17 @@ internal static class TeamRoster
         return null;
     }
 
+    /// <summary>
+    /// The order a lead's strip draws its pills in when they don't all fit: the opened teammates first (their ✕ parks
+    /// them, so they mustn't end up behind "+N"), then the parked ones, each group in roster order.
+    /// </summary>
+    public static void OpenFirst<T>(List<T> teammates, Func<T, bool> open, List<T> into)
+    {
+        into.Clear();
+        foreach (var p in teammates) if (open(p)) into.Add(p);
+        foreach (var p in teammates) if (!open(p)) into.Add(p);
+    }
+
     /// <param name="leaves">The tab's panes (layout order).</param>
     /// <param name="teammatesOf">A pane's list of teammates (cleared and refilled for leads).</param>
     public static void Sync<T>(IReadOnlyList<T> leaves, Func<T, int> id, Func<T, Teammate?> teammate, Func<T, List<T>> teammatesOf, bool pills)
