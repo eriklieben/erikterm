@@ -207,7 +207,7 @@ public class TeammateLayoutTests
         var order = new List<P>();
 
         // Act
-        TeamRoster.OpenFirst(mates, p => !p.LayoutHidden, order);
+        TeamRoster.OverflowOrder(mates, p => !p.LayoutHidden, _ => false, order);
 
         // Assert
         await Assert.That(order.Select(p => p.Id)).IsEquivalentTo([4, 6, 2, 3, 5], CollectionOrdering.Matching);
@@ -238,6 +238,21 @@ public class TeammateLayoutTests
 
         // Assert
         await Assert.That(label).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task WaitingTeammatesComeRightAfterTheOpenedOnes()
+    {
+        // Arrange: 4 is opened; 3 and 6 are parked and wait for the user (6 opened would stay with the opened ones).
+        var mates = Enumerable.Range(2, 5).Select(id => new P(id, new Teammate { LeadId = 1, Parked = id != 4 })).ToList();
+        var waiting = new HashSet<int> { 3, 4, 6 };
+        var order = new List<P>();
+
+        // Act
+        TeamRoster.OverflowOrder(mates, p => !p.LayoutHidden, p => waiting.Contains(p.Id), order);
+
+        // Assert
+        await Assert.That(order.Select(p => p.Id)).IsEquivalentTo([4, 3, 6, 2, 5], CollectionOrdering.Matching);
     }
 
     [Test]

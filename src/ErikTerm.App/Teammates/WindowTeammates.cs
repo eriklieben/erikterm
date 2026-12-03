@@ -44,6 +44,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     private static readonly Func<TPane, Teammate?> PaneTeammate = p => p.Teammate;
     private static readonly Func<TPane, List<TPane>> PaneTeammates = p => p.Teammates;
     private static readonly Func<TPane, bool> PaneOpen = p => !p.LayoutHidden;
+    private static readonly Func<TPane, bool> PaneWaiting = p => p.Agent.State == AgentState.Waiting;
 
     /// <summary>
     /// Rebuilds each lead's teammate list (layout order) for one tab. A teammate without its lead in the tab is an
@@ -318,9 +319,9 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
             dl.PushClip(strip);
             float room = strip.W - th.S(12), width = PillsWidth(dl, pane);
             var pills = pane.Teammates;
-            if (width > room) // some end up behind "+N": the opened ones go first, so their ✕ stays in reach
+            if (width > room) // some end up behind "+N": the opened ones first (their ✕ stays in reach), then the waiting ones
             {
-                TeamRoster.OpenFirst(pills, PaneOpen, _pillOrder);
+                TeamRoster.OverflowOrder(pills, PaneOpen, PaneWaiting, _pillOrder);
                 pills = _pillOrder;
             }
             float x = strip.X + th.S(6) + MathF.Max(0, room - width); // right-aligned
