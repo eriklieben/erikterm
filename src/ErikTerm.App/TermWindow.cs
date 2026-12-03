@@ -72,6 +72,7 @@ internal sealed unsafe class TermWindow
     private Theme _overlayTheme = new(); // _theme at the window's font zoom: what pop-ups draw with (SyncOverlayTheme)
     private Theme? _overlayBase;
     private float _overlayZoom = -1;
+    private WheelNotches _wheelNotches; // a trackpad's small deltas add up to whole notches (programs, arrows, lists)
 
     private nint _window, _renderer;
     private FontSet _fonts = null!;
@@ -1024,7 +1025,7 @@ internal sealed unsafe class TermWindow
                 break;
 
             case Sdl.EVENT_MOUSE_WHEEL:
-                OnWheel(ev.WheelIntegerY != 0 ? ev.WheelIntegerY : Math.Sign(ev.WheelY), ev.WheelY, ev.WheelMouseX * _density, ev.WheelMouseY * _density, now);
+                OnWheel(_wheelNotches.Add(ev.WheelY), ev.WheelY, ev.WheelMouseX * _density, ev.WheelMouseY * _density, now);
                 break;
         }
         _redraw = true;
