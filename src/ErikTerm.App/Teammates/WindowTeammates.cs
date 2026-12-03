@@ -434,6 +434,30 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         if (items.Count > 0) window.OpenMenu(items, x, y);
     }
 
+    /// <summary>Right click on a pill: open or focus and park it, copy its name, or end it (asking first, like closing a pane).</summary>
+    private void OpenPillMenu(TPane pane, float x, float y)
+    {
+        if (pane.Teammate is not { } t) return;
+        string? shortcut = null;
+        if (window.FindPane(t.LeadId) is { } lead && lead.Teammates.IndexOf(pane) is >= 0 and var i)
+        {
+            string[] keys = window.ShortcutFor(new ActionSpec("ToggleAgentPane", (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            if (keys.Length > 0) shortcut = string.Join("+", keys);
+        }
+        var items = new List<ContextMenu.Item>();
+        if (t.Parked) items.Add(new("Open beside the lead", Icons.SplitRight, shortcut, () => { if (window.Layout.Contains(pane)) Open(pane); }));
+        else
+        {
+            items.Add(new("Focus", Icons.Eye, null, () => { if (window.Layout.Contains(pane) && !pane.LayoutHidden) window.Focus(pane); }));
+            items.Add(new("Park", Icons.Close, shortcut, () => { if (window.Layout.Contains(pane)) Park(pane); }));
+        }
+        string name = t.Name;
+        items.Add(new("Copy name", Icons.Copy, null, () => window.CopyText(name, "Teammate name")));
+        items.Add(ContextMenu.Item.Separator);
+        items.Add(new("End teammate…", Icons.Error, null, () => { if (window.Layout.Contains(pane)) window.RequestClose(pane); }));
+        window.OpenMenu(items, x, y);
+    }
+
     private static readonly Func<TPane, bool> PaneHasPill = p => p.Teammate!.PillRect.W > 0;
 
     private float PillPx => window.Theme.UiPx * 0.78f;
@@ -616,6 +640,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
             _hoverPill = null;
             _hoverPane = null;
             if (button == Sdl.BUTTON_LEFT) Toggle(hit.Pane);
+            else if (button == Sdl.BUTTON_RIGHT) OpenPillMenu(hit.Pane, x, y);
             return true;
         }
         return OnStrip(x, y);
