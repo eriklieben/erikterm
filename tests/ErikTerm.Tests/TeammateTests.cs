@@ -283,6 +283,19 @@ public class TeammateLayoutTests
     }
 
     [Test]
+    [Arguments(300f, 200f, 400f, false, false)]
+    [Arguments(500f, 300f, 400f, true, false)]
+    [Arguments(600f, 450f, 400f, true, true)]
+    public async Task PillsGoCompactBeforeTheyOverflow(float full, float compact, float room, bool expectCompact, bool expectOverflow)
+    {
+        // Act
+        var fit = ErikTerm.App.Teammates.PillFit.Choose(full, compact, room);
+
+        // Assert
+        await Assert.That((fit.Compact, fit.Overflow)).IsEqualTo((expectCompact, expectOverflow));
+    }
+
+    [Test]
     public async Task ParkedTeammatesTakeNoRoom()
     {
         // Arrange

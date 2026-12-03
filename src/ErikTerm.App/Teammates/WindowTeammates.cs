@@ -321,15 +321,18 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
             dl.Rect(strip, th.PanelBg, 0.55f * a);
             dl.Rect(strip with { H = MathF.Max(1, MathF.Round(th.S(1))) }, th.Split, 0.35f * a);
             dl.PushClip(strip);
-            float room = strip.W - th.S(12), width = PillsWidth(dl, pane);
+            float room = strip.W - th.S(12), full = PillsWidth(dl, pane, compact: false);
+            float compact = full > room ? PillsWidth(dl, pane, compact: true) : full;
+            var fit = PillFit.Choose(full, compact, room);
+            float width = fit.Compact ? compact : full;
             var pills = pane.Teammates;
-            if (width > room) // some end up behind "+N": the opened ones first (their ✕ stays in reach), then the waiting ones
+            if (fit.Overflow) // some end up behind "+N": the opened ones first (their ✕ stays in reach), then the waiting ones
             {
                 TeamRoster.OverflowOrder(pills, PaneOpen, PaneWaiting, _pillOrder);
                 pills = _pillOrder;
             }
             float x = strip.X + th.S(6) + MathF.Max(0, room - width); // right-aligned
-            DrawPills(dl, pane, pills, x, strip, a, now);
+            DrawPills(dl, pane, pills, x, strip, fit.Compact, a, now);
             _pillOrder.Clear();
             dl.PopClip();
             if (_hoverPane is { } hp && pane.Teammates.Contains(hp)) _hoverLead = pane;
@@ -374,12 +377,12 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         dl.Text(tip.Hint, x + pad, b + lineH, px, th.Muted, a);
     }
 
-    private void DrawPills(DrawList dl, TPane lead, List<TPane> list, float x, RectF strip, float alpha, long now)
+    private void DrawPills(DrawList dl, TPane lead, List<TPane> list, float x, RectF strip, bool compact, float alpha, long now)
     {
         for (int i = 0; i < list.Count; i++)
         {
             var t = list[i].Teammate!;
-            if (!DrawPill(dl, list[i], t, ref x, strip, alpha, now))
+            if (!DrawPill(dl, list[i], t, ref x, strip, compact, alpha, now))
             {
                 bool waiting = false;
                 for (int j = i; j < list.Count; j++)
@@ -463,15 +466,16 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     private float PillPx => window.Theme.UiPx * 0.78f;
 
     /// <summary>How wide this pane's pills are together, for right-aligning them (all of them; ones that don't fit start at the left).</summary>
-    private float PillsWidth(DrawList dl, TPane pane)
+    private float PillsWidth(DrawList dl, TPane pane, bool compact)
     {
         float total = 0;
         var list = pane.Teammates;
-        for (int i = 0; i < list.Count; i++) total += PillWidth(dl, list[i], list[i].Teammate!) + window.Theme.S(6);
+        for (int i = 0; i < list.Count; i++) total += PillWidth(dl, list[i], list[i].Teammate!, compact) + window.Theme.S(6);
         return MathF.Max(0, total - window.Theme.S(6));
     }
 
-    private float PillWidth(DrawList dl, TPane pane, Teammate t)
+    /// <param name="compact">Just the name: the dot shows the state (the strip has no room for the full labels).</param>
+    private float PillWidth(DrawList dl, TPane pane, Teammate t, bool compact)
     {
         var th = window.Theme;
         float px = PillPx;
@@ -482,17 +486,19 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         {
             t.LabelPx = px;
             t.LabelWidth = dl.Measure(t.Label, px);
+            t.NameWidth = dl.Measure(t.Name, px);
         }
-        return MathF.Round(th.S(9) + MathF.Round(th.S(7)) + th.S(6) + t.LabelWidth + th.S(7) + MathF.Round(px * 1.1f) + th.S(7));
+        float text = compact ? t.NameWidth : t.LabelWidth;
+        return MathF.Round(th.S(9) + MathF.Round(th.S(7)) + th.S(6) + text + th.S(7) + MathF.Round(px * 1.1f) + th.S(7));
     }
 
     /// <summary>One pill: status dot, name in the teammate's color, state, and ⊞ (open) / ✕ (park). False when it doesn't fit.</summary>
-    private bool DrawPill(DrawList dl, TPane pane, Teammate t, ref float x, RectF strip, float alpha, long now)
+    private bool DrawPill(DrawList dl, TPane pane, Teammate t, ref float x, RectF strip, bool compact, float alpha, long now)
     {
         var th = window.Theme;
         float px = PillPx;
         var state = pane.Agent.State;
-        float w = PillWidth(dl, pane, t);
+        float w = PillWidth(dl, pane, t, compact);
         float h = MathF.Min(MathF.Round(th.S(19)), MathF.Round(strip.H - th.S(7)));
         float dot = MathF.Round(th.S(7));
         float icon = MathF.Round(px * 1.1f);
@@ -523,7 +529,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         // The name in the teammate's color, " · working" muted: one cached string, drawn in two colors.
         int nameLen = Math.Min(t.Name.Length, t.Label.Length);
         tx += DrawSpan(dl, t.Label.AsSpan(0, nameLen), tx, b, px, Colors.Mix(th.PanelFg, tc, 0.55f), alpha);
-        DrawSpan(dl, t.Label.AsSpan(nameLen), tx, b, px, th.Muted, alpha);
+        if (!compact) DrawSpan(dl, t.Label.AsSpan(nameLen), tx, b, px, th.Muted, alpha);
         int glyph = open ? Icons.Close : Icons.SplitRight;
         float ga = open ? 0.55f + 0.45f * hover : 0.25f + 0.6f * hover;
         dl.Glyph(glyph, r.Right - th.S(7) - icon, b, px, open ? th.PanelFg : tc, ga * alpha);
@@ -686,4 +692,11 @@ internal readonly record struct TeammateTooltip(string Title, string? Detail, st
         string hint = (parked ? "Click to open beside the lead" : "Click to park") + (shortcut is null ? "" : " · " + shortcut);
         return new TeammateTooltip(name, detail, hint);
     }
+}
+
+/// <summary>How a lead's strip fits its pills: full labels when they fit, else names only (the dot shows the state), else "+N" as well.</summary>
+internal readonly record struct PillFit(bool Compact, bool Overflow)
+{
+    public static PillFit Choose(float fullWidth, float compactWidth, float room) =>
+        fullWidth <= room ? new(false, false) : new(true, compactWidth > room);
 }

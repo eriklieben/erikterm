@@ -26,7 +26,7 @@ internal sealed class Teammate
     public Tween Hover = new(0);
     public RectF PillRect;
     public string Label = "";
-    public float LabelWidth, LabelPx;
+    public float LabelWidth, LabelPx, NameWidth;
     private AgentState _labelState;
     private bool _labelBuilt;
     private string? _labelKind, _labelName;
