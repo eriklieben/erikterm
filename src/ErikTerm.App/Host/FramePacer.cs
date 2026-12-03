@@ -50,6 +50,7 @@ internal sealed class FramePacer(ErikTerm.Ui.WindowSet<TermWindow, Tab> windows,
         timeout = Math.Min(timeout, w.ScrollbarWakeMs(now)); // Rendering/FramePacing.cs
         timeout = Math.Min(timeout, w.AgentWakeMs(now)); // agent polls / working pulse (Agents/WindowAgents.cs)
         timeout = Math.Min(timeout, w.AgentResumeWakeMs(now)); // the "Resume N agents" pill (Agents/WindowAgentResume.cs)
+        timeout = Math.Min(timeout, w.ScreensaverWakeMs(now)); // the idle timer, the rain's frames (Windowing/WindowScreensaver.cs)
         timeout = Math.Min(timeout, w.ProgressWakeMs(now)); // a gliding indeterminate progress bar (Windowing/WindowProgress.cs)
         timeout = Math.Min(timeout, w.AccessibilityWakeMs(now)); // screen-reader announcements (Accessibility/WindowAccessibility.cs)
         timeout = Math.Min(timeout, w.NotificationWakeMs(now)); // bar auto-hide, "N min ago" (Notifications/WindowNotifications.cs)

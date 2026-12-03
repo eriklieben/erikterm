@@ -53,7 +53,7 @@ notation, entering it first, e.g. `vim:5k<C-v>jjll` or `vim::theme gruv`; `throw
 exercise the internal-error handling; `exit:N` hangs up the focused pane's program as if it had exited with status N,
 for `exit_behavior`; `infobar:N` presses the N-th button of the bar under the tab bar; `ckey:tab` is Ctrl+Tab with Ctrl
 staying held, `ctrl-up` releases it and `ctrl-tap` is both at once (a quick tap), for the tab switcher; `clickmore` clicks the tab bar's "more" button, `wheelbar:N`
-scrolls an overflowing bar).
+scrolls an overflowing bar; `screensaver` starts the screensaver).
 Steps go to the newest window; window steps: `window:ID`, `new-window`, `close-window` (like the compositor's close:
 it may ask first, answer with `key:enter` / `key:escape`), `move-tab:ID` (0 = a new window),
 `drop-on:ID,X,Y` (the next tab dropped outside its window lands there), `shot:PATH` (`{window}`: every window), `sleep:MS`,

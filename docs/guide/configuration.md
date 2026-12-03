@@ -82,6 +82,20 @@ They work on top of your other settings. Reduce motion makes erikterm behave as 
 your `animation_duration_ms` stays in the file, and it's used again when reduce motion goes off.
 [Accessibility](accessibility.md#following-the-system) says which system setting each one follows.
 
+## Screensaver
+
+`screensaver_after` sets how many minutes a window waits without a key, click, wheel or mouse move before digital
+rain covers it. It's off by default (`0`); the settings page has it under Window, and **Start Screensaver** in the
+command palette shows it right away.
+
+```toml
+screensaver_after = 15
+```
+
+Output from programs doesn't count as activity, so a long build or a working agent doesn't hold it back. Any key,
+click, wheel or mouse move ends it, and that input isn't passed on to the program underneath. It doesn't start, and
+it ends, while an agent waits for you or a notification or question bar is showing. Reduce motion turns it off.
+
 ## Color schemes
 
 **Browse Themes…** in the palette (`BrowseThemes`) lists every scheme with live preview: move through the list to

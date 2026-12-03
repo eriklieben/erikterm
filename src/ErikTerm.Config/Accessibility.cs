@@ -63,7 +63,7 @@ public static class AccessibilityPolicy
         var decided = Decide(configured, system);
         var s = configured;
         if (decided.ReduceMotion)
-            s = s with { AnimationDurationMs = 0, CursorAnimation = false, SmoothScrolling = false, CursorBlinkRate = 0 };
+            s = s with { AnimationDurationMs = 0, CursorAnimation = false, SmoothScrolling = false, CursorBlinkRate = 0, ScreensaverAfterMinutes = 0 };
         if (decided.HighContrast)
             s = s with { MinimumContrast = Math.Max(s.MinimumContrastFor(s.Colors), HighContrastMinimum) };
         if (decided.UsesSystemColors)
