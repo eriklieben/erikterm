@@ -67,6 +67,14 @@ internal static class TeamRoster
         foreach (var p in teammates) if (!open(p)) into.Add(p);
     }
 
+    /// <summary>The teammates the strip had no room for (behind "+N"), in roster order, so the list matches ToggleAgentPane(n).</summary>
+    public static List<T> WithoutPill<T>(List<T> teammates, Func<T, bool> hasPill)
+    {
+        var list = new List<T>();
+        foreach (var p in teammates) if (!hasPill(p)) list.Add(p);
+        return list;
+    }
+
     /// <param name="leaves">The tab's panes (layout order).</param>
     /// <param name="teammatesOf">A pane's list of teammates (cleared and refilled for leads).</param>
     public static void Sync<T>(IReadOnlyList<T> leaves, Func<T, int> id, Func<T, Teammate?> teammate, Func<T, List<T>> teammatesOf, bool pills)

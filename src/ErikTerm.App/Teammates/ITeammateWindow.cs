@@ -49,4 +49,6 @@ internal interface ITeammateWindow<TPane> : IWindowPanes<TPane>, IWindowChrome w
     void PointerCursor();
     void DefaultCursor();
     string[] ShortcutFor(ActionSpec action);
+    /// <summary>Opens the context menu with these items at (x, y) (the strip's "+N" list).</summary>
+    void OpenMenu(List<ContextMenu.Item> items, float x, float y);
 }
