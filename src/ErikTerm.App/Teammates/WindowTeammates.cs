@@ -29,6 +29,9 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     private readonly List<(TPane Pane, RectI Rect)> _parkedRects = [];
     private readonly List<TPane> _pillOrder = []; // scratch: a strip's pills, opened first, when they don't all fit
     private Teammate? _hoverPill;
+    // The "+N" buttons drawn last frame (one per strip that overflows), and the one under the pointer.
+    private readonly List<(TPane Lead, RectF Rect)> _moreButtons = [];
+    private TPane? _hoverMore;
 
     private static long Now => Environment.TickCount64;
 
@@ -300,6 +303,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     /// <summary>Hook from DrawOverlays: the strips of the visible leads and opened teammates.</summary>
     public void DrawStrips(DrawList dl, long now)
     {
+        _moreButtons.Clear();
         if (!Pills) return;
         var th = window.Theme;
         foreach (var pane in window.VisiblePanes())
@@ -320,26 +324,73 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
                 pills = _pillOrder;
             }
             float x = strip.X + th.S(6) + MathF.Max(0, room - width); // right-aligned
-            DrawPills(dl, pills, x, strip, a, now);
+            DrawPills(dl, pane, pills, x, strip, a, now);
             _pillOrder.Clear();
             dl.PopClip();
         }
     }
 
-    private void DrawPills(DrawList dl, List<TPane> list, float x, RectF strip, float alpha, long now)
+    private void DrawPills(DrawList dl, TPane lead, List<TPane> list, float x, RectF strip, float alpha, long now)
     {
-        var th = window.Theme;
         for (int i = 0; i < list.Count; i++)
         {
             var t = list[i].Teammate!;
             if (!DrawPill(dl, list[i], t, ref x, strip, alpha, now))
             {
-                dl.Text(TeammateMorePills.Label(list.Count - i), x, Widgets.Baseline(dl, PillPx, strip.Y, strip.H), PillPx, th.Muted, alpha);
-                for (int j = i; j < list.Count; j++) list[j].Teammate!.PillRect = default;
+                bool waiting = false;
+                for (int j = i; j < list.Count; j++)
+                {
+                    list[j].Teammate!.PillRect = default;
+                    waiting |= list[j].Agent.State == AgentState.Waiting;
+                }
+                DrawMore(dl, lead, list.Count - i, waiting, x, strip, alpha);
                 break;
             }
         }
     }
+
+    /// <summary>"+N" for the pills that don't fit: a button that lists them; red when one of them waits for the user.</summary>
+    private void DrawMore(DrawList dl, TPane lead, int hidden, bool waiting, float x, RectF strip, float alpha)
+    {
+        var th = window.Theme;
+        float px = PillPx;
+        string label = TeammateMorePills.Label(hidden);
+        float h = MathF.Min(MathF.Round(th.S(19)), MathF.Round(strip.H - th.S(7)));
+        float w = MathF.Round(dl.Measure(label, px) + th.S(14));
+        var r = new RectF(MathF.Round(x), MathF.Round(strip.Y + MathF.Min(th.S(8), MathF.Max(0, strip.H - h))), w, h);
+        _moreButtons.Add((lead, r));
+        bool hover = ReferenceEquals(_hoverMore, lead);
+        uint fg = waiting ? th.Danger : hover ? th.PanelFg : th.Muted;
+        if (hover || waiting) dl.Panel(r, h / 2, Colors.Mix(th.PanelBg, fg, hover ? 0.18f : 0.10f), 0.96f * alpha, Colors.Mix(th.PanelBg, fg, 0.6f), alpha);
+        dl.Text(label, r.X + th.S(7), Widgets.Baseline(dl, px, r.Y, h), px, fg, alpha);
+    }
+
+    /// <summary>The "+N" button under (x, y): its lead.</summary>
+    private TPane? MoreAt(float x, float y)
+    {
+        if (!Pills) return null;
+        foreach (var (lead, r) in _moreButtons)
+            if (r.Contains(x, y)) return lead;
+        return null;
+    }
+
+    /// <summary>Clicking "+N": a menu of the teammates without a pill on screen; picking one opens it (or parks an opened one).</summary>
+    private void OpenMoreMenu(TPane lead, float x, float y)
+    {
+        var items = new List<ContextMenu.Item>();
+        foreach (var p in TeamRoster.WithoutPill(lead.Teammates, PaneHasPill))
+        {
+            var t = p.Teammate!;
+            string state = p.Agent.State == AgentState.None ? "" : " · " + AgentStateText.Describe(p.Agent.State, p.Agent.Tracker.Kind);
+            int index = lead.Teammates.IndexOf(p);
+            string[] keys = window.ShortcutFor(new ActionSpec("ToggleAgentPane", (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            items.Add(new ContextMenu.Item((t.Parked ? "" : "Park ") + t.Name + state, t.Parked ? Icons.SplitRight : Icons.Close,
+                keys.Length > 0 ? string.Join("+", keys) : null, () => { if (window.Layout.Contains(p)) Toggle(p); }));
+        }
+        if (items.Count > 0) window.OpenMenu(items, x, y);
+    }
+
+    private static readonly Func<TPane, bool> PaneHasPill = p => p.Teammate!.PillRect.W > 0;
 
     private float PillPx => window.Theme.UiPx * 0.78f;
 
@@ -472,7 +523,13 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     /// <summary>Hook from OnMouseMove: hovering a pill.</summary>
     public bool MouseMove(float x, float y, long now)
     {
-        var hit = PillAt(x, y)?.Pill;
+        var more = MoreAt(x, y);
+        if (!ReferenceEquals(more, _hoverMore))
+        {
+            _hoverMore = more;
+            window.Redraw();
+        }
+        var hit = more is null ? PillAt(x, y)?.Pill : null;
         if (!ReferenceEquals(hit, _hoverPill))
         {
             _hoverPill?.Hover.Set(0, now, window.Anim);
@@ -484,7 +541,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
             }
             window.Redraw();
         }
-        if (hit is not null) { window.PointerCursor(); return true; }
+        if (hit is not null || more is not null) { window.PointerCursor(); return true; }
         if (OnStrip(x, y)) { window.DefaultCursor(); return true; }
         return false;
     }
@@ -492,6 +549,11 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     /// <summary>Hook from OnMouseDown: a click on a pill opens or parks that teammate.</summary>
     public bool MouseDown(byte button, float x, float y)
     {
+        if (MoreAt(x, y) is { } lead)
+        {
+            if (button == Sdl.BUTTON_LEFT) OpenMoreMenu(lead, x, y);
+            return true;
+        }
         if (PillAt(x, y) is { } hit)
         {
             if (button == Sdl.BUTTON_LEFT) Toggle(hit.Pane);
@@ -520,5 +582,5 @@ internal static class TeammateMorePills
 {
     private static readonly string[] Labels = ["+1", "+2", "+3", "+4", "+5", "+6", "+7", "+8", "+9"];
 
-    public static string Label(int n) => n <= 9 ? Labels[n - 1] : "+…";
+    public static string Label(int n) => n <= 9 ? Labels[n - 1] : "+" + n.ToString(System.Globalization.CultureInfo.InvariantCulture);
 }

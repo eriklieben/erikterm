@@ -214,6 +214,33 @@ public class TeammateLayoutTests
     }
 
     [Test]
+    public async Task TheMoreListHasTheTeammatesWithoutAPill()
+    {
+        // Arrange
+        var mates = Enumerable.Range(2, 5).Select(id => new P(id, new Teammate { LeadId = 1 })).ToList();
+        var shown = new HashSet<int> { 3, 5 };
+
+        // Act
+        var hidden = TeamRoster.WithoutPill(mates, p => shown.Contains(p.Id));
+
+        // Assert
+        await Assert.That(hidden.Select(p => p.Id)).IsEquivalentTo([2, 4, 6], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    [Arguments(1, "+1")]
+    [Arguments(9, "+9")]
+    [Arguments(12, "+12")]
+    public async Task MoreLabelShowsTheCount(int hidden, string expected)
+    {
+        // Act
+        string label = ErikTerm.App.Teammates.TeammateMorePills.Label(hidden);
+
+        // Assert
+        await Assert.That(label).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task ParkedTeammatesTakeNoRoom()
     {
         // Arrange

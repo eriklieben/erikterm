@@ -2500,6 +2500,7 @@ internal sealed unsafe class TermWindow
     void ITeammateWindow<Pane>.PointerCursor() => SetCursor(_cursorPointer);
     void ITeammateWindow<Pane>.DefaultCursor() => SetCursor(_cursorDefault);
     string[] ITeammateWindow<Pane>.ShortcutFor(ActionSpec action) => _commands.ShortcutFor(action);
+    void ITeammateWindow<Pane>.OpenMenu(List<ContextMenu.Item> items, float x, float y) => _menu.Open(items, x, y, _theme, Now);
 
     // ---- IWorktreeWindow (Worktrees/WindowWorktrees.cs): launches open through WindowFeatures/WindowLaunches.cs ----
 

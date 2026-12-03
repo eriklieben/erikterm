@@ -77,6 +77,7 @@ public class WindowTeammatesTests
         public void PointerCursor() => Pointers++;
         public void DefaultCursor() => Defaults++;
         public string[] ShortcutFor(ActionSpec action) => [];
+        public void OpenMenu(List<ContextMenu.Item> items, float x, float y) { }
     }
 
     private readonly FakePane _lead = new(1);
