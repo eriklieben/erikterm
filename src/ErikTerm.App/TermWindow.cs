@@ -42,7 +42,7 @@ namespace ErikTerm.App;
 internal sealed unsafe class TermWindow
     : IWindowHost, ITabSwitcherWindow<Tab>, ITabColorWindow<Tab>, IPaneSearchWindow<Pane>, IVimWindow<Pane>, IAccessibleWindow,
       IAgentWindow<Pane>, IAgentResumeWindow<Pane>, ITeammateWindow<Pane>, IWorktreeWindow<Pane>, INotificationWindow, // the feature classes' side: end of this file
-      ILinkWindow, IReviewWindow, IRecentWindow, ITmuxWindow, IIpcWindow, IPaneLauncher, IPaneInput
+      ILinkWindow, IReviewWindow, IRecentWindow, ITmuxWindow, IIpcWindow, IPaneLauncher, IPaneInput, IScreensaverWindow
 #pragma warning restore S6640
 {
     private readonly App _app;
@@ -112,6 +112,7 @@ internal sealed unsafe class TermWindow
     private readonly KeyInputRouter _keyInput;
     private readonly ImeComposer _ime = new();
     private readonly WindowProgress _progress;
+    private readonly WindowScreensaver _screensaver;
     private readonly CloseConfirmFlow _closeConfirm;
     private readonly ExitHoldFlow _exitHold;
     private readonly BackgroundTabs _backgroundTabs;
@@ -218,6 +219,7 @@ internal sealed unsafe class TermWindow
             case "record": Rendering.DrawList.Record(arg == "on"); break; // the demo recorder (ERIKTERM_RECORD_DIR, Rendering/DrawList.cs)
             case "typex": SuppressText = false; OnTextInput(System.Text.RegularExpressions.Regex.Unescape(arg), now); break; // type: with C# escapes (\x20)
             case "toast": Toast(ToastKind.Success, "Configuration reloaded", "erikterm.toml"); break;
+            case "screensaver": _screensaver.Start(now); break; // starts it as the palette does (Windowing/WindowScreensaver.cs)
             case "unfocus": _windowFocused = false; break; // as if another app had focus (notification routing)
             case "throw": _errors.DebugThrowFrames = int.TryParse(arg, out int frames) ? frames : 1; break; // the next N frames fail (Windowing/WindowErrors.cs)
             case "infobar": // presses the shown bar's N-th button
@@ -249,6 +251,7 @@ internal sealed unsafe class TermWindow
         _broadcast = new WindowBroadcast(this, _lock, _tabs, _menu, _paneSelect);
         _keyInput = new KeyInputRouter(this, _lock, _broadcast);
         _progress = new WindowProgress(this, _lock, _tabs, _tabColors);
+        _screensaver = new WindowScreensaver(this);
         _closeConfirm = new CloseConfirmFlow(this, _tabs);
         _exitHold = new ExitHoldFlow(this, _lock, _closeConfirm);
         _backgroundTabs = new BackgroundTabs(this, _lock, _tabs);
@@ -668,6 +671,7 @@ internal sealed unsafe class TermWindow
         _paneSearch.Tick(); // results of the search across panes (Search/WindowPaneSearch.cs)
         _themes.Tick(now); // Windowing/WindowThemes.cs
         _accessibility?.Tick(now); // screen readers: focus, text events, announcements
+        _screensaver.Tick(now); // screensaver_after: digital rain after a long idle (Windowing/WindowScreensaver.cs)
     }
 
     internal bool IsAnimating(long now)
@@ -788,6 +792,7 @@ internal sealed unsafe class TermWindow
         _about.Draw(_dl, _overlayTheme, window, now);
         _menu.Draw(_dl, _overlayTheme, window, now);
         _toasts.Draw(_dl, _overlayTheme, window, now, _vim.OverlayOccupied); // above vim mode's pills and prompts
+        _screensaver.Draw(_dl, window, now); // over everything (Windowing/WindowScreensaver.cs)
     }
 
     /// <summary>
@@ -946,6 +951,7 @@ internal sealed unsafe class TermWindow
     /// <summary>An event SDL addressed to this window (App.Dispatch). False: the window should close.</summary>
     internal bool Handle(ref Sdl.Event ev)
     {
+        if (ScreensaverInput(ref ev)) return true; // the input that ends the screensaver goes no further (Windowing/WindowScreensaver.cs)
         if (ev.Type is not (Sdl.EVENT_TEXT_INPUT or Sdl.EVENT_MOUSE_MOTION))
             _keyInput.FlushPendingKey(); // input stays in order behind a key held for its text (Windowing/KeyInputRouter.cs)
         long now = Now;
@@ -1733,6 +1739,7 @@ internal sealed unsafe class TermWindow
     internal bool HoldsFloodFrame(long now) => _frames.IsHolding(now);
     internal int FloodFrameWakeMs(long now) => _frames.WakeMs(now);
     internal int ProgressWakeMs(long now) => _progress.WakeMs(now);
+    internal int ScreensaverWakeMs(long now) => _screensaver.WakeMs(now);
     internal void FlushPendingKeyIfDue(long now) => _keyInput.FlushPendingKeyIfDue(now);
     internal int PendingKeyWakeMs(long now) => _keyInput.PendingKeyWakeMs(now);
     internal void OnInternalError(string? logPath, long now) => _errors.OnInternalError(logPath, now);
@@ -1924,6 +1931,47 @@ internal sealed unsafe class TermWindow
         _worktrees.AddCommands(list); // New Agent Worktree…, Git: Worktrees…, Finish, Clean Up (Worktrees/WindowWorktrees.cs)
         _review.AddCommands(list); // Git: Compare with main
         _containers.AddCommands(list); // Dev Container: Open, Rebuild
+        list.Add(new Command
+        {
+            Id = "screensaver", Category = "Window", Title = "Start Screensaver", Icon = Icons.Eye,
+            Detail = "digital rain until a key or the mouse",
+            Run = () => _screensaver.Start(Now),
+        });
+    }
+
+    // ==== Screensaver (Windowing/WindowScreensaver.cs) ==========================================
+
+    /// <summary>The user's input, for the screensaver: activity resets its idle time; the input that ends it is swallowed.</summary>
+    private bool ScreensaverInput(ref Sdl.Event ev)
+    {
+        long now = Now;
+        return ev.Type switch
+        {
+            Sdl.EVENT_KEY_DOWN => _screensaver.Input(Windowing.ScreensaverInput.KeyDown, now, (int)ev.KeyScancode),
+            Sdl.EVENT_KEY_UP => _screensaver.Input(Windowing.ScreensaverInput.KeyUp, now, (int)ev.KeyScancode),
+            Sdl.EVENT_TEXT_INPUT or Sdl.EVENT_TEXT_EDITING => _screensaver.Input(Windowing.ScreensaverInput.Text, now),
+            Sdl.EVENT_MOUSE_BUTTON_DOWN => _screensaver.Input(Windowing.ScreensaverInput.ButtonDown, now),
+            Sdl.EVENT_MOUSE_BUTTON_UP => _screensaver.Input(Windowing.ScreensaverInput.ButtonUp, now),
+            Sdl.EVENT_MOUSE_WHEEL => _screensaver.Input(Windowing.ScreensaverInput.Wheel, now),
+            Sdl.EVENT_MOUSE_MOTION => _screensaver.Input(Windowing.ScreensaverInput.Motion, now, 0, ev.MouseX * _density, ev.MouseY * _density),
+            _ => false,
+        };
+    }
+
+    Settings IScreensaverWindow.Settings => _settings;
+    ColorScheme IScreensaverWindow.Scheme => Scheme;
+    bool IScreensaverWindow.IsHidden => (Sdl.GetWindowFlags(_window) & (Sdl.WINDOW_MINIMIZED | Sdl.WINDOW_HIDDEN | Sdl.WINDOW_OCCLUDED)) != 0;
+
+    bool IScreensaverWindow.NeedsAttention(long now)
+    {
+        if (_notifications.AnyBarVisible(now)) return true; // a notification or question bar
+        foreach (var tab in _tabs.Items)
+        {
+            if (tab.Layout is null) continue;
+            foreach (var p in tab.Layout.LeafList)
+                if (p.Agent.State == AgentState.Waiting) return true;
+        }
+        return false;
     }
 
     void IWindowIntegrations.AddTmuxAndProcessCommands(List<Command> list)

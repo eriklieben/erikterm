@@ -189,6 +189,8 @@ public sealed record Settings
     public double MinimumContrastFor(ColorScheme scheme) => MinimumContrast ?? scheme.MinimumContrast;
     /// <summary>Length of UI animations (splits, menus, focus dimming). 0 disables them.</summary>
     public int AnimationDurationMs { get; init; } = 160;
+    /// <summary>screensaver_after: minutes without a key, click or mouse move before digital rain covers the window; 0 = off.</summary>
+    public int ScreensaverAfterMinutes { get; init; }
     public bool EnableTabBar { get; init; } = true;
     public bool HideTabBarIfOnlyOneTab { get; init; } = true;
     /// <summary>ctrl_tab_order: what Ctrl+Tab cycles through ("recent" through the list, "position" by the bar's order with no list).</summary>

@@ -134,6 +134,9 @@ public static class SettingsCatalog
             with { Platforms = Borderless },
         InFile(Window, "window_padding", "Padding",
             "Space between the window's edge and the text, in pixels: one number, or { left, right, top, bottom }."),
+        Number(Window, "screensaver_after", "Screensaver", 0, new(0, 1440, 1, "min"),
+            "Minutes without a key, click or mouse move before digital rain covers the window. Any key or mouse move ends it, and that input isn't passed on. It doesn't start while an agent waits for you or a notification is showing, nor with reduce motion on. 0 turns it off.")
+            with { DefaultLabel = "off" },
         Number(Window, "initial_cols", "Width of a new window", 120, new(10, 1000, 1, "columns"),
             "Used when there's no saved session to bring back."),
         Number(Window, "initial_rows", "Height of a new window", 32, new(3, 500, 1, "rows"),

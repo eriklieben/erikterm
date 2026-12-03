@@ -16,7 +16,7 @@ internal static unsafe partial class Sdl
     public const ulong WINDOW_RESIZABLE = 0x20;
     public const ulong WINDOW_TRANSPARENT = 0x40000000;
     public const ulong WINDOW_HIGH_PIXEL_DENSITY = 0x2000;
-    public const ulong WINDOW_HIDDEN = 0x8;
+    public const ulong WINDOW_HIDDEN = 0x8, WINDOW_OCCLUDED = 0x4;
     public const ulong WINDOW_TOOLTIP = 0x40000;
     public const int WINDOWPOS_UNDEFINED = 0x1FFF0000;
 

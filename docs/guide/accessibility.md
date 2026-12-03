@@ -48,7 +48,8 @@ Each one has a setting, `"auto"` by default; `"on"` or `"off"` in the config win
 | `text_scale` | The font sizes (terminal, palette, pane-select letters) grow by the system's text size | Windows: *Make text bigger*. GNOME on Wayland: *Large Text* / text scaling |
 
 They work on top of your own settings without changing the file. While reduce motion is on, erikterm acts as if
-`animation_duration_ms = 0`, `cursor_animation = false`, `smooth_scrolling = false` and `cursor_blink_rate = 0`; when
+`animation_duration_ms = 0`, `cursor_animation = false`, `smooth_scrolling = false`, `cursor_blink_rate = 0` and
+`screensaver_after = 0`; when
 it goes off, your values are back. A cursor that doesn't blink at all is always in view and nothing on the screen
 changes while you read, so reduce motion stops the blink rather than turning the fade into a hard flash.
 

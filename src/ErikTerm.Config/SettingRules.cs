@@ -233,6 +233,7 @@ internal static class SettingRules
         ("visual_bell", Flag((s, v) => s with { VisualBell = v })),
         ("minimum_contrast", Number(1, 21, (s, v) => s with { MinimumContrast = v })),
         ("animation_duration_ms", Whole(0, 2000, (s, v) => s with { AnimationDurationMs = v })),
+        ("screensaver_after", Whole(0, 1440, (s, v) => s with { ScreensaverAfterMinutes = v })),
         ("reduce_motion", Switch(AccessibilityMode.On, AccessibilityMode.Off, "expected \"auto\", \"on\" or \"off\"", (s, v) => s with { ReduceMotion = v })),
         ("high_contrast", Switch(AccessibilityMode.On, AccessibilityMode.Off, "expected \"auto\", \"on\" or \"off\"", (s, v) => s with { HighContrast = v })),
         ("text_scale", Switch(TextScaleMode.Auto, TextScaleMode.Off, "expected \"auto\" or \"off\"", (s, v) => s with { TextScale = v })),
