@@ -256,6 +256,33 @@ public class TeammateLayoutTests
     }
 
     [Test]
+    [Arguments("waiting for you", "$0.42 · 31% context", "waiting for you · $0.42 · 31% context")]
+    [Arguments("working", "", "working")]
+    [Arguments(null, "$0.10", "$0.10")]
+    [Arguments(null, "", null)]
+    public async Task TooltipDetailJoinsStateAndUsage(string? state, string usage, string? expected)
+    {
+        // Act
+        var tip = ErikTerm.App.Teammates.TeammateTooltip.For("road-markings", state, usage, parked: true, shortcut: null);
+
+        // Assert
+        await Assert.That(tip.Title).IsEqualTo("road-markings");
+        await Assert.That(tip.Detail).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments(true, "Ctrl+Shift+1", "Click to open beside the lead · Ctrl+Shift+1")]
+    [Arguments(false, null, "Click to park")]
+    public async Task TooltipHintSaysWhatAClickDoes(bool parked, string? shortcut, string expected)
+    {
+        // Act
+        var tip = ErikTerm.App.Teammates.TeammateTooltip.For("alpha", "working", "", parked, shortcut);
+
+        // Assert
+        await Assert.That(tip.Hint).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task ParkedTeammatesTakeNoRoom()
     {
         // Arrange

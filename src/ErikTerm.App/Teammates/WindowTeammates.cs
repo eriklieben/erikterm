@@ -29,6 +29,10 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     private readonly List<(TPane Pane, RectI Rect)> _parkedRects = [];
     private readonly List<TPane> _pillOrder = []; // scratch: a strip's pills, opened first, when they don't all fit
     private Teammate? _hoverPill;
+    // The hovered pill's pane, its lead and strip, and when the pointer got there: the tooltip shows after TooltipDelayMs.
+    private TPane? _hoverPane, _hoverLead;
+    private long _hoverAt;
+    private RectF _hoverStrip;
     // The "+N" buttons drawn last frame (one per strip that overflows), and the one under the pointer.
     private readonly List<(TPane Lead, RectF Rect)> _moreButtons = [];
     private TPane? _hoverMore;
@@ -328,7 +332,46 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
             DrawPills(dl, pane, pills, x, strip, a, now);
             _pillOrder.Clear();
             dl.PopClip();
+            if (_hoverPane is { } hp && pane.Teammates.Contains(hp)) _hoverLead = pane;
         }
+        DrawTooltip(dl, now);
+    }
+
+    /// <summary>How long the pointer rests on a pill before its tooltip shows, and how long the tooltip takes to fade in.</summary>
+    public const int TooltipDelayMs = 450, TooltipFadeMs = 120;
+
+    /// <summary>The hovered pill's tooltip, above it: the full name, state, cost and context, and what a click does (with its shortcut).</summary>
+    private void DrawTooltip(DrawList dl, long now)
+    {
+        if (_hoverPill is not { PillRect.W: > 0 } t || _hoverPane is not { } pane || _hoverLead is not { } lead || now - _hoverAt < TooltipDelayMs) return;
+        var th = window.Theme;
+        float a = Math.Clamp((now - _hoverAt - TooltipDelayMs) / (float)TooltipFadeMs, 0, 1);
+        int index = lead.Teammates.IndexOf(pane);
+        string[] keys = index < 0 ? [] : window.ShortcutFor(new ActionSpec("ToggleAgentPane", (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        var state = pane.Agent.State;
+        var tip = TeammateTooltip.For(t.Name, state == AgentState.None ? null : AgentStateText.Describe(state, pane.Agent.Tracker.Kind),
+            pane.Agent.UsageText, t.Parked, keys.Length > 0 ? string.Join("+", keys) : null);
+
+        float px = PillPx, pad = th.S(10), gap = th.S(4);
+        var m = dl.MetricsFor(px);
+        float lineH = MathF.Round(m.Height * 1.35f);
+        float w = MathF.Max(dl.Measure(tip.Title, px, FontStyle.Bold), MathF.Max(tip.Detail is null ? 0 : dl.Measure(tip.Detail, px), dl.Measure(tip.Hint, px)));
+        int lines = tip.Detail is null ? 2 : 3;
+        float pw = MathF.Round(w + pad * 2), ph = MathF.Round(lineH * (lines - 1) + m.Height + pad * 2);
+        var pill = t.PillRect;
+        float x = MathF.Round(pill.X + pill.W / 2 - pw / 2);
+        x = Math.Clamp(x, _hoverStrip.X + th.S(4), MathF.Max(_hoverStrip.X + th.S(4), _hoverStrip.Right - pw - th.S(4)));
+        float y = MathF.Round(pill.Y - ph - gap); // above the pill: the strip is at the bottom of its pane
+        var panel = new RectF(x, y, pw, ph);
+        Widgets.FloatingPanel(dl, th, panel, th.S(8), a);
+        float b = y + pad + m.Ascender;
+        dl.Text(tip.Title, x + pad, b, px, Colors.Mix(th.PanelFg, TeammateColor(t), 0.55f), a, FontStyle.Bold);
+        if (tip.Detail is { } detail)
+        {
+            b += lineH;
+            dl.Text(detail, x + pad, b, px, state == AgentState.Waiting ? th.Danger : th.PanelFg, a);
+        }
+        dl.Text(tip.Hint, x + pad, b + lineH, px, th.Muted, a);
     }
 
     private void DrawPills(DrawList dl, TPane lead, List<TPane> list, float x, RectF strip, float alpha, long now)
@@ -437,6 +480,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         // More room above the pills than below: the line along the strip's top edge would otherwise crowd them.
         var r = new RectF(MathF.Round(x), MathF.Round(strip.Y + MathF.Min(th.S(8), MathF.Max(0, strip.H - h))), w, h);
         t.PillRect = r;
+        if (ReferenceEquals(_hoverPill, t)) _hoverStrip = strip;
         x += w + th.S(6);
 
         uint tc = TeammateColor(t);
@@ -481,7 +525,13 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     }
 
     /// <summary>Hook from IsAnimating: pill hover fades.</summary>
-    public bool IsAnimating(long now) => _hoverPill is { } t && t.Hover.IsAnimating(now);
+    public bool IsAnimating(long now) => _hoverPill is { } t && (t.Hover.IsAnimating(now) || TooltipFading(now));
+
+    private bool TooltipFading(long now) => now - _hoverAt is >= TooltipDelayMs and < TooltipDelayMs + TooltipFadeMs;
+
+    /// <summary>Hook from the loop's wake-up: when a resting pointer's tooltip is due.</summary>
+    public int WakeMs(long now) =>
+        _hoverPill is not null && now - _hoverAt < TooltipDelayMs ? (int)Math.Max(1, _hoverAt + TooltipDelayMs - now) : int.MaxValue;
 
     // ==== Input ================================================================================
 
@@ -530,9 +580,13 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
             _hoverMore = more;
             window.Redraw();
         }
-        var hit = more is null ? PillAt(x, y)?.Pill : null;
+        var hitPair = more is null ? PillAt(x, y) : null;
+        var hit = hitPair?.Pill;
         if (!ReferenceEquals(hit, _hoverPill))
         {
+            _hoverPane = hitPair?.Pane;
+            _hoverLead = null;
+            _hoverAt = now;
             _hoverPill?.Hover.Set(0, now, window.Anim);
             _hoverPill = hit;
             if (hit is not null)
@@ -557,6 +611,10 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         }
         if (PillAt(x, y) is { } hit)
         {
+            _hoverAt = long.MinValue / 2; // a click: no tooltip popping up over what it opened
+            _hoverPill?.Hover.Snap(0);
+            _hoverPill = null;
+            _hoverPane = null;
             if (button == Sdl.BUTTON_LEFT) Toggle(hit.Pane);
             return true;
         }
@@ -584,4 +642,23 @@ internal static class TeammateMorePills
     private static readonly string[] Labels = ["+1", "+2", "+3", "+4", "+5", "+6", "+7", "+8", "+9"];
 
     public static string Label(int n) => n <= 9 ? Labels[n - 1] : "+" + n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+}
+
+/// <summary>A pill's tooltip text (outside the generic class so it is testable on its own).</summary>
+internal readonly record struct TeammateTooltip(string Title, string? Detail, string Hint)
+{
+    /// <param name="state">"working", "waiting for you" …; null when there's no agent state.</param>
+    /// <param name="usage">"$0.42 · 31% context", or empty.</param>
+    public static TeammateTooltip For(string name, string? state, string usage, bool parked, string? shortcut)
+    {
+        string? detail = (state, usage.Length > 0) switch
+        {
+            (null, false) => null,
+            (null, true) => usage,
+            ({ } s, false) => s,
+            ({ } s, true) => s + " · " + usage,
+        };
+        string hint = (parked ? "Click to open beside the lead" : "Click to park") + (shortcut is null ? "" : " · " + shortcut);
+        return new TeammateTooltip(name, detail, hint);
+    }
 }

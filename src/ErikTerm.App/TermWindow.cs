@@ -1741,6 +1741,7 @@ internal sealed unsafe class TermWindow
     internal int FloodFrameWakeMs(long now) => _frames.WakeMs(now);
     internal int ProgressWakeMs(long now) => _progress.WakeMs(now);
     internal int ScreensaverWakeMs(long now) => _screensaver.WakeMs(now);
+    internal int TeammateWakeMs(long now) => _teammates.WakeMs(now);
     internal void FlushPendingKeyIfDue(long now) => _keyInput.FlushPendingKeyIfDue(now);
     internal int PendingKeyWakeMs(long now) => _keyInput.PendingKeyWakeMs(now);
     internal void OnInternalError(string? logPath, long now) => _errors.OnInternalError(logPath, now);
