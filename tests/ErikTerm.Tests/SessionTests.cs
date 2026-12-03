@@ -1389,6 +1389,9 @@ public class SessionPaneDirectoryTests
         using var first = Shell(start);
         using var second = Shell(start);
 
+        // Both shells running first: until a shell has started, macOS reports the folder of the process that spawned it.
+        await Eventually.True(() => Same(first.SessionDirectory, start) && Same(second.SessionDirectory, start));
+
         // Act
         Type(first, $"cd '{moved}'");
         bool firstMoved = await Eventually.True(() => Same(first.SessionDirectory, moved));
