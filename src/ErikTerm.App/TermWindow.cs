@@ -1488,6 +1488,7 @@ internal sealed unsafe class TermWindow
         // Quick select labels and the pane picker sit on the current view: scrolling under them would misplace them.
         if (_quickSelect.IsOpen || _paneSelect.IsOpen) return true;
         if (_tabBar.HandleWheel(lines, precise, x, y)) { _redraw = true; return true; } // an overflowing tab bar scrolls (Ui/TabBar.cs)
+        if (_teammates.HandleWheel(lines, x, y)) return true; // an overflowing teammate strip scrolls (Teammates/WindowTeammates.cs)
         return false;
     }
 

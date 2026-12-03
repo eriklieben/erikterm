@@ -296,6 +296,20 @@ public class TeammateLayoutTests
     }
 
     [Test]
+    [Arguments(-3, 5, 0)]
+    [Arguments(2, 5, 2)]
+    [Arguments(9, 5, 4)]
+    [Arguments(3, 0, 0)]
+    public async Task StripScrollKeepsAPillInView(int first, int count, int expected)
+    {
+        // Act
+        int clamped = ErikTerm.App.Teammates.StripScroll.Clamp(first, count);
+
+        // Assert
+        await Assert.That(clamped).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task ParkedTeammatesTakeNoRoom()
     {
         // Arrange

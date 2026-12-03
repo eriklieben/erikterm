@@ -35,6 +35,9 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     private RectF _hoverStrip;
     // The "+N" buttons drawn last frame (one per strip that overflows), and the one under the pointer.
     private readonly List<(TPane Lead, RectF Rect)> _moreButtons = [];
+    // Strips that overflow (drawn last frame), and how far each lead's strip is scrolled (the first pill shown, by lead id).
+    private readonly List<(TPane Lead, RectF Strip, int Count)> _overflowing = [];
+    private readonly Dictionary<int, int> _stripFirst = [];
     private TPane? _hoverMore;
 
     private static long Now => Environment.TickCount64;
@@ -309,6 +312,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     public void DrawStrips(DrawList dl, long now)
     {
         _moreButtons.Clear();
+        _overflowing.Clear();
         if (!Pills) return;
         var th = window.Theme;
         foreach (var pane in window.VisiblePanes())
@@ -326,13 +330,17 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
             var fit = PillFit.Choose(full, compact, room);
             float width = fit.Compact ? compact : full;
             var pills = pane.Teammates;
+            int first = 0;
             if (fit.Overflow) // some end up behind "+N": the opened ones first (their ✕ stays in reach), then the waiting ones
             {
                 TeamRoster.OverflowOrder(pills, PaneOpen, PaneWaiting, _pillOrder);
                 pills = _pillOrder;
+                _overflowing.Add((pane, strip, pills.Count));
+                first = StripScroll.Clamp(_stripFirst.GetValueOrDefault(pane.Id), pills.Count); // the wheel scrolls it
             }
+            else _stripFirst.Remove(pane.Id);
             float x = strip.X + th.S(6) + MathF.Max(0, room - width); // right-aligned
-            DrawPills(dl, pane, pills, x, strip, fit.Compact, a, now);
+            DrawPills(dl, pane, pills, first, x, strip, fit.Compact, a, now);
             _pillOrder.Clear();
             dl.PopClip();
             if (_hoverPane is { } hp && pane.Teammates.Contains(hp)) _hoverLead = pane;
@@ -377,23 +385,38 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         dl.Text(tip.Hint, x + pad, b + lineH, px, th.Muted, a);
     }
 
-    private void DrawPills(DrawList dl, TPane lead, List<TPane> list, float x, RectF strip, bool compact, float alpha, long now)
+    /// <param name="first">The first pill shown (the strip scrolled with the wheel); the ones before it are hidden as well.</param>
+    private void DrawPills(DrawList dl, TPane lead, List<TPane> list, int first, float x, RectF strip, bool compact, float alpha, long now)
     {
-        for (int i = 0; i < list.Count; i++)
+        int hidden = 0;
+        bool waiting = false;
+        for (int i = 0; i < first; i++) Hide(list[i]);
+        int shown = first;
+        while (shown < list.Count && DrawPill(dl, list[shown], list[shown].Teammate!, ref x, strip, compact, alpha, now)) shown++;
+        for (int i = shown; i < list.Count; i++) Hide(list[i]);
+        if (hidden > 0) DrawMore(dl, lead, hidden, waiting, x, strip, alpha);
+
+        void Hide(TPane p)
         {
-            var t = list[i].Teammate!;
-            if (!DrawPill(dl, list[i], t, ref x, strip, compact, alpha, now))
-            {
-                bool waiting = false;
-                for (int j = i; j < list.Count; j++)
-                {
-                    list[j].Teammate!.PillRect = default;
-                    waiting |= list[j].Agent.State == AgentState.Waiting;
-                }
-                DrawMore(dl, lead, list.Count - i, waiting, x, strip, alpha);
-                break;
-            }
+            p.Teammate!.PillRect = default;
+            hidden++;
+            waiting |= p.Agent.State == AgentState.Waiting;
         }
+    }
+
+    /// <summary>Hook from the wheel (before the panes get it): over a strip that overflows, scrolls its pills one per notch.</summary>
+    public bool HandleWheel(int notches, float x, float y)
+    {
+        foreach (var (lead, strip, count) in _overflowing)
+        {
+            if (!strip.Contains(x, y)) continue;
+            if (notches == 0) return true; // a trackpad still adding up to a notch
+            int first = StripScroll.Clamp(_stripFirst.GetValueOrDefault(lead.Id) - notches, count);
+            _stripFirst[lead.Id] = first;
+            window.Redraw();
+            return true;
+        }
+        return false;
     }
 
     /// <summary>"+N" for the pills that don't fit: a button that lists them; red when one of them waits for the user.</summary>
@@ -699,4 +722,10 @@ internal readonly record struct PillFit(bool Compact, bool Overflow)
 {
     public static PillFit Choose(float fullWidth, float compactWidth, float room) =>
         fullWidth <= room ? new(false, false) : new(true, compactWidth > room);
+}
+
+/// <summary>Where a scrolled strip starts: wheel down moves on to later pills; at least one pill stays shown.</summary>
+internal static class StripScroll
+{
+    public static int Clamp(int first, int count) => Math.Clamp(first, 0, Math.Max(0, count - 1));
 }
