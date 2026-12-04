@@ -191,6 +191,10 @@ public sealed record Settings
     public int AnimationDurationMs { get; init; } = 160;
     /// <summary>screensaver_after: minutes without a key, click or mouse move before digital rain covers the window; 0 = off.</summary>
     public int ScreensaverAfterMinutes { get; init; }
+    /// <summary>screensaver_color: the rain's color; null = the color scheme's green.</summary>
+    public uint? ScreensaverColor { get; init; }
+    /// <summary>screensaver_unfocused_only: the window with the keyboard focus never rains.</summary>
+    public bool ScreensaverUnfocusedOnly { get; init; }
     public bool EnableTabBar { get; init; } = true;
     public bool HideTabBarIfOnlyOneTab { get; init; } = true;
     /// <summary>ctrl_tab_order: what Ctrl+Tab cycles through ("recent" through the list, "position" by the bar's order with no list).</summary>

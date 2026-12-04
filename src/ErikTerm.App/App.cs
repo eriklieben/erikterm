@@ -60,6 +60,8 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
 
     /// <summary>Guards every terminal: reader threads feed under it, the main thread reads and draws under it.</summary>
     internal readonly Lock Lock = new();
+    /// <summary>The user's last input in any window: the screensaver's shared idle time (Windowing/WindowScreensaver.cs).</summary>
+    internal readonly Windowing.ScreensaverClock ScreensaverClock = new();
 
     /// <summary>OSC 52 writes from reader threads; applied on the main thread by the window that has the pane (TickClipboard).</summary>
     internal readonly ConcurrentQueue<(Terminal Term, ClipboardTarget Target, string Text)> ClipboardWrites = new();
