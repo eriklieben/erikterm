@@ -497,6 +497,9 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         return MathF.Max(0, total - window.Theme.S(6));
     }
 
+    /// <summary>The widest a name gets in a pill (about 20 characters); a longer one ends in "…".</summary>
+    private float MaxNameWidth => MathF.Round(window.Theme.S(150));
+
     /// <param name="compact">Just the name: the dot shows the state (the strip has no room for the full labels).</param>
     private float PillWidth(DrawList dl, TPane pane, Teammate t, bool compact)
     {
@@ -509,9 +512,11 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         {
             t.LabelPx = px;
             t.LabelWidth = dl.Measure(t.Label, px);
-            t.NameWidth = dl.Measure(t.Name, px);
+            t.ShortName = dl.Ellipsize(t.Name, px, MaxNameWidth);
+            t.NameWidth = dl.Measure(t.ShortName, px);
+            t.StateWidth = MathF.Max(0, t.LabelWidth - dl.Measure(t.Name, px));
         }
-        float text = compact ? t.NameWidth : t.LabelWidth;
+        float text = compact ? t.NameWidth : t.NameWidth + t.StateWidth;
         return MathF.Round(th.S(9) + MathF.Round(th.S(7)) + th.S(6) + text + th.S(7) + MathF.Round(px * 1.1f) + th.S(7));
     }
 
@@ -551,7 +556,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         float b = Widgets.Baseline(dl, px, r.Y, h);
         // The name in the teammate's color, " · working" muted: one cached string, drawn in two colors.
         int nameLen = Math.Min(t.Name.Length, t.Label.Length);
-        tx += DrawSpan(dl, t.Label.AsSpan(0, nameLen), tx, b, px, Colors.Mix(th.PanelFg, tc, 0.55f), alpha);
+        tx += DrawSpan(dl, t.ShortName, tx, b, px, Colors.Mix(th.PanelFg, tc, 0.55f), alpha);
         if (!compact) DrawSpan(dl, t.Label.AsSpan(nameLen), tx, b, px, th.Muted, alpha);
         int glyph = open ? Icons.Close : Icons.SplitRight;
         float ga = open ? 0.55f + 0.45f * hover : 0.25f + 0.6f * hover;

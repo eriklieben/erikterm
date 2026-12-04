@@ -26,7 +26,9 @@ internal sealed class Teammate
     public Tween Hover = new(0);
     public RectF PillRect;
     public string Label = "";
-    public float LabelWidth, LabelPx, NameWidth;
+    public float LabelWidth, LabelPx, NameWidth, StateWidth;
+    /// <summary>The name as the pill shows it: cut short with "…" past <c>WindowTeammates.MaxNameWidth</c> (the tooltip has it whole).</summary>
+    public string ShortName = "";
     private AgentState _labelState;
     private bool _labelBuilt;
     private string? _labelKind, _labelName;
