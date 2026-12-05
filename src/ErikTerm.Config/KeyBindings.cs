@@ -184,6 +184,7 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["CopyCommandOutput"] = null,
         ["ShowAbout"] = null,
         ["AgentsOverview"] = null,
+        ["AgentUsage"] = null, // agent cost today / last 7 days and usage limits (Ui/AgentUsageOverlay.cs)
         ["NewAgentWorktree"] = null,
         ["ShowWorktrees"] = null,
         ["FinishWorktree"] = null,

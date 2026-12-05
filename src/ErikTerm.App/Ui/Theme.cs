@@ -219,6 +219,7 @@ internal static class Icons
     public const int SelectAll = 0xEB67;   // checklist
     public const int Edit = 0xEA73;        // pencil
     public const int Sparkle = 0xEC10;     // coding agents
+    public const int Graph = 0xEB03;       // agent usage
     public const int ChevronDown = 0xEAB4; // the tab bar's "more" button
     public const int ChevronRight = 0xEAB6; // a folded group (the Notifications panel)
     public const int Bell = 0xEAA2;        // notifications

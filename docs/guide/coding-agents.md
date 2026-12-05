@@ -46,6 +46,25 @@ erikterm the command just prints.
 The status line also reports the session id that [Resuming coding agents](sessions.md#resuming-coding-agents) uses.
 Claude Code and GitHub Copilot CLI don't need it for that: erikterm finds their session on its own.
 
+### Agent usage
+
+**Agent Usage** (palette; the `AgentUsage` action, unbound by default) shows, from what the status line reports:
+
+- **Usage limits**: your 5-hour and 7-day windows (and a gateway's spend limit) as bars, with when each resets.
+  Claude Code reports them only on Pro and Max plans, after the first answer of a session; until then the panel says so.
+- **Cost**: what agents spent today and in the last 7 days, with how long they worked (time waiting for the model) and
+  a bar per day.
+- **Running agents**: each one's model, session cost and context use.
+
+When a usage window reaches 80% and again at 95%, erikterm tells you once per window: in the
+[notification bar](notifications.md) (and on the desktop when you are away), and as a toast when you're looking at
+that agent's pane.
+
+The daily totals are kept in `~/.local/state/erikterm/agent-usage.json` (on Windows `%LOCALAPPDATA%\erikterm`), readable
+only by you, for 35 days. A session's cost is a running total, so erikterm remembers each session's last total and adds
+only what is new: a session resumed later, even after erikterm restarted, isn't counted twice, and one you `/clear`
+counts on from zero. Costs are Claude Code's own estimate at list price, not your bill. Delete the file to start over.
+
 ## Sending text to an agent
 
 **Send to Agent…** (palette, `SendToAgent`, or *Send Selection to Agent…* in the context menu) pastes the selection,

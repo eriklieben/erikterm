@@ -3,7 +3,7 @@ namespace ErikTerm.IntegrationTests.Scenarios;
 /// <summary>
 /// Every overlay opens over the pane, draws something of its own and closes again with Escape, leaving the pane as it
 /// was: the command palette, the context menu, search, quick select, About, the settings page, the theme browser, the
-/// agents overview, the notifications panel, the vim cheat sheet, the pane picker and the worktree switcher.
+/// agents overview, Agent Usage, the notifications panel, the vim cheat sheet, the pane picker and the worktree switcher.
 /// </summary>
 public class OverlayTests
 {
@@ -19,6 +19,7 @@ public class OverlayTests
         ("settings", "action:OpenSettings\nsleep:400\nkey:down\nkey:down\nkey:tab\ntype:font"),
         ("themes", "action:BrowseThemes\ntype:gruv\nkey:down"),
         ("agents", "action:AgentsOverview"),
+        ("agent-usage", "action:AgentUsage"),
         ("notifications", "action:NotificationsPanel"),
         ("vim-help", "vim:g?"),
         ("pane-select", "action:PaneSelect"),

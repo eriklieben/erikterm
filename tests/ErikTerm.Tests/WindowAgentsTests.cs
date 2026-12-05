@@ -106,6 +106,7 @@ public class WindowAgentsTests
         public NotificationCenter Notifications { get; } = new(new FakeDesktop());
         public bool AnyWindowFocused => true;
         public int WindowCount => 1;
+        public AgentUsageBook Usage { get; } = new(null);
         public readonly List<FakePane> Jumped = [];
         public Func<List<AgentRow<FakePane>>>? Rows;
         public Func<List<AgentPaneRef<FakePane>>>? Panes;

@@ -37,6 +37,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
 
     private readonly TerminalScreenText _screenText = new();
     private readonly AgentsOverlay<TPane> _overlay = new();
+    private readonly AgentUsageOverlay _usage = new();
     private readonly AgentSessionTracker _sessions = new(AgentSessionLookup.ForThisMachine().Find);
     private readonly List<TerminalNotification> _notifyScratch = [];
     private long _tickAt, _pulseAt, _overlayRefreshAt;
@@ -50,12 +51,31 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     /// <summary>A pane's agent started a turn (idle, done or unknown to working): Agents/WindowAgentTurns.cs records the files.</summary>
     public Action<TPane>? TurnStarted { get; set; }
 
-    public bool OverlayOpen => _overlay.IsOpen;
+    /// <summary>The overview or the Agent Usage panel is open.</summary>
+    public bool OverlayOpen => _overlay.IsOpen || _usage.IsOpen;
 
-    public void CloseOverlay(long now) => _overlay.Close(now);
-    public void OverlayMouseMove(float x, float y, long now) => _overlay.HandleMouseMove(x, y, now);
-    public void OverlayMouseDown(float x, float y, long now) => _overlay.HandleMouseDown(x, y, now);
-    public void DrawOverlay(DrawList dl, Theme overlayTheme, RectF area, long now) => _overlay.Draw(dl, overlayTheme, area, now);
+    public void CloseOverlay(long now)
+    {
+        _overlay.Close(now);
+        _usage.Close(now);
+    }
+
+    public void OverlayMouseMove(float x, float y, long now)
+    {
+        if (_overlay.IsOpen) _overlay.HandleMouseMove(x, y, now);
+    }
+
+    public void OverlayMouseDown(float x, float y, long now)
+    {
+        if (_usage.IsOpen) _usage.Close(now); // read-only: a click anywhere closes it
+        else _overlay.HandleMouseDown(x, y, now);
+    }
+
+    public void DrawOverlay(DrawList dl, Theme overlayTheme, RectF area, long now)
+    {
+        _overlay.Draw(dl, overlayTheme, area, now);
+        _usage.Draw(dl, overlayTheme, area, now);
+    }
 
     // ---- Hooks ------------------------------------------------------------------------------------
 
@@ -90,10 +110,11 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             _pulseAt = now + PulseFrameMs;
             window.Redraw();
         }
-        if (_overlay.IsOpen && now >= _overlayRefreshAt)
+        if (OverlayOpen && now >= _overlayRefreshAt)
         {
             _overlayRefreshAt = now + 500;
-            _overlay.Refresh();
+            if (_overlay.IsOpen) _overlay.Refresh();
+            if (_usage.IsOpen) _usage.Show(UsageView());
         }
     }
 
@@ -137,7 +158,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     /// <summary>Hook from IsAnimating: badge fades (the working pulse is a timed wake, not animation).</summary>
     public bool IsAnimating(long now)
     {
-        if (_overlay.IsAnimating(now)) return true;
+        if (_overlay.IsAnimating(now) || _usage.IsAnimating(now)) return true;
         if (!_anyAgents) return false;
 #pragma warning disable S3267 // IsAnimating runs every frame: no LINQ iterator or closure here.
         foreach (var p in window.Layout.LeafList)
@@ -352,7 +373,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
                 p.Agent.Rim.Snap(0);
             }
         }
-        _overlay.Close(now);
+        CloseOverlay(now);
         window.Redraw();
     }
 
@@ -447,11 +468,40 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         _overlayRefreshAt = now + 500;
     }
 
-    /// <summary>Hook from OnKeyDown. True: the overview is open and took the key.</summary>
+    /// <summary>Hook from Execute: AgentUsage. Its own key closes it again.</summary>
+    public void OpenUsage()
+    {
+        long now = Now;
+        if (_usage.IsOpen) { _usage.Close(now); return; }
+        window.CloseOverlaysForAgents(now);
+        _overlay.Close(now);
+        _usage.Open(window.Theme, UsageView(), now);
+        _overlayRefreshAt = now + 500;
+    }
+
+    /// <summary>What the Agent Usage panel shows: every window's agents, the days' totals and the usage windows.</summary>
+    private AgentUsageView UsageView()
+    {
+        var book = process.Usage;
+        var at = book.Clock();
+        var today = DateOnly.FromDateTime(at.DateTime);
+        var agents = process.AgentRows().Select(r => new AgentUsageLine(r.Title, r.Where, r.Usage)).ToList();
+        var days = new double[7];
+        for (int i = 0; i < days.Length; i++) days[i] = book.Ledger.Day(today.AddDays(i - days.Length + 1)).CostUsd;
+        return new AgentUsageView(agents, book.Ledger.Day(today), book.Ledger.LastDays(today, 7), days, today,
+            book.Limits.Current(at.ToUnixTimeSeconds()), at);
+    }
+
+    /// <summary>Hook from OnKeyDown. True: the overview or the usage panel is open and took the key.</summary>
     public bool OverlayKey(uint key, ushort mod, long now)
     {
-        if (!_overlay.IsOpen) return false;
-        if (KeyNames.Chord(key, mod) is { } chord && process.Keys.TryGetValue(chord, out var action) && action.Name == "AgentsOverview")
+        if (!OverlayOpen) return false;
+        string? action = KeyNames.Chord(key, mod) is { } chord && process.Keys.TryGetValue(chord, out var a) ? a.Name : null;
+        if (_usage.IsOpen)
+        {
+            if (action == "AgentUsage" || key == Sdl.K_ESCAPE || key is Sdl.K_RETURN or Sdl.K_KP_ENTER) _usage.Close(now);
+        }
+        else if (action == "AgentsOverview")
             _overlay.Close(now);
         else
             _overlay.HandleKey(key, now, (mod & AnyModifier) == 0);
@@ -546,8 +596,11 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     }
 
     /// <summary>Palette entries (hook from BuildCommands).</summary>
-    public void AddCommands(Action<string, string, int, string, Func<bool>?> add) =>
+    public void AddCommands(Action<string, string, int, string, Func<bool>?> add)
+    {
         add("Agents", "Agents…", Icons.Sparkle, "AgentsOverview", () => process.Settings.AgentStatus);
+        add("Agents", "Agent Usage", Icons.Graph, "AgentUsage", null);
+    }
 
     // ---- IPC ------------------------------------------------------------------------------------
 
@@ -570,9 +623,26 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
                 u.ContextTokens, u.ContextSize, u.SessionId);
             pane.Agent.UsageCwd = u.Cwd is { } c && Directory.Exists(c) ? c : null;
             pane.Agent.RefreshText();
+            foreach (var w in process.Usage.Report(u, Now)) WarnLimit(pane, w);
             window.Redraw();
         }
         return IpcResponse.Success();
+    }
+
+    /// <summary>
+    /// A usage window crossed 80% or 95%: a notification (the bar, the panel's history, the desktop when away). The bar
+    /// counts the pane you look at as read, so there it is a toast as well (95%: a red one).
+    /// </summary>
+    private void WarnLimit(TPane pane, UsageLimitWarning w)
+    {
+        var limit = w.Limit;
+        string title = $"{limit.Label} usage limit at {Math.Round(limit.UsedPercent):0}%";
+        string body = limit.ResetText(process.Usage.Clock());
+        int tab = 0;
+        for (int t = 0; t < window.TabCount; t++)
+            if (window.TabLayout(t) is { } layout && layout.Contains(pane)) tab = t;
+        Deliver(tab, pane, new PaneNotification(NotificationSource.Agent, NotificationPriority.Normal, pane.Agent.Name, title, body), seen: false, Now);
+        if (window.IsFocused && pane == window.Focused) window.Toast(w.Threshold >= 95 ? ToastKind.Error : ToastKind.Info, title, body);
     }
 
     /// <summary>

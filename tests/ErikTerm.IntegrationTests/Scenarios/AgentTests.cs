@@ -73,6 +73,56 @@ public class AgentTests
     }
 
     [Test]
+    public async Task Agent_usage_shows_what_the_status_line_reported_and_keeps_the_day_total()
+    {
+        // Arrange: a stand-in agent that reports like Claude Code's status line, with its usage windows, then waits.
+        long resets = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 2 * 3600;
+        string json = "{\"session_id\":\"it-usage-1\",\"model\":{\"display_name\":\"Opus\"},\"cost\":{\"total_cost_usd\":1.84,"
+            + "\"total_duration_ms\":600000,\"total_api_duration_ms\":240000},\"context_window\":{\"used_percentage\":38},"
+            + $"\"rate_limits\":{{\"five_hour\":{{\"used_percentage\":84,\"resets_at\":{resets}}},"
+            + $"\"seven_day\":{{\"used_percentage\":41,\"resets_at\":{resets + 3 * 86400}}}}}}}";
+        string agent = "#!/bin/sh\nprintf '\\033]7501;state=working:app=claude-code\\033\\\\'\n"
+            + "\"$FAKE_ERIKTERM\" cli statusline <<'EOF'\n" + json + "\nEOF\nexec sleep 600\n";
+        await using var run = AppRun.Start(new Scenario
+        {
+            Config = "window_close_confirmation = \"NeverPrompt\"",
+            Env = { ["FAKE_ERIKTERM"] = Platform.ShPath(AppRun.Executable) },
+            Fakes = { ["usage-agent"] = agent },
+            Script = """
+                wait-file:reported
+                shot:before.bmp
+                action:AgentUsage
+                sleep:600
+                shot:usage.bmp
+                key:escape
+                sleep:400
+                shot:closed.bmp
+                wait-file:done
+                close-window
+                """,
+        });
+        string pane = (await run.CliAsync("split-pane", "--right", "--", "usage-agent")).Trim();
+        await run.CliAsync("wait-for-state", "--pane-id", pane, "--state", "working", "--timeout", "20s");
+        for (int i = 0; i < 100 && !(await run.CliAsync("agents", "--format", "json")).Contains("1.84", StringComparison.Ordinal); i++)
+            await Task.Delay(200);
+        run.Release("reported");
+
+        // Act / Assert 1: the panel draws over the window and Escape closes it.
+        var before = await Checks.RenderedAsync(run, "before.bmp");
+        var usage = await Checks.RenderedAsync(run, "usage.bmp");
+        var closed = await Checks.RenderedAsync(run, "closed.bmp");
+        await Checks.DifferAsync(before, usage, because: "the Agent Usage panel");
+        await Checks.DifferAsync(usage, closed, because: "Escape closes the panel");
+        run.Release("done");
+        await Checks.CleanExitAsync(run);
+
+        // Assert 2: quitting saved the session's cost under today.
+        string ledger = await File.ReadAllTextAsync(Path.Combine(run.StateDirectory, "agent-usage.json"));
+        await Assert.That(ledger).Contains("\"id\":\"it-usage-1\"");
+        await Assert.That(ledger).Contains("\"cost_usd\":1.84");
+    }
+
+    [Test]
     public async Task Recent_commands_from_shell_marks_run_again_from_the_palette()
     {
         // Arrange: a command with OSC 133 marks (cmdline_url), finished; then the palette's Run again entry.
