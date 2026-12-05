@@ -50,27 +50,30 @@ internal sealed class ProcessPanes(WindowSet<TermWindow, Tab> windows)
     }
 
     /// <summary>
-    /// The pane process <paramref name="pid"/> runs in: the pane whose shell leads its session (Unix), else the first
-    /// pane shell among its parents (Windows, or a program that started a session of its own). Null: outside erikterm.
+    /// The pane process <paramref name="pid"/> runs in: the pane it shares a session with (Unix: the session the
+    /// pane's shell leads; Windows: the pane's console host), else on Unix the first pane shell among its parents (a
+    /// program that started a session of its own). Null: outside erikterm. Windows doesn't walk parents: pids are reused
+    /// there, and a process detached from the pane's console is asked about, which is the safe way to be wrong.
     /// </summary>
     public Pane? PaneOfProcess(int pid)
     {
         if (pid <= 0) return null;
-        if (ErikTerm.Pty.ProcessInfo.SessionOf(pid) is > 0 and var sid && WithShell(sid) is { } leader) return leader;
+        if (ErikTerm.Pty.ProcessInfo.SessionOf(pid) is > 0 and var session && Find(p => p.Pty.SessionId == session) is { } pane) return pane;
+        if (OperatingSystem.IsWindows()) return null;
         int cur = pid;
         for (int i = 0; i < 64 && cur > 1; i++, cur = ErikTerm.Pty.ProcessInfo.ParentOf(cur))
-            if (WithShell(cur) is { } pane) return pane;
+            if (Find(p => p.Pty.ProcessId == cur) is { } shell) return shell;
         return null;
     }
 
-    private Pane? WithShell(int pid)
+    private Pane? Find(Func<Pane, bool> match)
     {
         for (int i = 0; i < windows.Count; i++)
         {
             if (windows[i].CloseRequested) continue;
             foreach (var tab in windows[i].Tabs.Items)
                 foreach (var p in tab.Layout.LeafList)
-                    if (p.Pty.ProcessId == pid) return p;
+                    if (match(p)) return p;
         }
         return null;
     }

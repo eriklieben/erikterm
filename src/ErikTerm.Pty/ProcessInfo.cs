@@ -217,10 +217,14 @@ public static unsafe class ProcessInfo
 
     // ---- Ancestry (who is calling the control socket) -----------------------------------------------------
 
-    /// <summary>The session <paramref name="pid"/> belongs to (Unix getsid), or 0 when unknown (Windows, gone).</summary>
+    /// <summary>
+    /// What <paramref name="pid"/> shares with the other processes of its pane (<see cref="Pty.SessionId"/>): Unix, its
+    /// session (getsid); Windows, its console host. Asked of the system now; 0 when unknown or gone.
+    /// </summary>
     public static int SessionOf(int pid)
     {
-        if (pid <= 0 || OperatingSystem.IsWindows()) return 0;
+        if (pid <= 0) return 0;
+        if (OperatingSystem.IsWindows()) return WindowsProcesses.ConsoleHostOfProcess(pid);
         int sid = Native.getsid(pid);
         return sid > 0 ? sid : 0;
     }

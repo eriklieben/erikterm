@@ -24,6 +24,11 @@ public sealed class PtyOptions
 internal interface IPtyBackend : IPtySink, IDisposable
 {
     int ProcessId { get; }
+    /// <summary>
+    /// What every process in the pane shares (<see cref="ProcessInfo.SessionOf"/>): Unix, the session the shell leads
+    /// (its pid); Windows, the pane's console host. 0 if unknown.
+    /// </summary>
+    int SessionId { get; }
     int MasterFd { get; }
     string? SlavePath { get; }
     /// <summary>Unix: the foreground process group (tcgetpgrp). Windows: the foreground process's pid. -1 if unknown.</summary>
@@ -60,6 +65,8 @@ public sealed class Pty : IDisposable
     /// <summary>Linux: the master file descriptor (-1 once disposed). Windows: always -1.</summary>
     public int MasterFd => _backend.MasterFd;
     public int ProcessId => _backend.ProcessId;
+    /// <summary>What every process in the pane shares: Unix, the shell's session; Windows, the console host. 0 if unknown.</summary>
+    public int SessionId => _backend.SessionId;
     /// <summary>Linux: the slave device path, e.g. /dev/pts/3. Windows: null (ConPTY has no device node).</summary>
     public string? SlavePath => _backend.SlavePath;
 

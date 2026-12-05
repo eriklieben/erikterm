@@ -357,6 +357,14 @@ internal static unsafe class WindowsProcesses
     /// attached to, or 0: none (a GUI or detached process), gone, or not ours to ask. Every process on a pane's
     /// pseudoconsole has that pane's host, whoever started it.
     /// </summary>
+    /// <summary>The console host of process <paramref name="pid"/> (asked now, not from a snapshot), or 0.</summary>
+    public static int ConsoleHostOfProcess(int pid)
+    {
+        if (pid <= 0) return 0;
+        using var h = new SafeProcessHandle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, (uint)pid), ownsHandle: true);
+        return h.IsInvalid ? 0 : ConsoleHostProcessId(h);
+    }
+
     public static int ConsoleHostProcessId(SafeProcessHandle process)
     {
         nuint value = 0;
