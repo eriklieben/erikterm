@@ -316,14 +316,17 @@ internal static class LayoutStore
         return names;
     }
 
-    /// <summary>The file for <paramref name="name"/>: the exact name, else one that differs only in case.</summary>
+    /// <summary>
+    /// The file for <paramref name="name"/>: the exact name, else one that differs only in case, always spelled as the
+    /// file is (on macOS and Windows File.Exists("WEB.toml") is true for web.toml, and the layout is named after its file).
+    /// </summary>
     public static string? Find(string directory, string name)
     {
         if (!IsValidName(name)) return null;
-        string exact = PathFor(directory, name);
-        if (File.Exists(exact)) return exact;
-        string? other = Names(directory).Find(n => n.Equals(name, StringComparison.OrdinalIgnoreCase));
-        return other is null ? null : PathFor(directory, other);
+        var names = Names(directory);
+        string? match = names.Find(n => n.Equals(name, StringComparison.Ordinal))
+            ?? names.Find(n => n.Equals(name, StringComparison.OrdinalIgnoreCase));
+        return match is null ? null : PathFor(directory, match);
     }
 
     /// <summary>Reads a layout. Never throws: a missing, unreadable or broken file is a null layout with the reason.</summary>
