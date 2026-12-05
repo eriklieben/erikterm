@@ -111,6 +111,37 @@ public static unsafe class ProcessInfo
         return Directory.Exists($"/proc/{pid}");
     }
 
+    /// <summary>
+    /// A process's parent pid (Linux: <c>/proc/&lt;pid&gt;/stat</c>; macOS: PROC_PIDTBSDINFO; Windows: the process
+    /// snapshot), or -1 when unknown.
+    /// </summary>
+    public static int ParentId(int pid)
+    {
+        if (pid <= 0) return -1;
+        if (OperatingSystem.IsWindows()) return WindowsProcesses.Current()?.ParentOf(pid) ?? -1;
+        if (OperatingSystem.IsMacOS())
+        {
+            byte* info = stackalloc byte[PtyConstants.ProcBsdInfoSize];
+            int n = Native.proc_pidinfo(pid, PtyConstants.PROC_PIDTBSDINFO, 0, info, PtyConstants.ProcBsdInfoSize);
+            return n >= PtyConstants.BsdInfoPpidOffset + 4 ? (int)*(uint*)(info + PtyConstants.BsdInfoPpidOffset) : -1;
+        }
+        if (!OperatingSystem.IsLinux()) return -1;
+        try { return StatField(File.ReadAllText($"/proc/{pid}/stat"), 4) is { } ppid && int.TryParse(ppid, out int p) ? p : -1; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return -1; }
+    }
+
+    /// <summary>
+    /// Field <paramref name="field"/> (1-based, as in proc(5)) of a Linux <c>/proc/&lt;pid&gt;/stat</c> line, or null.
+    /// The name (field 2) is in parentheses and may hold spaces and parentheses, so fields are counted after the last ')'.
+    /// </summary>
+    public static string? StatField(string stat, int field)
+    {
+        int close = stat.LastIndexOf(')');
+        if (close < 0 || field < 3) return null;
+        var fields = stat[(close + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return field - 3 < fields.Length ? fields[field - 3] : null;
+    }
+
     // ---- macOS -------------------------------------------------------------------------------------------
 
     /// <summary>

@@ -84,6 +84,9 @@ internal static unsafe class WindowsProcesses
             }
         }
 
+        /// <summary>The parent pid recorded for <paramref name="pid"/>, or -1 when it isn't in the snapshot.</summary>
+        public int ParentOf(int pid) => _rowOf.TryGetValue(pid, out int r) ? _rows[r].ParentPid : -1;
+
         public static Snapshot? Take(long version)
         {
             nint snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);

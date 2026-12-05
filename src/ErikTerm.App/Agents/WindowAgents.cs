@@ -37,6 +37,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
 
     private readonly TerminalScreenText _screenText = new();
     private readonly AgentsOverlay<TPane> _overlay = new();
+    private readonly AgentSessionTracker _sessions = new(AgentSessionLookup.ForThisMachine().Find);
     private readonly List<TerminalNotification> _notifyScratch = [];
     private long _tickAt, _pulseAt, _overlayRefreshAt;
     private bool _pulse, _anyAgents, _windowFocused = true, _wereEnabled = true;
@@ -189,7 +190,9 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
 
         bool seen = activeTab && pane == window.Focused && window.IsFocused;
         var obs = new AgentObservation(def is not null, a.Heuristic, a.TitleState, a.LastOutputAt, a.LastInputAt, seen);
-        if (a.Tracker.Update(obs, now) is { } transition) OnTransition(tabIndex, pane, transition, seen, now);
+        var transition = a.Tracker.Update(obs, now);
+        if (transition is { } t) OnTransition(tabIndex, pane, t, seen, now);
+        _sessions.Poll(a, transition is not null, now); // the session id for "Resume N agents", when the status line doesn't say
     }
 
     /// <summary>Picks up what changed on the terminal since the last poll (under the terminal lock). True when agent signals arrived.</summary>
@@ -262,6 +265,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         if (pgid != a.Pgid) { a.Pgid = pgid; a.IdentifiedAt = now; }
         else if (now - a.IdentifiedAt > 3000) return; // settled: an exec'd wrapper or process.title change shows up within 3 s
         var def = pane.IdentifyForeground();
+        a.AgentInFront = def is not null; // not just its OSC 7501 records, which also come through ssh
         if (def is null)
             lock (gate)
                 foreach (var r in pane.Term.ProgramStatus) { def = AgentCatalog.ByStatusApp(r.App); if (def is not null) break; }
@@ -273,6 +277,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             a.Tracker.Reset(now);
             a.Heuristic = default;
             a.Usage = null;
+            AgentSessionTracker.Forget(a);
         }
         a.Definition = def;
         a.ContentVersion = -1; // classify the screen with the new rules
