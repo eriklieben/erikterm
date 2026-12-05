@@ -248,6 +248,7 @@ public class ProfileEdgeTests
     }
 
     [Test]
+    [RunOn(OS.Linux | OS.MacOs)] // FakeFeatureWindow's panes run /bin/sh (TestPanes)
     public async Task APickerWithNothingToPickSaysHowToAddOne()
     {
         // Arrange (every shell this machine has, hidden; the lookup of a name nobody has waits for WSL on Windows)
@@ -265,6 +266,7 @@ public class ProfileEdgeTests
     }
 
     [Test]
+    [RunOn(OS.Linux | OS.MacOs)] // FakeFeatureWindow's panes run /bin/sh (TestPanes)
     public async Task ASwitchWhoseProgramCantStartKeepsThePanesProfile()
     {
         // Arrange

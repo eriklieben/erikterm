@@ -624,6 +624,7 @@ public class ProfileNameUseTests
 }
 
 /// <summary>The window's side (WindowFeatures/WindowProfiles.cs): palette entries, actions by name, the picker and the + menu.</summary>
+[RunOn(OS.Linux | OS.MacOs)] // FakeFeatureWindow's panes run /bin/sh (TestPanes)
 public class WindowProfilesTests
 {
     private static Settings WithProfiles() => new()
