@@ -43,6 +43,9 @@ To show the model, cost and context use, make `erikterm cli statusline` Claude C
 To keep your own script, use `erikterm cli statusline --passthrough 'bash ~/.claude/statusline-command.sh'`. Outside
 erikterm the command just prints.
 
+The status line also reports the session id that [Resuming coding agents](sessions.md#resuming-coding-agents) uses.
+Claude Code and GitHub Copilot CLI don't need it for that: erikterm finds their session on its own.
+
 ## Sending text to an agent
 
 **Send to Agent…** (palette, `SendToAgent`, or *Send Selection to Agent…* in the context menu) pastes the selection,

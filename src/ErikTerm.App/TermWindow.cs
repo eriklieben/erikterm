@@ -243,7 +243,7 @@ internal sealed unsafe class TermWindow
         _vim = new WindowVim<Pane>(this, app, _search, _lock);
         _worktrees = new WindowWorktrees<Pane>(this, app, _lock);
         _agents = new WindowAgents<Pane>(this, app, _lock);
-        _agentResume = new WindowAgentResume<Pane>(this);
+        _agentResume = new WindowAgentResume<Pane>(this, ResumedSessions.Process);
         _paneSearch = new WindowPaneSearch<Pane>(this, _lock);
         _teammates = new WindowTeammates<Pane>(this);
         _tabColors = new WindowTabColors<Tab>(this);
