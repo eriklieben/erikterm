@@ -13,6 +13,9 @@ public class ProjectLayoutTests
         return (dir, project);
     }
 
+    private static bool InFrontend(System.Text.Json.JsonElement pane, string project) =>
+        Platform.SamePath(pane.Str("current_path"), Path.Combine(project, "frontend"));
+
     [Test]
     public async Task A_three_pane_tab_is_saved_as_a_layout_and_opened_again()
     {
@@ -60,8 +63,12 @@ public class ProjectLayoutTests
         string file = await run.WaitForFileAsync(Path.Combine("layouts", "proj.toml"));
         string text = await File.ReadAllTextAsync(file);
         run.Release("saved");
-        var opened = await run.WaitForPanesAsync(p => p.Length == 6 && p.Tabs() == 2);
+        // Each pane's folder is known once its program runs there (macOS: after the spawn helper execs it).
+        var opened = await run.WaitForPanesAsync(p => p.Length == 6 && p.Tabs() == 2
+            && p.Count(x => x.TabTitle() == "proj" && InFrontend(x, project)) == 1);
         var tab = opened.Where(p => p.TabTitle() == "proj").ToArray();
+        // The commands start as the panes' own programs (Windows: cmd /c, then the stand-in): give them time to run.
+        await Wait.UntilAsync(() => run.Calls.Count(c => c == "claude") >= 2, "the layout's claude started");
 
         // Assert: the file has the tree, the folders relative to the project and each pane's command; the agent starts fresh.
         await Assert.That(text).Contains("relative = true");
@@ -71,7 +78,7 @@ public class ProjectLayoutTests
         await Assert.That(text).Contains("cwd = \"frontend\"").Because(text);
         await Assert.That(text).Contains("sleep").Because(text);
         await Assert.That(tab.Length).IsEqualTo(3).Because(string.Join("\n", opened.Select(p => p.ToString())));
-        await Assert.That(tab.Count(p => Platform.SamePath(p.Str("current_path"), Path.Combine(project, "frontend")))).IsEqualTo(1);
+        await Assert.That(tab.Count(p => InFrontend(p, project))).IsEqualTo(1);
         await Assert.That(run.Calls.Count(c => c == "claude")).IsEqualTo(2).Because(string.Join("\n", run.Calls));
         var name = await Checks.RenderedAsync(run, "name.bmp");
         var folders = await Checks.RenderedAsync(run, "folders.bmp");
@@ -105,12 +112,14 @@ public class ProjectLayoutTests
         });
 
         // Act
-        var panes = await run.WaitForPanesAsync(p => p.Length == 2 && p.All(x => x.Str("current_path").Length > 0));
+        // macOS: a pane's folder is erikterm's own until the spawn helper execs its program, so wait for the folder itself.
+        var panes = await run.WaitForPanesAsync(p => p.Length == 2 && p.Count(x => InFrontend(x, project)) == 1);
+        await Wait.UntilAsync(() => run.Calls.Contains("claude [--model] [haiku]"), "the layout's command ran");
 
         // Assert: one tab, the two panes in their folders, the first running the command.
         await Assert.That(panes.Tabs()).IsEqualTo(1);
         await Assert.That(panes.All(p => p.TabTitle() == "two")).IsTrue();
-        await Assert.That(panes.Count(p => Platform.SamePath(p.Str("current_path"), Path.Combine(project, "frontend")))).IsEqualTo(1);
+        await Assert.That(panes.Count(p => InFrontend(p, project))).IsEqualTo(1);
         await Assert.That(panes.Max(p => p.Cols())).IsGreaterThan(panes.Min(p => p.Cols()));
         await run.WaitForFileAsync("two.bmp");
         await Assert.That(run.Calls).Contains("claude [--model] [haiku]");
@@ -148,7 +157,7 @@ public class ProjectLayoutTests
         using var second = System.Diagnostics.Process.Start(start)!;
         string stderr = await second.StandardError.ReadToEndAsync();
         await second.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(60));
-        var panes = await run.WaitForPanesAsync(p => p.Length == 3 && p.All(x => x.Str("current_path").Length > 0));
+        var panes = await run.WaitForPanesAsync(p => p.Length == 3 && p.Count(x => InFrontend(x, project)) == 1);
 
         // Assert: the launch was handed over; the layout is a new tab of the running window, in the repository.
         await Assert.That(second.ExitCode).IsEqualTo(0).Because(stderr);
@@ -157,7 +166,7 @@ public class ProjectLayoutTests
         await Assert.That(panes.Tabs()).IsEqualTo(2);
         var tab = panes.Where(p => p.Bool("tab_active")).ToArray();
         await Assert.That(tab.Length).IsEqualTo(2);
-        await Assert.That(tab.Count(p => Platform.SamePath(p.Str("current_path"), Path.Combine(project, "frontend")))).IsEqualTo(1);
+        await Assert.That(tab.Count(p => InFrontend(p, project))).IsEqualTo(1);
         run.Release("checked");
         await Checks.CleanExitAsync(run);
     }
