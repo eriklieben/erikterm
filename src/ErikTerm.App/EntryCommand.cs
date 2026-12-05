@@ -25,6 +25,8 @@ internal enum EntryKind
     Review,
     /// <summary><c>erikterm settings</c>: the settings page in the terminal (SettingsPage/).</summary>
     Settings,
+    /// <summary><c>erikterm play FILE.cast</c>: plays a recording in the terminal (Recording/PlayTool.cs).</summary>
+    Play,
     /// <summary>The terminal itself.</summary>
     Window,
 }
@@ -51,6 +53,7 @@ internal static class EntryCommand
             "compare" => EntryKind.Compare,
             "review" => EntryKind.Review,
             "settings" => EntryKind.Settings,
+            "play" => EntryKind.Play,
             _ => EntryKind.Window,
         };
     }

@@ -1,3 +1,4 @@
+using ErikTerm.App.Agents;
 using ErikTerm.App.Session;
 using ErikTerm.Core;
 using ErikTerm.Ui;
@@ -18,6 +19,19 @@ internal sealed class AgentPane
     /// <summary>The agent the restored session had here, until it is resumed or the offer is dismissed (Agents/WindowAgentResume.cs).</summary>
     public SessionAgent? SavedAgent;
 
+    /// <summary>The foreground process itself is the agent (not only its OSC 7501 records, which also arrive through ssh).</summary>
+    public bool AgentInFront;
+
+    // The session the agent has open, found on disk when the status line doesn't say (Agents/AgentSessionTracker.cs).
+    public string? FoundSessionId;
+    /// <summary>The process <see cref="FoundSessionId"/> and the running lookup are about.</summary>
+    public int SessionPid;
+    public long SessionCheckAt, SessionCheckedAt;
+    public Task<string?>? SessionLookup;
+
+    /// <summary>The agent's session id: the status line's, else the one found on disk for the process in front; null when unknown.</summary>
+    public string? SessionId => Usage?.SessionId ?? (SessionPid == Pgid ? FoundSessionId : null);
+
     // Process identification: re-read /proc only when the foreground process group changes.
     public int Pgid = -2;
     public long IdentifiedAt;
@@ -37,8 +51,13 @@ internal sealed class AgentPane
     public string? AnsweredPrompt;
     public long AnsweredSince;
 
+    /// <summary>Snapshots of the working tree at each turn's start (Agents/WindowAgentTurns.cs).</summary>
+    public readonly AgentTurns Turns = new();
+
     // Badge (pill) and waiting rim, faded with the state.
     public Tween Pill = new(0);
+    /// <summary>Where the pill was last drawn (empty while hidden): a click there opens the turn menu.</summary>
+    public RectF PillRect;
     public Tween Rim = new(0);
 
     // Cached strings for drawing (rebuilt when the state or usage changes, never per frame).

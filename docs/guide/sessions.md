@@ -33,9 +33,21 @@ you. A window started with another `--class` keeps its own `session-<class>.json
 
 ## Resuming coding agents
 
-A pane running a coding agent also records the agent's session, once its status line has reported one (see
-`erikterm cli statusline` in [Coding agents](coding-agents.md)). After a restart, the window shows a *Resume N agents*
+A pane running a coding agent also records the agent's session. After a restart, the window shows a *Resume N agents*
 pill.
+
+- **Claude Code** and **GitHub Copilot CLI** need no setup: erikterm reads which session the agent's process has open
+  from the files the CLI keeps (`~/.claude/sessions`, `~/.copilot/session-state`, or wherever `CLAUDE_CONFIG_DIR` and
+  `COPILOT_HOME` point; on Windows under `%USERPROFILE%`). It looks shortly after the agent starts, when its state
+  changes and every 30 seconds, so a `/clear` or `/resume` inside the agent is followed. Each pane is matched by its
+  agent's own process (also when a wrapper such as `npx` started it), never by folder, so several agents in one
+  folder each keep their own session. An agent erikterm can't see as a local process, inside `ssh` or a container,
+  gets none. Only file names, times and the session id are read, never the conversation.
+- **Other agents** (Codex, Gemini CLI, …) are recorded once their status line has reported a session (see
+  `erikterm cli statusline` in [Coding agents](coding-agents.md)).
+
+When the status line reports a session, that one is used. Panes that had the same session open are offered it once:
+the click starts it in one of them and says which it skipped.
 
 **Nothing resumes by itself.** Click the pill to start each agent with its resume command (`claude --resume ID`,
 `codex resume ID`, …) in its pane; your shell comes back when it exits. ✕ dismisses the offer. Panes whose directory

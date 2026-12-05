@@ -14,7 +14,7 @@ namespace ErikTerm.App.Windowing;
 #pragma warning disable S107 // TermWindow's wiring: each part takes the peers it calls, so its dependencies stay visible; a bundle of them would only hide that
 internal sealed class ActionDispatcher(
     IWindowHost window, PaneActions panes, TabBarController tabs, TabList<Tab> tabList, WindowSearch search, CloseConfirmFlow closeConfirm,
-    ExitHoldFlow exitHold, WindowBroadcast broadcast, WindowThemes themes, AboutPanel about, CommandCatalog commands,
+    ExitHoldFlow exitHold, WindowBroadcast broadcast, Recording.WindowRecording recording, WindowThemes themes, AboutPanel about, CommandCatalog commands,
     WindowTabSwitcher<Tab> tabSwitcher, WindowTabColors<Tab> tabColors, WindowVim<Pane> vim, ContextMenu menu, CommandPalette palette)
 #pragma warning restore S107
 {
@@ -63,6 +63,11 @@ internal sealed class ActionDispatcher(
             case "ScrollToBottom": panes.ScrollToBottom(now); break;
             case "RestartPane": exitHold.RequestRestartPane(window.Focused); break; // Windowing/ExitHoldFlow.cs
             case "ToggleBroadcastInput": broadcast.Toggle(firstArg); break; // Windowing/WindowBroadcast.cs
+            case "ToggleRecording": recording.Toggle(); break; // Recording/WindowRecording.cs
+            case "PlayRecording":
+                menu.Close(now);
+                recording.OpenPicker((list, options) => palette.Open(list, window.Theme, now, options));
+                break;
             default: return false;
         }
         return true;
@@ -139,6 +144,7 @@ internal sealed class ActionDispatcher(
             case "NewAgentWorktree" or "ShowWorktrees" or "FinishWorktree" or "CleanUpWorktrees": window.RunWorktreeAction(name); break; // Worktrees/WindowWorktrees.cs
             case "CompareWithMain": window.OpenReview(firstArg == "Pick"); break; // WindowFeatures/WindowReview.cs
             case "ToggleAgentPane": window.RunTeammateToggle(firstArg); break; // Teammates/WindowTeammates.cs
+            case "ShowTeammates": window.RunTeammateToggle(Teammates.WindowTeammates<Panes.Pane>.ListArg); break;
             case "NotificationsPanel" or "ClearNotifications" or "ToggleDesktopNotifications": window.RunNotificationsAction(name); break;
             case "SendSnippet": window.SendSnippetNamed(firstArg); break; // WindowFeatures/WindowSnippets.cs
         }

@@ -50,6 +50,8 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     public int BottomPx => StripPx + HeldPx;
     /// <summary>The exit bar, and the window its buttons were made for (a held pane can move to another window).</summary>
     public ErikTerm.App.Ui.InfoBar? ExitBar;
+    /// <summary>The pane whose program opened this one through `erikterm cli` (split-pane, spawn): it may use it without asking (WindowFeatures/WindowPaneAccess.cs).</summary>
+    public int? OpenedBy;
     public object? ExitBarOwner;
     /// <summary>OSC 9;4 progress as last drawn (Windowing/WindowProgress.cs), and the finished commands already looked at (WindowFeatures/WindowRecent.cs).</summary>
     public ProgressReport Progress;
@@ -84,6 +86,8 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     public Tween Scrollbar = new(0); // overlay scrollbar visibility
     /// <summary>Prompts and failed commands for the scrollbar's ticks (ScrollbarRenderer.cs).</summary>
     public readonly ScrollMarks ScrollMarks = new();
+    /// <summary>The command pinned at the top while scrolled back (StickyHeaderRenderer.cs, WindowStickyHeaders.cs).</summary>
+    public readonly StickyHeader StickyHeader = new();
     public long ScrollActivityAt;
     public int SeenBellCount;
     public Tween Bell = new(0);
@@ -126,6 +130,14 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
         RectF r = Rect.Value(now);
         return BottomPx > 0 ? r with { H = MathF.Max(0, r.H - BottomPx) } : r;
     }
+
+    /// <summary>
+    /// The recording of this pane's output while one runs (Recording/WindowRecording.cs); null otherwise. Set on the
+    /// main thread, read by the reader thread for each chunk.
+    /// </summary>
+    public volatile ErikTerm.Ui.Recording.CastRecorder? Recorder;
+    /// <summary>When the recording started (Environment.TickCount64), for the REC pill's clock.</summary>
+    public long RecordingSince;
 
     /// <summary>Cached per-row quads (PaneRenderer).</summary>
     public readonly RowCache RowCache = new();
@@ -245,7 +257,13 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
             {
                 try
                 {
-                    lock (gate) Term.Feed(buffer.AsSpan(0, n));
+                    lock (gate)
+                    {
+                        // A copy into its queue (its own thread writes the file). Under the lock, so a recording that
+                        // starts with a snapshot of the screen gets exactly the output that comes after it.
+                        Recorder?.Output(buffer.AsSpan(0, n));
+                        Term.Feed(buffer.AsSpan(0, n));
+                    }
                     noteOutput();
                 }
                 catch (Exception ex) when (ex is not (IOException or ObjectDisposedException or ThreadInterruptedException))
@@ -355,7 +373,10 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
 
     public void Dispose()
     {
+        Recorder?.Stop(2000); // finish the file before the process may exit (the writer only has to drain its queue)
+        Recorder = null;
         Pty.Hangup();
         Pty.Dispose();
+        Agent.Turns.Release(Agents.AgentTurnGit.PaneRefDir(Environment.ProcessId, Id)); // its turn snapshots' refs (Agents/AgentTurns.cs)
     }
 }

@@ -22,6 +22,8 @@ internal sealed unsafe partial class UnixPty : IPtyBackend
 
     public int MasterFd => _master;
     public int ProcessId { get; }
+    /// <summary>The shell leads a session of its own (setsid), so its pid is the session's id.</summary>
+    public int SessionId => ProcessId;
     public string? SlavePath { get; }
 
     private UnixPty(int master, int pid, string slavePath)

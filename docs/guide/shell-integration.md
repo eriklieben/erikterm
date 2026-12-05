@@ -23,6 +23,7 @@ With it you can:
   last one that printed something
 - be [notified](notifications.md) when a command that ran longer than `notify_command_duration` finishes out of sight
 - run recent commands again and go to recent directories from the palette (see below)
+- see which command you're reading while scrolled back through its output (see below)
 
 It only applies to an interactive shell erikterm starts itself, not to `-e`, agent panes, or a shell given `-c`, a
 script, `--norc`, `--rcfile`, or PowerShell's `-NoProfile`, `-Command` or `-File`. On Windows only PowerShell is
@@ -48,6 +49,25 @@ if ($env:TERM_PROGRAM -eq 'erikterm') { . /path/to/contrib/shell/erikterm.ps1 }
 tmux, and bash-preexec keeps working.
 
 To use other keys for prompts, rebind them, for example `"CTRL+SHIFT+k" = "ScrollToPrompt(-1)"`.
+
+### Sticky command header
+
+When you scroll back through a long command's output and its prompt has gone off the top of the pane, a slim bar at
+the top of the pane shows that command: how it ended (✓, or ✗ and its exit status), the command line and how long it
+ran. It follows the scroll, always showing the command whose output is at the top. Click it to go to the prompt;
+`Shift+↑` (`ScrollToPrompt(-1)`) does the same from the keyboard.
+
+It isn't shown at the live view, while the prompt itself is on screen, on the alternate screen (vim, less), in vim
+mode, or without shell integration. How long a command ran is known for the last 64 commands of a pane; a command
+that's still running says so.
+
+```toml
+sticky_command_header = true   # false: never show it
+```
+
+Folding a command's output away isn't offered: erikterm's scrolling, selection, search, links and images all count
+on screen rows being history lines one after another, so hiding some of them would have to be taught to each of
+those.
 
 ## Recent commands and directories
 

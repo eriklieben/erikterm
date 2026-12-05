@@ -82,6 +82,8 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
     public bool CommentEditorOpen => _comments.EditorOpen;
     public bool SendConfirmOpen => _comments.SendOpen;
     public bool WantsPaste => true;
+    /// <summary>One agent turn against the working tree (<see cref="ReviewSnapshot.Turn"/>), not a branch.</summary>
+    public bool TurnMode => _snapshot?.Turn is not null;
 
     /// <summary>A paste is text for what's being typed in, and never a series of commands.</summary>
     public void OnPaste(string text)
@@ -209,7 +211,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
 
     private void StartPrediction(ReviewSnapshot s)
     {
-        if (s.State != ReviewState.Ok) { _prediction = null; _conflictFiles.Clear(); return; }
+        if (s.State != ReviewState.Ok || s.Turn is not null) { _prediction = null; _conflictFiles.Clear(); return; }
         if (_predictedFor == (s.HeadOid, s.BaseOid)) return;
         _predictedFor = (s.HeadOid, s.BaseOid);
         _prediction = null;
@@ -358,6 +360,11 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
 
     private bool OnCommandKey(char letter)
     {
+        if (TurnMode && letter is 'u' or 'c' or 'b' or 'F' or 'f')
+        {
+            Say("This review shows one agent turn: branch, commits and finish are in Compare with main");
+            return true;
+        }
         switch (letter)
         {
             case ']' or 'n': StepChange(+1); return true;
@@ -603,6 +610,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
         if (_snapshot is not { } s) return null;
         if (_fetching) return $"Fetching: git fetch origin {FetchName(s)} ...";
         if (_fetchError is { } problem) { error = true; return $"Fetch failed: {problem}"; }
+        if (s.Turn is not null) return s.State == ReviewState.Ok ? "Untracked files included   ·   Undo This Turn… in the palette puts these files back" : null;
         var parts = new List<string>();
         if (ReviewRules.BehindNote(s.Base, s.BehindCount) is { } behind)
             parts.Add($"{behind}  (F fetch{(s.RemoteBase is { } r ? $", b compare with {r}" : "")})");
@@ -627,6 +635,16 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
         if (_snapshot is not { State: ReviewState.Ok } s)
         {
             f.Text(1, 0, f.Width - 2, "Review", _theme.Text, _theme.Mantle, CellAttrs.Bold);
+            return;
+        }
+
+        if (s.Turn is { } turn)
+        {
+            if (_comments.Count > 0) right = RightPill(f, right, $"s send {Counted.Of(_comments.Count, "comment")}", _theme.CustomBg, _theme.Mauve, ActSend);
+            int tx = f.Text(1, 0, right - 1, turn, _theme.Blue, _theme.Mantle, CellAttrs.Bold);
+            tx = f.Text(tx, 0, right - tx, " ← ", _theme.Overlay, _theme.Mantle);
+            tx = f.Text(tx, 0, right - tx, "working tree", _theme.Peach, _theme.Mantle, CellAttrs.Bold);
+            DrawCounts(f, tx + 2, right);
             return;
         }
 
@@ -722,7 +740,9 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
     {
         int y = f.Height - 1;
         f.Fill(0, y, f.Width, 1, _theme.Subtext, _theme.Crust);
-        string[] items = ["] [ change", "J K file", "Tab list", "a comment", "v range", "x delete", "s send", "u uncommitted", "c commits", "b base", "F fetch", "f finish", "d view", "i ignore", "r refresh", "q close"];
+        string[] items = TurnMode
+            ? ["] [ change", "J K file", "Tab list", "a comment", "v range", "x delete", "s send", "d view", "i ignore", "r refresh", "q close"]
+            : ["] [ change", "J K file", "Tab list", "a comment", "v range", "x delete", "s send", "u uncommitted", "c commits", "b base", "F fetch", "f finish", "d view", "i ignore", "r refresh", "q close"];
         int limit = _status.Length > 0 ? Math.Max(1, f.Width - _status.Length - 3) : f.Width;
         int x = 1;
         foreach (string item in items)
@@ -751,9 +771,9 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
         int y = top + Math.Max(0, rows / 2 - 2);
         int x = Math.Max(1, (f.Width - message.Length) / 2);
         f.Text(x, y, f.Width - x - 1, message, _theme.Text, _theme.Base, CellAttrs.Bold);
-        const string Hint = "b  compare with another branch     r  refresh     q  close";
-        int hx = Math.Max(1, (f.Width - Hint.Length) / 2);
-        f.Text(hx, y + 2, f.Width - hx - 1, Hint, _theme.Subtext, _theme.Base);
+        string hint = TurnMode ? "r  refresh     q  close" : "b  compare with another branch     r  refresh     q  close";
+        int hx = Math.Max(1, (f.Width - hint.Length) / 2);
+        f.Text(hx, y + 2, f.Width - hx - 1, hint, _theme.Subtext, _theme.Base);
     }
 
     /// <summary>The left column: the commit list while it's open, otherwise the files.</summary>
