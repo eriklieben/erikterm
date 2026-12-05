@@ -58,6 +58,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     private readonly SessionKeeper _session;
     private readonly QuitSignals _quitSignals;
     private readonly RecentKeeper _recent = new(RecentHistory.DefaultPath());
+    private readonly Agents.AgentUsageBook _agentUsage = new(Agents.AgentCostLedger.DefaultPath());
     private readonly ProcessPanes _panes;
     private readonly ProcessNotifications _notifications;
     private readonly TabTearOff _tearOff;
@@ -212,6 +213,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             _liveResize.Stop(); // before the windows go
             SaveSessionOnExit(); // never throws
             _recent.Save();
+            _agentUsage.Save(); // agent spending (Agents/AgentCostLedger.cs)
             _config.Dispose(); // the config and scheme file watchers
             _socket.Stop();
             _tearOff.HideGhost();
@@ -408,6 +410,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             _ipc.CheckPaneWaits(Now); // wait-for-state
             _session.Tick(Now); // debounced session save
             _recent.Tick(Now);
+            _agentUsage.Tick(Now);
             _script.Run(Now);
             CloseRequestedWindows();
             if (_quit) return;
@@ -646,6 +649,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
 
     bool IAgentProcess<Pane>.AnyWindowFocused => _notifications.AnyWindowFocused;
     int IAgentProcess<Pane>.WindowCount => Windows.Count;
+    Agents.AgentUsageBook IAgentProcess<Pane>.Usage => _agentUsage;
     void IAgentProcess<Pane>.DrainAgentFocusRequests() => _panes.DrainFocusRequests();
     List<AgentRow<Pane>> IAgentProcess<Pane>.AgentRows() => _panes.AgentRows();
     void IAgentProcess<Pane>.JumpToAgentPane(Pane pane) => _panes.JumpToAgentPane(pane);

@@ -127,6 +127,26 @@ internal sealed class UsageInfo
     public string? SessionId { get; set; }
     /// <summary>The agent's working directory (statusLine workspace.current_dir).</summary>
     public string? Cwd { get; set; }
+    /// <summary>Wall-clock session time so far (cost.total_duration_ms; carries on across resumes).</summary>
+    public long? DurationMs { get; set; }
+    /// <summary>Time spent waiting for the model so far (cost.total_api_duration_ms).</summary>
+    public long? ApiDurationMs { get; set; }
+    /// <summary>The account's usage windows (rate_limits: five_hour, seven_day, spend_limit); null when not reported.</summary>
+    public List<LimitInfo>? Limits { get; set; }
+}
+
+/// <summary>One usage window of Claude Code's <c>rate_limits</c>.</summary>
+internal sealed class LimitInfo
+{
+    /// <summary>"five_hour", "seven_day" or "spend_limit".</summary>
+    public string Kind { get; set; } = "";
+    public double UsedPercent { get; set; }
+    /// <summary>When the window resets, Unix seconds (0: unknown).</summary>
+    public long ResetsAt { get; set; }
+    public double? UsedUsd { get; set; }
+    public double? LimitUsd { get; set; }
+    /// <summary>spend_limit only: "daily", "weekly" or "monthly".</summary>
+    public string? Period { get; set; }
 }
 
 /// <summary>A pane running a coding agent, as <c>agents</c> shows it.</summary>

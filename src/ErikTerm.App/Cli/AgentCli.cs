@@ -73,6 +73,9 @@ internal static class AgentCli
                 ContextSize = (long?)Num(Get(root, "context_window", "context_window_size")),
                 SessionId = Str(Get(root, "session_id")),
                 Cwd = Str(Get(root, "workspace", "current_dir")) ?? Str(Get(root, "cwd")),
+                DurationMs = (long?)Num(Get(root, "cost", "total_duration_ms")),
+                ApiDurationMs = (long?)Num(Get(root, "cost", "total_api_duration_ms")),
+                Limits = Limits(root),
             };
             if (u.ContextPercent is null && u.ContextTokens is { } t && u.ContextSize is > 0)
                 u.ContextPercent = Math.Round(100.0 * t / u.ContextSize.Value, 1);
@@ -80,6 +83,28 @@ internal static class AgentCli
             return u;
         }
         catch (JsonException) { return null; }
+    }
+
+    /// <summary>
+    /// <c>rate_limits</c>: <c>five_hour</c>, <c>seven_day</c> (claude.ai plans) and <c>spend_limit</c> (a gateway's),
+    /// each with <c>used_percentage</c> (0–100) and <c>resets_at</c> (Unix seconds). Each may be missing; null when none is there.
+    /// </summary>
+    private static List<LimitInfo>? Limits(JsonElement root)
+    {
+        if (Get(root, "rate_limits") is not { ValueKind: JsonValueKind.Object } limits) return null;
+        List<LimitInfo>? list = null;
+        foreach (string kind in (ReadOnlySpan<string>)["five_hour", "seven_day", "spend_limit"])
+        {
+            if (Get(limits, kind) is not { ValueKind: JsonValueKind.Object } w || Num(Get(w, "used_percentage")) is not { } used) continue;
+            double? resets = Num(Get(w, "resets_at"));
+            (list ??= []).Add(new LimitInfo
+            {
+                Kind = kind, UsedPercent = Math.Clamp(used, 0, 1000), ResetsAt = resets is > 0 and < 1e11 ? (long)resets.Value : 0,
+                UsedUsd = Num(Get(w, "used_usd")), LimitUsd = Num(Get(w, "limit_usd")),
+                Period = Str(Get(w, "period")) is { Length: <= 16 } period ? period : null,
+            });
+        }
+        return list;
     }
 
     /// <summary>

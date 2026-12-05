@@ -1,0 +1,230 @@
+using System.Globalization;
+using ErikTerm.App.Agents;
+using ErikTerm.App.Rendering;
+using ErikTerm.Ui;
+using ErikTerm.Ui.AgentStatus;
+
+namespace ErikTerm.App.Ui;
+
+/// <summary>One running agent in the Agent Usage panel (texts as the overview has them).</summary>
+internal sealed record AgentUsageLine(string Title, string Where, AgentUsage? Usage);
+
+/// <summary>What the Agent Usage panel shows; <see cref="Days"/> is the last seven days' cost, oldest first, ending <see cref="Today"/>.</summary>
+internal sealed record AgentUsageView(List<AgentUsageLine> Agents, AgentCostTotals TodayTotals, AgentCostTotals WeekTotals, double[] Days, DateOnly Today,
+    List<UsageLimit> Limits, DateTimeOffset Now);
+
+/// <summary>
+/// Agent Usage (palette, <c>AgentUsage</c>): the account's usage windows as bars with their reset times, what agents
+/// spent today and in the last seven days (a small bar per day), and each running agent's model, cost and context use.
+/// Read-only: Esc, Enter, the action's key or a click closes it. Data comes from Agents/AgentUsageBook.cs.
+/// </summary>
+internal sealed class AgentUsageOverlay
+{
+    private AgentUsageView? _view;
+    private bool _open;
+    private Tween _visible = new(0);
+    private float _animMs = 160;
+
+    public bool IsOpen => _open;
+    public bool IsAnimating(long now) => _visible.IsAnimating(now);
+
+    public void Open(Theme th, AgentUsageView view, long now)
+    {
+        _animMs = th.AnimationMs;
+        _open = true;
+        _view = view;
+        _visible.Set(1, now, _animMs);
+    }
+
+    /// <summary>New numbers while open (about twice a second).</summary>
+    public void Show(AgentUsageView view) => _view = view;
+
+    public void Close(long now)
+    {
+        if (!_open) return;
+        _open = false;
+        _visible.Set(0, now, _animMs * 0.75f);
+    }
+
+    /// <summary>
+    /// "$1.23 · 3 sessions · 42m working"; just the cost when the rest is unknown. Sessions only for one day: summed
+    /// over days, a session that ran on two of them would count twice.
+    /// </summary>
+    public static string TotalsText(AgentCostTotals t, bool sessions)
+    {
+        var parts = new List<string>(3) { AgentUsage.Cost(t.CostUsd) ?? "$0.00" };
+        if (sessions && t.Sessions > 0) parts.Add(t.Sessions == 1 ? "1 session" : $"{t.Sessions} sessions");
+        if (t.ApiDurationMs >= 60_000) parts.Add(UsageLimit.Duration(TimeSpan.FromMilliseconds(t.ApiDurationMs)) + " working");
+        return string.Join(" · ", parts);
+    }
+
+    /// <summary>The bar color of a usage window: accent, yellow from 80%, red from 95%.</summary>
+    public static uint LimitColor(Theme th, double percent) => percent >= 95 ? th.Danger : percent >= 80 ? th.Warning : th.Accent;
+
+    public void Draw(DrawList dl, Theme th, RectF window, long now)
+    {
+        float v = _visible.Value(now);
+        if (v <= 0.001f || _view is not { } view) return;
+        dl.Rect(window, 0x000000, 0.28f * v);
+
+        float px = th.UiPx, small = px * 0.85f;
+        float headerH = MathF.Round(px * 3.0f), footerH = MathF.Round(px * 2.3f);
+        float lineH = MathF.Round(px * 1.9f), sectionH = MathF.Round(px * 2.0f), agentH = MathF.Round(px * 3.1f), chartH = MathF.Round(px * 5.2f);
+        int limitRows = Math.Max(1, view.Limits.Count);
+        int maxAgents = Math.Max(1, (int)((window.H * 0.8f - headerH - footerH - 3 * sectionH - limitRows * lineH - 2 * lineH - chartH) / agentH));
+        int agentRows = Math.Clamp(view.Agents.Count, 1, maxAgents);
+        float width = MathF.Round(Widgets.FitWidth(px * 46, th.S(420), window.W - th.S(48)));
+        float height = headerH + 3 * sectionH + limitRows * lineH + 2 * lineH + chartH + agentRows * agentH + th.S(10) + footerH;
+        float slide = (1 - Ease.OutCubic(v)) * th.S(-14);
+        var panel = new RectF(MathF.Round(window.X + (window.W - width) / 2), MathF.Round(window.Y + MathF.Max(th.S(12), window.H * 0.1f) + slide), width, height);
+        Widgets.FloatingPanel(dl, th, panel, th.S(14), v);
+
+        float pad = th.S(18), left = panel.X + pad, right = panel.Right - pad;
+        float hb = Widgets.Baseline(dl, px * 1.1f, panel.Y, headerH);
+        float x = left + dl.Glyph(Icons.Graph, left, hb, px * 1.1f, th.Accent, v) + th.S(12);
+        dl.Text("Agent Usage", x, hb, px * 1.1f, th.PanelFg, v, FontStyle.Bold);
+        string today = "today " + (AgentUsage.Cost(view.TodayTotals.CostUsd) ?? "$0.00");
+        dl.Text(today, right - dl.Measure(today, small), hb, small, th.Muted, v);
+        Divider(dl, th, panel, panel.Y + headerH - 1, v);
+
+        dl.PushClip(panel);
+        float y = panel.Y + headerH;
+        y = Section(dl, th, "Usage limits", left, y, sectionH, v);
+        y = DrawLimits(dl, th, view, new RectF(left, y, right - left, lineH), v);
+        y = Section(dl, th, "Cost", left, y, sectionH, v);
+        y = Row(dl, th, "Today", TotalsText(view.TodayTotals, sessions: true), new RectF(left, y, right - left, lineH), v);
+        y = Row(dl, th, "Last 7 days", TotalsText(view.WeekTotals, sessions: false), new RectF(left, y, right - left, lineH), v);
+        DrawDays(dl, th, view, new RectF(left, y + th.S(4), right - left, chartH - th.S(8)), v);
+        y += chartH;
+        y = Section(dl, th, "Running agents", left, y, sectionH, v);
+        DrawAgents(dl, th, view, new RectF(left, y, right - left, agentRows * agentH), agentH, v);
+        dl.PopClip();
+
+        float fy = panel.Bottom - footerH;
+        Divider(dl, th, panel, fy, v);
+        var hints = new FooterHints(dl, th, left, fy + footerH / 2, Widgets.Baseline(dl, px * 0.82f, fy, footerH), v, th.S(18));
+        hints.Add(AgentsOverlayKeys.Esc, "close");
+    }
+
+    private static void Divider(DrawList dl, Theme th, RectF panel, float y, float v) =>
+        dl.Rect(new RectF(panel.X + th.S(1), y, panel.W - th.S(2), MathF.Max(1, th.S(1))), th.Border, v);
+
+    /// <summary>A small muted section title; returns the y under it.</summary>
+    private static float Section(DrawList dl, Theme th, string title, float x, float y, float h, float v)
+    {
+        float px = th.UiPx * 0.78f;
+        dl.Text(title.ToUpperInvariant(), x, Widgets.Baseline(dl, px, y + h * 0.2f, h), px, th.Muted, v, FontStyle.Bold);
+        return y + h;
+    }
+
+    /// <summary>"label ........ value" on one line; returns the y under it.</summary>
+    private static float Row(DrawList dl, Theme th, string label, string value, RectF r, float v)
+    {
+        float px = th.UiPx;
+        float b = Widgets.Baseline(dl, px, r.Y, r.H);
+        dl.Text(label, r.X, b, px, Colors.Mix(th.PanelFg, th.Muted, 0.2f), v);
+        float lw = r.W * 0.3f;
+        dl.Text(dl.Ellipsize(value, px, r.W - lw), r.X + lw, b, px, th.PanelFg, v);
+        return r.Bottom;
+    }
+
+    /// <summary>One line per usage window: name, bar, amount, reset time. A note when there is none.</summary>
+    private static float DrawLimits(DrawList dl, Theme th, AgentUsageView view, RectF line, float v)
+    {
+        float px = th.UiPx, small = px * 0.85f;
+        if (view.Limits.Count == 0)
+        {
+            const string none = "Not reported yet: Claude Code sends them on Pro and Max plans";
+            dl.Text(dl.Ellipsize(none, small, line.W), line.X, Widgets.Baseline(dl, small, line.Y, line.H), small, th.Muted, v);
+            return line.Bottom;
+        }
+        float y = line.Y;
+        float labelW = line.W * 0.3f, resetW = dl.Measure("resets in 99h 59m", small), amountW = dl.Measure("$999 of $999", small);
+        foreach (var l in view.Limits)
+        {
+            float b = Widgets.Baseline(dl, px, y, line.H);
+            dl.Text(dl.Ellipsize(l.Label, px, labelW - th.S(8)), line.X, b, px, Colors.Mix(th.PanelFg, th.Muted, 0.2f), v);
+            float barX = line.X + labelW, barW = MathF.Max(th.S(20), line.W - labelW - resetW - amountW - th.S(24));
+            float barH = MathF.Round(MathF.Max(th.S(4), px * 0.38f));
+            var track = new RectF(barX, MathF.Round(y + (line.H - barH) / 2), barW, barH);
+            uint c = LimitColor(th, l.UsedPercent);
+            dl.RoundRect(track, barH / 2, th.Muted, 0.25f * v);
+            float fill = MathF.Round(barW * (float)Math.Clamp(l.UsedPercent / 100, 0, 1));
+            if (fill > 0) dl.RoundRect(track with { W = MathF.Max(fill, barH) }, barH / 2, c, 0.95f * v);
+            string amount = l.Amount();
+            dl.Text(amount, barX + barW + th.S(10), b, small, l.UsedPercent >= 80 ? c : th.PanelFg, v, FontStyle.Bold);
+            string reset = l.ResetText(view.Now);
+            dl.Text(reset, line.Right - dl.Measure(reset, small), b, small, th.Muted, v);
+            y += line.H;
+        }
+        return y;
+    }
+
+    /// <summary>The last seven days as small bars, today's in the accent color, with the weekday under each.</summary>
+    private static void DrawDays(DrawList dl, Theme th, AgentUsageView view, RectF r, float v)
+    {
+        float small = th.UiPx * 0.72f;
+        float labelH = MathF.Round(small * 1.6f);
+        double max = view.Days.Length == 0 ? 0 : view.Days.Max();
+        int n = view.Days.Length;
+        float gap = th.S(8), w = (r.W - gap * (n - 1)) / n, barArea = r.H - labelH;
+        for (int i = 0; i < n; i++)
+        {
+            float bx = MathF.Round(r.X + i * (w + gap));
+            bool isToday = i == n - 1;
+            uint c = isToday ? th.Accent : Colors.Mix(th.Accent, th.Muted, 0.55f);
+            dl.RoundRect(new RectF(bx, r.Y + barArea - th.S(2), w, th.S(2)), th.S(1), th.Muted, 0.25f * v); // the baseline
+            if (max > 0 && view.Days[i] > 0)
+            {
+                float h = MathF.Max(th.S(3), MathF.Round((barArea - th.S(4)) * (float)(view.Days[i] / max)));
+                dl.RoundRect(new RectF(bx, r.Y + barArea - h, w, h), th.S(3), c, (isToday ? 0.95f : 0.8f) * v);
+            }
+            var day = view.Today.AddDays(i - n + 1);
+            string label = day.ToString("ddd", CultureInfo.InvariantCulture);
+            string cost = AgentUsage.Cost(view.Days[i]) is { } s && view.Days[i] > 0 ? $"{label} {s}" : label;
+            if (dl.Measure(cost, small) > w) cost = label;
+            dl.Text(cost, bx + (w - dl.Measure(cost, small)) / 2, Widgets.Baseline(dl, small, r.Bottom - labelH, labelH), small,
+                isToday ? th.PanelFg : th.Muted, v);
+        }
+    }
+
+    /// <summary>Each running agent: title and where on the left, model and cost on the right, a context bar under them.</summary>
+    private static void DrawAgents(DrawList dl, Theme th, AgentUsageView view, RectF area, float rowH, float v)
+    {
+        float px = th.UiPx, small = px * 0.85f;
+        if (view.Agents.Count == 0)
+        {
+            const string none = "No coding agents running";
+            dl.Text(none, area.X, Widgets.Baseline(dl, small, area.Y, rowH), small, th.Muted, v);
+            return;
+        }
+        int shown = Math.Max(1, (int)(area.H / rowH));
+        for (int i = 0; i < Math.Min(shown, view.Agents.Count); i++)
+        {
+            var a = view.Agents[i];
+            float top = area.Y + i * rowH;
+            float l1 = MathF.Round(top + rowH * 0.40f), l2 = MathF.Round(top + rowH * 0.78f);
+            var u = a.Usage;
+            string cost = AgentUsage.Cost(u?.CostUsd) ?? "";
+            float costW = dl.Measure(cost, px, FontStyle.Bold);
+            dl.Text(cost, area.Right - costW, l1, px, th.PanelFg, v, FontStyle.Bold);
+            string model = u?.Model ?? "";
+            float modelW = model.Length == 0 ? 0 : dl.Measure(model, small);
+            float modelX = area.Right - costW - (costW > 0 ? th.S(12) : 0) - modelW;
+            if (model.Length > 0) dl.Text(model, modelX, l1, small, th.Muted, v);
+            dl.Text(dl.Ellipsize(a.Title, px, modelX - area.X - th.S(12), FontStyle.Bold), area.X, l1, px, th.PanelFg, v, FontStyle.Bold);
+
+            float ctxW = th.S(90);
+            string ctx = AgentUsage.Context(u?.ContextFraction * 100) ?? "";
+            float ctxTextW = dl.Measure(ctx, small);
+            dl.Text(dl.Ellipsize(a.Where, small, area.W - ctxW - ctxTextW - th.S(24)), area.X, l2, small, th.Muted, v);
+            if (u?.ContextFraction is not { } f) continue;
+            dl.Text(ctx, area.Right - ctxTextW, l2, small, th.Muted, v);
+            float barH = MathF.Round(MathF.Max(th.S(3), px * 0.3f));
+            var track = new RectF(area.Right - ctxTextW - th.S(8) - ctxW, MathF.Round(l2 - small * 0.35f - barH / 2), ctxW, barH);
+            dl.RoundRect(track, barH / 2, th.Muted, 0.25f * v);
+            float fill = MathF.Round(ctxW * f);
+            if (fill > 0) dl.RoundRect(track with { W = MathF.Max(fill, barH) }, barH / 2, LimitColor(th, f * 100), 0.9f * v);
+        }
+    }
+}

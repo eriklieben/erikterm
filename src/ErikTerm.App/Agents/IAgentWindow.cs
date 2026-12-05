@@ -79,6 +79,8 @@ internal interface IAgentProcess<TPane> where TPane : class
     NotificationCenter Notifications { get; }
     bool AnyWindowFocused { get; }
     int WindowCount { get; }
+    /// <summary>Agent spending per day and the usage windows (Agents/AgentUsageBook.cs).</summary>
+    AgentUsageBook Usage { get; }
     /// <summary>Clicked notifications: focuses their panes, wherever they are now.</summary>
     void DrainAgentFocusRequests();
     /// <summary>Every window's agents, most urgent first.</summary>

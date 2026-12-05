@@ -2074,6 +2074,7 @@ internal sealed unsafe class TermWindow
     void IWindowIntegrations.RunAgentAction(string name)
     {
         if (name == "AgentsOverview") _agents.OpenOverview(); // Agents/WindowAgents.cs
+        else if (name == "AgentUsage") _agents.OpenUsage();
         else _agents.OpenSend();
     }
 
