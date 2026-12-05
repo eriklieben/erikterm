@@ -52,9 +52,12 @@ public class ProjectLayoutTests
         });
         var panes = await run.WaitForPanesAsync(p => p.Length == 3);
         string[] ids = panes.Select(p => p.Int("pane_id")).Order().Select(id => id.ToString()).ToArray();
+        // Type only once each shell shows its prompt: Git for Windows' sh drops what arrives while it starts ("$ laude").
+        foreach (string id in ids) await run.WaitForTextAsync("$", ["--pane-id", id]);
         await run.CliAsync("send-text", "--no-paste", "--pane-id", ids[0], "claude\r");
         await run.CliAsync("send-text", "--no-paste", "--pane-id", ids[1], "cd frontend\r");
         await run.CliAsync("send-text", "--no-paste", "--pane-id", ids[1], "sleep 600\r");
+        await run.WaitForTextAsync("fake agent in", ["--pane-id", ids[0]]);
         await run.WaitForPanesAsync(p => p.Any(x => Platform.SamePath(x.Str("current_path"), Path.Combine(project, "frontend"))));
         await Task.Delay(1000); // the agent reports itself, sleep is in the foreground
         run.Release("running");
