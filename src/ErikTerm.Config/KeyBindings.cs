@@ -164,6 +164,8 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["SetTabColor"] = [], // a scheme color name, #rrggbb, or none (TabColors.cs)
         ["RestartPane"] = null,
         ["ToggleBroadcastInput"] = ["", "All", "Selected"], // all the tab's panes (default), or the ones picked
+        ["ToggleRecording"] = null, // record the focused pane to a .cast file, or stop (Recording/WindowRecording.cs)
+        ["PlayRecording"] = null,   // pick a recording and play it in a new tab
         ["SendSnippet"] = [],  // a [snippets] name
         ["SaveLayout"] = null,
         ["OpenLayout"] = [],   // a layout name (layouts/NAME.toml); none: pick one
@@ -185,6 +187,8 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["NotificationsPanel"] = null,
         ["ClearNotifications"] = null,
         ["ToggleDesktopNotifications"] = null,
+        ["ToggleOutputAlerts"] = null,  // pause / resume [[alert]] rules (Notifications/WindowOutputAlerts.cs)
+        ["AlertOnPaneOutput"] = null,   // asks for a text: a notification the first time the focused pane prints it
         // Vim mode (copy mode) and pane arrangement.
         ["ActivateCopyMode"] = null,
         ["VimMode"] = null,
@@ -196,6 +200,7 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["PaneLayout"] = ["even-horizontal", "even-vertical", "main-vertical", "main-horizontal", "tiled"],
         // Claude Code agent-team teammates (tmux_agent_panes = "pills"): open / park the n-th.
         ["ToggleAgentPane"] = [],
+        ["ShowTeammates"] = null,
         ["None"] = null,
     };
 

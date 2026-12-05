@@ -48,6 +48,8 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     private readonly AccessibilityWatcher _accessibility;
     private readonly ControlSocket _socket;
     private readonly IpcRequests _ipc;
+    /// <summary>remote_control: agents' permission and the trusted panes, for every window (WindowFeatures/WindowPaneAccess.cs).</summary>
+    internal readonly WindowFeatures.PaneAccessPolicy PaneAccess = new();
     private readonly Func<IpcRequest, IpcResponse> _handleIpc;
     private readonly SessionKeeper _session;
     private readonly QuitSignals _quitSignals;
@@ -63,6 +65,19 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
 
     /// <summary>Guards every terminal: reader threads feed under it, the main thread reads and draws under it.</summary>
     internal readonly Lock Lock = new();
+    /// <summary>The user's last input in any window: the screensaver's shared idle time (Windowing/WindowScreensaver.cs).</summary>
+    internal readonly Windowing.ScreensaverClock ScreensaverClock = new();
+    private bool _onBattery;
+    private long _powerCheckedAt = long.MinValue;
+
+    /// <summary>Whether the computer runs on its battery (the screensaver's frame rate), asked of SDL at most every 30 seconds.</summary>
+    internal bool OnBattery(long now)
+    {
+        if (now - _powerCheckedAt < 30_000) return _onBattery;
+        _powerCheckedAt = now;
+        _onBattery = Native.Sdl.GetPowerInfo(0, 0) == Native.Sdl.POWERSTATE_ON_BATTERY;
+        return _onBattery;
+    }
 
     /// <summary>OSC 52 writes from reader threads; applied on the main thread by the window that has the pane (TickClipboard).</summary>
     internal readonly ConcurrentQueue<(Terminal Term, ClipboardTarget Target, string Text)> ClipboardWrites = new();
@@ -127,7 +142,8 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             _accessibility.ApplyFirst(); // reduce motion, contrast, text size from the system (Host/AccessibilityWatcher.cs)
             _cursors.Create();
             _quitSignals.Register(); // SIGTERM / SIGHUP save the session
-            _socket.Start(); // control socket for `erikterm cli`; before the first pane spawns
+            // Control socket for `erikterm cli`; before the first pane spawns. remote_control = "off": none at all.
+            if (Settings.RemoteControl != "off") _socket.Start();
 
             if (restore.Count > 0)
             {
@@ -489,6 +505,19 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
 
     /// <summary>The process's notification center, in step with the current settings (Host/ProcessNotifications.cs).</summary>
     public NotificationCenter Notifications => _notifications.Center;
+
+    private readonly OutputAlertSet _outputAlerts = new();
+
+    /// <summary>[[alert]] rules for every pane's reader thread, in step with the current settings, and Pause Output Alerts.</summary>
+    public OutputAlertSet OutputAlerts
+    {
+        get
+        {
+            var rules = Settings.Alerts;
+            if (!ReferenceEquals(_outputAlerts.Rules, rules)) _outputAlerts.Rules = rules;
+            return _outputAlerts;
+        }
+    }
 
     // ==== The parts' and the windows' interfaces ===============================================
 

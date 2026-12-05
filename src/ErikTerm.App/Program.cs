@@ -14,6 +14,7 @@ internal static class Program
                erikterm compare <a> <b>                (compare two files in the terminal; a side may be main:src/a.ts)
                erikterm review [--base BRANCH]         (review this branch like a pull request, in the terminal)
                erikterm settings                       (every setting explained; changes save at once)
+               erikterm play <file.cast>               (play a recording: space pause, arrows seek, +/- speed, q quit)
 
           --config-file PATH   settings file (default: ~/.config/erikterm/erikterm.toml)
           --set KEY=VALUE      override a setting, as a TOML value (repeatable; also --config KEY=VALUE).
@@ -24,6 +25,8 @@ internal static class Program
           --new-process        don't open the window in a running erikterm (single_instance)
           --layout NAME        open a saved project layout (layouts/NAME.toml next to the config) in a new tab;
                                relative folders are relative to the current directory's git repository
+          --remote-control     erikterm cli may read and type into any pane without asking (remote_control = "full")
+          --no-remote-control  no control socket at all (remote_control = "off"); both start a process of their own
           -e PROGRAM ...       run PROGRAM instead of default_prog / $SHELL (no session restore)
           -V, --version        print the version and commit
           --terminfo           print the xterm-erikterm terminfo source (for tic -x; see scripts/install-terminfo.sh)
@@ -44,7 +47,7 @@ internal static class Program
         // tmux emulation: run as `tmux` (the pane's shim symlink, a hard-linked tmux.exe on Windows) or
         // `erikterm tmux-shim ...` (Tmux/TmuxShim.cs). Decided before the console is touched, since the shim is a
         // short-lived command-line program like `cli`, not the window.
-        WindowsConsole.AttachToParent(args, entry is EntryKind.TmuxShim or EntryKind.Ssh or EntryKind.Devcontainer or EntryKind.MergeTool or EntryKind.Compare or EntryKind.Review or EntryKind.Settings); // Windows: GUI-subsystem exe; reuse the launching console
+        WindowsConsole.AttachToParent(args, entry is EntryKind.TmuxShim or EntryKind.Ssh or EntryKind.Devcontainer or EntryKind.MergeTool or EntryKind.Compare or EntryKind.Review or EntryKind.Settings or EntryKind.Play); // Windows: GUI-subsystem exe; reuse the launching console
         if (RunWithoutWindow(entry, args) is { } exitCode) return exitCode;
 
         NativeLibraries.Register();
@@ -83,6 +86,7 @@ internal static class Program
             case EntryKind.Compare: return Compare.CompareTool.Start(args[1..]); // side-by-side compare, the same way
             case EntryKind.Review: return Compare.ReviewTool.Start(args[1..]); // a local pull request of this branch, the same way
             case EntryKind.Settings: return SettingsPage.SettingsTool.Start(args[1..]); // the settings page, the same way
+            case EntryKind.Play: return Recording.PlayTool.Start(args[1..]); // an asciicast recording, played in this terminal
             default: return null;
         }
     }
@@ -111,6 +115,11 @@ internal static class Program
                 case "--no-restore": App.NoRestore = true; break;
                 case "--new-process": App.NewProcess = true; break;
                 case "--layout" when i < args.Length: App.LayoutName = args[i++]; break;
+                // The control socket is the process's: a launch that sets it gets a process of its own.
+                case "--remote-control" or "--no-remote-control":
+                    overrides.Add(ConfigOverrides.TryParse($"remote_control=\"{(arg == "--remote-control" ? "full" : "off")}\"", out var rc, out _) ? rc! : throw new InvalidOperationException());
+                    App.NewProcess = true;
+                    break;
                 case "-e" when i < args.Length: command = args[i..]; i = args.Length; break;
                 case "-h" or "--help": Console.WriteLine(Usage); return 0;
                 default: Console.Error.WriteLine($"erikterm: unexpected argument '{arg}'\n{Usage}"); return 2;

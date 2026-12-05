@@ -168,11 +168,60 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
             prompt.ExitCode = code;
             prompt.Touch();
         }
-        LastFinishedCommand = new FinishedCommand(_runningCommandLine, code, Math.Max(0, CommandClock() - _commandStartedAt),
+        long duration = Math.Max(0, CommandClock() - _commandStartedAt);
+        LastFinishedCommand = new FinishedCommand(_runningCommandLine, code, duration,
             PromptLine, _commandOutputLine) { Private = _runningCommandPrivate, MultiLine = _runningCommandMultiLine };
+        if (lines.GetLine(PromptLine) is { } promptRow && (promptRow.Marks & SemanticMarks.Prompt) != 0) RememberDuration(promptRow, code, duration);
         _finishedLog[CommandsFinished % FinishedLogSize] = LastFinishedCommand;
         CommandsFinished++;
         _runningCommandLine = null;
+    }
+
+    // How long the latest commands ran, by their prompt's row: a row keeps its identity through scrolling and reflow (a
+    // re-wrapped line's first row is its old first row), so this needs no line bookkeeping, and rows stay as small as
+    // they are. A row recycled for another line has its exit code cleared, which tells a stale entry apart.
+    private readonly (Row? Row, int ExitCode, long DurationMs)[] _durations = new (Row?, int, long)[DurationLogSize];
+    private int _durationNext;
+    private const int DurationLogSize = 64;
+
+    private void RememberDuration(Row prompt, int exitCode, long durationMs)
+    {
+        _durations[_durationNext] = (prompt, exitCode, durationMs);
+        _durationNext = (_durationNext + 1) % DurationLogSize;
+    }
+
+    /// <summary>
+    /// How long the command entered at the prompt on <paramref name="line"/> ran, in milliseconds, or -1 when that isn't
+    /// known (still running, or one of the older commands: only the latest few are kept).
+    /// </summary>
+    public long CommandDurationMs(long line)
+    {
+        if (lines.GetLine(line) is not { } row || (row.Marks & SemanticMarks.Prompt) == 0 || row.ExitCode == Row.NoExitCode) return -1;
+        for (int k = 1; k <= DurationLogSize; k++)
+        {
+            var (r, code, ms) = _durations[(_durationNext - k + DurationLogSize) % DurationLogSize];
+            if (r is null) break;
+            if (ReferenceEquals(r, row)) return code == row.ExitCode ? ms : -1;
+        }
+        return -1;
+    }
+
+    /// <summary>How far past a prompt <see cref="PromptCommandText"/> looks for where its command line ends.</summary>
+    private const int MaxPromptRows = 32;
+
+    /// <summary>
+    /// The command line entered at the prompt on <paramref name="line"/>: the one the shell sent, else the text typed
+    /// after OSC 133;B, or "". Looks at a few rows past the prompt at most.
+    /// </summary>
+    public string PromptCommandText(long line)
+    {
+        if (lines.GetLine(line) is not { } row || (row.Marks & SemanticMarks.Prompt) == 0) return "";
+        if (row.CommandLine is { } cmd) return cmd;
+        long limit = Math.Min(lines.EndLine, line + MaxPromptRows);
+        long end = line + 1;
+        for (; end < limit; end++)
+            if (lines.GetLine(end) is { } r && (r.Marks & (SemanticMarks.Output | SemanticMarks.Prompt)) != 0) break;
+        return CommandTextBetween(line, end);
     }
 
     /// <summary>The exit status from <c>D;status[;…]</c>; 0 when absent or not a number.</summary>

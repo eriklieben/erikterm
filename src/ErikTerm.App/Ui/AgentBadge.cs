@@ -83,10 +83,13 @@ internal static class AgentBadge
         return new RectF(MathF.Round(pane.Right - w - th.S(8)), MathF.Round(top), w, h);
     }
 
-    /// <summary>The pill in the pane's top-right corner: dot, "Claude · waiting", usage, and a thin progress/context bar.</summary>
-    public static void Pill(DrawList dl, Theme th, AgentPane a, RectF pane, bool zoomBadge, long now)
+    /// <summary>
+    /// The pill in the pane's top-right corner: dot, "Claude · waiting", usage, and a thin progress/context bar. Returns
+    /// where it drew (empty when hidden), for clicks.
+    /// </summary>
+    public static RectF Pill(DrawList dl, Theme th, AgentPane a, RectF pane, bool zoomBadge, long now)
     {
-        if (PillBounds(dl, th, a, pane, zoomBadge, now) is not { } r) return;
+        if (PillBounds(dl, th, a, pane, zoomBadge, now) is not { } r) return default;
         float v = a.Pill.Value(now);
         var s = a.State == AgentState.None ? a.PillState : a.State;
         float px = th.UiPx * 0.8f;
@@ -123,6 +126,7 @@ internal static class AgentBadge
             dl.Rect(track with { W = MathF.Round(bw * Math.Clamp(f, 0, 1)) }, fc, 0.85f * v);
         }
         dl.PopClip();
+        return r;
     }
 
     /// <summary>Corner radius of a pane's rim, in UI points: it sits just inside a window with rounded corners.</summary>

@@ -169,6 +169,12 @@ internal static class SettingRules
         return s with { Snippets = Config.Snippets.Read(value, message => c.Diagnostics.Add($"{ConfigOverrides.Where(c.Path, line)}: {message}")) };
     }
 
+    private static Settings ReadAlerts(ParseContext c, string key, Settings s)
+    {
+        c.Root.TryGet(key, out var value, out int line);
+        return s with { Alerts = OutputAlerts.Read(value, message => c.Diagnostics.Add($"{ConfigOverrides.Where(c.Path, line)}: {message}")) };
+    }
+
     private static Settings ApplyWorktreeSetup(ParseContext c, string key, Settings s) =>
         ReadWorktreeSetup(c.Root, c.Reader) is { } setup ? s with { GitWorktreeSetup = setup } : s;
 
@@ -234,11 +240,18 @@ internal static class SettingRules
         ("minimum_contrast", Number(1, 21, (s, v) => s with { MinimumContrast = v })),
         ("animation_duration_ms", Whole(0, 2000, (s, v) => s with { AnimationDurationMs = v })),
         ("screensaver_after", Whole(0, 1440, (s, v) => s with { ScreensaverAfterMinutes = v })),
+        ("screensaver_color", Color((s, v) => s with { ScreensaverColor = v })),
+        ("screensaver_unfocused_only", Flag((s, v) => s with { ScreensaverUnfocusedOnly = v })),
+        ("screensaver_glyphs", Choice("expected \"katakana\", \"binary\" or \"screen\"", (s, v) => s with { ScreensaverGlyphs = v }, "katakana", "binary", "screen")),
+        ("screensaver_clock", Flag((s, v) => s with { ScreensaverShowsClock = v })),
+        ("screensaver_style", Choice("expected \"rain\", \"dim\", \"starfield\" or \"aquarium\"", (s, v) => s with { ScreensaverStyle = v }, "rain", "dim", "starfield", "aquarium")),
         ("reduce_motion", Switch(AccessibilityMode.On, AccessibilityMode.Off, "expected \"auto\", \"on\" or \"off\"", (s, v) => s with { ReduceMotion = v })),
         ("high_contrast", Switch(AccessibilityMode.On, AccessibilityMode.Off, "expected \"auto\", \"on\" or \"off\"", (s, v) => s with { HighContrast = v })),
         ("text_scale", Switch(TextScaleMode.Auto, TextScaleMode.Off, "expected \"auto\" or \"off\"", (s, v) => s with { TextScale = v })),
         ("enable_tab_bar", Flag((s, v) => s with { EnableTabBar = v })),
         ("hide_tab_bar_if_only_one_tab", Flag((s, v) => s with { HideTabBarIfOnlyOneTab = v })),
+        ("remote_control", Choice("expected \"ask\", \"full\" or \"off\"", (s, v) => s with { RemoteControl = v }, "ask", "full", "off")),
+        ("remote_control_agents", Flag((s, v) => s with { RemoteControlAgents = v })),
         ("ctrl_tab_order", Choice("expected \"recent\" or \"position\"", (s, v) => s with { CtrlTabOrder = v }, "recent", "position")),
         ("tab_switcher_double_ctrl", Flag((s, v) => s with { TabSwitcherDoubleCtrl = v })),
         ("enable_osc52", ReadLegacyOsc52),
@@ -256,6 +269,7 @@ internal static class SettingRules
         ("notification_bar_scope", Choice("expected \"tab\" or \"all\"", (s, v) => s with { NotificationBarScope = v }, "tab", "all")),
         ("notification_bar_timeout_ms", Whole(0, 3_600_000, (s, v) => s with { NotificationBarTimeoutMs = v })),
         ("notify_command_duration", Number(0, 86_400, (s, v) => s with { NotifyCommandDuration = v })),
+        ("alert", ReadAlerts),
         ("git_status", Flag((s, v) => s with { GitStatus = v })),
         ("github_status", Flag((s, v) => s with { GithubStatus = v })),
         ("git_worktree_dir", Checked(
@@ -268,7 +282,11 @@ internal static class SettingRules
         ("git_conflict_check", Flag((s, v) => s with { GitConflictCheck = v })),
         ("editor_open", Choice("expected \"nvim\", \"split\", \"system\" or \"none\"", (s, v) => s with { EditorOpen = v }, "nvim", "split", "system", "none")),
         ("drop_files", Flag((s, v) => s with { DropFiles = v })),
+        ("recording_folder", Text((s, v) => s with { RecordingFolder = v.Trim().Length == 0 ? null : SettingsLoader.ExpandHome(v.Trim()) })),
+        ("recording_idle_limit", Number(0, 3600, (s, v) => s with { RecordingIdleLimit = v })),
+        ("recording_input", Flag((s, v) => s with { RecordingInput = v })),
         ("remember_commands", Flag((s, v) => s with { RememberCommands = v })),
+        ("sticky_command_header", Flag((s, v) => s with { StickyCommandHeader = v })),
         ("snippets", ReadSnippets),
         ("restore_session", Flag((s, v) => s with { RestoreSession = v })),
         ("single_instance", Flag((s, v) => s with { SingleInstance = v })),

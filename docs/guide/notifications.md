@@ -1,7 +1,7 @@
 # Notifications
 
 erikterm tells you when something needs you in a tab you aren't looking at: an agent waiting or finished, a long
-command ending, or a program's own notification (`OSC 9`, `OSC 777`, `OSC 99`). It shows these in the window first,
+command ending, a line of output you asked to watch for, or a program's own notification (`OSC 9`, `OSC 777`, `OSC 99`). It shows these in the window first,
 and only on your desktop once you allow it.
 
 ## Allowing desktop notifications
@@ -64,11 +64,59 @@ finishes in a pane you aren't looking at is announced: *✓ cargo build finished
 notify_command_duration = 10   # seconds; 0 turns it off
 ```
 
+## Alerts on output
+
+Tell erikterm what to watch for in the output of panes you aren't looking at, such as a watch-mode build failing or a
+test runner reporting failures. Each `[[alert]]` is a rule: a .NET regular expression matched against every line a
+pane prints, and what to do when it matches.
+
+```toml
+[[alert]]
+match = "(?i)\\b(error|failed)\\b"   # matched against each printed line
+action = "notify"                     # "notify", "tab" or "bell"
+when = "unfocused"                    # "unfocused" (the default) or "always"
+name = "Build failed"                 # the notification's title (default: the pattern)
+
+[[alert]]
+match = "Compiled successfully"
+action = "tab"
+color = "green"                       # action = "tab": the dot's color (default red)
+```
+
+| `action` | |
+|---|---|
+| `notify` | a notification like a long command's: the bar, the history and, when allowed, the desktop, with **Jump** to the pane |
+| `tab` | a dot in `color` on the pane's tab (also the open tab, when the pane is another split), until you look at the pane |
+| `bell` | the pane flashes like a bell, and an unfocused window asks for attention |
+
+`when = "unfocused"` leaves out the pane you're looking at: the focused pane of the open tab, while the window has
+focus. With `when = "always"`, a `notify` rule shows a short pop-up for that pane instead.
+
+Only output the program prints is matched: redraws, scrollback, resizing and a restored session never fire a rule. A
+line is matched once it ends (a newline), so a line that arrives in pieces matches once; colors and other escape
+sequences aren't part of it, and a carriage return starts it over the way the screen shows it. Full-screen programs
+(the alternate screen, like vim or less) are left out. To keep output fast:
+
+- the same rule fires at most once every 10 seconds per pane, so a flood of errors is one alert;
+- each pane gets a budget of 2,000 lines and 2 MB a second; output past it isn't looked at until the next second;
+- only the first 1,024 bytes of a line are matched, and a pattern that takes over 50 ms on a line counts as no match.
+
+A rule with a problem (no `match`, a regular expression that doesn't parse, an unknown `action`) is reported like any
+other config problem and skipped. Patterns run on .NET's non-backtracking engine when they can (it has no
+backreferences or lookarounds; patterns with those run on the backtracking one, with the time limit).
+
+*Pause Output Alerts* and *Resume Output Alerts* in the palette switch every rule off and on for the running
+erikterm. *Alert When This Pane Prints…* asks for a text and watches the focused pane for it, in any case, once: the
+first line that contains it raises a notification (*Printed: listening*; a pop-up when you're looking at the pane)
+and the watch ends. Handy for "tell me when
+the server says listening". It doesn't need any `[[alert]]` rules, and a new one replaces the pane's earlier one.
+
 ## Palette and keys
 
-*Notifications…* (`Ctrl+Shift+B`), *Clear Notifications*, *Toggle Desktop Notifications*, and *Desktop Notifications:
-Allow / Only in erikterm / Ask Me Next Time*. For `[keys]`: `NotificationsPanel`, `ClearNotifications`,
-`ToggleDesktopNotifications`.
+*Notifications…* (`Ctrl+Shift+B`), *Clear Notifications*, *Toggle Desktop Notifications*, *Desktop Notifications:
+Allow / Only in erikterm / Ask Me Next Time*, *Pause / Resume Output Alerts* and *Alert When This Pane Prints…*. For
+`[keys]`: `NotificationsPanel`, `ClearNotifications`, `ToggleDesktopNotifications`, `ToggleOutputAlerts`,
+`AlertOnPaneOutput`.
 
 Notification text comes from whatever a program printed, so control characters are removed, lengths are capped, and
 it is shown as plain text.
