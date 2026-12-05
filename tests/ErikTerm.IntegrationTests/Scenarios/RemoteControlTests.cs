@@ -100,12 +100,30 @@ public class RemoteControlTests
 
         // Act
         run.Release("ready");
-        await Wait.UntilAsync(() => File.Exists(output) && File.ReadAllText(output).Contains("drive-done", StringComparison.Ordinal), "the script never finished", 30_000);
-        string text = File.ReadAllText(output);
+        await Wait.UntilAsync(() => ReadShared(output).Contains("drive-done", StringComparison.Ordinal), "the script never finished", 30_000);
+        string text = ReadShared(output);
 
         // Assert: typed and read without a question (one echo line, one output line).
         await Assert.That(text).Contains("captured: 2");
         run.Release("done");
         await Checks.CleanExitAsync(run);
+    }
+
+    /// <summary>
+    /// The file's text while the shell may still have it open for writing ("" while it doesn't exist): on Windows a plain
+    /// File.ReadAllText refuses a file another process writes to, so open it sharing reads and writes.
+    /// </summary>
+    private static string ReadShared(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or IOException)
+        {
+            return "";
+        }
     }
 }
