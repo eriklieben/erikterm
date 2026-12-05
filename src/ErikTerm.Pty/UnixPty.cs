@@ -291,6 +291,8 @@ internal sealed unsafe partial class UnixPty : IPtyBackend
         return ready;
     }
 
+    public bool ReadsThroughMsys => false;
+
     public void Resize(int columns, int rows, int pixelWidth, int pixelHeight) =>
         SetSize(_master, columns, rows, pixelWidth, pixelHeight);
 

@@ -403,6 +403,25 @@ internal sealed unsafe class WindowsPty : IPtyBackend
         }
     }
 
+    /// <summary>
+    /// Whether the foreground program (else the pane's own) runs on the MSYS2 or Cygwin runtime (ResizeNudge.cs). The
+    /// answer for the last pid asked about is kept: a resize asks once, and a shell's pid stays put.
+    /// </summary>
+    public bool ReadsThroughMsys
+    {
+        get
+        {
+            int pid = ForegroundProcessId is > 0 and int fg ? fg : ProcessId;
+            if (Volatile.Read(ref _msysAnswer) is { } known && known.Pid == pid) return known.Msys;
+            bool msys = ResizeNudge.IsMsysRuntime(WindowsProcesses.ImagePath(pid), File.Exists);
+            Volatile.Write(ref _msysAnswer, new MsysAnswer(pid, msys));
+            return msys;
+        }
+    }
+
+    private sealed record MsysAnswer(int Pid, bool Msys);
+    private MsysAnswer? _msysAnswer;
+
     public void Resize(int columns, int rows, int pixelWidth, int pixelHeight)
     {
         // Held across the call so CloseConsole can't free the HPCON while it's in use.

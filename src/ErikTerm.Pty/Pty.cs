@@ -39,6 +39,11 @@ internal interface IPtyBackend : IPtySink, IDisposable
     /// <summary>Writes everything, waiting as long as the child takes (tests only; <see cref="Pty.Write"/> queues).</summary>
     void Write(ReadOnlySpan<byte> data);
     void Resize(int columns, int rows, int pixelWidth, int pixelHeight);
+    /// <summary>
+    /// Windows: whether the pane's foreground program reads its console through the MSYS2 or Cygwin runtime, which can
+    /// swallow a key after a resize (<see cref="ResizeNudge"/>). Always false on Unix.
+    /// </summary>
+    bool ReadsThroughMsys { get; }
     int WaitForExit();
     bool TryGetExitCode(out int exitCode);
     void Hangup();
@@ -58,17 +63,23 @@ public sealed class Pty : IDisposable
     private readonly Timer? _startupTimer;
     private readonly Lock _startupLock = new(); // also guards the resize nudge's fields
 
-    /// <summary>Windows: resizes since the last nudge (<see cref="ResizeNudge"/>); typed input waits while any are pending.</summary>
+    /// <summary>
+    /// Windows: resizes not settled yet (<see cref="ResizeNudge"/>); typed input waits while any are pending. Whether the
+    /// child wrote something of its own since the last one, and whether it reads through the MSYS2 runtime.
+    /// </summary>
     private readonly bool _nudgeResizes;
-    private int _resizesToNudge;
+    private readonly Func<bool> _readsThroughMsys;
+    private int _resizesPending;
+    private bool _childAnswered;
     private Timer? _nudgeTimer;
     private bool _disposed;
 
-    private Pty(IPtyBackend backend, bool holdStartupInput = false, bool nudgeResizes = false)
+    private Pty(IPtyBackend backend, bool holdStartupInput = false, bool nudgeResizes = false, Func<bool>? readsThroughMsys = null)
     {
         _backend = backend;
         _writer = new PtyWriter(backend, $"pty-writer-{backend.ProcessId}");
         _nudgeResizes = nudgeResizes;
+        _readsThroughMsys = readsThroughMsys ?? (() => backend.ReadsThroughMsys);
         if (!holdStartupInput) return;
         // A Unix pty keeps what is typed until the shell reads it; a console that is starting can lose it (StartupInput).
         _startup = new StartupInput(Environment.TickCount64);
@@ -101,34 +112,43 @@ public sealed class Pty : IDisposable
                 return;
             }
             _startup = null;
-            if (_resizesToNudge == 0) _writer.Release(); // else SendResizeNudge releases it, after the nudge
+            if (_resizesPending == 0) _writer.Release(); // else SettleResize releases it
         }
     }
 
-    /// <summary>Holds typed input back and (re)starts the wait for the nudge that follows a resize (<see cref="ResizeNudge"/>).</summary>
+    /// <summary>Holds typed input back and (re)starts the wait for the resize to settle (<see cref="ResizeNudge"/>).</summary>
     private void NoteResize()
     {
         lock (_startupLock)
         {
             if (_disposed) return;
-            _resizesToNudge++;
+            _resizesPending++;
+            _childAnswered = false;
             _writer.Hold();
-            _nudgeTimer ??= new Timer(static self => ((Pty)self!).SendResizeNudge(), this, Timeout.Infinite, Timeout.Infinite);
+            _nudgeTimer ??= new Timer(static self => ((Pty)self!).SettleResize(), this, Timeout.Infinite, Timeout.Infinite);
             _nudgeTimer.Change(ResizeNudge.DelayMs, Timeout.Infinite);
         }
     }
 
+    /// <summary>Notes output read while a resize settles: whether the child wrote something of its own (it redrew).</summary>
+    private void NoteResizeOutput(ReadOnlySpan<byte> data)
+    {
+        if (!ResizeNudge.IsChildOutput(data)) return;
+        lock (_startupLock) _childAnswered = true;
+    }
+
     /// <summary>
-    /// The timer, once the resizes have settled: the nudge goes ahead of everything typed meanwhile (as a reply, which
-    /// a hold doesn't stop), then the typed input follows, unless the child is still starting (<see cref="CheckStartup"/>).
+    /// The timer, once the resizes have settled: a child on the MSYS2 runtime that didn't redraw may be waiting to throw
+    /// a record away, so it gets the nudge, ahead of everything typed meanwhile (as a reply, which a hold doesn't stop).
+    /// Then the typed input follows, unless the child is still starting (<see cref="CheckStartup"/>).
     /// </summary>
-    private void SendResizeNudge()
+    private void SettleResize()
     {
         lock (_startupLock)
         {
-            if (_disposed || _resizesToNudge == 0) return;
-            _writer.WriteReply(ResizeNudge.For(_resizesToNudge));
-            _resizesToNudge = 0;
+            if (_disposed || _resizesPending == 0) return;
+            if (!_childAnswered && _readsThroughMsys()) _writer.WriteReply([ResizeNudge.Byte]);
+            _resizesPending = 0;
             if (_startup is null) _writer.Release();
         }
     }
@@ -232,11 +252,11 @@ public sealed class Pty : IDisposable
     /// <see cref="Spawn(PtyOptions)"/>, choosing whether startup input is held and resizes are nudged (tests use them on
     /// every platform).
     /// </summary>
-    internal static Pty Spawn(PtyOptions options, bool holdStartupInput, bool nudgeResizes = false)
+    internal static Pty Spawn(PtyOptions options, bool holdStartupInput, bool nudgeResizes = false, Func<bool>? readsThroughMsys = null)
     {
         ArgumentNullException.ThrowIfNull(options);
-        if (OperatingSystem.IsWindows()) return new Pty(WindowsPty.Spawn(options), holdStartupInput, nudgeResizes);
-        return new Pty(UnixPty.Spawn(options), holdStartupInput, nudgeResizes);
+        if (OperatingSystem.IsWindows()) return new Pty(WindowsPty.Spawn(options), holdStartupInput, nudgeResizes, readsThroughMsys);
+        return new Pty(UnixPty.Spawn(options), holdStartupInput, nudgeResizes, readsThroughMsys);
     }
 
     /// <summary>
@@ -338,6 +358,7 @@ public sealed class Pty : IDisposable
     {
         int n = _backend.Read(buffer, idle);
         if (n > 0 && Volatile.Read(ref _startup) is not null) NoteStartupOutput(buffer[..n]);
+        if (n > 0 && Volatile.Read(ref _resizesPending) > 0) NoteResizeOutput(buffer[..n]);
         return n;
     }
 
@@ -363,8 +384,8 @@ public sealed class Pty : IDisposable
     /// </summary>
     public void Resize(int columns, int rows, int pixelWidth = 0, int pixelHeight = 0)
     {
+        if (_nudgeResizes) NoteResize(); // first: what the child writes in answer counts from here on
         _backend.Resize(columns, rows, pixelWidth, pixelHeight);
-        if (_nudgeResizes) NoteResize();
     }
 
     /// <summary>
