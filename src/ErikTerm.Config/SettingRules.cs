@@ -236,6 +236,8 @@ internal static class SettingRules
         ("screensaver_after", Whole(0, 1440, (s, v) => s with { ScreensaverAfterMinutes = v })),
         ("screensaver_color", Color((s, v) => s with { ScreensaverColor = v })),
         ("screensaver_unfocused_only", Flag((s, v) => s with { ScreensaverUnfocusedOnly = v })),
+        ("screensaver_glyphs", Choice("expected \"katakana\", \"binary\" or \"screen\"", (s, v) => s with { ScreensaverGlyphs = v }, "katakana", "binary", "screen")),
+        ("screensaver_clock", Flag((s, v) => s with { ScreensaverShowsClock = v })),
         ("reduce_motion", Switch(AccessibilityMode.On, AccessibilityMode.Off, "expected \"auto\", \"on\" or \"off\"", (s, v) => s with { ReduceMotion = v })),
         ("high_contrast", Switch(AccessibilityMode.On, AccessibilityMode.Off, "expected \"auto\", \"on\" or \"off\"", (s, v) => s with { HighContrast = v })),
         ("text_scale", Switch(TextScaleMode.Auto, TextScaleMode.Off, "expected \"auto\" or \"off\"", (s, v) => s with { TextScale = v })),

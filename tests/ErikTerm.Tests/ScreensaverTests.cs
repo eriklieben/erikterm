@@ -103,6 +103,54 @@ public class DigitalRainTests
         // Assert
         await Assert.That((rain.Columns, rain.Rows, rain.Brightness(0, 0))).IsEqualTo((0, 0, 0f));
     }
+
+    [Test]
+    public async Task BinaryRainIsOnlyZerosAndOnes()
+    {
+        // Arrange
+        var rain = new DigitalRain(seed: 3, RainGlyphs.Binary);
+
+        // Act
+        rain.Resize(20, 10);
+        rain.Step(5000);
+
+        // Assert
+        var glyphs = Enumerable.Range(0, 10).SelectMany(r => Enumerable.Range(0, 20).Select(c => rain.Glyph(c, r))).Distinct().Order().ToArray();
+        await Assert.That(glyphs).IsEquivalentTo(new[] { (int)'0', '1' });
+    }
+
+    [Test]
+    public async Task PinnedScreenTextStaysAndBlanksKeepTheRainsCharacters()
+    {
+        // Arrange
+        var rain = new DigitalRain(seed: 4, RainGlyphs.Screen);
+        rain.Resize(3, 1);
+        int blank = rain.Glyph(2, 0);
+
+        // Act
+        rain.Pin((c, _) => c switch { 0 => 'A', 1 => 'b', _ => ' ' });
+        for (int i = 0; i < 50; i++) rain.Step(1000);
+
+        // Assert
+        await Assert.That((rain.Glyph(0, 0), rain.Glyph(1, 0))).IsEqualTo(('A', 'b'));
+        await Assert.That(rain.Glyph(2, 0)).IsNotEqualTo(' ');
+        await Assert.That(blank).IsGreaterThan(0x20);
+    }
+
+    [Test]
+    public async Task ResizeForgetsThePinnedText()
+    {
+        // Arrange
+        var rain = new DigitalRain(seed: 5, RainGlyphs.Screen);
+        rain.Resize(2, 2);
+        rain.Pin((_, _) => 'x');
+
+        // Act
+        rain.Resize(3, 2);
+
+        // Assert
+        await Assert.That(rain.Glyph(0, 0)).IsNotEqualTo('x');
+    }
 }
 
 /// <summary>When the screensaver starts and stops, and which input it swallows (Windowing/WindowScreensaver.cs).</summary>
@@ -119,6 +167,10 @@ public class ScreensaverTests
         public bool Attention;
         public bool IsHidden { get; set; }
         public bool IsFocused { get; set; }
+        public bool OnBattery { get; set; }
+        public (int, int, int) Agents;
+        public int ScreenGlyphAt(float x, float y) => 0;
+        public (int Working, int Done, int Idle) AgentCounts() => Agents;
         public bool NeedsAttention(long now) => Attention;
         public void Redraw() { }
         public void Toast(ToastKind kind, string title, string? detail = null) { }
@@ -384,6 +436,73 @@ public class ScreensaverTests
         await Assert.That(r.Diagnostics).IsEmpty();
         await Assert.That(rain).IsEqualTo(0xFF8800u);
         await Assert.That(r.Settings.ScreensaverUnfocusedOnly).IsTrue();
+    }
+
+    [Test]
+    public async Task OnBatteryTheRainMovesAtHalfTheRate()
+    {
+        // Arrange
+        var w = new FakeWindow(1) { OnBattery = true };
+        var s = At(w, 0);
+
+        // Act
+        s.Tick(Minute);
+        s.Tick(Minute + 10);
+
+        // Assert
+        await Assert.That(s.FrameMs).IsEqualTo(DigitalRain.BatteryFrameMs);
+        await Assert.That(s.WakeMs(Minute + 10)).IsEqualTo(DigitalRain.BatteryFrameMs - 10);
+    }
+
+    [Test]
+    [Arguments(0, 0, 0, null)]
+    [Arguments(1, 0, 0, "1 agent · 1 working")]
+    [Arguments(2, 1, 0, "3 agents · 2 working · 1 done")]
+    [Arguments(0, 0, 4, "4 agents · 4 idle")]
+    [Arguments(1, 1, 1, "3 agents · 1 working · 1 done · 1 idle")]
+    public async Task StatusLineCountsTheAgents(int working, int done, int idle, string? expected)
+    {
+        // Act
+        string? text = WindowScreensaver.StatusText(working, done, idle);
+
+        // Assert
+        await Assert.That(text).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments("katakana", RainGlyphs.Katakana)]
+    [Arguments("binary", RainGlyphs.Binary)]
+    [Arguments("screen", RainGlyphs.Screen)]
+    [Arguments("", RainGlyphs.Katakana)]
+    public async Task GlyphStyleFromTheSetting(string setting, RainGlyphs expected)
+    {
+        // Act
+        var style = WindowScreensaver.GlyphStyle(setting);
+
+        // Assert
+        await Assert.That(style).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task GlyphsAndClockSettings()
+    {
+        // Act
+        var r = SettingsLoader.Parse("screensaver_glyphs = \"screen\"\nscreensaver_clock = true");
+
+        // Assert
+        await Assert.That(r.Diagnostics).IsEmpty();
+        await Assert.That((r.Settings.ScreensaverGlyphs, r.Settings.ScreensaverShowsClock)).IsEqualTo(("screen", true));
+    }
+
+    [Test]
+    public async Task UnknownGlyphsSettingIsReported()
+    {
+        // Act
+        var r = SettingsLoader.Parse("screensaver_glyphs = \"emoji\"");
+
+        // Assert
+        await Assert.That(r.Diagnostics).IsNotEmpty();
+        await Assert.That(r.Settings.ScreensaverGlyphs).IsEqualTo("katakana");
     }
 
     [Test]
