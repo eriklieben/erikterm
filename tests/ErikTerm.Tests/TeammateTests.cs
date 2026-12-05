@@ -320,6 +320,26 @@ public class TeammateLayoutTests
     }
 
     [Test]
+    public async Task APillRightAlignedOnAFractionalStripStillFits()
+    {
+        // Arrange: a strip at a fractional position (scale 1.5) and one 86 px pill, placed the way DrawStrips places it:
+        // right-aligned, so it should end exactly at the strip's inner edge. Float rounding puts that end a hair past it.
+        float stripX = 43.2266731262207f, stripW = 1014.1616821289062f, pill = 86f, pad = 9f;
+        float room = stripW - 2 * pad;
+        float x = stripX + pad + MathF.Max(0, room - pill);
+        float limit = stripX + stripW - pad;
+
+        // Act
+        bool fits = ErikTerm.App.Teammates.PillFit.Fits(x, pill, limit);
+        bool tooWide = ErikTerm.App.Teammates.PillFit.Fits(x, pill + 1, limit);
+
+        // Assert: it is drawn, not hidden behind "+1"; a pill a whole pixel wider still doesn't fit.
+        await Assert.That(x + pill > limit).IsTrue().Because("this is the rounding case the slack is for");
+        await Assert.That(fits).IsTrue();
+        await Assert.That(tooWide).IsFalse();
+    }
+
+    [Test]
     [Arguments(-3, 5, 0)]
     [Arguments(2, 5, 2)]
     [Arguments(9, 5, 4)]

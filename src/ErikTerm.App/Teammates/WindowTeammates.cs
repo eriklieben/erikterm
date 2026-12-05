@@ -549,7 +549,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         float h = MathF.Min(MathF.Round(th.S(19)), MathF.Round(strip.H - th.S(7)));
         float dot = MathF.Round(th.S(7));
         float icon = MathF.Round(px * 1.1f);
-        if (x + w > strip.Right - th.S(6))
+        if (!PillFit.Fits(x, w, strip.Right - th.S(6)))
         {
             t.PillRect = default;
             return false;
@@ -763,6 +763,13 @@ internal readonly record struct PillFit(bool Compact, bool Overflow)
 {
     public static PillFit Choose(float fullWidth, float compactWidth, float room) =>
         fullWidth <= room ? new(false, false) : new(true, compactWidth > room);
+
+    /// <summary>
+    /// Whether a pill <paramref name="width"/> wide, starting at <paramref name="x"/>, ends by <paramref name="limit"/>.
+    /// Half a pixel of slack: a row that fits is right-aligned to end exactly at the limit, and with a fractional pane
+    /// position (scale 1.5) float rounding can put its end a hair past it, which sent a pill that fits behind "+1".
+    /// </summary>
+    public static bool Fits(float x, float width, float limit) => x + width <= limit + 0.5f;
 }
 
 /// <summary>Where a scrolled strip starts: wheel down moves on to later pills; at least one pill stays shown.</summary>
