@@ -41,7 +41,7 @@ namespace ErikTerm.App;
 #pragma warning disable S6640 // Native interop: SDL returns window sizes and event text through pointers.
 internal sealed unsafe class TermWindow
     : IWindowHost, ITabSwitcherWindow<Tab>, ITabColorWindow<Tab>, IPaneSearchWindow<Pane>, IVimWindow<Pane>, IAccessibleWindow,
-      IAgentWindow<Pane>, IAgentResumeWindow<Pane>, ITeammateWindow<Pane>, IWorktreeWindow<Pane>, INotificationWindow, // the feature classes' side: end of this file
+      IAgentWindow<Pane>, IAgentResumeWindow<Pane>, ITeammateWindow<Pane>, IWorktreeWindow<Pane>, INotificationWindow, IOutputAlertWindow, // the feature classes' side: end of this file
       ILinkWindow, IReviewWindow, IRecentWindow, ITmuxWindow, IIpcWindow, IPaneLauncher, IPaneInput, IScreensaverWindow
 #pragma warning restore S6640
 {
@@ -132,6 +132,7 @@ internal sealed unsafe class TermWindow
 
     // Feature classes. What they may ask of this window is at the end of this file.
     private readonly WindowNotifications _notifications;
+    private readonly WindowOutputAlerts _outputAlerts;
     private readonly WindowWorktrees<Pane> _worktrees;
     private readonly WindowAgents<Pane> _agents;
     private readonly WindowAgentResume<Pane> _agentResume;
@@ -236,6 +237,7 @@ internal sealed unsafe class TermWindow
         _app = app;
         _lock = app.Lock;
         _notifications = new WindowNotifications(this, app, _infoBar);
+        _outputAlerts = new WindowOutputAlerts(this);
         _vim = new WindowVim<Pane>(this, app, _search, _lock);
         _worktrees = new WindowWorktrees<Pane>(this, app, _lock);
         _agents = new WindowAgents<Pane>(this, app, _lock);
@@ -444,6 +446,7 @@ internal sealed unsafe class TermWindow
             Rows = rows,
         });
         var pane = new Pane(term, pty) { LaunchArgv = argv, LaunchCwd = cwd }; // Restart Pane runs them again (Windowing/ExitHoldFlow.cs)
+        pane.Alerts = new OutputAlertMatcher(_app.OutputAlerts); // [[alert]]: completed lines, on the reader thread
         term.Response = data => pty.WriteReply(data); // queued and capped: never blocks the reader under the lock
         pane.StartReader(_lock, Wake);
         return pane;
@@ -664,6 +667,7 @@ internal sealed unsafe class TermWindow
         _agents.Tick(now); // coding-agent status (Agents/WindowAgents.cs)
         _agentResume.Tick(now); // the "Resume N agents" pill (Agents/WindowAgentResume.cs)
         _notifications.TickFinishedCommands(now); // long-running commands that finished out of sight
+        _outputAlerts.Tick(now); // [[alert]] lines the panes printed (Notifications/WindowOutputAlerts.cs)
         _progress.Tick(now); // OSC 9;4 per pane and tab (Windowing/WindowProgress.cs)
         _notifications.Tick(now); // notification bar, question bar, panel
         _vim.Tick(); // vim mode: evicted lines, incremental search (Vim/WindowVim.cs)
@@ -1916,7 +1920,10 @@ internal sealed unsafe class TermWindow
 
     void IWindowIntegrations.OpenReview(bool pickBase) => _review.Open(pickBase);
     void IWindowIntegrations.RunTeammateToggle(string arg) => _teammates.RunToggleAction(arg);
-    void IWindowIntegrations.RunNotificationsAction(string name) => _notifications.Execute(name);
+    void IWindowIntegrations.RunNotificationsAction(string name)
+    {
+        if (!_outputAlerts.Execute(name)) _notifications.Execute(name); // ToggleOutputAlerts, AlertOnPaneOutput: Notifications/WindowOutputAlerts.cs
+    }
     void IWindowIntegrations.SendSnippetNamed(string name) => _snippets.SendNamed(name);
     void IWindowIntegrations.SendAgentNewline(uint key, ushort mod) => _agents.SendNewline(key, mod);
     void IWindowIntegrations.AddShellCommands(Action<string, string, int, string, Func<bool>?> add) => WindowPrompts.AddCommands(add);
@@ -1928,6 +1935,7 @@ internal sealed unsafe class TermWindow
         _recent.AddCommands(list); // Run again: …, Go to: …
         _teammates.AddCommands(list); // Open / park teammate: … (Teammates/WindowTeammates.cs)
         _notifications.AddCommands(list); // Notifications…, desktop notifications on/off
+        _outputAlerts.AddCommands(list, _commands.ShortcutFor); // Pause / Resume Output Alerts, Alert When This Pane Prints…
         _integrations.AddCommands(list); // Git: …, GitHub: … for the focused pane
         _worktrees.AddCommands(list); // New Agent Worktree…, Git: Worktrees…, Finish, Clean Up (Worktrees/WindowWorktrees.cs)
         _review.AddCommands(list); // Git: Compare with main
@@ -2560,5 +2568,35 @@ internal sealed unsafe class TermWindow
         bool seen = ReferenceEquals(_tabs.Items[tabIndex], _tabs.Active) && pane == _focused && _windowFocused;
         // From erikterm itself (the ask bar says "erikterm wants to send desktop notifications"); Jump goes to the pane.
         _agents.Deliver(tabIndex, pane, new PaneNotification(NotificationSource.Program, NotificationPriority.Normal, "erikterm", title, body), seen, now); // Agents/WindowAgents.cs
+    }
+
+    // ---- IOutputAlertWindow (Notifications/WindowOutputAlerts.cs) ----
+
+    OutputAlertSet IOutputAlertWindow.OutputAlerts => _app.OutputAlerts;
+    Pane IOutputAlertWindow.FocusedPane => _focused;
+    void IOutputAlertWindow.Toast(ToastKind kind, string title, string? detail) => Toast(kind, title, detail);
+    void IOutputAlertWindow.OpenPalette(List<Command> commands, CommandPalette.Options options) => _palette.Open(commands, _theme, Now, options);
+    void IOutputAlertWindow.Redraw() => _redraw = true;
+
+    IReadOnlyList<Tab> IOutputAlertWindow.AlertTabs
+    {
+        get
+        {
+            _tabCtl.SyncActive();
+            return _tabs.Items;
+        }
+    }
+
+    bool IOutputAlertWindow.IsPaneSeen(Tab tab, Pane pane) => _windowFocused && pane == _focused && ReferenceEquals(tab, _tabs.Active);
+
+    void IOutputAlertWindow.DeliverAlert(int tabIndex, Pane pane, string title, string body, bool seen, long now) =>
+        _agents.Deliver(tabIndex, pane, new PaneNotification(NotificationSource.Program, NotificationPriority.Normal, "erikterm", title, body), seen, now); // Agents/WindowAgents.cs
+
+    void IOutputAlertWindow.RingAlertBell(Pane pane, long now)
+    {
+        pane.Bell.Snap(1); // the visual bell, also with visual_bell = false: the rule asked for it
+        pane.Bell.Set(0, now, 450);
+        if (!_windowFocused) Sdl.FlashWindow(_window, Sdl.FLASH_UNTIL_FOCUSED);
+        _redraw = true;
     }
 }

@@ -480,6 +480,19 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     /// <summary>The process's notification center, in step with the current settings (Host/ProcessNotifications.cs).</summary>
     public NotificationCenter Notifications => _notifications.Center;
 
+    private readonly OutputAlertSet _outputAlerts = new();
+
+    /// <summary>[[alert]] rules for every pane's reader thread, in step with the current settings, and Pause Output Alerts.</summary>
+    public OutputAlertSet OutputAlerts
+    {
+        get
+        {
+            var rules = Settings.Alerts;
+            if (!ReferenceEquals(_outputAlerts.Rules, rules)) _outputAlerts.Rules = rules;
+            return _outputAlerts;
+        }
+    }
+
     // ==== The parts' and the windows' interfaces ===============================================
 
     bool IWindowOwner.Quitting => _quit;

@@ -169,6 +169,12 @@ internal static class SettingRules
         return s with { Snippets = Config.Snippets.Read(value, message => c.Diagnostics.Add($"{ConfigOverrides.Where(c.Path, line)}: {message}")) };
     }
 
+    private static Settings ReadAlerts(ParseContext c, string key, Settings s)
+    {
+        c.Root.TryGet(key, out var value, out int line);
+        return s with { Alerts = OutputAlerts.Read(value, message => c.Diagnostics.Add($"{ConfigOverrides.Where(c.Path, line)}: {message}")) };
+    }
+
     private static Settings ApplyWorktreeSetup(ParseContext c, string key, Settings s) =>
         ReadWorktreeSetup(c.Root, c.Reader) is { } setup ? s with { GitWorktreeSetup = setup } : s;
 
@@ -256,6 +262,7 @@ internal static class SettingRules
         ("notification_bar_scope", Choice("expected \"tab\" or \"all\"", (s, v) => s with { NotificationBarScope = v }, "tab", "all")),
         ("notification_bar_timeout_ms", Whole(0, 3_600_000, (s, v) => s with { NotificationBarTimeoutMs = v })),
         ("notify_command_duration", Number(0, 86_400, (s, v) => s with { NotifyCommandDuration = v })),
+        ("alert", ReadAlerts),
         ("git_status", Flag((s, v) => s with { GitStatus = v })),
         ("github_status", Flag((s, v) => s with { GithubStatus = v })),
         ("git_worktree_dir", Checked(

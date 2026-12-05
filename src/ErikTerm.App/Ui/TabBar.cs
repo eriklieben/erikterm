@@ -36,6 +36,7 @@ internal sealed class TabBar
         public ProgressReport Progress;  // OSC 9;4, combined over the tab's panes (Windowing/WindowProgress.cs)
         public bool Attention;           // an agent waiting or something unread (the "more" button's dot)
         public bool Container;           // a pane's shell runs in a container (WindowFeatures/WindowContainers.cs): the badge before the title
+        public uint? AlertColor;         // an output alert not looked at yet: the corner dot's color
     }
 
     private readonly List<Item> _items = [];
@@ -136,6 +137,8 @@ internal sealed class TabBar
         public ProgressReport Progress { get; init; }
         public bool Attention { get; init; }
         public bool Container { get; init; }
+        /// <summary>An output alert (action = "tab") in one of its panes, not looked at yet: a dot in this color, on the active tab too.</summary>
+        public uint? AlertColor { get; init; }
     }
 
     /// <summary>Declares the next tab in order.</summary>
@@ -172,6 +175,7 @@ internal sealed class TabBar
         it.Progress = tab.Progress;
         it.Attention = tab.Attention;
         it.Container = tab.Container;
+        it.AlertColor = tab.AlertColor;
     }
 
     public void EndSync(long now)
@@ -497,7 +501,7 @@ internal sealed class TabBar
     /// <summary>Git branch / changes / PR checks, right-aligned before the × or activity dot. Returns where the title now has to end.</summary>
     private static float DrawTabBadge(DrawList dl, Theme th, Item it, Integrations.RepoBadgeModel badge, float textRight, in TabPaint p)
     {
-        float dot = it.Agent == AgentState.None && it.Activity && !it.Active && p.Hover <= 0.01f ? th.S(14) : 0; // the agent dot has its room in textRight
+        float dot = it.Agent == AgentState.None && (it.AlertColor is not null || (it.Activity && !it.Active)) && p.Hover <= 0.01f ? th.S(14) : 0; // the agent dot has its room in textRight
         float room = textRight - dot - p.X;
         var ink = new RepoBadge.BadgeInk(p.Baseline, p.Px * 0.92f, p.Alpha * (th.BadgeAlpha + (1 - th.BadgeAlpha) * MathF.Max(p.Lit, p.Hover)), p.Now);
         float used = RepoBadge.DrawCompact(dl, th, badge, textRight - dot, MathF.Max(room * 0.45f, room - dl.Measure(it.Title, p.Px) - th.S(12)), in ink);
@@ -522,6 +526,12 @@ internal sealed class TabBar
             // An agent's state: waiting (red), working (pulsing yellow), done and unseen (blue), idle (green).
             float d = MathF.Round(th.S(7));
             AgentBadge.Dot(dl, th, it.Agent, new AgentBadge.DotSpot(r.Right - th.S(12), r.Y + r.H / 2, d), p.Alpha, p.Now);
+        }
+        else if (it.AlertColor is { } alert)
+        {
+            // An output alert (action = "tab"): the activity dot, a little larger, in the rule's color.
+            float d = MathF.Round(th.S(8));
+            dl.RoundRect(new RectF(r.Right - th.S(12) - d / 2, r.Y + (r.H - d) / 2, d, d), d / 2, alert, p.Alpha);
         }
         else if (it.Activity && !it.Active)
         {

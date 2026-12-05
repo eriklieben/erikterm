@@ -73,6 +73,58 @@ public class PaneFeatureTests
     }
 
     [Test]
+    public async Task An_output_alert_notifies_about_a_pane_you_are_not_looking_at()
+    {
+        // Arrange: two [[alert]] rules; the first pane prints a match while the second pane has focus, then another
+        // while no window has focus. Anchored patterns: the typed command line itself never matches.
+        await using var run = AppRun.Start(new Scenario
+        {
+            Config = """
+                os_notifications = "on"
+                [[alert]]
+                match = "^error: first$"
+                name = "Build failed"
+                [[alert]]
+                match = "^3 tests FAILED$"
+                name = "Tests failed"
+                """,
+            Script = """
+                sleep:600
+                wait-file:typed
+                action:SplitHorizontal
+                sleep:800
+                shot:before.bmp
+                sleep:3500
+                shot:bar.bmp
+                unfocus
+                sleep:4500
+                wait-file:done
+                close-window
+                """,
+        });
+
+        // Act: the first pane prints after the split has taken focus, then again once the window is unfocused.
+        await run.TypeAsync("sleep 3; echo 'error: first'; sleep 4; echo '3 tests FAILED'");
+        await run.WaitForTextAsync("sleep 3");
+        run.Release("typed");
+
+        // Assert: the bar shows the first; the desktop gets only the second (the window had focus for the first).
+        var before = await Checks.RenderedAsync(run, "before.bmp");
+        var bar = await Checks.RenderedAsync(run, "bar.bmp");
+        await Checks.DifferAsync(before, bar, because: "the notification bar with the alert");
+        if (!OperatingSystem.IsWindows())
+        {
+            await Wait.UntilAsync(() => run.Calls.Any(c => c.Contains("Tests failed", StringComparison.Ordinal)), "the desktop notification", 15_000);
+            await Assert.That(run.Calls.Any(c => c.StartsWith("notify-send", StringComparison.Ordinal) && c.Contains("Tests failed"))).IsTrue()
+                .Because(string.Join("\n", run.Calls));
+            await Assert.That(run.Calls.Any(c => c.Contains("Build failed", StringComparison.Ordinal))).IsFalse()
+                .Because(string.Join("\n", run.Calls));
+        }
+        run.Release("done");
+        await Checks.CleanExitAsync(run);
+    }
+
+    [Test]
     public async Task A_held_pane_shows_its_exit_and_restarts()
     {
         // Arrange: exit_behavior = "Hold": the pane stays with its status.

@@ -242,6 +242,8 @@ public static class SettingsCatalog
             "Only items that don't need you: an agent that waits stays. 0 keeps everything."),
         Number(Notifications, "notify_command_duration", "Announce long commands", 10, new(0, 86_400, 5, "s"),
             "A shell command that ran at least this long and finishes while you look elsewhere is announced: ✓ make finished in 1m 12s. 0 turns it off."),
+        InFile(Notifications, "alert", "Alerts on output",
+            "Rules under [[alert]]: when a line a pane prints matches, notify you, color its tab or ring its bell. For watch builds and test runners."),
 
         Toggle(Git, "git_status", "Git status on tabs", true,
             "Branch, commits ahead and behind, and changed files on tabs and panes, from git status in the background."),
