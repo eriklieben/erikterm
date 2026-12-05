@@ -56,12 +56,19 @@ public sealed class Pty : IDisposable
     /// <summary>Windows: holds input until the child is ready for it (<see cref="StartupInput"/>); null once released, and on Unix.</summary>
     private StartupInput? _startup;
     private readonly Timer? _startupTimer;
-    private readonly Lock _startupLock = new();
+    private readonly Lock _startupLock = new(); // also guards the resize nudge's fields
 
-    private Pty(IPtyBackend backend, bool holdStartupInput = false)
+    /// <summary>Windows: resizes since the last nudge (<see cref="ResizeNudge"/>); typed input waits while any are pending.</summary>
+    private readonly bool _nudgeResizes;
+    private int _resizesToNudge;
+    private Timer? _nudgeTimer;
+    private bool _disposed;
+
+    private Pty(IPtyBackend backend, bool holdStartupInput = false, bool nudgeResizes = false)
     {
         _backend = backend;
         _writer = new PtyWriter(backend, $"pty-writer-{backend.ProcessId}");
+        _nudgeResizes = nudgeResizes;
         if (!holdStartupInput) return;
         // A Unix pty keeps what is typed until the shell reads it; a console that is starting can lose it (StartupInput).
         _startup = new StartupInput(Environment.TickCount64);
@@ -94,12 +101,43 @@ public sealed class Pty : IDisposable
                 return;
             }
             _startup = null;
-            _writer.Release();
+            if (_resizesToNudge == 0) _writer.Release(); // else SendResizeNudge releases it, after the nudge
         }
     }
 
-    /// <summary>Whether typed input is still held back for a starting child (Windows, <see cref="StartupInput"/>).</summary>
-    public bool HoldingStartupInput => _writer.Holding;
+    /// <summary>Holds typed input back and (re)starts the wait for the nudge that follows a resize (<see cref="ResizeNudge"/>).</summary>
+    private void NoteResize()
+    {
+        lock (_startupLock)
+        {
+            if (_disposed) return;
+            _resizesToNudge++;
+            _writer.Hold();
+            _nudgeTimer ??= new Timer(static self => ((Pty)self!).SendResizeNudge(), this, Timeout.Infinite, Timeout.Infinite);
+            _nudgeTimer.Change(ResizeNudge.DelayMs, Timeout.Infinite);
+        }
+    }
+
+    /// <summary>
+    /// The timer, once the resizes have settled: the nudge goes ahead of everything typed meanwhile (as a reply, which
+    /// a hold doesn't stop), then the typed input follows, unless the child is still starting (<see cref="CheckStartup"/>).
+    /// </summary>
+    private void SendResizeNudge()
+    {
+        lock (_startupLock)
+        {
+            if (_disposed || _resizesToNudge == 0) return;
+            _writer.WriteReply(ResizeNudge.For(_resizesToNudge));
+            _resizesToNudge = 0;
+            if (_startup is null) _writer.Release();
+        }
+    }
+
+    /// <summary>
+    /// Whether typed input is held back (Windows): for a starting child (<see cref="StartupInput"/>), or for a moment
+    /// after a resize (<see cref="ResizeNudge"/>).
+    /// </summary>
+    public bool HoldingInput => _writer.Holding;
 
     /// <summary>The input queue (<see cref="Write"/>, <see cref="WriteReply"/>): how much waits, what was dropped.</summary>
     public PtyWriter Input => _writer;
@@ -184,16 +222,21 @@ public sealed class Pty : IDisposable
 
     /// <summary>
     /// Starts <see cref="PtyOptions.Program"/> on a new pty. On Windows, input written before the child is ready for it
-    /// is held back until it is (<see cref="StartupInput"/>, <see cref="HoldingStartupInput"/>).
+    /// is held back until it is (<see cref="StartupInput"/>, <see cref="HoldingInput"/>), and a resize is followed by a
+    /// nudge that typed input waits for (<see cref="ResizeNudge"/>).
     /// </summary>
-    public static Pty Spawn(PtyOptions options) => Spawn(options, holdStartupInput: OperatingSystem.IsWindows());
+    public static Pty Spawn(PtyOptions options) =>
+        Spawn(options, holdStartupInput: OperatingSystem.IsWindows(), nudgeResizes: OperatingSystem.IsWindows());
 
-    /// <summary><see cref="Spawn(PtyOptions)"/>, choosing whether startup input is held (tests use it on every platform).</summary>
-    internal static Pty Spawn(PtyOptions options, bool holdStartupInput)
+    /// <summary>
+    /// <see cref="Spawn(PtyOptions)"/>, choosing whether startup input is held and resizes are nudged (tests use them on
+    /// every platform).
+    /// </summary>
+    internal static Pty Spawn(PtyOptions options, bool holdStartupInput, bool nudgeResizes = false)
     {
         ArgumentNullException.ThrowIfNull(options);
-        if (OperatingSystem.IsWindows()) return new Pty(WindowsPty.Spawn(options), holdStartupInput);
-        return new Pty(UnixPty.Spawn(options), holdStartupInput);
+        if (OperatingSystem.IsWindows()) return new Pty(WindowsPty.Spawn(options), holdStartupInput, nudgeResizes);
+        return new Pty(UnixPty.Spawn(options), holdStartupInput, nudgeResizes);
     }
 
     /// <summary>
@@ -314,9 +357,15 @@ public sealed class Pty : IDisposable
     /// </summary>
     public bool WriteReply(ReadOnlySpan<byte> data) => _writer.WriteReply(data);
 
-    /// <summary>Sets the terminal size. Pixel sizes are reported to the child on Linux and ignored on Windows.</summary>
-    public void Resize(int columns, int rows, int pixelWidth = 0, int pixelHeight = 0) =>
+    /// <summary>
+    /// Sets the terminal size. Pixel sizes are reported to the child on Linux and ignored on Windows. Windows: typed
+    /// input waits a moment, behind a nudge that keeps a console program from losing it (<see cref="ResizeNudge"/>).
+    /// </summary>
+    public void Resize(int columns, int rows, int pixelWidth = 0, int pixelHeight = 0)
+    {
         _backend.Resize(columns, rows, pixelWidth, pixelHeight);
+        if (_nudgeResizes) NoteResize();
+    }
 
     /// <summary>
     /// Waits for the child and returns its exit status. Linux: 0–255, or 128+signal if killed.
@@ -332,8 +381,9 @@ public sealed class Pty : IDisposable
     /// <summary>Stops the input queue (what the child takes within 50 ms still goes out), then closes the pty.</summary>
     public void Dispose()
     {
-        lock (_startupLock) _startup = null; // the timer and the reader leave it alone from now on
+        lock (_startupLock) (_startup, _disposed) = (null, true); // the timers and the reader leave it alone from now on
         _startupTimer?.Dispose();
+        _nudgeTimer?.Dispose();
         _writer.Close(TimeSpan.FromMilliseconds(50));
         _backend.Dispose();
     }

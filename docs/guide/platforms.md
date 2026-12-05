@@ -62,6 +62,9 @@ macos_option_as_alt = "left"   # or "right", "both", "none"
   paste or send with `erikterm cli send-text` until the shell has printed its prompt and then gone quiet for a moment.
   A program that prints nothing gets its input after 3 seconds at most. Answers to the console's own queries are
   never held.
+- **Typing after a resize:** Git for Windows' sh and the other MSYS2 shells sometimes lose the first key that reaches
+  them after their pane was resized (a split, a zoom, a window resize), even seconds later. So after a resize erikterm
+  sends the shell a harmless Shift key release first, and what you type in the next tenth of a second waits behind it.
 - **What runs in a pane:** erikterm shows the program you started, such as `nvim`, `cargo` or Claude Code, rather than
   the helpers it runs. Programs are named without `.exe`. It can't see the arguments or directory of an elevated
   program unless erikterm is elevated too.

@@ -80,6 +80,34 @@ public class PlatformTests
     }
 
     [Test]
+    [RunOn(OS.Windows)] // the MSYS2 runtime behind ConPTY loses a key after a resize; a Unix pty doesn't
+    public async Task Text_typed_after_a_pane_was_resized_arrives_whole()
+    {
+        // Arrange: Git for Windows' sh sometimes swallowed the first key after its console was resized, even seconds
+        // later: a split, then "claude" ran as "laude" (msys2/msys2-runtime #409, #414). It didn't happen every time.
+        await using var run = AppRun.Start(new Scenario { Script = "wait-file:done\nclose-window" });
+        string left = (await run.WaitForPanesAsync(p => p.Length == 1))[0].Int("pane_id").ToString();
+        await run.CliAsync("split-pane", "--right");
+        await run.WaitForTextAsync("$", ["--pane-id", left]);
+
+        // Act: each round resizes the pane (zoom in or out), waits until the resize is old news, then types.
+        var texts = new List<string>();
+        for (int round = 1; round <= 8; round++)
+        {
+            await run.CliAsync("zoom-pane", "--toggle", "--pane-id", left);
+            await Task.Delay(600);
+            await run.CliAsync("send-text", "--no-paste", "--pane-id", left, $"echo resized-$(({round}*7))\r");
+            texts.Add(await run.WaitForTextAsync($"resized-{round * 7}", ["--pane-id", left], 15_000));
+        }
+
+        // Assert: every command ran whole, its first character included (Pty/ResizeNudge.cs).
+        await Assert.That(texts.Count).IsEqualTo(8);
+        await Assert.That(texts[^1]).DoesNotContain("command not found");
+        run.Release("done");
+        await Checks.CleanExitAsync(run);
+    }
+
+    [Test]
     [RunOn(OS.Windows)] // only a Windows console decodes a program's output by a code page
     public async Task The_settings_page_draws_in_utf8_in_a_tab_of_its_own()
     {
