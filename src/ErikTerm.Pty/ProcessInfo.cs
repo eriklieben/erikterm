@@ -214,4 +214,54 @@ public static unsafe class ProcessInfo
         int nul = raw.IndexOf((byte)0);
         return Encoding.UTF8.GetString(nul < 0 ? raw : raw[..nul]);
     }
+
+    // ---- Ancestry (who is calling the control socket) -----------------------------------------------------
+
+    /// <summary>
+    /// What <paramref name="pid"/> shares with the other processes of its pane (<see cref="Pty.SessionId"/>): Unix, its
+    /// session (getsid); Windows, its console host. Asked of the system now; 0 when unknown or gone.
+    /// </summary>
+    public static int SessionOf(int pid)
+    {
+        if (pid <= 0) return 0;
+        if (OperatingSystem.IsWindows()) return WindowsProcesses.ConsoleHostOfProcess(pid);
+        int sid = Native.getsid(pid);
+        return sid > 0 ? sid : 0;
+    }
+
+    /// <summary>The parent process of <paramref name="pid"/>, or 0 when unknown.</summary>
+    public static int ParentOf(int pid)
+    {
+        if (pid <= 1) return 0;
+        if (OperatingSystem.IsWindows()) return WindowsProcesses.Current()?.ParentOf(pid) ?? 0;
+        if (OperatingSystem.IsMacOS())
+        {
+            // proc_bsdinfo (sys/proc_info.h): pbi_flags, pbi_status, pbi_xstatus, pbi_pid, pbi_ppid, …; 136 bytes.
+            byte* info = stackalloc byte[MacBsdInfoSize];
+            return Native.proc_pidinfo(pid, MacPidTBsdInfo, 0, info, MacBsdInfoSize) == MacBsdInfoSize ? (int)*(uint*)(info + 16) : 0;
+        }
+        try { return ParseStatParent(File.ReadAllText($"/proc/{pid}/stat")); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return 0; }
+    }
+
+    private const int MacPidTBsdInfo = 3, MacBsdInfoSize = 136;
+
+    /// <summary>/proc/PID/stat's parent pid: the field after the state, which follows the last ')' (a name may hold one).</summary>
+    internal static int ParseStatParent(string stat)
+    {
+        int close = stat.LastIndexOf(')');
+        if (close < 0) return 0;
+        var fields = stat[(close + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return fields.Length > 1 && int.TryParse(fields[1], out int ppid) ? ppid : 0;
+    }
+
+    /// <summary>A short name for <paramref name="pid"/> ("python3", "node"), or null.</summary>
+    public static string? NameOf(int pid)
+    {
+        if (pid <= 0) return null;
+        if (OperatingSystem.IsWindows()) return WindowsProcesses.Current()?.NameOf(pid) is { } exe ? Path.GetFileNameWithoutExtension(exe) : null;
+        if (OperatingSystem.IsMacOS()) return MacProcessName(pid);
+        try { return File.ReadAllText($"/proc/{pid}/comm").TrimEnd('\n'); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
 }

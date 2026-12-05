@@ -214,6 +214,15 @@ public sealed record Settings
     public Osc52Policy Osc52 { get; init; } = Osc52Policy.Ask;
     /// <summary>The older on/off switch (enable_osc52; true = allow, false = deny). osc52 wins when both are set.</summary>
     public bool EnableOsc52 => Osc52 != Osc52Policy.Deny;
+
+    /// <summary>
+    /// remote_control: what <c>erikterm cli</c> may do. "ask": reading or typing into a pane other than the caller's own
+    /// (or one it opened, or its teammates) asks first; "full": anything, no questions; "off": no control socket at all
+    /// (takes a restart). --remote-control and --no-remote-control set full and off for one launch.
+    /// </summary>
+    public string RemoteControl { get; init; } = "ask";
+    /// <summary>remote_control_agents: with "ask", a pane running a coding agent may read and type into other panes without asking.</summary>
+    public bool RemoteControlAgents { get; init; }
     /// <summary>Outside a bracketed paste, strip ESC sequences and control characters (but TAB and Enter) from pasted text. Inside one they always go.</summary>
     public bool PasteSanitize { get; init; } = true;
     /// <summary>

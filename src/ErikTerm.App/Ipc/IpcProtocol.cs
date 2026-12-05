@@ -35,6 +35,18 @@ internal sealed class IpcRequest
     public int? TabRelative { get; set; }
     public string? Title { get; set; }
 
+    // ---- Who asks, verified: set by the server from the socket's peer, never read from the request (unlike CallerPaneId) (Ipc/IpcServer.cs, WindowFeatures/WindowPaneAccess.cs) ----
+    /// <summary>The calling process, as the kernel reports it; 0 when unknown.</summary>
+    [JsonIgnore] public int FromPid { get; set; }
+    /// <summary>The pane the caller runs in (IpcRequests fills it in); null: outside erikterm, or unknown.</summary>
+    [JsonIgnore] public int? FromPaneId { get; set; }
+    /// <summary>The caller's pane runs a coding agent.</summary>
+    [JsonIgnore] public bool FromAgent { get; set; }
+    /// <summary>For the question: the caller's pane title or process name.</summary>
+    [JsonIgnore] public string? FromName { get; set; }
+    /// <summary>The caller is erikterm's own review (`erikterm review`) sending comments to an agent.</summary>
+    [JsonIgnore] public bool FromReview { get; set; }
+
     // ---- tmux emulation (Tmux/TmuxShim.cs) ----
     /// <summary>split-pane: the new pane's size in cells along the split (instead of <see cref="Percent"/>).</summary>
     public int? Cells { get; set; }

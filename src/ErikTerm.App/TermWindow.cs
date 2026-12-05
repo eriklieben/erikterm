@@ -151,6 +151,7 @@ internal sealed unsafe class TermWindow
     private readonly WindowLinks _links;
     private readonly WindowDrop _drop;
     private readonly WindowOsc52 _osc52;
+    private readonly WindowPaneAccess _paneAccess; // remote_control = "ask" (WindowFeatures/WindowPaneAccess.cs)
     private readonly WindowRecent _recent;
     private readonly WindowSnippets _snippets;
 
@@ -276,7 +277,8 @@ internal sealed unsafe class TermWindow
         _jobs = new BackgroundJobs(Wake);
         _ipcTargets = new IpcTargets(this);
         _tmux = new WindowTmux(this, this, _ipcTargets, _teammates, _lock);
-        _ipc = new WindowIpc(this, this, this, _ipcTargets, new IpcHandlers(_tmux, _agents, _teammates, _worktrees, _tabColors, _vim), _lock);
+        _paneAccess = new WindowPaneAccess(this, _infoBar, app.PaneAccess);
+        _ipc = new WindowIpc(this, this, this, _ipcTargets, new IpcHandlers(_tmux, _agents, _teammates, _worktrees, _tabColors, _vim, _paneAccess), _lock);
         _launches = new WindowLaunches(this, this, _ipc);
         var git = new WindowGit(this, _jobs, _tracks, _launches);
         _github = new WindowGitHub(this, _jobs, _tracks, _launches, _lock);
@@ -1901,7 +1903,7 @@ internal sealed unsafe class TermWindow
     void IWindowIntegrations.CopyText(string text, string what) => Clipboard.Copy(this, text, what);
     string? IWindowIntegrations.PreferredEditor() => _editor.PreferredEditor();
     Tab? IWindowIntegrations.SpawnToolTab(string[] argv, string cwd, string errorTitle) => _launches.SpawnToolTab(argv, cwd, errorTitle);
-    int IWindowIntegrations.Osc52WakeMs(long now) => _osc52.WakeMs(now);
+    int IWindowIntegrations.Osc52WakeMs(long now) => Math.Min(_osc52.WakeMs(now), _paneAccess.WakeMs(now)); // also remote_control's questions
     void IWindowIntegrations.ExecuteShellAction(ActionSpec action, uint key, ushort mod) => _links.Execute(action, key, mod);
 
     void IWindowIntegrations.RunAgentAction(string name)
@@ -1929,6 +1931,7 @@ internal sealed unsafe class TermWindow
         _snippets.AddCommands(list); // Snippet: name
         _recent.AddCommands(list); // Run again: …, Go to: …
         _teammates.AddCommands(list); // Open / park teammate: … (Teammates/WindowTeammates.cs)
+        _paneAccess.AddCommands(list); // Allow Agents to Use Other Panes (WindowFeatures/WindowPaneAccess.cs)
         _notifications.AddCommands(list); // Notifications…, desktop notifications on/off
         _integrations.AddCommands(list); // Git: …, GitHub: … for the focused pane
         _worktrees.AddCommands(list); // New Agent Worktree…, Git: Worktrees…, Finish, Clean Up (Worktrees/WindowWorktrees.cs)
@@ -2272,6 +2275,7 @@ internal sealed unsafe class TermWindow
     private void TickShell(long now)
     {
         _osc52.Tick(now, _settings.Osc52, _layout.LeafList);
+        _paneAccess.Tick(now); // remote_control's questions: expiry, callers that left
         _links.Tick(now, _layout);
     }
 

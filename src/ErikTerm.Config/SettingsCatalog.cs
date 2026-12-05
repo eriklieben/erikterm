@@ -213,6 +213,10 @@ public static class SettingsCatalog
         Number(Shell, "scrollback_lines", "Scrollback", 10_000, new(0, 1_000_000, 1000, "lines"),
             "Lines kept above the screen in each pane. Applies at once; making it smaller keeps the newest lines."),
 
+        Choice(Safety, "remote_control", "Remote control", "ask", ["ask", "full", "off"],
+            "What erikterm cli may do. ask: a program reading or typing into another pane than its own (or one it opened) asks you first. full: no questions. off: no control socket at all, which also turns off agent teams, agent status reports and opening windows in the running erikterm; takes a restart."),
+        Toggle(Safety, "remote_control_agents", "Agents may use other panes", false,
+            "With remote_control = ask, a pane running a coding agent may read and type into other panes without asking. The palette's Allow Agents to Use Other Panes turns it on and off for the running erikterm."),
         Choice(Safety, "osc52", "Programs setting the clipboard", "ask", ["ask", "allow", "deny"],
             "For programs such as tmux, or Neovim over ssh. ask: a bar in the pane asks you first."),
         Toggle(Safety, "paste_sanitize", "Clean up pastes", true,

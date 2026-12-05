@@ -65,6 +65,7 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
     private async Task Serve(Socket client, CancellationToken token)
     {
         using var _ = client;
+        int peer = PeerPid(client); // who is asking: the kernel says, so a program can't claim another's pane
         await using var stream = new NetworkStream(client, ownsSocket: false);
         var reader = new LineReader(stream);
         Task<string?>? nextLine = null; // already being read: the way to notice a client leaving during a late reply
@@ -77,7 +78,7 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
                 if (line is null) return;
                 if (line.Length == 0) continue;
 
-                IpcResponse response = await Respond(line).ConfigureAwait(false);
+                IpcResponse response = await Respond(line, peer).ConfigureAwait(false);
                 if (response.Later is { } later)
                 {
                     nextLine = ReadLine(reader, token);
@@ -94,6 +95,34 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
         }
     }
 
+    /// <summary>
+    /// The process at the other end of a Unix socket: SO_PEERCRED (Linux), LOCAL_PEERPID (macOS),
+    /// SIO_AF_UNIX_GETPEERPID (Windows). 0 when the system won't say.
+    /// </summary>
+    internal static int PeerPid(Socket client)
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                byte[] pid = new byte[4];
+                client.IOControl(unchecked((int)0x58000100), null, pid);
+                return BitConverter.ToInt32(pid);
+            }
+            if (OperatingSystem.IsMacOS())
+            {
+                Span<byte> pid = stackalloc byte[4];
+                return client.GetRawSocketOption(0 /* SOL_LOCAL */, 2 /* LOCAL_PEERPID */, pid) == 4 ? BitConverter.ToInt32(pid) : 0;
+            }
+            Span<byte> cred = stackalloc byte[12]; // struct ucred { pid, uid, gid }
+            return client.GetRawSocketOption(1 /* SOL_SOCKET */, 17 /* SO_PEERCRED */, cred) >= 4 ? BitConverter.ToInt32(cred) : 0;
+        }
+        catch (Exception ex) when (ex is SocketException or PlatformNotSupportedException or NotSupportedException)
+        {
+            return 0;
+        }
+    }
+
     private static Task<string?> ReadLine(LineReader reader, CancellationToken token) => reader.ReadLineAsync(token).AsTask();
 
     /// <summary>Waits for a late reply; true (and the reply is cancelled) when the client hung up first.</summary>
@@ -105,10 +134,11 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
         return true;
     }
 
-    private async Task<IpcResponse> Respond(string line)
+    private async Task<IpcResponse> Respond(string line, int peer)
     {
         if (IpcJson.DecodeRequest(line) is not { } request)
             return IpcResponse.Failure("malformed request (expected one JSON object per line)");
+        request.FromPid = peer;
         try
         {
             return await handler(request).ConfigureAwait(false);
