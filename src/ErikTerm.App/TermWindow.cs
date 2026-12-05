@@ -110,6 +110,7 @@ internal sealed unsafe class TermWindow
     private readonly WindowScrollbar _scrollbar;
     private readonly WindowSearch _windowSearch;
     private readonly WindowBroadcast _broadcast;
+    private readonly Recording.WindowRecording _recording;
     private readonly KeyInputRouter _keyInput;
     private readonly ImeComposer _ime = new();
     private readonly WindowProgress _progress;
@@ -250,6 +251,7 @@ internal sealed unsafe class TermWindow
         _windowSearch = new WindowSearch(this, _lock, _search, _vim, _paneSearch, _menu, _palette);
         _scrollbar = new WindowScrollbar(this, _lock, _paneRenderer, _windowSearch);
         _broadcast = new WindowBroadcast(this, _lock, _tabs, _menu, _paneSelect);
+        _recording = new Recording.WindowRecording(this, _lock, _toasts);
         _keyInput = new KeyInputRouter(this, _lock, _broadcast);
         _progress = new WindowProgress(this, _lock, _tabs, _tabColors);
         _screensaver = new WindowScreensaver(this);
@@ -264,9 +266,9 @@ internal sealed unsafe class TermWindow
         _errors = new WindowErrors(this);
         _aboutPanel = new AboutPanel(this, _about, _menu, _palette, _paneSelect);
         _paneActions = new PaneActions(this, _lock, _paneSelect, _backdrop);
-        _commands = new CommandCatalog(this, _tabCtl, _tearOff, _themes, _broadcast, _exitHold, _closeConfirm, _paneActions, _aboutPanel, _vim,
+        _commands = new CommandCatalog(this, _tabCtl, _tearOff, _themes, _broadcast, _recording, _exitHold, _closeConfirm, _paneActions, _aboutPanel, _vim,
             _tabColors, _menu);
-        _actions = new ActionDispatcher(this, _paneActions, _tabCtl, _tabs, _windowSearch, _closeConfirm, _exitHold, _broadcast, _themes, _aboutPanel,
+        _actions = new ActionDispatcher(this, _paneActions, _tabCtl, _tabs, _windowSearch, _closeConfirm, _exitHold, _broadcast, _recording, _themes, _aboutPanel,
             _commands, _tabSwitcher, _tabColors, _vim, _menu, _palette);
         _chrome = new WindowChrome(this, _tabCtl, _windowSearch, _paneSearch, _paneRenderer);
         _script = new ScriptSteps(this, _lock, _tabBar, _tabSwitcher, _vim, _exitHold);
@@ -668,6 +670,7 @@ internal sealed unsafe class TermWindow
         _notifications.Tick(now); // notification bar, question bar, panel
         _vim.Tick(); // vim mode: evicted lines, incremental search (Vim/WindowVim.cs)
         _broadcast.Tick(); // Windowing/WindowBroadcast.cs
+        _recording.Tick(now); // the REC pills' clocks, recorded programs that exited (Recording/WindowRecording.cs)
         _worktrees.Tick(now); // Worktrees/WindowWorktrees.cs
         _paneSearch.Tick(); // results of the search across panes (Search/WindowPaneSearch.cs)
         _themes.Tick(now); // Windowing/WindowThemes.cs
@@ -773,6 +776,7 @@ internal sealed unsafe class TermWindow
         _progress.Draw(_dl, _theme, now); // OSC 9;4 along the panes' top edges (Windowing/WindowProgress.cs)
         _agents.DrawBadges(_dl, now); // pane pills, waiting rims (Agents/WindowAgents.cs)
         _broadcast.Draw(_dl, _theme, _layout, now); // the panes receiving broadcast input (Windowing/WindowBroadcast.cs)
+        _recording.Draw(_dl, _theme, now); // "● REC 0:42" on recorded panes (Recording/WindowRecording.cs)
         _ime.Draw(_dl, _theme, _focused, now); // text being composed in an input method (Windowing/ImeComposer.cs)
         _teammates.DrawStrips(_dl, now); // agent-team teammates below their lead (Teammates/WindowTeammates.cs)
         _exitHold.Draw(_dl, _theme, VisiblePanes(), now); // held panes: "make exited with code 2 [Restart] [Close]" (Windowing/ExitHoldFlow.cs)
@@ -1133,6 +1137,7 @@ internal sealed unsafe class TermWindow
     /// </summary>
     private void WriteInput(Pane pane, ReadOnlySpan<byte> data)
     {
+        pane.Recorder?.Input(data); // kept only with recording_input = true (Recording/WindowRecording.cs)
         if (pane.Pty.Write(data) || pane.Exited) return;
         long now = Now;
         if (now - _inputDroppedToastAt < 5000) return;
@@ -1250,6 +1255,7 @@ internal sealed unsafe class TermWindow
         if (_exitHold.MouseMove(x, y)) return true; // Windowing/ExitHoldFlow.cs
         if (_chrome.MouseMove(x, y, now)) return true; // Chrome/WindowChrome.cs
         if (_broadcast.MouseMove(x, y)) return true; // the BROADCAST pills (Windowing/WindowBroadcast.cs)
+        if (_recording.MouseMove(x, y)) return true; // the REC pills (Recording/WindowRecording.cs)
         if (_scrollbar.MouseDrag(y, now)) return true; // dragging a thumb (Panes/WindowScrollbar.cs)
         return _dragDivider is null && _mouseReportPane is null && _selecting is not { Selection.Dragging: true } && _teammates.MouseMove(x, y, now); // Teammates/WindowTeammates.cs
     }
@@ -1373,6 +1379,7 @@ internal sealed unsafe class TermWindow
         if (_chrome.MouseDown(button, clicks, x, y, now)) return true; // Chrome/WindowChrome.cs
         if (_teammates.MouseDown(button, x, y)) return true; // pills: open / park a teammate (Teammates/WindowTeammates.cs)
         if (left && _broadcast.MouseDown(x, y)) return true; // the BROADCAST pill's ✕ (Windowing/WindowBroadcast.cs)
+        if (left && _recording.MouseDown(x, y)) return true; // a REC pill stops its recording (Recording/WindowRecording.cs)
 
         if (left && DividerAt(x, y) is { } divider)
         {
@@ -1740,6 +1747,7 @@ internal sealed unsafe class TermWindow
     internal bool HoldsFloodFrame(long now) => _frames.IsHolding(now);
     internal int FloodFrameWakeMs(long now) => _frames.WakeMs(now);
     internal int ProgressWakeMs(long now) => _progress.WakeMs(now);
+    internal int RecordingWakeMs(long now) => _recording.WakeMs(now);
     internal int ScreensaverWakeMs(long now) => _screensaver.WakeMs(now);
     internal void FlushPendingKeyIfDue(long now) => _keyInput.FlushPendingKeyIfDue(now);
     internal int PendingKeyWakeMs(long now) => _keyInput.PendingKeyWakeMs(now);
@@ -2179,6 +2187,7 @@ internal sealed unsafe class TermWindow
             (pane.Term.CellPixelWidth, pane.Term.CellPixelHeight) = (_fonts.CellWidth, _fonts.CellHeight); // image sizing
             if (resize) pane.Term.Resize(cols, rows);
         }
+        if (resize) pane.Recorder?.Resize(cols, rows); // an "r" event (Recording/WindowRecording.cs)
         if (resize) pane.Pty.Resize(cols, rows, r.W, r.H - strip);
         return resize;
     }

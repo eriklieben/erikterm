@@ -259,6 +259,13 @@ public static class SettingsCatalog
         Choice(Files, "editor_open", "Ctrl+click on path:line", "nvim", ["nvim", "split", "system", "none"],
             "nvim: a Neovim already running in the tab, else a split. split: your editor in a split. system: the app your system opens the file with."),
         Toggle(Files, "drop_files", "Drop files on a pane", true, "Pastes their paths, quoted for the shell."),
+        Text(Files, "recording_folder", "Recordings folder", null,
+            "Where Start Recording Pane saves its .cast files; ~ is your home folder.")
+            with { DefaultLabel = "Videos/erikterm, else ~/erikterm-recordings" },
+        Number(Files, "recording_idle_limit", "Longest pause in a recording", 2, new(0, 3600, 0.5, "s"),
+            "Longer pauses are cut to this, so a recording doesn't sit still while you think. 0 keeps every pause."),
+        Toggle(Files, "recording_input", "Record typed keys", false,
+            "Recordings also keep what you type. Off by default: what you type includes passwords."),
         Toggle(Files, "remember_commands", "Remember commands and folders", true,
             "Recent commands and folders show up in the palette. A command typed with a leading space never is. Off: nothing is recorded."),
 

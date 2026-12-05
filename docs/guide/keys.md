@@ -19,6 +19,7 @@ Split a window into panes and tabs, and reach every action from the keyboard. If
 | `Ctrl+Shift+G` / `Ctrl+Shift+H` | New Agent Worktree / the repository's worktrees (see [Coding agents](coding-agents.md)) |
 | `Ctrl+Shift+B` | Notification history of every tab; `T` narrows it to this tab |
 | `Ctrl+Shift+Alt+I` | Broadcast input to all panes of the tab, and back |
+| `Ctrl+Shift+Alt+R` | [Record the pane](recording.md) to a `.cast` file, and stop |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / paste |
 | `Shift+Insert`, middle click | Paste the primary selection |
 | `Ctrl+Shift+Space` | Quick select: labels URLs, paths, hashes, IPs, UUIDs and numbers on screen. Type a label to copy, `Shift`+label to copy and paste, `Ctrl`+label to open the URL, file or commit. |

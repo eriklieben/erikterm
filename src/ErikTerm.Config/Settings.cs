@@ -271,6 +271,12 @@ public sealed record Settings
     public IReadOnlyList<WorktreeAgentSettings> WorktreeAgents { get; init; } = [];
     /// <summary>How Ctrl+click opens file links: "nvim" (a running Neovim in the tab, else a new split), "split", "system" (xdg-open) or "none".</summary>
     public string EditorOpen { get; init; } = "nvim";
+    /// <summary>Where Start Recording Pane saves its .cast files; null: ~/Videos/erikterm (the platform's videos folder), else ~/erikterm-recordings.</summary>
+    public string? RecordingFolder { get; init; }
+    /// <summary>A recording's pauses longer than this many seconds are cut to it (idle_time_limit); 0 keeps every pause.</summary>
+    public double RecordingIdleLimit { get; init; } = 2.0;
+    /// <summary>Recordings also keep what is typed ("i" events). Off: input holds passwords.</summary>
+    public bool RecordingInput { get; init; }
     /// <summary>Dropping files on a pane pastes their shell-quoted paths.</summary>
     public bool DropFiles { get; init; } = true;
 
