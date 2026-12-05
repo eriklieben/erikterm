@@ -252,7 +252,7 @@ internal sealed unsafe class TermWindow
         _broadcast = new WindowBroadcast(this, _lock, _tabs, _menu, _paneSelect);
         _keyInput = new KeyInputRouter(this, _lock, _broadcast);
         _progress = new WindowProgress(this, _lock, _tabs, _tabColors);
-        _screensaver = new WindowScreensaver(this);
+        _screensaver = new WindowScreensaver(this, app.ScreensaverClock); // one idle time for all windows
         _closeConfirm = new CloseConfirmFlow(this, _tabs);
         _exitHold = new ExitHoldFlow(this, _lock, _closeConfirm);
         _backgroundTabs = new BackgroundTabs(this, _lock, _tabs);
@@ -1963,6 +1963,7 @@ internal sealed unsafe class TermWindow
 
     Settings IScreensaverWindow.Settings => _settings;
     ColorScheme IScreensaverWindow.Scheme => Scheme;
+    bool IScreensaverWindow.IsFocused => _windowFocused;
     bool IScreensaverWindow.IsHidden => (Sdl.GetWindowFlags(_window) & (Sdl.WINDOW_MINIMIZED | Sdl.WINDOW_HIDDEN | Sdl.WINDOW_OCCLUDED)) != 0;
 
     bool IScreensaverWindow.NeedsAttention(long now)
