@@ -165,6 +165,9 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["RestartPane"] = null,
         ["ToggleBroadcastInput"] = ["", "All", "Selected"], // all the tab's panes (default), or the ones picked
         ["SendSnippet"] = [],  // a [snippets] name
+        ["SaveLayout"] = null,
+        ["OpenLayout"] = [],   // a layout name (layouts/NAME.toml); none: pick one
+        ["DeleteLayout"] = null,
         ["SendToAgent"] = null,
         ["BrowseThemes"] = null,
         // Links & shell integration (OSC 133 prompts).

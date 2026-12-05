@@ -50,6 +50,8 @@ internal interface IWindowIntegrations
     void RunTeammateToggle(string arg);
     void RunNotificationsAction(string name);
     void SendSnippetNamed(string name);
+    /// <summary>SaveLayout, OpenLayout (<paramref name="arg"/>: a layout name, or empty for the picker), DeleteLayout.</summary>
+    void RunLayoutAction(string name, string arg);
     void SendAgentNewline(uint key, ushort mod);
     void AddShellCommands(Action<string, string, int, string, Func<bool>?> add);
     void AddAgentCommands(Action<string, string, int, string, Func<bool>?> add);

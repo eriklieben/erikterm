@@ -10,6 +10,7 @@ using ErikTerm.App.Search;
 using ErikTerm.App.Session;
 using ErikTerm.App.Ui;
 using ErikTerm.App.Vim;
+using ErikTerm.App.WindowFeatures;
 using ErikTerm.App.Worktrees;
 using ErikTerm.Config;
 using ErikTerm.Core;
@@ -39,6 +40,8 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     internal static string? WindowClass { get; set; }
     /// <summary>--no-restore: start with a fresh window (it is still saved).</summary>
     internal static bool NoRestore { get; set; }
+    /// <summary>--layout NAME: open that project layout (layouts/NAME.toml) in a tab (WindowFeatures/WindowLayouts.cs).</summary>
+    internal static string? LayoutName { get; set; }
 
     private readonly string[]? _command;
     private readonly ProcessConfig _config;
@@ -93,8 +96,15 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     public int Run()
     {
         _config.LoadInitial();
-        // single_instance: a window in the running erikterm instead (Ipc/LaunchForwarder.cs)
-        if (!NewProcess && Settings.SingleInstance && LaunchForwarder.TryForward(_command, ConfigPath, _config.Overrides, WindowClass)) return 0;
+        // --layout: a file that can't open is reported here, in the terminal that asked, before anything starts.
+        LayoutPlan? layout = null;
+        if (LayoutName is { } layoutName && (layout = WindowLayouts.Plan(ConfigPath, layoutName, Environment.CurrentDirectory, out string? layoutError)) is null)
+        {
+            Console.Error.WriteLine($"erikterm: --layout {layoutName}: {layoutError}");
+            return 1;
+        }
+        // single_instance: a window in the running erikterm instead (Ipc/LaunchForwarder.cs); --layout: a tab there
+        if (!NewProcess && Settings.SingleInstance && LaunchForwarder.TryForward(_command, ConfigPath, _config.Overrides, WindowClass, LayoutName)) return 0;
         _accessibility.StartRead(); // Linux: gsettings / the portal while SDL starts
         (Rendering.FontLocator.Current as Rendering.FontconfigLocator)?.Prefetch(Settings.Font); // runs while SDL starts
         _recent.Apply(Settings.RememberCommands); // recent commands and directories
@@ -122,10 +132,10 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             if (restore.Count > 0)
             {
                 for (int i = 0; i < restore.Count; i++)
-                    CreateWindow(new TermWindow.OpenOptions { Restore = restore[i], Quiet = i > 0 });
+                    CreateWindow(new TermWindow.OpenOptions { Restore = restore[i], Quiet = i > 0, Layout = i == 0 ? layout : null });
                 restore.Clear();
             }
-            else CreateWindow(new TermWindow.OpenOptions { Command = _command });
+            else CreateWindow(new TermWindow.OpenOptions { Command = _command, Layout = layout });
             _session.Started = true;
 
             _config.Watch();

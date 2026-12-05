@@ -332,6 +332,9 @@ public sealed class Terminal : ISynchronizedOutputTarget, ILinkedRows, ITerminal
     /// <summary>A command started (OSC 133;C) and hasn't finished (D) or been replaced by a new prompt (A).</summary>
     public bool CommandRunning => _shell.CommandRunning && !_altActive;
 
+    /// <summary>The running command's line as the shell reported it (OSC 133;C cmdline), or null (see <see cref="SemanticPrompts.RunningCommandLine"/>).</summary>
+    public string? RunningCommandLine => _shell.RunningCommandLine;
+
     /// <summary>Commands started so far (OSC 133;C): lets callers tell command output from a prompt redraw.</summary>
     public long CommandsStarted => _shell.CommandsStarted;
 

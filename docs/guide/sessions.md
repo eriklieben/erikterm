@@ -1,7 +1,8 @@
 # Sessions
 
 erikterm saves your windows, tabs and panes and brings them back the next time it starts, so a restart doesn't cost
-you your layout.
+you your layout. To keep a tab's arrangement for later, with what each pane runs, save it as a
+[project layout](layouts.md).
 
 ## What is restored
 

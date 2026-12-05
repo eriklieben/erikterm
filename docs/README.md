@@ -9,6 +9,7 @@ New to erikterm? Start with the [README](../README.md) to install it, then [Pane
 - [Vim mode](guide/vim-mode.md): move, select, search and copy through the scrollback with vim keys.
 - [Multiple windows](guide/windows.md): several windows in one process, and moving tabs between them.
 - [Sessions](guide/sessions.md): restoring windows, tabs, panes and agents after a restart.
+- [Project layouts](guide/layouts.md): saving a tab's panes and their commands, and opening them again in one go.
 - [Links and shell integration](guide/shell-integration.md): prompt marks, hyperlinks, quick select, file links and snippets.
 - [Developer tools](guide/developer-tools.md): git and GitHub status, Neovim, dev containers, drag and drop.
 - [Compare and merge](guide/compare-and-merge.md): side-by-side review and conflict resolution.

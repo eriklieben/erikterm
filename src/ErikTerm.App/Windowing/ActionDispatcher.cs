@@ -130,7 +130,7 @@ internal sealed class ActionDispatcher(
         return true;
     }
 
-    /// <summary>Agents, worktrees, review, teammates, notifications and snippets (the git and integrations side of the window).</summary>
+    /// <summary>Agents, worktrees, review, teammates, notifications, snippets and layouts (the git and integrations side of the window).</summary>
     private void RunFeatureAction(string name, string firstArg)
     {
         switch (name)
@@ -141,6 +141,7 @@ internal sealed class ActionDispatcher(
             case "ToggleAgentPane": window.RunTeammateToggle(firstArg); break; // Teammates/WindowTeammates.cs
             case "NotificationsPanel" or "ClearNotifications" or "ToggleDesktopNotifications": window.RunNotificationsAction(name); break;
             case "SendSnippet": window.SendSnippetNamed(firstArg); break; // WindowFeatures/WindowSnippets.cs
+            case "SaveLayout" or "OpenLayout" or "DeleteLayout": window.RunLayoutAction(name, firstArg); break; // WindowFeatures/WindowLayouts.cs
         }
     }
 }

@@ -53,6 +53,13 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
     /// <summary>A command started (OSC 133;C) and hasn't finished (D) or been replaced by a new prompt (A).</summary>
     public bool CommandRunning => _commandRunning;
 
+    /// <summary>
+    /// The running command's line as the shell reported it (C's cmdline / cmdline_url), or null: none running, the shell
+    /// didn't say, or it was private (a leading space) or ran over several lines.
+    /// </summary>
+    public string? RunningCommandLine =>
+        _commandRunning && !_runningCommandPrivate && !_runningCommandMultiLine ? _runningCommandLine : null;
+
     /// <summary>Absolute line of the latest prompt (OSC 133;A), or -1; reflow moves it with its row.</summary>
     public long PromptLine { get; set; } = -1;
 
