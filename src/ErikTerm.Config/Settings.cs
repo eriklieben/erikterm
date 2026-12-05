@@ -18,6 +18,12 @@ public enum TmuxAgentPanes
 }
 
 /// <summary>
+/// update_restart: when the erikterm binary changes on disk (a new version installed), Ask offers to restart into it
+/// with every shell kept running; Never doesn't (the palette's Restart erikterm (Keep Shells) still does it).
+/// </summary>
+public enum UpdateRestartMode { Ask, Never }
+
+/// <summary>
 /// wezterm's window_close_confirmation: AlwaysPrompt asks before closing a pane, tab or window in which something other
 /// than a shell runs (a program, a coding agent even when idle); NeverPrompt closes at once.
 /// </summary>
@@ -329,6 +335,8 @@ public sealed record Settings
     public IReadOnlyList<string> RestorePrograms { get; init; } = ["nvim", "btop", "htop", "less", "man"];
     /// <summary>Lines of each pane's history saved with the session and replayed on restore (0 = none).</summary>
     public int RestoreScrollbackLines { get; init; }
+    /// <summary>Offer to restart into a newly installed version, keeping the shells (Linux, macOS).</summary>
+    public UpdateRestartMode UpdateRestart { get; init; } = UpdateRestartMode.Ask;
 
     /// <summary>Ask before closing a pane, tab or window that runs something (wezterm's setting and names).</summary>
     public WindowCloseConfirmation WindowCloseConfirmation { get; init; } = WindowCloseConfirmation.AlwaysPrompt;

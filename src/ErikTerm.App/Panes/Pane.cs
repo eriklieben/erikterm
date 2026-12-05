@@ -14,10 +14,17 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
 {
     private static int _nextId;
 
-    public int Id { get; } = Interlocked.Increment(ref _nextId);
+    public int Id { get; }
 
     /// <summary>The id the next pane will get (panes are created on the main thread only).</summary>
     public static int PeekNextId() => Volatile.Read(ref _nextId) + 1;
+
+    /// <summary>Ids up to <paramref name="id"/> are taken (handed-over panes keep theirs): new panes get higher ones.</summary>
+    public static void ReserveIds(int id)
+    {
+        int seen;
+        while ((seen = Volatile.Read(ref _nextId)) < id && Interlocked.CompareExchange(ref _nextId, id, seen) != seen) { /* raced: read again */ }
+    }
     public Terminal Term { get; }
     /// <summary>Replaced by <see cref="Respawn"/> (tmux respawn-pane); main thread only.</summary>
     public Pty.Pty Pty { get; private set; }
@@ -152,8 +159,13 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     /// <summary>Reflow generation the pane's UI state (selection, hover, ...) refers to (see ReflowInvalidation).</summary>
     public int SeenReflowCount;
 
-    public Pane(Terminal term, Pty.Pty pty)
+    public Pane(Terminal term, Pty.Pty pty) : this(term, pty, Interlocked.Increment(ref _nextId)) { }
+
+    /// <summary>A pane with a given id: one handed over by the erikterm this process replaced (Upgrade/), which its shell knows it by.</summary>
+    public Pane(Terminal term, Pty.Pty pty, int id)
     {
+        Id = id;
+        ReserveIds(id);
         Term = term;
         Pty = pty;
         SeenBellCount = term.BellCount;
@@ -335,6 +347,25 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
         Held = false;
         StartReader(gate, wake);
     }
+
+    /// <summary>
+    /// The upgrade restart couldn't go ahead after the pane's pty was handed over (Upgrade/UpgradeRestart.cs): the pane
+    /// takes the same program back through <paramref name="pty"/> (adopted from the handoff copy) and reads it again.
+    /// </summary>
+    public void TakeBack(Pty.Pty pty, Lock gate, Action wake)
+    {
+        lock (gate)
+        {
+            Pty = pty;
+            Term.Response = data => pty.WriteReply(data);
+        }
+        Volatile.Write(ref _exitCode, int.MinValue);
+        Exited = false;
+        StartReader(gate, wake);
+    }
+
+    /// <summary>A handed-over pane whose program had already exited: the status its exit bar shows.</summary>
+    public void PresetExitCode(int code) => Interlocked.CompareExchange(ref _exitCode, code, int.MinValue);
 
     /// <summary>Debug script exit:N — the program "exits" with status N (it is hung up; N is what the window sees).</summary>
     public void SimulateExit(int code)

@@ -79,6 +79,7 @@ internal sealed class ActionDispatcher(
         switch (action.Name)
         {
             case "ReloadConfiguration": window.ReloadConfiguration(); break;
+            case "RestartKeepShells": window.RestartKeepShells(); break; // Upgrade/UpgradeRestart.cs
             case "IncreaseFontSize" or "DecreaseFontSize" or "ResetFontSize": panes.ZoomFont(action.Name); break;
             case "SpawnWindow": window.SpawnWindow(); break;
             case "ShowAbout": about.Show(); break; // Windowing/AboutPanel.cs

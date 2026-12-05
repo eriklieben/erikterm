@@ -135,6 +135,8 @@ internal interface IWindowHost : IWindowSurface, IWindowPanes<Pane>, ITabSync, I
     void ApplyLayout(bool animate, float durationMs);
     void ApplyFontSize();
     Pane SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare = null);
+    /// <summary>A pane handed over by the erikterm this process replaced; null (its process hung up) when it can't be adopted.</summary>
+    Pane? AdoptPane(Upgrade.HandoffPane live, RectI area);
     Pane? Split(SplitAxis axis, IReadOnlyList<string>? command = null);
     void ClosePane(Pane pane);
     Pane? PaneAt(float x, float y);
@@ -186,6 +188,8 @@ internal interface IWindowHost : IWindowSurface, IWindowPanes<Pane>, ITabSync, I
     string? ShortcutText(string action);
     void OpenConfigFile();
     void ReloadConfiguration();
+    /// <summary>Restart erikterm (Keep Shells): into the installed binary, every pane handed over (Upgrade/).</summary>
+    void RestartKeepShells();
     void CloseOverlaysAfterError(long now);
 
     // Other windows (App.TearOff.cs, App.Process.cs)

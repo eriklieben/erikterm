@@ -41,6 +41,9 @@ Split a window into panes and tabs, and reach every action from the keyboard. If
 | `Ctrl+Shift+R` | Reload the config |
 | `Shift+Enter` | New line in Claude Code ([see below](#shiftenter-in-claude-code)) |
 
+*Restart erikterm (Keep Shells)* in the palette (action `RestartKeepShells`, unbound) switches to a newly installed
+version without stopping your shells; see [Sessions](sessions.md#updating-without-losing-your-shells). Linux and macOS.
+
 *Help › About erikterm* (palette or right-click menu) shows the version, renderer, fonts, session and third-party
 licenses; `Ctrl+C` copies the diagnostics.
 

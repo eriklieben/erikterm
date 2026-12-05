@@ -50,6 +50,8 @@ internal sealed class SessionTab
     public int Focused { get; set; }
     public int? Zoomed { get; set; }
     public SessionNode Layout { get; set; } = new();
+    /// <summary>Only in a handoff file (Upgrade/): the tab's id, which the tmux emulation shows as its window id.</summary>
+    public int? Id { get; set; }
 }
 
 /// <summary>A layout node: a leaf with <see cref="Pane"/>, or a split with <see cref="First"/>/<see cref="Second"/>.</summary>
@@ -77,6 +79,8 @@ internal sealed class SessionPane
     public SessionContainer? Container { get; set; }
     /// <summary>restore_scrollback_lines: the last lines of the pane, text with SGR, oldest first.</summary>
     public List<string>? Scrollback { get; set; }
+    /// <summary>Only in a handoff file (Upgrade/HandoffModel.cs): the running pane itself, adopted instead of spawned.</summary>
+    public Upgrade.HandoffPane? Live { get; set; }
 }
 
 /// <summary>What "Resume N agents" needs (Agents/WindowAgentResume.cs): which agent, and its own session id.</summary>

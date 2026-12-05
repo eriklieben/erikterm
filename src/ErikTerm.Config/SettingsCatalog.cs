@@ -64,6 +64,7 @@ public static class SettingsCatalog
     private static readonly string[] WindowsOnly = ["windows"];
     private static readonly string[] Borderless = ["windows", "macos"];
     private static readonly string[] MacOnly = ["macos"];
+    private static readonly string[] Unix = ["linux", "macos"];
 
     private static SettingInfo Toggle(string group, string key, string label, bool value, string help) =>
         new(key, group, label, help, SettingKind.Toggle, value ? "true" : "false");
@@ -295,6 +296,9 @@ public static class SettingsCatalog
             "When one of these was running in a pane, it's started again on restore."),
         Number(Session, "restore_scrollback_lines", "Scrollback to bring back", 0, new(0, 100_000, 100, "lines"),
             "The last lines of each pane are saved and shown again on restore. 0 saves none."),
+        Choice(Session, "update_restart", "When a new version is installed", "ask", ["ask", "never"],
+            "ask: the window offers to restart into it; every shell and agent keeps running. never: no offer (the palette's Restart erikterm (Keep Shells) still works).")
+            with { Platforms = Unix },
 
         Choice(Closing, "window_close_confirmation", "Ask before closing", "AlwaysPrompt", ["AlwaysPrompt", "NeverPrompt"],
             "AlwaysPrompt: closing a pane, tab or window that runs a program or a coding agent asks first."),

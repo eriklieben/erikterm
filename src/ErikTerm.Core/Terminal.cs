@@ -27,7 +27,7 @@ public delegate void ResponseWriter(ReadOnlySpan<byte> data);
 /// styled export (<see cref="StyledTextExport"/>).
 /// </para>
 /// </summary>
-public sealed class Terminal : ISynchronizedOutputTarget, ILinkedRows, ITerminalLines, IImageGrid
+public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, ITerminalLines, IImageGrid
 {
     /// <summary>Parser callback adapter; a struct so the parser is specialised for it (see VtParser).</summary>
     private readonly struct Sink(Terminal t) : IVtHandler

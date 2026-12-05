@@ -12,7 +12,17 @@ internal sealed class Tab : ITabView
 {
     private static int _nextId;
 
-    public int Id { get; } = Interlocked.Increment(ref _nextId);
+    public int Id { get; }
+
+    public Tab() => Id = Interlocked.Increment(ref _nextId);
+
+    /// <summary>A tab handed over by the erikterm this process replaced (Upgrade/): it keeps its id (the tmux emulation's window id).</summary>
+    public Tab(int id)
+    {
+        Id = id;
+        int seen;
+        while ((seen = Volatile.Read(ref _nextId)) < id && Interlocked.CompareExchange(ref _nextId, id, seen) != seen) { /* raced: read again */ }
+    }
     public LayoutTree<Pane> Layout = null!;
     public Pane Focused = null!;
     public Pane? Zoomed;

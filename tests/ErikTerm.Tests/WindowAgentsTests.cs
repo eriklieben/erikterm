@@ -199,6 +199,43 @@ public class WindowAgentsTests
     }
 
     [Test]
+    public async Task A_pane_handed_over_by_an_upgrade_restart_shows_its_state_without_notifying_again()
+    {
+        // Arrange: an agent that was already waiting when erikterm restarted into a new version
+        _window.IsFocused = false;
+        _pane.Agent.HandedOverAt = T0;
+        _pane.Foreground = AgentCatalog.ByStatusApp("claude-code");
+        Report(_pane, "blocked", ":kind=permission");
+
+        // Act
+        _sut.Tick(T0 + 100);
+
+        // Assert
+        await Assert.That(_pane.Agent.State).IsEqualTo(AgentState.Waiting);
+        await Assert.That(_process.Notifications.Items.Count).IsEqualTo(0);
+        await Assert.That(_window.Flashes.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task After_the_handover_a_new_question_notifies_as_usual()
+    {
+        // Arrange
+        _window.IsFocused = false;
+        _pane.Agent.HandedOverAt = T0;
+        _pane.Foreground = AgentCatalog.ByStatusApp("claude-code");
+        Report(_pane, "working");
+        _sut.Tick(T0 + 100);
+        long later = T0 + AgentPane.HandoverQuietMs + 1000;
+
+        // Act
+        Report(_pane, "blocked", ":kind=permission");
+        _sut.Tick(later);
+
+        // Assert
+        await Assert.That(_process.Notifications.Items.Count).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task Waiting_in_the_focused_pane_stays_quiet()
     {
         // Arrange

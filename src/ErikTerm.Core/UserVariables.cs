@@ -43,4 +43,14 @@ internal sealed class UserVariables
         if (_vars.Count >= Terminal.MaxUserVars && !_vars.ContainsKey(name)) return;
         _vars[name] = value;
     }
+
+    /// <summary>Takes variables a snapshot carried (TerminalSnapshot), within the same limits as OSC 1337.</summary>
+    public void Load(IReadOnlyDictionary<string, string> vars)
+    {
+        foreach (var (name, value) in vars)
+        {
+            if (_vars.Count >= Terminal.MaxUserVars) return;
+            if (name.Length is > 0 and <= Terminal.MaxUserVarName && Encoding.UTF8.GetByteCount(value) <= Terminal.MaxUserVarValue) _vars[name] = value;
+        }
+    }
 }

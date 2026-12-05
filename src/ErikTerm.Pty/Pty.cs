@@ -148,6 +148,32 @@ public sealed class Pty : IDisposable
     }
 
     /// <summary>
+    /// Linux / macOS: a pty master <paramref name="fd"/> and its child <paramref name="pid"/> that this process inherited
+    /// (the upgrade restart, App/Upgrade/). Throws when the descriptor isn't a pty master or the process isn't our
+    /// child; the caller then hangs the child up (<see cref="HangupProcess"/>). Not supported on Windows.
+    /// </summary>
+    public static Pty Adopt(int fd, int pid)
+    {
+        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("ConPTY sessions can't be handed to another process");
+        return new Pty(UnixPty.Adopt(fd, pid));
+    }
+
+    /// <summary>
+    /// The upgrade restart: a copy of the master descriptor that survives exec, for the next process to
+    /// <see cref="Adopt"/>. Dispose this Pty afterwards (not <see cref="Hangup"/>): the child keeps running and its
+    /// output waits in the pty, unread by this process's reader, which stops. -1 on Windows or once disposed.
+    /// </summary>
+    public int DuplicateForHandoff() => !OperatingSystem.IsWindows() && _backend is UnixPty unix ? unix.DuplicateMaster() : -1;
+
+    /// <summary>Sends SIGHUP to <paramref name="pid"/> and closes <paramref name="fd"/> (if &gt;= 0): a handed-over pane that couldn't be adopted, closed like a normal close would.</summary>
+    public static void HangupProcess(int pid, int fd)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        if (pid > 0) Native.kill(pid, Native.SIGHUP);
+        if (fd >= 0) Native.close(fd);
+    }
+
+    /// <summary>
     /// The parent's environment minus other terminals' identity variables, plus COLORTERM=truecolor and
     /// TERM_PROGRAM=erikterm. Linux: TERM=xterm-256color. Windows: TERM is removed and not set — see
     /// the comment in the body. On Windows the dictionary compares keys case-insensitively, like the OS.

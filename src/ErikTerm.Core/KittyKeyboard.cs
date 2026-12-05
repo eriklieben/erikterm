@@ -68,4 +68,19 @@ internal sealed class KittyKeyboardStack
         Array.Clear(_entries);
         _depth = 0;
     }
+
+    /// <summary>The pushed entries, bottom first (the upgrade restart's snapshot: TerminalSnapshot).</summary>
+    public List<int> Entries()
+    {
+        var list = new List<int>(_depth);
+        for (int i = 1; i <= _depth; i++) list.Add((int)_entries[i]);
+        return list;
+    }
+
+    /// <summary>Replaces the stack with <paramref name="entries"/> (bottom first), as <see cref="Entries"/> gave them.</summary>
+    public void Load(List<int> entries)
+    {
+        Reset();
+        foreach (int flags in entries.Take(MaxDepth)) Push(flags);
+    }
 }

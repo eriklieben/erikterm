@@ -327,6 +327,8 @@ internal sealed unsafe class TermWindow
         /// <summary>Desktop position in points; compositors that place windows themselves (Wayland) ignore it.</summary>
         public (int X, int Y)? Position;
         public bool Quiet;
+        /// <summary><see cref="Restore"/> comes from the erikterm this process replaced: its panes are running (Upgrade/).</summary>
+        public bool Handoff;
         /// <summary>erikterm --layout: the layout's tab (the only one, or after the restored ones).</summary>
         public LayoutPlan? Layout;
     }
@@ -334,7 +336,7 @@ internal sealed unsafe class TermWindow
     /// <summary>Creates the SDL window and renderer and fills it (was the first half of App.Run).</summary>
     public void Open(OpenOptions o)
     {
-        _session.PrepareRestore(o.Restore); // saved tabs + font zoom (Windowing/WindowSession.cs)
+        _session.PrepareRestore(o.Restore, o.Handoff); // saved tabs + font zoom (Windowing/WindowSession.cs)
         if (o.Command is not null) SavesSession = false;
         bool restored = false;
         try
@@ -461,14 +463,7 @@ internal sealed unsafe class TermWindow
         // LaunchArgv stays the plain command: a restart injects again (Windowing/ExitHoldFlow.cs).
         string[] spawnArgv = command is null && !fromTmux ? WithShellIntegration(argv, env) : argv;
 
-        var term = new Terminal(cols, rows, _settings.ScrollbackLines);
-        if (env.TryGetValue("TERM", out var termName)) term.TerminalName = termName; // XTGETTCAP TN
-        ApplySchemeTo(term);
-        term.DefaultCursorShape = _settings.CursorShape;
-        term.DefaultCursorBlink = _settings.CursorBlinks;
-        term.AllowImageFiles = _settings.AllowKittyFileTransmission; // kitty t=f/t=t/t=s (off by default)
-        (term.CellPixelWidth, term.CellPixelHeight) = (_fonts.CellWidth, _fonts.CellHeight); // image sizing
-        _osc52.Attach(term); // OSC 52 (WindowFeatures/WindowOsc52.cs)
+        var term = NewTerminal(cols, rows, env.GetValueOrDefault("TERM"));
         prepare?.Invoke(term);
         var pty = Pty.Pty.Spawn(new PtyOptions
         {
@@ -483,6 +478,57 @@ internal sealed unsafe class TermWindow
         pane.Alerts = new OutputAlertMatcher(_app.OutputAlerts); // [[alert]]: completed lines, on the reader thread
         term.Response = data => pty.WriteReply(data); // queued and capped: never blocks the reader under the lock
         pane.StartReader(_lock, Wake);
+        return pane;
+    }
+
+    /// <summary>A pane's terminal, set up from the settings; <paramref name="termName"/> is the TERM its program gets (XTGETTCAP TN).</summary>
+    private Terminal NewTerminal(int cols, int rows, string? termName)
+    {
+        var term = new Terminal(cols, rows, _settings.ScrollbackLines);
+        if (termName is not null) term.TerminalName = termName;
+        ApplySchemeTo(term);
+        term.DefaultCursorShape = _settings.CursorShape;
+        term.DefaultCursorBlink = _settings.CursorBlinks;
+        term.AllowImageFiles = _settings.AllowKittyFileTransmission; // kitty t=f/t=t/t=s (off by default)
+        (term.CellPixelWidth, term.CellPixelHeight) = (_fonts.CellWidth, _fonts.CellHeight); // image sizing
+        _osc52.Attach(term); // OSC 52 (WindowFeatures/WindowOsc52.cs)
+        return term;
+    }
+
+    /// <summary>
+    /// A pane the erikterm this process replaced handed over (Upgrade/UpgradeRestart.cs): its pty and process are
+    /// adopted, its terminal rebuilt from the snapshot, and it keeps its id. Null when the pty can't be adopted; the
+    /// process is hung up then, as closing the pane would, and the caller starts a shell in its place.
+    /// </summary>
+    private Pane? AdoptPane(Upgrade.HandoffPane live, RectI area)
+    {
+        int cols = Math.Max(2, area.W / _fonts.CellWidth), rows = Math.Max(1, area.H / _fonts.CellHeight);
+        Pty.Pty pty;
+        try
+        {
+            pty = Pty.Pty.Adopt(live.Fd, live.Pid);
+        }
+        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
+        {
+            Upgrade.UpgradeRestart.NoteFailed(live, ex.Message);
+            return null;
+        }
+        var term = NewTerminal(Math.Max(2, live.Terminal.Columns), Math.Max(1, live.Terminal.Rows), ChildEnvironment().GetValueOrDefault("TERM"));
+        term.RestoreSnapshot(live.Terminal);
+        if (term.Columns != cols || term.Rows != rows) term.Resize(cols, rows);
+        var pane = new Pane(term, pty, live.Id)
+        {
+            LaunchArgv = [.. live.LaunchArgv], LaunchCwd = live.LaunchCwd, CloseOnExit = live.CloseOnExit, CreatedByTmux = live.CreatedByTmux,
+            TmuxTitle = live.TmuxTitle, LaunchedAgent = live.LaunchedAgent,
+            Teammate = live.Teammate is { } t ? new Teammate { LeadId = t.LeadId, Name = t.Name, Team = t.Team, AgentId = t.AgentId, Color = t.Color, Parked = t.Parked, Confirmed = t.Confirmed } : null,
+        };
+        if (live.ExitCode is int code) pane.PresetExitCode(code);
+        pane.Agent.HandedOverAt = Now; // its status comes back without notifying again (Agents/WindowAgents.cs)
+        try { pty.Resize(cols, rows); }
+        catch (IOException) { /* the layout sets the size again */ }
+        term.Response = data => pty.WriteReply(data);
+        pane.StartReader(_lock, Wake);
+        Upgrade.UpgradeRestart.NoteAdopted(live);
         return pane;
     }
 
@@ -1825,6 +1871,37 @@ internal sealed unsafe class TermWindow
     internal (int W, int H) SizePoints => _session.WindowPoints();
     internal (int X, int Y)? Position => _session.Position;
     internal SessionWindow? CaptureWindow(bool includeScrollback) => _session.CaptureWindow(includeScrollback);
+    /// <summary>This window with its running panes, for the upgrade restart's handoff file (Windowing/WindowSession.cs).</summary>
+    internal SessionWindow? CaptureHandoff(IReadOnlyDictionary<Pane, int> fds) => _session.CaptureHandoff(fds);
+
+    /// <summary>Every pane of every tab of this window, the active tab's too (the upgrade restart hands them all over).</summary>
+    internal List<Pane> AllPanes()
+    {
+        _tabCtl.SyncActive();
+        var list = new List<Pane>();
+        foreach (var tab in _tabs.Items) if (tab.Layout is not null) list.AddRange(tab.Layout.LeafList);
+        return list;
+    }
+
+    private const string UpgradeBarKey = "upgrade-restart";
+
+    /// <summary>The info bar that offers the restart into a new version (Upgrade/UpgradeRestart.cs).</summary>
+    internal void ShowUpgradeOffer(string text, string? detail, Action restart, Action later)
+    {
+        _infoBar.Show(new InfoBarMessage
+        {
+            Key = UpgradeBarKey, Tone = InfoBarTone.Accent, Icon = Icons.Info, Text = text, Detail = detail,
+            Buttons = [new InfoBarButton("Restart", restart, primary: true), new InfoBarButton("Later", later)],
+            Dismissed = later,
+        }, _theme, Now);
+        _redraw = true;
+    }
+
+    internal void HideUpgradeOffer()
+    {
+        _infoBar.Remove(UpgradeBarKey, Now);
+        _redraw = true;
+    }
 
     /// <summary>Font problems found when this window's fonts were loaded (a family that isn't installed, …).</summary>
     internal IReadOnlyList<string> FontWarnings => _fonts?.Warnings ?? [];
@@ -1878,6 +1955,7 @@ internal sealed unsafe class TermWindow
     void IWindowHost.ApplyLayout(bool animate, float durationMs) => ApplyLayout(animate, durationMs);
     void IWindowHost.ApplyFontSize() => ApplyFontSize();
     Pane IWindowHost.SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare) => SpawnPane(command, cwd, area, prepare);
+    Pane? IWindowHost.AdoptPane(Upgrade.HandoffPane live, RectI area) => AdoptPane(live, area);
     Pane? IWindowHost.Split(SplitAxis axis, IReadOnlyList<string>? command) => Split(axis, command);
     void IWindowHost.ClosePane(Pane pane) => ClosePane(pane);
     Pane? IWindowHost.PaneAt(float x, float y) => PaneAt(x, y);
@@ -1931,6 +2009,7 @@ internal sealed unsafe class TermWindow
     string? IWindowHost.ShortcutText(string action) => _commands.ShortcutText(action);
     void IWindowHost.OpenConfigFile() => _commands.OpenConfigFile();
     void IWindowHost.ReloadConfiguration() => _app.OnConfigChanged();
+    void IWindowHost.RestartKeepShells() => _app.RequestUpgradeRestart(this);
     void IWindowHost.CloseOverlaysAfterError(long now) => CloseOverlaysAfterError(now);
 
     /// <summary>A new window where the focused pane is: in its container too, when it is in one (WindowFeatures/WindowContainers.cs).</summary>

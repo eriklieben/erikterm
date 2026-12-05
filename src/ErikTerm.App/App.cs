@@ -9,6 +9,7 @@ using ErikTerm.App.Panes;
 using ErikTerm.App.Search;
 using ErikTerm.App.Session;
 using ErikTerm.App.Ui;
+using ErikTerm.App.Upgrade;
 using ErikTerm.App.Vim;
 using ErikTerm.App.WindowFeatures;
 using ErikTerm.App.Worktrees;
@@ -31,7 +32,7 @@ namespace ErikTerm.App;
 /// </summary>
 #pragma warning disable S6640 // Native interop: the SDL event loop passes event structs by pointer (WaitEventTimeout, PushEvent).
 internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOwner, IDebugScriptOwner, INotificationProcess, IAgentProcess<Pane>,
-    Tabs.ITabSwitcherProcess, IVimProcess, IWorktreeProcess<Pane>
+    Tabs.ITabSwitcherProcess, IVimProcess, IWorktreeProcess<Pane>, IUpgradeOwner
 #pragma warning restore S6640
 {
     /// <summary>--new-process: don't hand this launch to a running erikterm (single_instance).</summary>
@@ -62,6 +63,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     private readonly FramePacer _pacer;
     private readonly LiveResizeWatch _liveResize;
     private readonly SystemCursors _cursors = new();
+    private readonly UpgradeRestart _upgrade;
 
     /// <summary>Guards every terminal: reader threads feed under it, the main thread reads and draws under it.</summary>
     internal readonly Lock Lock = new();
@@ -102,28 +104,60 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
         _script = new DebugScript(this, _tearOff);
         _pacer = new FramePacer(Windows, _errors, _tearOff);
         _liveResize = new LiveResizeWatch(this, _pacer);
+        _upgrade = new UpgradeRestart(this);
     }
 
     private static long Now => Environment.TickCount64;
 
     // ==== Startup ==============================================================================
 
+    /// <summary>
+    /// --layout NAME: the plan for its tab (null without --layout), or false after saying in the terminal that asked why
+    /// the file can't open.
+    /// </summary>
+    private bool TryPlanLayout(out LayoutPlan? layout)
+    {
+        layout = null;
+        if (LayoutName is not { } layoutName) return true;
+        layout = WindowLayouts.Plan(ConfigPath, layoutName, Environment.CurrentDirectory, out string? layoutError);
+        if (layout is not null) return true;
+        Console.Error.WriteLine($"erikterm: --layout {layoutName}: {layoutError}");
+        return false;
+    }
+
+    /// <summary>
+    /// The windows a start opens: the previous erikterm's (an upgrade restart), else the saved session's (--layout's tab
+    /// in the first), else one new window.
+    /// </summary>
+    private void OpenFirstWindows(HandoffFile? handoff, bool handedOver, List<SessionWindow> restore, LayoutPlan? layout)
+    {
+        if (handoff is not null) OpenHandedOver(handoff);
+        else if (restore.Count > 0)
+        {
+            for (int i = 0; i < restore.Count; i++)
+                CreateWindow(new TermWindow.OpenOptions { Restore = restore[i], Quiet = i > 0, Layout = i == 0 ? layout : null });
+            restore.Clear();
+        }
+        else CreateWindow(new TermWindow.OpenOptions { Command = handedOver ? null : _command, Layout = layout });
+        if (handedOver) UpgradeRestart.FinishIncoming(handoff, Windows.Count > 0 ? Windows[0] : null); // hangs up what wasn't adopted
+    }
+
     public int Run()
     {
         _config.LoadInitial();
+        // An upgrade restart: the previous erikterm exec'd into this one and handed its panes over (Upgrade/UpgradeRestart.cs).
+        var handoff = UpgradeRestart.TakeIncoming();
+        bool handedOver = UpgradeRestart.Incoming is not null;
         // --layout: a file that can't open is reported here, in the terminal that asked, before anything starts.
         LayoutPlan? layout = null;
-        if (LayoutName is { } layoutName && (layout = WindowLayouts.Plan(ConfigPath, layoutName, Environment.CurrentDirectory, out string? layoutError)) is null)
-        {
-            Console.Error.WriteLine($"erikterm: --layout {layoutName}: {layoutError}");
-            return 1;
-        }
+        if (!handedOver && !TryPlanLayout(out layout)) return 1;
         // single_instance: a window in the running erikterm instead (Ipc/LaunchForwarder.cs); --layout: a tab there
-        if (!NewProcess && Settings.SingleInstance && LaunchForwarder.TryForward(_command, ConfigPath, _config.Overrides, WindowClass, LayoutName)) return 0;
+        if (!handedOver && !NewProcess && Settings.SingleInstance && LaunchForwarder.TryForward(_command, ConfigPath, _config.Overrides, WindowClass, LayoutName)) return 0;
         _accessibility.StartRead(); // Linux: gsettings / the portal while SDL starts
         (Rendering.FontLocator.Current as Rendering.FontconfigLocator)?.Prefetch(Settings.Font); // runs while SDL starts
         _recent.Apply(Settings.RememberCommands); // recent commands and directories
-        var restore = Settings.RestoreSession && _command is null && !NoRestore ? _session.LoadRestorable() : []; // saved windows
+        // Saved windows; after a failed handoff the session the previous process saved just before.
+        var restore = Settings.RestoreSession && handoff is null && (handedOver || (_command is null && !NoRestore)) ? _session.LoadRestorable() : [];
         _script.LoadFile();
 
         // SDL_VIDEO_WAYLAND_PREFER_LIBDECOR stays off: libdecor loads GTK (60 ms of startup, 26 MB). SDL still uses it by
@@ -145,13 +179,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             // Control socket for `erikterm cli`; before the first pane spawns. remote_control = "off": none at all.
             if (Settings.RemoteControl != "off") _socket.Start();
 
-            if (restore.Count > 0)
-            {
-                for (int i = 0; i < restore.Count; i++)
-                    CreateWindow(new TermWindow.OpenOptions { Restore = restore[i], Quiet = i > 0, Layout = i == 0 ? layout : null });
-                restore.Clear();
-            }
-            else CreateWindow(new TermWindow.OpenOptions { Command = _command, Layout = layout });
+            OpenFirstWindows(handoff, handedOver, restore, layout);
             _session.Started = true;
 
             _config.Watch();
@@ -168,14 +196,34 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             _config.Dispose(); // the config and scheme file watchers
             _socket.Stop();
             _tearOff.HideGhost();
+            bool handingOver = UpgradeRestart.Pending is not null; // the panes go on in the next process (Program execs it)
             for (int i = Windows.Count - 1; i >= 0; i--)
             {
                 var w = Windows[i];
                 Windows.Remove(w);
-                w.Destroy(disposePanes: !w.PanesMoved);
+                w.Destroy(disposePanes: !w.PanesMoved && !handingOver);
             }
             Sdl.Quit();
         }
+    }
+
+    /// <summary>The windows the previous process handed over, with their running panes; one that fails to open is skipped.</summary>
+    private void OpenHandedOver(HandoffFile handoff)
+    {
+        for (int i = 0; i < handoff.Windows.Count; i++)
+        {
+            var saved = handoff.Windows[i];
+            try
+            {
+                var w = CreateWindow(new TermWindow.OpenOptions { Restore = saved.Window, Handoff = true, Quiet = i > 0 });
+                w.SavesSession = saved.SavesSession;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException)
+            {
+                Console.Error.WriteLine($"erikterm: couldn't reopen a window after the restart: {ex.Message}");
+            }
+        }
+        if (Windows.Count == 0) CreateWindow(new TermWindow.OpenOptions());
     }
 
     /// <summary>Run's cleanup, while the windows are still open: the signals go, then the session is saved (or forgotten).</summary>
@@ -190,7 +238,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             Console.Error.WriteLine($"erikterm: session: {ex.Message}");
             return;
         }
-        _session.SaveOnExit();
+        if (UpgradeRestart.Pending is null) _session.SaveOnExit(); // a restart saved it before handing the panes over
     }
 
     // ==== Windows ==============================================================================
@@ -275,7 +323,11 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     {
         Windows.Focus(w);
         _accessibility.RequestRead(); // back from the system's settings, perhaps
+        _upgrade.OnWindowFocused(w); // a new version installed meanwhile? (Upgrade/UpgradeRestart.cs)
     }
+
+    /// <summary>Restart erikterm (Keep Shells), asked for in <paramref name="w"/> (Upgrade/UpgradeRestart.cs).</summary>
+    internal void RequestUpgradeRestart(TermWindow w) => _upgrade.Request(w);
 
     public void Wake()
     {
@@ -460,7 +512,11 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
 
     // Session (Session/SessionKeeper.cs) and recent commands (Session/RecentKeeper.cs)
     /// <summary>Hook from TermWindow.BuildCommands (toasts go to that window).</summary>
-    internal void AddSessionCommands(List<Command> list, TermWindow w) => _session.AddCommands(list, w.Toast);
+    internal void AddSessionCommands(List<Command> list, TermWindow w)
+    {
+        _session.AddCommands(list, w.Toast);
+        _upgrade.AddCommands(list, w); // Restart erikterm (Keep Shells)
+    }
     /// <summary>Recent commands and directories of every window; null while remember_commands is off.</summary>
     internal RecentHistory? Recent => _recent.Recent;
     /// <summary>Clear Recent Commands and Directories (palette).</summary>
@@ -533,6 +589,14 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
         for (int i = 0; i < Windows.Count; i++) Windows[i].ApplyReloadedSettings(old); // Windowing/ActionDispatcher.cs
     }
     TermWindow ITearOffOwner.NewWindow() => new(this);
+
+    Lock IUpgradeOwner.TerminalLock => Lock;
+    void IUpgradeOwner.SaveSessionBeforeUpgrade() => _session.SaveOnExit();
+    void IUpgradeOwner.QuitForUpgrade()
+    {
+        _quit = true;
+        Wake();
+    }
     void ITearOffOwner.RetargetScript(TermWindow w) => _script.Target = w;
 
     void IConfigOwner.ApplyReloadedSettings(Settings old)

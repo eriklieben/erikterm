@@ -32,6 +32,36 @@ you. A window started with another `--class` keeps its own `session-<class>.json
 - If two separate processes run, the one that saves last wins.
 - The palette has *Save Session Now* and *Forget Saved Session* (which also stops this process from saving).
 
+## Updating without losing your shells
+
+When a new version of erikterm is installed while it runs (a package update replaces `/usr/bin/erikterm`, an install
+script points `bin/erikterm` at a new build), the window you come back to says *erikterm was updated* with
+**Restart** and **Later**. Restart switches to the new version while every shell, program and coding agent keeps
+running: the same processes, the same windows, tabs and splits, the screen and scrollback as they were. Nothing
+restarts by itself; Later hides the offer until the next update.
+
+The palette's *Restart erikterm (Keep Shells)* does the same at any time (bind it with the `RestartKeepShells` action).
+
+```toml
+update_restart = "ask"   # "never": no offer when a new version is installed (the palette entry stays)
+```
+
+How it works: erikterm checks that the new binary starts (`--version`) and can take over (`--handoff-format`), then
+replaces itself with it in place (exec), so its process id stays and your shells keep their parent. The terminals
+are handed over open, together with a private file in erikterm's runtime directory that describes each pane; the
+new version reads and deletes it. If the new binary doesn't pass the check, nothing happens beyond an error message.
+If a pane can't be taken over, it is closed as if you had closed it and a fresh shell opens in its place; if the
+whole handover fails, the session that was saved just before comes back instead.
+
+What comes along: the text, colors and links on the screen and in the scrollback, the cursor, the alternate screen of
+a full-screen program, the modes programs set (mouse reporting, bracketed paste, keyboard protocol, …), titles,
+shell integration marks and agent status. What doesn't: images, and colors a program changed with OSC 4/10/11. A
+full-screen program may redraw once.
+
+Linux and macOS only. On Windows the console sessions of the panes can't be handed to another process, so the offer
+and the palette entry aren't there: quit and start erikterm again, and the [saved session](#what-is-restored) brings
+the layout back with fresh shells.
+
 ## Resuming coding agents
 
 A pane running a coding agent also records the agent's session. After a restart, the window shows a *Resume N agents*
