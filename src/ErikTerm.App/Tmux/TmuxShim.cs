@@ -37,7 +37,7 @@ internal sealed partial class TmuxShim
         _env = k => env.GetValueOrDefault(k);
         string? tmux = _env(TmuxEnvironment.TmuxVariable);
         _fakeSocket = TmuxEnvironment.IsFake(tmux) ? TmuxEnvironment.SocketOf(tmux) : null;
-        _send = send ?? (r => IpcClient.Send(_fakeSocket!, r));
+        _send = send ?? (r => IpcClient.Send(_fakeSocket!, r, Cli.CliMain.AskTimeout(r))); // send-keys / capture-pane may be asked about
         _callerPane = ParsePaneId(_env(TmuxEnvironment.PaneVariable)) ?? (int.TryParse(_env(IpcPaths.PaneVariable), out int p) ? p : null);
     }
 

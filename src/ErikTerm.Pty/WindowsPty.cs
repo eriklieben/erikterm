@@ -58,6 +58,19 @@ internal sealed unsafe class WindowsPty : IPtyBackend
     private sealed record ForegroundPick(long Snapshot, ProcessEntry? Entry);
 
     public int ProcessId { get; }
+
+    /// <summary>The pane's console host: every process on its pseudoconsole is attached to it, whoever started it.</summary>
+    public int SessionId
+    {
+        get
+        {
+            int host = Volatile.Read(ref _consoleHost);
+            if (host != 0 || Volatile.Read(ref _disposed) != 0) return host;
+            host = WindowsProcesses.ConsoleHostProcessId(_process);
+            Volatile.Write(ref _consoleHost, host);
+            return host;
+        }
+    }
     public int MasterFd => -1;
     public string? SlavePath => null;
     public int ForegroundProcessId => Foreground() is { } fg ? fg.Pid : -1;

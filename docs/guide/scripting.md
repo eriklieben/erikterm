@@ -35,9 +35,27 @@ erikterm cli wait-for-state --pane-id 4 --state done,waiting --timeout 10m   # p
 
 `erikterm cli --help` lists every flag. The exit status is 0 on success and 1 on error, with a message on stderr.
 
-Anything that can reach erikterm's control socket can type into, read and start programs in every pane. Only your
-user can reach it, which is no more than any program running as you can already do; a program in one pane can
-control the others. Don't run code you don't trust as your user.
+### Who may read and type into a pane
+
+Only your user can reach erikterm's control socket: it is a local socket in a folder only you can open, never a
+network port, and it isn't passed on into SSH sessions or containers. Any program running as you can still reach it,
+though, so a bad install script or a hijacked tool could read what another pane shows, or type into a pane where you
+are root or logged in to a server. `remote_control` decides how far that goes:
+
+| `remote_control` | |
+|---|---|
+| `ask` (default) | `send-text`, `get-text` and tmux's `send-keys` / `capture-pane` go straight through for the caller's own pane, the panes it opened (`split-pane`, `spawn`, tmux `split-window`) and its agent-team teammates. For any other pane a bar in its window asks first, saying who wants to read or type into which pane, and showing what would be typed: **Allow**, **Always for …** (that pane, until erikterm restarts) or **Deny**. The command waits for the answer, up to a minute, then fails. |
+| `full` | No questions, as before. `erikterm --remote-control` starts a process with this. |
+| `off` | No control socket at all. `erikterm cli`, the tmux emulation (agent teams), agent status reports and opening a window in the running erikterm stop working. Takes a restart; `erikterm --no-remote-control` starts a process with it. |
+
+erikterm knows who calls by asking the system which process is at the other end of the socket, and which pane that
+process runs in, never by what the request says, so a program can't pass itself off as another pane.
+
+**Agents using other panes.** To let a coding agent (Claude Code, Codex, Copilot…) read and type into any pane
+without asking, for example an agent that runs commands for you in a pane next to it, turn on
+**Allow Agents to Use Other Panes** in the command palette, for the running erikterm, or set
+`remote_control_agents = true`. It covers the panes where erikterm recognizes an agent, and every program running in
+them, such as an install script the agent started; turn it off again when you no longer need it.
 
 ### new-worktree
 
