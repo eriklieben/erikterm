@@ -91,6 +91,7 @@ internal sealed class AppRun : IAsyncDisposable
         github_status = false
         restore_session = false
         single_instance = false
+        remote_control = "full"
         os_notifications = "off"
         window_close_confirmation = "NeverPrompt"
         """;

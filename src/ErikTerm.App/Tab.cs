@@ -38,6 +38,7 @@ internal sealed class Tab : ITabView
     public bool Activity;
     public bool InContainer { get; set; } // a pane's shell runs in a container: the tab's container icon (WindowFeatures/WindowContainers.cs)
     public bool Unread;                   // a notification not looked at yet, from one of its panes (polled with the title)
+    public string? AlertMark;             // an action = "tab" output alert in one of its panes, not looked at yet: the dot's tab color (Notifications/WindowOutputAlerts.cs)
     public ErikTerm.Ui.AgentStatus.AgentState AgentState; // most urgent agent in the tab (Agents/WindowAgents.cs)
     public uint? ProgramColor;            // OSC 6 from its focused pane's program (Tabs/WindowTabColors.cs)
     public ErikTerm.Ui.ProgressReport Progress; // OSC 9;4 of its panes, combined (Windowing/WindowProgress.cs)

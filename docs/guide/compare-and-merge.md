@@ -36,6 +36,9 @@ erikterm review                                 # against the default branch
 erikterm review --base release/2.0              # against another branch
 ```
 
+To see what one coding agent turn changed, use **Show What This Agent Changed** (see
+[Coding agents](coding-agents.md#what-did-this-agent-change)).
+
 Changed files are on the left and the compare on the right (the list moves to the top below 100 columns). Like a PR,
 only this branch's changes count (`git diff <base>...HEAD`), and renames are detected. Files show A/M/D/R and line
 counts; a dot marks uncommitted changes.

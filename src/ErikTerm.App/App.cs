@@ -11,6 +11,7 @@ using ErikTerm.App.Session;
 using ErikTerm.App.Ui;
 using ErikTerm.App.Upgrade;
 using ErikTerm.App.Vim;
+using ErikTerm.App.WindowFeatures;
 using ErikTerm.App.Worktrees;
 using ErikTerm.Config;
 using ErikTerm.Core;
@@ -40,12 +41,16 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     internal static string? WindowClass { get; set; }
     /// <summary>--no-restore: start with a fresh window (it is still saved).</summary>
     internal static bool NoRestore { get; set; }
+    /// <summary>--layout NAME: open that project layout (layouts/NAME.toml) in a tab (WindowFeatures/WindowLayouts.cs).</summary>
+    internal static string? LayoutName { get; set; }
 
     private readonly string[]? _command;
     private readonly ProcessConfig _config;
     private readonly AccessibilityWatcher _accessibility;
     private readonly ControlSocket _socket;
     private readonly IpcRequests _ipc;
+    /// <summary>remote_control: agents' permission and the trusted panes, for every window (WindowFeatures/WindowPaneAccess.cs).</summary>
+    internal readonly WindowFeatures.PaneAccessPolicy PaneAccess = new();
     private readonly Func<IpcRequest, IpcResponse> _handleIpc;
     private readonly SessionKeeper _session;
     private readonly QuitSignals _quitSignals;
@@ -62,6 +67,19 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
 
     /// <summary>Guards every terminal: reader threads feed under it, the main thread reads and draws under it.</summary>
     internal readonly Lock Lock = new();
+    /// <summary>The user's last input in any window: the screensaver's shared idle time (Windowing/WindowScreensaver.cs).</summary>
+    internal readonly Windowing.ScreensaverClock ScreensaverClock = new();
+    private bool _onBattery;
+    private long _powerCheckedAt = long.MinValue;
+
+    /// <summary>Whether the computer runs on its battery (the screensaver's frame rate), asked of SDL at most every 30 seconds.</summary>
+    internal bool OnBattery(long now)
+    {
+        if (now - _powerCheckedAt < 30_000) return _onBattery;
+        _powerCheckedAt = now;
+        _onBattery = Native.Sdl.GetPowerInfo(0, 0) == Native.Sdl.POWERSTATE_ON_BATTERY;
+        return _onBattery;
+    }
 
     /// <summary>OSC 52 writes from reader threads; applied on the main thread by the window that has the pane (TickClipboard).</summary>
     internal readonly ConcurrentQueue<(Terminal Term, ClipboardTarget Target, string Text)> ClipboardWrites = new();
@@ -93,14 +111,48 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
 
     // ==== Startup ==============================================================================
 
+    /// <summary>
+    /// --layout NAME: the plan for its tab (null without --layout), or false after saying in the terminal that asked why
+    /// the file can't open.
+    /// </summary>
+    private bool TryPlanLayout(out LayoutPlan? layout)
+    {
+        layout = null;
+        if (LayoutName is not { } layoutName) return true;
+        layout = WindowLayouts.Plan(ConfigPath, layoutName, Environment.CurrentDirectory, out string? layoutError);
+        if (layout is not null) return true;
+        Console.Error.WriteLine($"erikterm: --layout {layoutName}: {layoutError}");
+        return false;
+    }
+
+    /// <summary>
+    /// The windows a start opens: the previous erikterm's (an upgrade restart), else the saved session's (--layout's tab
+    /// in the first), else one new window.
+    /// </summary>
+    private void OpenFirstWindows(HandoffFile? handoff, bool handedOver, List<SessionWindow> restore, LayoutPlan? layout)
+    {
+        if (handoff is not null) OpenHandedOver(handoff);
+        else if (restore.Count > 0)
+        {
+            for (int i = 0; i < restore.Count; i++)
+                CreateWindow(new TermWindow.OpenOptions { Restore = restore[i], Quiet = i > 0, Layout = i == 0 ? layout : null });
+            restore.Clear();
+        }
+        else CreateWindow(new TermWindow.OpenOptions { Command = handedOver ? null : _command, Layout = layout });
+        if (handedOver) UpgradeRestart.FinishIncoming(handoff, Windows.Count > 0 ? Windows[0] : null); // hangs up what wasn't adopted
+    }
+
     public int Run()
     {
         _config.LoadInitial();
         // An upgrade restart: the previous erikterm exec'd into this one and handed its panes over (Upgrade/UpgradeRestart.cs).
         var handoff = UpgradeRestart.TakeIncoming();
         bool handedOver = UpgradeRestart.Incoming is not null;
-        // single_instance: a window in the running erikterm instead (Ipc/LaunchForwarder.cs)
-        if (!handedOver && !NewProcess && Settings.SingleInstance && LaunchForwarder.TryForward(_command, ConfigPath, _config.Overrides, WindowClass)) return 0;
+        // --layout: a file that can't open is reported here, in the terminal that asked, before anything starts.
+        LayoutPlan? layout = null;
+        if (!handedOver && !TryPlanLayout(out layout)) return 1;
+        // single_instance: a window in the running erikterm instead (Ipc/LaunchForwarder.cs); --layout: a tab there
+        if (!handedOver && !NewProcess && Settings.SingleInstance && LaunchForwarder.TryForward(_command, ConfigPath, _config.Overrides, WindowClass, LayoutName)) return 0;
         _accessibility.StartRead(); // Linux: gsettings / the portal while SDL starts
         (Rendering.FontLocator.Current as Rendering.FontconfigLocator)?.Prefetch(Settings.Font); // runs while SDL starts
         _recent.Apply(Settings.RememberCommands); // recent commands and directories
@@ -124,17 +176,10 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             _accessibility.ApplyFirst(); // reduce motion, contrast, text size from the system (Host/AccessibilityWatcher.cs)
             _cursors.Create();
             _quitSignals.Register(); // SIGTERM / SIGHUP save the session
-            _socket.Start(); // control socket for `erikterm cli`; before the first pane spawns
+            // Control socket for `erikterm cli`; before the first pane spawns. remote_control = "off": none at all.
+            if (Settings.RemoteControl != "off") _socket.Start();
 
-            if (handoff is not null) OpenHandedOver(handoff);
-            else if (restore.Count > 0)
-            {
-                for (int i = 0; i < restore.Count; i++)
-                    CreateWindow(new TermWindow.OpenOptions { Restore = restore[i], Quiet = i > 0 });
-                restore.Clear();
-            }
-            else CreateWindow(new TermWindow.OpenOptions { Command = handedOver ? null : _command });
-            if (handedOver) UpgradeRestart.FinishIncoming(handoff, Windows.Count > 0 ? Windows[0] : null); // hangs up what wasn't adopted
+            OpenFirstWindows(handoff, handedOver, restore, layout);
             _session.Started = true;
 
             _config.Watch();
@@ -516,6 +561,19 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
 
     /// <summary>The process's notification center, in step with the current settings (Host/ProcessNotifications.cs).</summary>
     public NotificationCenter Notifications => _notifications.Center;
+
+    private readonly OutputAlertSet _outputAlerts = new();
+
+    /// <summary>[[alert]] rules for every pane's reader thread, in step with the current settings, and Pause Output Alerts.</summary>
+    public OutputAlertSet OutputAlerts
+    {
+        get
+        {
+            var rules = Settings.Alerts;
+            if (!ReferenceEquals(_outputAlerts.Rules, rules)) _outputAlerts.Rules = rules;
+            return _outputAlerts;
+        }
+    }
 
     // ==== The parts' and the windows' interfaces ===============================================
 

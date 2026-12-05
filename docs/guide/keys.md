@@ -16,9 +16,11 @@ Split a window into panes and tabs, and reach every action from the keyboard. If
 | `Ctrl+Shift+O` | Pane picker: press the letter shown on a pane |
 | `Ctrl+Shift+W` | Close the pane |
 | `Ctrl+Shift+A` | Every pane running a coding agent, waiting first; `Enter` jumps there |
+| `Ctrl+Shift+M` | The current lead's agent-team teammates; arrows and `Enter` open or park one |
 | `Ctrl+Shift+G` / `Ctrl+Shift+H` | New Agent Worktree / the repository's worktrees (see [Coding agents](coding-agents.md)) |
 | `Ctrl+Shift+B` | Notification history of every tab; `T` narrows it to this tab |
 | `Ctrl+Shift+Alt+I` | Broadcast input to all panes of the tab, and back |
+| `Ctrl+Shift+Alt+R` | [Record the pane](recording.md) to a `.cast` file, and stop |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / paste |
 | `Shift+Insert`, middle click | Paste the primary selection |
 | `Ctrl+Shift+Space` | Quick select: labels URLs, paths, hashes, IPs, UUIDs and numbers on screen. Type a label to copy, `Shift`+label to copy and paste, `Ctrl`+label to open the URL, file or commit. |
@@ -144,7 +146,11 @@ Bind keys in `[keys]` with wezterm's action names. *Show Key Bindings* in the pa
 "ALT+h"  = "AdjustPaneSize(Left, 3)"
 "CTRL+SHIFT+x" = "None"                    # disable a default
 "CTRL+ALT+1" = "ToggleAgentPane(1)"        # open / park Claude Code's first teammate
+"CTRL+ALT+w" = "OpenLayout(web)"           # open the project layout "web" in a new tab
 ```
+
+[Project layouts](layouts.md) have `SaveLayout`, `OpenLayout` (a name, or none for the list) and `DeleteLayout`; they
+have no default keys.
 
 For the same keys across Neovim splits, see
 [Scripting](scripting.md#neovim-smart-splitsnvim-across-neovim-splits-and-erikterm-panes).

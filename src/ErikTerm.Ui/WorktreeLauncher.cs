@@ -394,9 +394,11 @@ public sealed record WorktreeLaunchStep(IReadOnlyList<string> Argv, string? Mess
 /// erikterm starts each as the pane's own process when the previous one exits (no shell string, no typing into a shell
 /// that may still be starting, the same on every platform), so the agent is never quoted for a shell and the tab can't
 /// close when it exits. A failed setup skips the agent. Without an agent the shell comes right after the setup and is the
-/// last thing the pane runs.
+/// last thing the pane runs. Project layouts (Open Layout…) use the same sequence for a pane's command, without a setup;
+/// <c>program</c> is what the exit line calls it.
 /// </summary>
-public sealed class WorktreeLaunchPlan(IReadOnlyList<string>? setup, IReadOnlyList<string>? agent, IReadOnlyList<string> shell, string place = "this worktree")
+public sealed class WorktreeLaunchPlan(IReadOnlyList<string>? setup, IReadOnlyList<string>? agent, IReadOnlyList<string> shell, string place = "this worktree",
+    string program = "agent")
 {
     private enum Stage { Setup, Agent, Shell, Done }
 
@@ -427,7 +429,7 @@ public sealed class WorktreeLaunchPlan(IReadOnlyList<string>? setup, IReadOnlyLi
                 return new WorktreeLaunchStep(shell, $"\r\n\e[31m[setup failed ({Describe(exitCode)}){(agent is null ? "" : ": the agent was not started")}]\e[0m\r\n", true);
             case Stage.Agent:
                 _stage = Stage.Shell;
-                return new WorktreeLaunchStep(shell, $"\r\n\e[2m[agent exited ({Describe(exitCode)}): a shell in {place}]\e[0m\r\n", true);
+                return new WorktreeLaunchStep(shell, $"\r\n\e[2m[{program} exited ({Describe(exitCode)}): a shell in {place}]\e[0m\r\n", true);
             default:
                 _stage = Stage.Done;
                 return null;

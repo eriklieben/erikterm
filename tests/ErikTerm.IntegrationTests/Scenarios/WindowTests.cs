@@ -31,6 +31,7 @@ public class WindowTests
                 sleep:500
                 action:SplitVertical
                 sleep:500
+                wait-file:shells
                 action:ActivateCommandPalette
                 type:Rename Tab
                 key:enter
@@ -48,10 +49,13 @@ public class WindowTests
                 """,
         }))
         {
-            var split = await first.WaitForPanesAsync(p => p.Length == 3 && p.All(x => x.TabTitle() == "renamed-split"));
+            // The cds first, each until it lands: text sent before a new pane's shell reads input can be lost (seen on
+            // Windows). Only then the rename through the palette, so no shell is still starting while it runs (macOS).
+            var split = await first.WaitForPanesAsync(p => p.Length == 3);
             string[] ids = split.Select(p => p.Int("pane_id")).Order().Select(id => id.ToString()).ToArray();
-            for (int i = 0; i < ids.Length; i++)
-                await first.CliAsync("send-text", "--no-paste", "--pane-id", ids[i], $"cd '{Platform.ShPath(Folder(i))}'\r");
+            for (int i = 0; i < ids.Length; i++) await CdUntilThereAsync(first, ids[i], Folder(i));
+            first.Release("shells");
+            await first.WaitForPanesAsync(p => p.Length == 3 && p.All(x => x.TabTitle() == "renamed-split"));
             await first.CliAsync("send-text", "--no-paste", "--pane-id", ids[0], "printf '\\033]7;file://%s\\033\\\\' \"$PWD\"\r");
             await first.CliAsync("send-text", "--no-paste", "--pane-id", ids[1], "printf '\\033]2;program-title\\007'\r");
             await first.WaitForPanesAsync(p => Enumerable.Range(0, 3).All(i => p.Any(x => Platform.SamePath(x.Str("current_path"), Folder(i)))));
@@ -100,6 +104,27 @@ public class WindowTests
         await Assert.That(Platform.SamePath(fourthPath, fourth)).IsTrue().Because(savedText);
         second.Release("checked");
         await Checks.CleanExitAsync(second);
+    }
+
+    /// <summary>
+    /// Types a cd into a pane and waits until the pane reports that folder, typing it again a few times when it doesn't
+    /// land: text that reaches a pane before its shell reads input can be lost.
+    /// </summary>
+    private static async Task CdUntilThereAsync(AppRun run, string paneId, string folder)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            await run.CliAsync("send-text", "--no-paste", "--pane-id", paneId, $"cd '{Platform.ShPath(folder)}'\r");
+            try
+            {
+                await run.WaitForPanesAsync(p => p.Any(x => x.Int("pane_id").ToString() == paneId && Platform.SamePath(x.Str("current_path"), folder)), 5_000);
+                return;
+            }
+            catch (TimeoutException) when (attempt < 4)
+            {
+                // the shell wasn't reading yet: once more
+            }
+        }
     }
 
     [Test]

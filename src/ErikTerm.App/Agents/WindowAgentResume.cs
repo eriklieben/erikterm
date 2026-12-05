@@ -22,13 +22,20 @@ internal interface IAgentResumeWindow<TPane> : IWindowPanes<TPane>, IWindowChrom
 /// restored pane, in every tab of the window. A pane that runs something else by then is left alone. Used or dismissed,
 /// the offer is gone, also from the next save; left alone, it survives the next restart with the panes it was about.
 /// <para>
+/// Panes that had the same session open (both resumed it, say) are offered it once: the pill counts sessions, the click
+/// starts each session in the first of its panes, and a toast says which panes it skipped. A session already resumed
+/// by another window of the process isn't started again either (<see cref="ResumedSessions"/>).
+/// </para>
+/// <para>
 /// The agent is started as the pane's own process and the shell comes back when it exits (the same sequence as a
 /// worktree launch, which needs no POSIX shell), never typed into the pane. TermWindow forwards its hook points here.
 /// </para>
 /// </summary>
-internal sealed class WindowAgentResume<TPane>(IAgentResumeWindow<TPane> window)
+internal sealed class WindowAgentResume<TPane>(IAgentResumeWindow<TPane> window, ResumedSessions? resumed = null)
     where TPane : class, IAgentPane
 {
+    private readonly ResumedSessions _resumed = resumed ?? new ResumedSessions();
+
     private const int CheckMs = 1000;
     private const int StartGraceMs = 10_000; // long enough for a resumed agent to show up in the foreground
 
@@ -55,11 +62,14 @@ internal sealed class WindowAgentResume<TPane>(IAgentResumeWindow<TPane> window)
 
     // ---- Saving and restoring ---------------------------------------------------------------------
 
-    /// <summary>Hook from CapturePane: what session.json records for the pane. An offer nobody answered yet stays saved.</summary>
+    /// <summary>
+    /// Hook from CapturePane: what session.json records for the pane, with the status line's session id or the one found
+    /// on disk (<see cref="AgentSessionTracker"/>). An offer nobody answered yet stays saved.
+    /// </summary>
     public SessionAgent? Capture(TPane pane)
     {
         var a = pane.Agent;
-        if (a.Usage?.SessionId is { } id && (a.Definition ?? pane.IdentifyForeground()) is { } agent && AgentResume.Command(agent.Id, id) is not null)
+        if (a.SessionId is { } id && (a.Definition ?? pane.IdentifyForeground()) is { } agent && AgentResume.Command(agent.Id, id) is not null)
             return new SessionAgent { Id = agent.Id, SessionId = id };
         return a.SavedAgent;
     }
@@ -95,7 +105,7 @@ internal sealed class WindowAgentResume<TPane>(IAgentResumeWindow<TPane> window)
     private bool Settled(TPane pane, long startedAt, long now)
     {
         var a = pane.Agent;
-        bool settled = window.FindPane(pane.Id) is null || a.Usage?.SessionId is not null || (a.Definition is null && now - startedAt > StartGraceMs);
+        bool settled = window.FindPane(pane.Id) is null || a.SessionId is not null || (a.Definition is null && now - startedAt > StartGraceMs);
         if (settled) a.SavedAgent = null;
         return settled;
     }
@@ -112,7 +122,7 @@ internal sealed class WindowAgentResume<TPane>(IAgentResumeWindow<TPane> window)
 
     private void Update(long now)
     {
-        int count = _offers.Count(o => AtShell(o.Pane));
+        int count = _offers.Where(o => AtShell(o.Pane)).Select(o => Key(o.Agent)).Distinct().Count();
         if (count != _count)
         {
             _count = count;
@@ -131,26 +141,39 @@ internal sealed class WindowAgentResume<TPane>(IAgentResumeWindow<TPane> window)
 
     // ---- The two answers --------------------------------------------------------------------------
 
-    /// <summary>The click on the pill: starts each agent. Nothing else calls this.</summary>
+    /// <summary>The click on the pill: starts each session once. Nothing else calls this.</summary>
     public void Resume()
     {
         var offers = _offers.ToArray();
         _offers.Clear();
         var problems = new List<string>();
-        int started = 0;
+        int started = 0, shared = 0, sessions = offers.Select(o => Key(o.Agent)).Distinct().Count();
         foreach (var offer in offers)
         {
-            if (Start(offer) is { } problem)
+            if (_resumed.Contains(Key(offer.Agent)))
+            {
+                offer.Pane.Agent.SavedAgent = null; // that session runs in another pane now
+                shared++;
+            }
+            else if (Start(offer) is { } problem)
             {
                 offer.Pane.Agent.SavedAgent = null;
                 if (!problems.Contains(problem)) problems.Add(problem);
             }
-            else started++;
+            else
+            {
+                _resumed.Add(Key(offer.Agent));
+                started++;
+            }
         }
         Update(Now);
+        if (shared > 0)
+            problems.Add(shared == 1 ? "1 pane had a session that is already open in another pane" : $"{shared} panes had sessions already open in another pane");
         if (problems.Count > 0)
-            window.Toast(ToastKind.Info, $"Resumed {started} of {offers.Length} agent{(offers.Length == 1 ? "" : "s")}", string.Join(" · ", problems));
+            window.Toast(ToastKind.Info, $"Resumed {started} of {sessions} agent{(sessions == 1 ? "" : "s")}", string.Join(" · ", problems));
     }
+
+    private static string Key(SessionAgent agent) => agent.Id + "\n" + agent.SessionId;
 
     /// <summary>Null when the agent started, else why it didn't.</summary>
     private string? Start(Offer offer)
@@ -231,4 +254,19 @@ internal sealed class WindowAgentResume<TPane>(IAgentResumeWindow<TPane> window)
         window.Redraw();
         return true;
     }
+}
+
+/// <summary>
+/// The sessions "Resume N agents" started in this process (agent id + session id), shared by its windows so the same
+/// session never runs twice. Main thread only, like the windows.
+/// </summary>
+internal sealed class ResumedSessions
+{
+    private readonly HashSet<string> _keys = [];
+
+    /// <summary>The one every window of the process uses.</summary>
+    public static ResumedSessions Process { get; } = new();
+
+    public bool Contains(string key) => _keys.Contains(key);
+    public void Add(string key) => _keys.Add(key);
 }

@@ -1,6 +1,7 @@
 using ErikTerm.App.Agents;
 using ErikTerm.App.Ipc;
 using ErikTerm.App.Panes;
+using ErikTerm.App.WindowFeatures;
 
 namespace ErikTerm.App.Host;
 
@@ -35,6 +36,7 @@ internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, Proc
                 case "agents": return Agents(); // every window's
                 case "wait-for-state": return WaitForState(r);
                 case "spawn" when r.NewWindow: return SpawnWindow(r);
+                case "send-text" or "get-text" or "send-to-agent" or "split-pane" or "spawn": IdentifyCaller(r); break; // WindowFeatures/WindowPaneAccess.cs
             }
             var w = WindowFor(r);
             var response = w.HandleIpc(r); // WindowFeatures/WindowIpc.cs
@@ -50,6 +52,28 @@ internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, Proc
             return IpcResponse.Failure(ex.Message);
         }
     }
+
+    /// <summary>Who sent a request that reads or types into a pane: its pane, whether an agent runs there, a name to show.</summary>
+    private void IdentifyCaller(IpcRequest r)
+    {
+        if (panes.PaneOfProcess(r.FromPid) is { } pane)
+        {
+            r.FromPaneId = pane.Id;
+            r.FromAgent = pane.Agent.Definition is not null;
+            r.FromName = pane.Agent.Definition?.Name ?? pane.Label;
+        }
+        else r.FromName = ErikTerm.Pty.ProcessInfo.NameOf(r.FromPid) ?? "A program outside erikterm";
+        r.FromReview = r.Command == "send-to-agent" && IsOwnReview(r.FromPid);
+    }
+
+    /// <summary>
+    /// The process is this erikterm's own executable running `erikterm review`: the one thing that sends comments to an
+    /// agent. Asked of the system (its executable and command line), not of anything the process could set itself.
+    /// </summary>
+    private static bool IsOwnReview(int pid) =>
+        pid > 0 && Environment.ProcessPath is { } self
+        && string.Equals(ErikTerm.Pty.ProcessInfo.ExecutablePath(pid), self, OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase)
+        && ErikTerm.Pty.ProcessInfo.CommandLine(pid) is { Length: > 1 } argv && argv[1] == "review";
 
     private IpcResponse Agents()
     {
@@ -150,9 +174,33 @@ internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, Proc
         if (!SameInstanceConfig(r.ConfigFile, r.Overrides, r.WindowClass))
             return IpcResponse.Failure("this instance runs a different configuration");
         if (r.Cwd is { } cwd && !Directory.Exists(cwd)) r.Cwd = null;
+        if (r.OpenLayout is { } layout) return OpenLayout(layout, r.Cwd);
         var response = OpenWindowFor(r.Argv, r.Cwd ?? config.Settings.DefaultCwd);
         if (owner.WindowById((uint)(response.WindowId ?? 0)) is { } w) w.RequestAttention();
         return response;
+    }
+
+    /// <summary>A forwarded <c>erikterm --layout</c>: a tab in the focused window (a window of its own when there is none).</summary>
+    private IpcResponse OpenLayout(string name, string? cwd)
+    {
+        if (WindowLayouts.Plan(config.ConfigPath, name, cwd, out string? error) is not { } plan) throw new IpcException(error ?? $"no layout named '{name}'");
+        TermWindow? target = Windows.Focused is { CloseRequested: false } focused ? focused : null;
+        for (int i = 0; target is null && i < Windows.Count; i++) if (!Windows[i].CloseRequested) target = Windows[i];
+        if (target is null)
+        {
+            try
+            {
+                target = owner.CreateWindow(new TermWindow.OpenOptions { Layout = plan, Quiet = true });
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                throw new IpcException($"couldn't open a window: {ex.Message}");
+            }
+        }
+        else if (target.OpenLayoutTab(plan) is null) throw new IpcException($"layout {name} couldn't open (see the window's message)");
+        target.RequestAttention();
+        target.RequestRedraw();
+        return new IpcResponse { Ok = true, WindowId = (int)target.Id, PaneId = target.FocusedPaneId };
     }
 
     private bool SameInstanceConfig(string? configFile, string[]? overrides, string? windowClass)

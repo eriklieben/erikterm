@@ -43,11 +43,46 @@ To show the model, cost and context use, make `erikterm cli statusline` Claude C
 To keep your own script, use `erikterm cli statusline --passthrough 'bash ~/.claude/statusline-command.sh'`. Outside
 erikterm the command just prints.
 
+The status line also reports the session id that [Resuming coding agents](sessions.md#resuming-coding-agents) uses.
+Claude Code and GitHub Copilot CLI don't need it for that: erikterm finds their session on its own.
+
 ## Sending text to an agent
 
 **Send to Agent…** (palette, `SendToAgent`, or *Send Selection to Agent…* in the context menu) pastes the selection,
 or a prompt you type, into an agent in any window. `Enter` jumps there so you can finish it; `Ctrl+Enter` also
 presses Enter and keeps you where you are.
+
+## What did this agent change?
+
+Each time an agent starts a turn (it goes from idle or done to working), erikterm records the files of the pane's git
+working tree in the background: tracked files with their uncommitted changes, and untracked files that aren't ignored.
+So the files you changed before the turn don't count as the agent's.
+
+| Palette (focused agent pane) | |
+|---|---|
+| **Show What This Agent Changed** | opens a `changes: Claude` tab: the turn's files on the left, side by side on the right, the turn's start against the working tree now |
+| **Show What This Agent Changed Since the Turn Before** | the same, over its last two turns |
+| **Undo This Turn…** | puts back the files the turn changed |
+
+Clicking the agent's pill offers the same three. The changes tab is the [branch review](compare-and-merge.md#reviewing-a-branch)
+with the branch parts off: `]`/`[` steps through changes, `r` refreshes, and `a` and `s` comment and send the comments
+back to the agent. From a shell it's `erikterm review --turn <tree>`.
+
+**Undo This Turn…** first asks on the info bar, listing the files (*Undo this turn's 3 files? restore a.txt,
+gone.txt · delete new.txt*), and waits for **Undo**. Files the turn changed or deleted go back to how they were when it
+started; files it added are deleted. Only those files: anything else, the index (what's staged), branches and commits
+stay as they are, so a commit the agent made stays too, and nothing is forced. It is refused while the agent is still
+working or waiting.
+
+Good to know:
+
+- The snapshot is taken when erikterm sees the turn start: with Claude Code and Codex (which report their state) that's
+  when you send the prompt; for agents recognised from their screen it can be a moment later.
+- Ignored files (`.gitignore`) aren't recorded, so changes to them don't show and aren't undone.
+- Outside a git repository the palette entry says *not a git repository* and does nothing.
+- Snapshots are git trees under `refs/erikterm/turns/`, so `git gc` keeps them; the last five per pane are kept and
+  they're removed when the pane closes. Refs left by an erikterm that crashed are removed the next time a turn starts in
+  that repository. They never appear in `git log`, `git branch` or `git status`.
 
 ## New Agent Worktree
 

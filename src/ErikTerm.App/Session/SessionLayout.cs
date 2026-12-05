@@ -122,6 +122,25 @@ internal static class SessionLayout
     }
 
     /// <summary>
+    /// Spawns a pane for each leaf of <paramref name="root"/> (sanitized) at its final rectangle in <paramref name="bounds"/>
+    /// and joins them into its tree: session restore and project layouts both open tabs this way. Each spawned pane is
+    /// added to <paramref name="spawned"/> as it comes, so the caller can close them when a later one throws.
+    /// </summary>
+    public static LayoutTree<T> Spawn<T>(SessionNode root, RectI bounds, int gap, Func<int, SessionPane, RectI, T> spawn, List<T> spawned) where T : class
+    {
+        var leaves = Leaves(root);
+        var rects = LeafRects(root, bounds, gap);
+        var panes = new List<T>(leaves.Count);
+        for (int i = 0; i < leaves.Count; i++)
+        {
+            var pane = spawn(i, leaves[i], rects[i]);
+            spawned.Add(pane);
+            panes.Add(pane);
+        }
+        return Rebuild(root, panes);
+    }
+
+    /// <summary>
     /// Rebuilds the tree from <paramref name="root"/> with <paramref name="leaves"/> as its panes, in
     /// <see cref="Leaves"/> order (there must be exactly <see cref="CountLeaves"/> of them).
     /// </summary>

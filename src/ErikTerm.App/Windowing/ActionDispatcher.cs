@@ -14,7 +14,7 @@ namespace ErikTerm.App.Windowing;
 #pragma warning disable S107 // TermWindow's wiring: each part takes the peers it calls, so its dependencies stay visible; a bundle of them would only hide that
 internal sealed class ActionDispatcher(
     IWindowHost window, PaneActions panes, TabBarController tabs, TabList<Tab> tabList, WindowSearch search, CloseConfirmFlow closeConfirm,
-    ExitHoldFlow exitHold, WindowBroadcast broadcast, WindowThemes themes, AboutPanel about, CommandCatalog commands,
+    ExitHoldFlow exitHold, WindowBroadcast broadcast, Recording.WindowRecording recording, WindowThemes themes, AboutPanel about, CommandCatalog commands,
     WindowTabSwitcher<Tab> tabSwitcher, WindowTabColors<Tab> tabColors, WindowVim<Pane> vim, ContextMenu menu, CommandPalette palette)
 #pragma warning restore S107
 {
@@ -63,6 +63,11 @@ internal sealed class ActionDispatcher(
             case "ScrollToBottom": panes.ScrollToBottom(now); break;
             case "RestartPane": exitHold.RequestRestartPane(window.Focused); break; // Windowing/ExitHoldFlow.cs
             case "ToggleBroadcastInput": broadcast.Toggle(firstArg); break; // Windowing/WindowBroadcast.cs
+            case "ToggleRecording": recording.Toggle(); break; // Recording/WindowRecording.cs
+            case "PlayRecording":
+                menu.Close(now);
+                recording.OpenPicker((list, options) => palette.Open(list, window.Theme, now, options));
+                break;
             default: return false;
         }
         return true;
@@ -131,7 +136,7 @@ internal sealed class ActionDispatcher(
         return true;
     }
 
-    /// <summary>Agents, worktrees, review, teammates, notifications and snippets (the git and integrations side of the window).</summary>
+    /// <summary>Agents, worktrees, review, teammates, notifications, snippets and layouts (the git and integrations side of the window).</summary>
     private void RunFeatureAction(string name, string firstArg)
     {
         switch (name)
@@ -140,8 +145,12 @@ internal sealed class ActionDispatcher(
             case "NewAgentWorktree" or "ShowWorktrees" or "FinishWorktree" or "CleanUpWorktrees": window.RunWorktreeAction(name); break; // Worktrees/WindowWorktrees.cs
             case "CompareWithMain": window.OpenReview(firstArg == "Pick"); break; // WindowFeatures/WindowReview.cs
             case "ToggleAgentPane": window.RunTeammateToggle(firstArg); break; // Teammates/WindowTeammates.cs
-            case "NotificationsPanel" or "ClearNotifications" or "ToggleDesktopNotifications": window.RunNotificationsAction(name); break;
+            case "ShowTeammates": window.RunTeammateToggle(Teammates.WindowTeammates<Panes.Pane>.ListArg); break;
+            case "NotificationsPanel" or "ClearNotifications" or "ToggleDesktopNotifications" or "ToggleOutputAlerts" or "AlertOnPaneOutput":
+                window.RunNotificationsAction(name); // Notifications/WindowNotifications.cs, WindowOutputAlerts.cs
+                break;
             case "SendSnippet": window.SendSnippetNamed(firstArg); break; // WindowFeatures/WindowSnippets.cs
+            case "SaveLayout" or "OpenLayout" or "DeleteLayout": window.RunLayoutAction(name, firstArg); break; // WindowFeatures/WindowLayouts.cs
         }
     }
 }

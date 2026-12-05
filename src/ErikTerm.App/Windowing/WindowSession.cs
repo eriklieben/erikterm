@@ -70,16 +70,8 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
     {
         // A handoff keeps every running pane: the limit is for files that would spawn shells.
         var root = SessionLayout.Sanitize(s.Layout, _handoff ? HandoffMaxPanes : SessionLayout.MaxPanesPerTab);
-        var leaves = SessionLayout.Leaves(root);
-        var rects = SessionLayout.LeafRects(root, bounds, window.Gap);
-        var panes = new List<Pane>(leaves.Count);
-        for (int i = 0; i < leaves.Count; i++)
-        {
-            var pane = SpawnRestoredPane(leaves[i], rects[i]);
-            spawned.Add(pane);
-            panes.Add(pane);
-        }
-        tab.Layout = SessionLayout.Rebuild(root, panes);
+        tab.Layout = SessionLayout.Spawn(root, bounds, window.Gap, (_, saved, rect) => SpawnRestoredPane(saved, rect), spawned);
+        var panes = tab.Layout.LeafList;
         tab.Focused = panes[Math.Clamp(s.Focused, 0, panes.Count - 1)];
         tab.Zoomed = s.Zoomed is int z && z >= 0 && z < panes.Count && panes.Count > 1 ? panes[z] : null;
         foreach (var p in panes) if (p != tab.Focused) p.Focus.Snap(0);

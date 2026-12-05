@@ -64,7 +64,12 @@ chrome_reveal = "grow"               # borderless Windows/macOS only: how the wi
 window_padding = { left = 6, right = 6, top = 6, bottom = 6 }   # pixels (or a single number)
 initial_cols = 120
 initial_rows = 32
-screensaver_after = 0                # minutes idle before digital rain covers the window; 0 = off
+screensaver_after = 0                # minutes idle before digital rain covers the windows; 0 = off
+# screensaver_color = "#a6e3a1"      # the rain's colour (default: the colour scheme's green)
+screensaver_unfocused_only = false   # true: the focused window never starts it
+screensaver_glyphs = "katakana"      # katakana, binary (0 and 1) or screen (the window's own text)
+screensaver_clock = false            # true: the time in the middle of the rain
+screensaver_style = "rain"           # "dim": no motion, black with only the clock and agents' line (OLED, battery); "starfield"; "aquarium"
 
 # --- Cursor ------------------------------------------------------------------
 # SteadyBlock, BlinkingBlock, SteadyUnderline, BlinkingUnderline, SteadyBar, BlinkingBar
@@ -112,6 +117,8 @@ exit_behavior = "Close"              # when a pane's program exits: "Close", "Ho
 term = "auto"                        # TERM: "auto" = xterm-erikterm when its terminfo is installed (scripts/install-terminfo.sh:
                                      # undercurl, underline colors, true color for Neovim/tmux), else xterm-256color; or any name
 osc52 = "ask"                        # programs (tmux, nvim over ssh) setting the clipboard: "ask" (a bar in the pane), "allow", "deny"
+remote_control = "ask"               # erikterm cli reading or typing into another pane than its own: "ask", "full" or "off" (no socket)
+remote_control_agents = false        # true: coding agents may use other panes without asking (also in the palette)
 paste_sanitize = true                # strip ESC sequences / control characters from pastes outside bracketed paste (inside: always)
 allow_kitty_file_transmission = false # kitty images sent as a file path / temp file / shared memory (t=f/t=t/t=s); inline data always works
 tmux_emulation = true                # panes get $TMUX and a `tmux` that opens erikterm panes (Claude Code agent teams); README
@@ -130,8 +137,24 @@ notification_bar_position = "top"    # "top" (under the tab bar) or "bottom"
 notification_bar_scope = "tab"       # "tab": the open tab's notifications ("+N in other tabs"; the panel lists all); "all": every window's
 notification_bar_timeout_ms = 10000  # hide non-urgent items from the bar after this (0 = never); "waiting" stays
 shell_integration = "auto"           # "auto": the zsh, bash, fish or PowerShell erikterm starts itself reports commands and its directory (OSC 133 / OSC 7) with no dotfile edits; "off": never
+sticky_command_header = true         # scrolled back through a command's output: the command, ✓/✗ and how long it ran stay at the pane's top
 notify_command_duration = 10         # seconds: a shell command (OSC 133) that ran this long and finishes out of sight
                                      # is announced ("✓ make finished in 1m 12s"); 0 = off
+
+# Alerts on output (docs/guide/notifications.md): a .NET regular expression matched against each line a pane prints.
+# action: "notify" (bar, history, desktop, with Jump), "tab" (a dot in `color` on the tab until you look at the pane)
+# or "bell"; when: "unfocused" (default: not the pane you're looking at) or "always". The same rule fires at most once
+# every 10 s per pane. Palette: Pause / Resume Output Alerts, Alert When This Pane Prints… (a one-off for that pane).
+# [[alert]]
+# match = "(?i)\\b(error|failed)\\b"
+# action = "notify"
+# when = "unfocused"
+# name = "Build failed"
+#
+# [[alert]]
+# match = "Compiled successfully"
+# action = "tab"
+# color = "green"
 
 # --- Developer tools -----------------------------------------------------------
 git_status = true                    # branch, ↑ahead ↓behind and change counts on tabs/panes (git status in the background)
@@ -145,6 +168,9 @@ editor_open = "nvim"                 # Ctrl+click on path:line → "nvim" (a run
 drop_files = true                    # dropping files on a pane pastes their shell-quoted paths
 remember_commands = true             # recent commands (OSC 133) and directories (OSC 7) in the palette, kept in the state directory;
                                      # a command typed with a leading space never is. false: nothing recorded, shown or written
+# recording_folder = "~/Videos/erikterm"   # Start Recording Pane saves .cast files here (unset: the videos folder's erikterm/, else ~/erikterm-recordings)
+recording_idle_limit = 2.0           # seconds: longer pauses in a recording are cut to this (idle_time_limit); 0 keeps every pause
+recording_input = false              # also record what you type ("i" events); off because input includes passwords
 
 # --- Windows & session -------------------------------------------------------
 # One erikterm process can have several windows (Ctrl+Shift+N, tearing a tab off). Launching erikterm again opens a

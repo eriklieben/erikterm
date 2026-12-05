@@ -92,9 +92,38 @@ command palette shows it right away.
 screensaver_after = 15
 ```
 
-Output from programs doesn't count as activity, so a long build or a working agent doesn't hold it back. Any key,
-click, wheel or mouse move ends it, and that input isn't passed on to the program underneath. It doesn't start, and
-it ends, while an agent waits for you or a notification or question bar is showing. Reduce motion turns it off.
+Output from programs doesn't count as activity, so a long build or a working agent doesn't hold it back. All windows
+share one idle time: the rain starts in all of them together, and a key, click, wheel or mouse move in any window ends
+it everywhere. That input isn't passed on to the program underneath. It doesn't start, and it ends, while an agent
+waits for you or a question bar is showing. News such as "Claude finished" doesn't stop it: the rain shows it
+itself (below). Reduce motion turns it off.
+
+The rain falls over your color scheme's own background, in whichever of the scheme's two greens stands out more
+against it, so it suits dark and light schemes alike. More settings change it:
+
+```toml
+screensaver_color = "#a6e3a1"      # the rain's colour instead of the scheme's green
+screensaver_unfocused_only = true  # the window you were typing in never starts it
+screensaver_glyphs = "screen"      # katakana (default), binary (0 and 1) or screen: your own text, revealed by the drops
+screensaver_clock = true           # the time in the middle of the rain
+screensaver_style = "dim"          # no rain: nearly black, with only the clock and the agents' line
+```
+
+The rain over a pane whose agent finished a turn turns the "done" blue, so you can see which one is ready. The `dim`
+style has no motion at all and redraws once a second: a nearly black window (your theme's background, darkened), with nothing of it showing through and nothing
+in a fixed place, only the clock and the agents' line, dimmed, which move a little every minute so no pixel stays lit
+for hours (kind to OLED screens). The agents' line names the finished ones: "1 agent · 1 done · ready: Claude in api".
+
+`starfield` flies you through stars, and `aquarium` gives each agent a fish: a working agent's darts about, a finished
+one's floats up to the surface and glows. Every style takes its colors from your theme.
+
+The command palette switches between them: **Screensaver: Digital Rain**, **Binary Rain**, **Rain of Your Own Text**,
+**Dim**, **Starfield** and **Aquarium** save the choice in your config file and show it right away, and **Screensaver Clock: On / Off** turns
+the clock on and off.
+
+While the window has agents, a line near the bottom of the rain says what they are doing, such as
+"3 agents · 2 working · 1 done", so you can see from across the room whether one finished. On battery the rain
+moves at 10 frames a second instead of 20.
 
 ## Color schemes
 

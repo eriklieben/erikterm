@@ -373,6 +373,12 @@ internal static unsafe partial class Sdl
     [return: MarshalAs(UnmanagedType.U1)]
     public static partial bool SetWindowFullscreen(nint window, [MarshalAs(UnmanagedType.U1)] bool fullscreen);
 
+    /// <summary>SDL_PowerState: SDL_POWERSTATE_ON_BATTERY.</summary>
+    public const int POWERSTATE_ON_BATTERY = 1;
+
+    [LibraryImport(Lib, EntryPoint = "SDL_GetPowerInfo")]
+    public static partial int GetPowerInfo(nint seconds, nint percent);
+
     [LibraryImport(Lib, EntryPoint = "SDL_GetWindowFlags")]
     public static partial ulong GetWindowFlags(nint window);
 
