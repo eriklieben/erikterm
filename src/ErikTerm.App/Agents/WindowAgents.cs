@@ -46,6 +46,9 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     /// <summary>Some pane runs an agent: the corner may hold a pill.</summary>
     public bool AnyAgents => _anyAgents;
 
+    /// <summary>A pane's agent started a turn (idle, done or unknown to working): Agents/WindowAgentTurns.cs records the files.</summary>
+    public Action<TPane>? TurnStarted { get; set; }
+
     public bool OverlayOpen => _overlay.IsOpen;
 
     public void CloseOverlay(long now) => _overlay.Close(now);
@@ -151,10 +154,11 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         foreach (var pane in window.VisiblePanes())
         {
             var a = pane.Agent;
+            a.PillRect = default;
             if (!a.Active && a.Pill.Value(now) <= 0.002f) continue;
             var r = pane.AgentBounds(now);
             AgentBadge.Rim(dl, window.Theme, a, r, bounds, now);
-            AgentBadge.Pill(dl, window.Theme, a, r, window.ZoomBadgeShown(now), now);
+            a.PillRect = AgentBadge.Pill(dl, window.Theme, a, r, window.ZoomBadgeShown(now), now);
         }
     }
 
@@ -354,6 +358,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         var a = pane.Agent;
         a.RefreshText();
         window.Redraw();
+        if (AgentTurnRules.StartsTurn(t)) TurnStarted?.Invoke(pane);
         if (t.From == AgentState.Waiting && t.To != AgentState.Waiting) process.Notifications.ResolveWaiting(pane.Id); // answered
         if (seen) return;
         if (t.To is not (AgentState.Waiting or AgentState.Done)) return;

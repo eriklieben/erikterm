@@ -57,6 +57,11 @@ public sealed record ReviewSnapshot
     public string? Operation { get; init; }
     /// <summary>Why <see cref="State"/> isn't Ok, in words.</summary>
     public string Problem { get; init; } = "";
+    /// <summary>
+    /// Set for an agent turn review (<c>erikterm review --turn</c>): what the working tree is compared with, in words
+    /// ("the start of Claude's last turn"). Commits, the base, fetch, finish and the merge prediction are off then.
+    /// </summary>
+    public string? Turn { get; init; }
 
     public static ReviewSnapshot Failed(ReviewState state, string problem) => new() { State = state, Problem = problem };
 }
@@ -247,6 +252,7 @@ public static class ReviewRules
     public static string EmptyMessage(ReviewSnapshot s)
     {
         if (s.State != ReviewState.Ok) return s.Problem;
+        if (s.Turn is { } turn) return $"Nothing changed since {turn}.";
         return s.OnBase
             ? $"You're on {s.Base}: nothing to compare."
             : $"{s.Branch} has no changes against {s.Base}.";

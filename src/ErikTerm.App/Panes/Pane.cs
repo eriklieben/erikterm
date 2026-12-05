@@ -359,5 +359,6 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     {
         Pty.Hangup();
         Pty.Dispose();
+        Agent.Turns.Release(Agents.AgentTurnGit.PaneRefDir(Environment.ProcessId, Id)); // its turn snapshots' refs (Agents/AgentTurns.cs)
     }
 }

@@ -148,6 +148,7 @@ internal sealed unsafe class TermWindow
     private readonly WindowContainers _containers;
     private readonly WindowIntegrations _integrations;
     private readonly WindowReview _review;
+    private readonly WindowAgentTurns _agentTurns;
     private readonly WindowLinks _links;
     private readonly WindowDrop _drop;
     private readonly WindowOsc52 _osc52;
@@ -289,6 +290,8 @@ internal sealed unsafe class TermWindow
         _containers = new WindowContainers(this, this, _jobs, _tracks);
         _integrations = new WindowIntegrations(this, scan, _github, gitOps, _containers, _editor);
         _review = new WindowReview(this, _jobs, _tracks, gitOps, _launches, _lock);
+        _agentTurns = new WindowAgentTurns(this, _jobs, _tracks, _launches, _infoBar, (items, x, y) => _menu.Open(items, x, y, _theme, Now));
+        _agents.TurnStarted = _agentTurns.TurnStarted; // snapshot of the files at each turn's start (Agents/WindowAgentTurns.cs)
         _links = new WindowLinks(this, this, _quickSelect, _editor, new WindowPrompts(this, this, _lock), _lock);
         _drop = new WindowDrop(this, this, this);
         _osc52 = new WindowOsc52(this, _infoBar, app.ClipboardWrites);
@@ -1371,6 +1374,7 @@ internal sealed unsafe class TermWindow
     {
         bool left = button == Sdl.BUTTON_LEFT;
         if (left && (_notifications.BarsMouseDown(x, y) || _agentResume.MouseDown(x, y))) return true; // the info and notification bars, then the pill
+        if (left && _agentTurns.MouseDown(x, y)) return true; // an agent pill: its turn's changes (Agents/WindowAgentTurns.cs)
         if (left && _exitHold.MouseDown(x, y)) return true; // Windowing/ExitHoldFlow.cs
         if (_chrome.MouseDown(button, clicks, x, y, now)) return true; // Chrome/WindowChrome.cs
         if (_teammates.MouseDown(button, x, y)) return true; // pills: open / park a teammate (Teammates/WindowTeammates.cs)
@@ -1936,6 +1940,7 @@ internal sealed unsafe class TermWindow
         _integrations.AddCommands(list); // Git: …, GitHub: … for the focused pane
         _worktrees.AddCommands(list); // New Agent Worktree…, Git: Worktrees…, Finish, Clean Up (Worktrees/WindowWorktrees.cs)
         _review.AddCommands(list); // Git: Compare with main
+        _agentTurns.AddCommands(list); // Show What This Agent Changed, Undo This Turn… (Agents/WindowAgentTurns.cs)
         _containers.AddCommands(list); // Dev Container: Open, Rebuild
         list.Add(new Command
         {
