@@ -119,7 +119,7 @@ public class AgentSessionTests : IDisposable
     public async Task TheRealParentOfThisProcessIsKnown()
     {
         // Act
-        int parent = ProcessInfo.ParentId(Environment.ProcessId);
+        int parent = ProcessInfo.ParentOf(Environment.ProcessId);
 
         // Assert
         await Assert.That(parent).IsGreaterThan(0);

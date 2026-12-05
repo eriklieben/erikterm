@@ -67,8 +67,6 @@ internal sealed record PtyConstants(
     // macOS sysctl / libproc (bsd/sys/sysctl.h, bsd/sys/proc_info.h).
     public const int CTL_KERN = 1, KERN_ARGMAX = 8, KERN_PROCARGS2 = 49;
     public const int PROC_PIDVNODEPATHINFO = 9;
-    /// <summary>proc_pidinfo flavor for struct proc_bsdinfo (136 bytes; pbi_ppid is the 5th uint32).</summary>
-    public const int PROC_PIDTBSDINFO = 3, ProcBsdInfoSize = 136, BsdInfoPpidOffset = 16;
     /// <summary>4 * MAXPATHLEN.</summary>
     public const int PROC_PIDPATHINFO_MAXSIZE = 4096;
     /// <summary>

@@ -191,6 +191,10 @@ public sealed record Settings
     public int AnimationDurationMs { get; init; } = 160;
     /// <summary>screensaver_after: minutes without a key, click or mouse move before digital rain covers the window; 0 = off.</summary>
     public int ScreensaverAfterMinutes { get; init; }
+    /// <summary>screensaver_color: the rain's color; null = the color scheme's green.</summary>
+    public uint? ScreensaverColor { get; init; }
+    /// <summary>screensaver_unfocused_only: the window with the keyboard focus never rains.</summary>
+    public bool ScreensaverUnfocusedOnly { get; init; }
     public bool EnableTabBar { get; init; } = true;
     public bool HideTabBarIfOnlyOneTab { get; init; } = true;
     /// <summary>ctrl_tab_order: what Ctrl+Tab cycles through ("recent" through the list, "position" by the bar's order with no list).</summary>
@@ -210,6 +214,15 @@ public sealed record Settings
     public Osc52Policy Osc52 { get; init; } = Osc52Policy.Ask;
     /// <summary>The older on/off switch (enable_osc52; true = allow, false = deny). osc52 wins when both are set.</summary>
     public bool EnableOsc52 => Osc52 != Osc52Policy.Deny;
+
+    /// <summary>
+    /// remote_control: what <c>erikterm cli</c> may do. "ask": reading or typing into a pane other than the caller's own
+    /// (or one it opened, or its teammates) asks first; "full": anything, no questions; "off": no control socket at all
+    /// (takes a restart). --remote-control and --no-remote-control set full and off for one launch.
+    /// </summary>
+    public string RemoteControl { get; init; } = "ask";
+    /// <summary>remote_control_agents: with "ask", a pane running a coding agent may read and type into other panes without asking.</summary>
+    public bool RemoteControlAgents { get; init; }
     /// <summary>Outside a bracketed paste, strip ESC sequences and control characters (but TAB and Enter) from pasted text. Inside one they always go.</summary>
     public bool PasteSanitize { get; init; } = true;
     /// <summary>

@@ -65,6 +65,12 @@ internal static unsafe class WindowsProcesses
 
         private readonly record struct Row(int Pid, int ParentPid, string Name);
 
+        /// <summary>The parent of <paramref name="pid"/>, or 0 when it isn't in the snapshot.</summary>
+        public int ParentOf(int pid) => _rowOf.TryGetValue(pid, out int r) && _rows[r].ParentPid != pid ? _rows[r].ParentPid : 0;
+
+        /// <summary>The executable's file name of <paramref name="pid"/>, or null.</summary>
+        public string? NameOf(int pid) => _rowOf.TryGetValue(pid, out int r) ? _rows[r].Name : null;
+
         /// <summary>Which snapshot this is (1, 2, …): what a pane remembers its answer by, without keeping the snapshot alive.</summary>
         public long Version { get; }
         /// <summary>The wall clock (FILETIME, UTC) when it was taken, for <see cref="WindowsProcessTree.SettleTicks"/>.</summary>
@@ -83,9 +89,6 @@ internal static unsafe class WindowsProcesses
                 list.Add(i);
             }
         }
-
-        /// <summary>The parent pid recorded for <paramref name="pid"/>, or -1 when it isn't in the snapshot.</summary>
-        public int ParentOf(int pid) => _rowOf.TryGetValue(pid, out int r) ? _rows[r].ParentPid : -1;
 
         public static Snapshot? Take(long version)
         {
@@ -354,6 +357,14 @@ internal static unsafe class WindowsProcesses
     /// attached to, or 0: none (a GUI or detached process), gone, or not ours to ask. Every process on a pane's
     /// pseudoconsole has that pane's host, whoever started it.
     /// </summary>
+    /// <summary>The console host of process <paramref name="pid"/> (asked now, not from a snapshot), or 0.</summary>
+    public static int ConsoleHostOfProcess(int pid)
+    {
+        if (pid <= 0) return 0;
+        using var h = new SafeProcessHandle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, (uint)pid), ownsHandle: true);
+        return h.IsInvalid ? 0 : ConsoleHostProcessId(h);
+    }
+
     public static int ConsoleHostProcessId(SafeProcessHandle process)
     {
         nuint value = 0;

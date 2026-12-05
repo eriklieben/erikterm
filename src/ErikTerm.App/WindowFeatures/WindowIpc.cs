@@ -20,7 +20,7 @@ internal interface IIpcWindow : IFeatureWindow
 /// <summary>The feature classes a request may be for, besides the panes and tabs themselves.</summary>
 internal sealed record IpcHandlers(
     WindowTmux Tmux, WindowAgents<Pane> Agents, WindowTeammates<Pane> Teammates, WindowWorktrees<Pane> Worktrees,
-    WindowTabColors<Tab> TabColors, WindowVim<Pane> Vim);
+    WindowTabColors<Tab> TabColors, WindowVim<Pane> Vim, WindowPaneAccess PaneAccess);
 
 /// <summary>
 /// `erikterm cli` requests for one window (App.Ipc.cs routes each request to the window holding its pane / tab, or
@@ -41,8 +41,8 @@ internal sealed class WindowIpc(IIpcWindow window, IPaneLauncher launcher, IPane
             {
                 "split-pane" => SplitPane(r),
                 "spawn" => IpcSpawnTab(r),
-                "send-text" => IpcSendText(r),
-                "get-text" => IpcGetText(r),
+                "send-text" => handlers.PaneAccess.Check(r, targets.Target(r).Pane, PaneAccessKind.Type, () => IpcSendText(r)), // WindowPaneAccess.cs
+                "get-text" => handlers.PaneAccess.Check(r, targets.Target(r).Pane, PaneAccessKind.Read, () => IpcGetText(r)),
                 "activate-pane" => IpcActivatePane(r),
                 "activate-pane-direction" => IpcActivateDirection(r),
                 "get-pane-direction" => IpcGetDirection(r),
@@ -57,7 +57,8 @@ internal sealed class WindowIpc(IIpcWindow window, IPaneLauncher launcher, IPane
                 "set-window-title" => IpcSetWindowTitle(r),
                 "set-agent-status" => handlers.Agents.IpcSetStatus(targets.Target(r).Pane, r), // Agents/WindowAgents.cs
                 "report-usage" => handlers.Agents.IpcReportUsage(targets.Target(r).Pane, r),
-                "send-to-agent" => handlers.Agents.IpcSendToAgent(targets.Target(r).Pane, r), // from a review pane (Compare/ReviewCommentHost.cs)
+                "send-to-agent" => handlers.PaneAccess.Check(r, targets.Target(r).Pane, PaneAccessKind.Type, // from a review pane (Compare/ReviewCommentHost.cs)
+                    () => handlers.Agents.IpcSendToAgent(targets.Target(r).Pane, r)),
                 "set-pane-color" => handlers.Teammates.IpcSetColor(targets.Target(r).Pane, r), // Teammates/WindowTeammates.cs
                 _ => handlers.Tmux.HandleIpc(r) ?? handlers.Vim.HandleIpc(r) ?? IpcResponse.Failure($"unknown command '{r.Command}'"), // WindowTmux, Vim/WindowVim.cs
             };
@@ -149,6 +150,7 @@ internal sealed class WindowIpc(IIpcWindow window, IPaneLauncher launcher, IPane
         var area = newFirst ? first : second;
         var pane = launcher.SpawnPane(r.Argv, r.Cwd ?? target.StartDirectory(window.Settings.DefaultCwd), area, echo, fromTmux: r.Tmux);
         pane.CreatedByTmux = r.Tmux;
+        pane.OpenedBy = r.FromPaneId;
         if (r.Tmux && r.Argv is { } argv) pane.TmuxTitle = Tmux.TmuxSession.TitleFromCommand(argv);
         if (background) return IpcFinishBackgroundSplit(tab, target, pane, axis, newFirst, ratio, area);
         window.Layout.Split(target, pane, axis, newFirst, ratio);
@@ -214,6 +216,7 @@ internal sealed class WindowIpc(IIpcWindow window, IPaneLauncher launcher, IPane
         tab.Layout = new LayoutTree<Pane>(pane);
         tab.Focused = pane;
         pane.CreatedByTmux = r.Tmux;
+        pane.OpenedBy = r.FromPaneId;
         if (!string.IsNullOrEmpty(r.Title)) tab.CustomTitle = r.Title; // tmux new-window -n
         if (r.NoFocus) // tmux new-window -d: the tab opens in the background
         {

@@ -16,6 +16,17 @@ internal interface IScreensaverWindow : IWindowChrome
     bool NeedsAttention(long now);
     /// <summary>Minimized, hidden or covered: the rain stands still.</summary>
     bool IsHidden { get; }
+    /// <summary>The window has the keyboard focus (screensaver_unfocused_only).</summary>
+    bool IsFocused { get; }
+}
+
+/// <summary>
+/// The user's last input in any window: all windows share one idle time, so the rain starts in all of them together
+/// and input in one ends it everywhere.
+/// </summary>
+internal sealed class ScreensaverClock
+{
+    public long LastInputAt = Environment.TickCount64;
 }
 
 /// <summary>The user input the screensaver watches (TermWindow translates SDL's events).</summary>
@@ -29,7 +40,7 @@ internal enum ScreensaverInput { KeyDown, KeyUp, Text, ButtonDown, ButtonUp, Mot
 /// doesn't start, and stops, while something needs the user (<see cref="IScreensaverWindow.NeedsAttention"/>).
 /// Reduce motion sets screensaver_after to 0 (Config/Accessibility.cs).
 /// </summary>
-internal sealed class WindowScreensaver(IScreensaverWindow window)
+internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverClock? sharedClock = null)
 {
     /// <summary>A mouse move must go this far (pixels) to end it: a bumped desk shouldn't.</summary>
     public const float MoveSlop = 12;
@@ -38,13 +49,16 @@ internal sealed class WindowScreensaver(IScreensaverWindow window)
     public const int FadeInMs = 800;
 
     private readonly DigitalRain _rain = new(Environment.TickCount);
-    private long _lastInputAt = Environment.TickCount64, _startedAt, _frameAt, _steppedAt;
+    private readonly ScreensaverClock _clock = sharedClock ?? new ScreensaverClock();
+    private long _startedAt, _frameAt, _steppedAt;
     private bool _active;
     private int? _swallowScancode;
     private int _swallowButtons;
     private float _anchorX = float.NaN, _anchorY;
 
     public bool Active => _active;
+
+    private bool UnfocusedOnlyAndFocused => window.Settings.ScreensaverUnfocusedOnly && window.IsFocused;
 
     private long IdleMs => window.Settings.ScreensaverAfterMinutes * 60_000L;
 
@@ -63,7 +77,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window)
     {
         if (!_active) return;
         _active = false;
-        _lastInputAt = now;
+        _clock.LastInputAt = now;
         window.Redraw();
     }
 
@@ -72,7 +86,8 @@ internal sealed class WindowScreensaver(IScreensaverWindow window)
     {
         if (_active)
         {
-            if (window.NeedsAttention(now)) { Stop(now); return; }
+            // Input in any window ends it in all of them; so does focusing a window that only rains unfocused.
+            if (_clock.LastInputAt > _startedAt || window.NeedsAttention(now) || UnfocusedOnlyAndFocused) { Stop(now); return; }
             if (window.IsHidden || now < _frameAt) return;
             _rain.Step(now - _steppedAt);
             _steppedAt = now;
@@ -80,7 +95,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window)
             window.Redraw();
             return;
         }
-        if (IdleMs > 0 && now - _lastInputAt >= IdleMs && !window.IsHidden && !window.NeedsAttention(now)) Start(now);
+        if (IdleMs > 0 && now - _clock.LastInputAt >= IdleMs && !window.IsHidden && !UnfocusedOnlyAndFocused && !window.NeedsAttention(now)) Start(now);
     }
 
     /// <summary>Hook from the loop's wake-up: the next rain frame, else when the idle time is up.</summary>
@@ -88,7 +103,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window)
     {
         if (_active) return window.IsHidden ? 1000 : (int)Math.Clamp(_frameAt - now, 1, DigitalRain.FrameMs);
         if (IdleMs <= 0) return int.MaxValue;
-        long left = _lastInputAt + IdleMs - now;
+        long left = _clock.LastInputAt + IdleMs - now;
         // Idle time up but held back (an agent waits): look again now and then, not on every pass.
         return left > 0 ? (int)Math.Min(left, int.MaxValue) : 1000;
     }
@@ -102,7 +117,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window)
         switch (kind)
         {
             case ScreensaverInput.KeyDown:
-                _lastInputAt = now;
+                _clock.LastInputAt = now;
                 if (_active)
                 {
                     Stop(now);
@@ -122,7 +137,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window)
                 return _swallowScancode is not null;
 
             case ScreensaverInput.ButtonDown:
-                _lastInputAt = now;
+                _clock.LastInputAt = now;
                 if (!_active) return false;
                 Stop(now);
                 _swallowButtons++;
@@ -134,7 +149,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window)
                 return true;
 
             case ScreensaverInput.Wheel:
-                _lastInputAt = now;
+                _clock.LastInputAt = now;
                 if (!_active) return false;
                 Stop(now);
                 return true;
@@ -142,7 +157,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window)
             case ScreensaverInput.Motion:
                 if (!_active)
                 {
-                    _lastInputAt = now;
+                    _clock.LastInputAt = now;
                     return false;
                 }
                 if (now - _startedAt < MoveGraceMs) return true;
@@ -160,16 +175,14 @@ internal sealed class WindowScreensaver(IScreensaverWindow window)
         var th = window.Theme;
         var scheme = window.Scheme;
         float fade = Math.Clamp((now - _startedAt) / (float)FadeInMs, 0, 1);
-        uint baseBg = Colors.Mix(scheme.Background, 0x000000, 0.7f);
-        dl.Rect(area, baseBg, 0.96f * fade);
+        var (bg, rainColor, head) = Palette(scheme, window.Settings.ScreensaverColor);
+        dl.Rect(area, bg, 0.97f * fade);
 
         float px = MathF.Round(th.UiPx * 1.15f);
         var m = dl.MetricsFor(px);
         float cellW = MathF.Ceiling(MathF.Max(1, m.Advance) * 1.25f), cellH = MathF.Ceiling(MathF.Max(1, m.Height) * 1.05f);
         _rain.Resize((int)(area.W / cellW), (int)(area.H / cellH) + 1);
 
-        uint green = Brighter(scheme.Ansi[2], scheme.Brights[2]);
-        uint head = Colors.Mix(green, 0xFFFFFF, 0.75f);
         float left = area.X + (area.W - _rain.Columns * cellW) / 2;
         for (int c = 0; c < _rain.Columns; c++)
         {
@@ -180,12 +193,24 @@ internal sealed class WindowScreensaver(IScreensaverWindow window)
                 float b = _rain.Brightness(c, r);
                 if (b <= 0) continue;
                 float baseline = area.Y + r * cellH + m.Ascender;
-                dl.Glyph(_rain.Glyph(c, r), x, baseline, px, _rain.IsHead(c, r) ? head : green, b * fade);
+                dl.Glyph(_rain.Glyph(c, r), x, baseline, px, _rain.IsHead(c, r) ? head : rainColor, b * fade);
             }
         }
     }
 
-    private static uint Brighter(uint a, uint b) => Luma(b) > Luma(a) ? b : a;
+    /// <summary>
+    /// The colors: the scheme's own background; the rain in screensaver_color, else whichever of the scheme's two greens
+    /// stands out more against that background (dark and light schemes alike); heads toward the scheme's text color.
+    /// </summary>
+    public static (uint Background, uint Rain, uint Head) Palette(ColorScheme scheme, uint? configured)
+    {
+        uint bg = scheme.Background;
+        uint rain = configured ?? MoreContrast(scheme.Ansi[2], scheme.Brights[2], bg);
+        return (bg, rain, Colors.Mix(rain, scheme.Foreground, 0.75f));
+    }
+
+    private static uint MoreContrast(uint a, uint b, uint against) =>
+        MathF.Abs(Luma(b) - Luma(against)) > MathF.Abs(Luma(a) - Luma(against)) ? b : a;
 
     private static float Luma(uint rgb) => 0.2126f * (rgb >> 16 & 0xFF) + 0.7152f * (rgb >> 8 & 0xFF) + 0.0722f * (rgb & 0xFF);
 }

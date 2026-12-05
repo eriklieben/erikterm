@@ -92,9 +92,18 @@ command palette shows it right away.
 screensaver_after = 15
 ```
 
-Output from programs doesn't count as activity, so a long build or a working agent doesn't hold it back. Any key,
-click, wheel or mouse move ends it, and that input isn't passed on to the program underneath. It doesn't start, and
-it ends, while an agent waits for you or a notification or question bar is showing. Reduce motion turns it off.
+Output from programs doesn't count as activity, so a long build or a working agent doesn't hold it back. All windows
+share one idle time: the rain starts in all of them together, and a key, click, wheel or mouse move in any window ends
+it everywhere. That input isn't passed on to the program underneath. It doesn't start, and it ends, while an agent
+waits for you or a notification or question bar is showing. Reduce motion turns it off.
+
+The rain falls over your color scheme's own background, in whichever of the scheme's two greens stands out more
+against it, so it suits dark and light schemes alike. Two more settings change it:
+
+```toml
+screensaver_color = "#a6e3a1"      # the rain's colour instead of the scheme's green
+screensaver_unfocused_only = true  # the window you were typing in never starts it
+```
 
 ## Color schemes
 

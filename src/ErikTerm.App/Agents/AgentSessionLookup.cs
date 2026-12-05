@@ -114,7 +114,7 @@ internal sealed class AgentSessionLookup(string claudeDir, string copilotDir, IA
     {
         public bool IsRunning(int pid) => ProcessInfo.IsRunning(pid);
 
-        public int ParentOf(int pid) => ProcessInfo.ParentId(pid);
+        public int ParentOf(int pid) => ProcessInfo.ParentOf(pid);
 
         public AgentSessionFiles.LiveProcess Describe(int pid)
         {
