@@ -106,16 +106,19 @@ screensaver_color = "#a6e3a1"      # the rain's colour instead of the scheme's g
 screensaver_unfocused_only = true  # the window you were typing in never starts it
 screensaver_glyphs = "screen"      # katakana (default), binary (0 and 1) or screen: your own text, revealed by the drops
 screensaver_clock = true           # the time in the middle of the rain
-screensaver_style = "dim"          # no rain: black, with only the clock and the agents' line
+screensaver_style = "dim"          # no rain: nearly black, with only the clock and the agents' line
 ```
 
 The rain over a pane whose agent finished a turn turns the "done" blue, so you can see which one is ready. The `dim`
-style has no motion at all and redraws once a second: a black window, with nothing of it showing through and nothing
+style has no motion at all and redraws once a second: a nearly black window (your theme's background, darkened), with nothing of it showing through and nothing
 in a fixed place, only the clock and the agents' line, dimmed, which move a little every minute so no pixel stays lit
 for hours (kind to OLED screens). The agents' line names the finished ones: "1 agent · 1 done · ready: Claude in api".
 
-The command palette switches between them: **Screensaver: Digital Rain**, **Binary Rain**, **Rain of Your Own Text**
-and **Dim** save the choice in your config file and show it right away, and **Screensaver Clock: On / Off** turns
+`starfield` flies you through stars, and `aquarium` gives each agent a fish: a working agent's darts about, a finished
+one's floats up to the surface and glows. Every style takes its colors from your theme.
+
+The command palette switches between them: **Screensaver: Digital Rain**, **Binary Rain**, **Rain of Your Own Text**,
+**Dim**, **Starfield** and **Aquarium** save the choice in your config file and show it right away, and **Screensaver Clock: On / Off** turns
 the clock on and off.
 
 While the window has agents, a line near the bottom of the rain says what they are doing, such as

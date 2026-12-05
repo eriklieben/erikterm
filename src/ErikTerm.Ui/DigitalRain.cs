@@ -71,17 +71,27 @@ public sealed class DigitalRain(int seed, RainGlyphs style = RainGlyphs.Katakana
 
     /// <summary>
     /// Fixes each cell's character to <paramref name="at"/>(col, row): the text on the screen there, so the drops reveal
-    /// it. A blank (0 or a space) leaves the cell's random character.
+    /// it. A blank (0 or a space) stays dark (<see cref="Glyph"/> is 0 there), so only the text lights up; on a screen
+    /// with hardly any text (under <see cref="MinTextShare"/> of the cells) blanks keep their random character, so the
+    /// rain doesn't all but vanish.
     /// </summary>
     public void Pin(Func<int, int, int> at)
     {
+        int text = 0;
         for (int r = 0; r < Rows; r++)
             for (int c = 0; c < Columns; c++)
             {
                 int cp = at(c, r);
                 _pinned[r * Columns + c] = cp > 0x20 ? cp : 0;
+                if (cp > 0x20) text++;
             }
+        _blanksDark = text >= MinTextShare * Columns * Rows;
     }
+
+    /// <summary>The share of the cells that must hold text for blanks to stay dark.</summary>
+    public const float MinTextShare = 0.03f;
+
+    private bool _blanksDark;
 
     /// <summary>A drop that starts somewhere above the window, so the columns don't all fall in together.</summary>
     private Drop NewDrop()
@@ -131,11 +141,11 @@ public sealed class DigitalRain(int seed, RainGlyphs style = RainGlyphs.Katakana
         return behind is >= 0 and < 1;
     }
 
-    /// <summary>The character at (col, row).</summary>
+    /// <summary>The character at (col, row); 0: nothing (a blank of the screen's text, which stays dark).</summary>
     public int Glyph(int col, int row)
     {
         int i = row * Columns + col;
-        return _pinned[i] != 0 ? _pinned[i] : _glyphs[i];
+        return _pinned[i] != 0 ? _pinned[i] : _blanksDark ? 0 : _glyphs[i];
     }
 
     /// <summary>The rows a column's drop covers on screen now (first, last inclusive); empty when it is above or below.</summary>

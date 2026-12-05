@@ -69,7 +69,7 @@ screensaver_after = 0                # minutes idle before digital rain covers t
 screensaver_unfocused_only = false   # true: the focused window never starts it
 screensaver_glyphs = "katakana"      # katakana, binary (0 and 1) or screen (the window's own text)
 screensaver_clock = false            # true: the time in the middle of the rain
-screensaver_style = "rain"           # "dim": no motion, black with only the clock and agents' line (OLED, battery)
+screensaver_style = "rain"           # "dim": no motion, black with only the clock and agents' line (OLED, battery); "starfield"; "aquarium"
 
 # --- Cursor ------------------------------------------------------------------
 # SteadyBlock, BlinkingBlock, SteadyUnderline, BlinkingUnderline, SteadyBar, BlinkingBar
