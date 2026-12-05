@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using ErikTerm.Pty;
 
 namespace ErikTerm.Tests;
@@ -154,5 +155,86 @@ public class PtyWriterTests
         // Generous on purpose: the bug this guards against is blocking forever, and CI machines stall for hundreds of ms.
         await Assert.That(sw.ElapsedMilliseconds).IsLessThan(5000);
         await Assert.That(writer.Write("late"u8)).IsFalse();
+    }
+
+    [Test]
+    public async Task HeldInputWaitsWhileRepliesGoOut()
+    {
+        // Arrange
+        var sink = new RecordingSink(perCall: 1024);
+        using var writer = new PtyWriter(sink);
+        writer.Hold();
+
+        // Act
+        bool accepted = writer.Write("claude\r"u8);
+        writer.WriteReply("\e[?62c"u8);
+        bool flushed = writer.WaitUntilFlushed(TimeSpan.FromSeconds(30));
+        string beforeRelease = Encoding.ASCII.GetString(sink.Received);
+
+        // Assert
+        await Assert.That(accepted).IsTrue();
+        await Assert.That(flushed).IsTrue();
+        await Assert.That(beforeRelease).IsEqualTo("\e[?62c");
+        await Assert.That(writer.Pending).IsEqualTo(7);
+        await Assert.That(writer.Holding).IsTrue();
+    }
+
+    [Test]
+    public async Task ReleaseSendsTheHeldInputInOrderAfterTheReplies()
+    {
+        // Arrange
+        var sink = new RecordingSink(perCall: 3);
+        using var writer = new PtyWriter(sink);
+        writer.Hold();
+        writer.Write("cl"u8);
+        writer.WriteReply("\e[0n"u8);
+        writer.Write("aude\r"u8);
+
+        // Act
+        writer.Release();
+        writer.Write("ls\r"u8);
+        bool flushed = writer.WaitUntilFlushed(TimeSpan.FromSeconds(30));
+
+        // Assert
+        await Assert.That(flushed).IsTrue();
+        await Assert.That(Encoding.ASCII.GetString(sink.Received)).IsEqualTo("\e[0nclaude\rls\r");
+        await Assert.That(writer.Holding).IsFalse();
+    }
+
+    [Test]
+    public async Task HeldInputCountsTowardsTheCapacity()
+    {
+        // Arrange
+        using var writer = new PtyWriter(new RecordingSink(perCall: 1024), capacity: 10);
+        writer.Hold();
+        writer.Write("12345678"u8);
+
+        // Act
+        bool accepted = writer.Write("abc"u8);
+
+        // Assert
+        await Assert.That(accepted).IsFalse();
+        await Assert.That(writer.DroppedBytes).IsEqualTo(3);
+        await Assert.That(writer.Pending).IsEqualTo(8);
+    }
+
+    [Test]
+    public async Task ReleaseWithoutHoldAndHeldInputAtCloseAreHarmless()
+    {
+        // Arrange
+        var sink = new RecordingSink(perCall: 1024);
+        var writer = new PtyWriter(sink);
+        writer.Release();
+        writer.Hold();
+        writer.Write("held"u8);
+
+        // Act
+        writer.Close(TimeSpan.Zero);
+        writer.Release();
+
+        // Assert
+        await Assert.That(sink.Received.Length).IsEqualTo(0);
+        await Assert.That(writer.DroppedBytes).IsEqualTo(4);
+        await Assert.That(writer.Pending).IsEqualTo(0);
     }
 }

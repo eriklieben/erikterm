@@ -150,6 +150,43 @@ public class PtyTests
     }
 
     [Test]
+    public async Task HeldStartupInputReachesTheChildOnlyAfterItsPrompt()
+    {
+        // Arrange: what Windows does for every pane (StartupInput), here on a Unix pty, whose echo shows when input arrived.
+        using var pty = Pty.Pty.Spawn(new PtyOptions
+        {
+            Program = "/bin/sh",
+            Arguments = ["sh", "-c", "sleep 0.3; printf 'ready$ '; read x; echo got-$x"],
+        }, holdStartupInput: true);
+
+        // Act
+        pty.Write("abc\r"u8);
+        bool heldAtFirst = pty.HoldingStartupInput;
+        string output = RunToEnd(pty);
+
+        // Assert: echoed after the prompt (written straight away, the echo would come first), and read whole.
+        await Assert.That(heldAtFirst).IsTrue();
+        await Assert.That(output).IsEqualTo("ready$ abc\r\ngot-abc\r\n");
+        await Assert.That(pty.HoldingStartupInput).IsFalse();
+    }
+
+    [Test]
+    public async Task UnixInputIsNotHeldByDefault()
+    {
+        // Arrange
+        using var pty = Shell("read x; echo got-$x");
+
+        // Act
+        bool held = pty.HoldingStartupInput;
+        pty.Write("now\r"u8);
+        string output = RunToEnd(pty);
+
+        // Assert
+        await Assert.That(held).IsFalse();
+        await Assert.That(output).EndsWith("got-now\r\n");
+    }
+
+    [Test]
     public async Task ExitCodeIsPropagated()
     {
         // Arrange

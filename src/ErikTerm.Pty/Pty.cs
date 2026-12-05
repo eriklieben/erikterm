@@ -53,11 +53,53 @@ public sealed class Pty : IDisposable
     private readonly IPtyBackend _backend;
     private readonly PtyWriter _writer;
 
-    private Pty(IPtyBackend backend)
+    /// <summary>Windows: holds input until the child is ready for it (<see cref="StartupInput"/>); null once released, and on Unix.</summary>
+    private StartupInput? _startup;
+    private readonly Timer? _startupTimer;
+    private readonly Lock _startupLock = new();
+
+    private Pty(IPtyBackend backend, bool holdStartupInput = false)
     {
         _backend = backend;
         _writer = new PtyWriter(backend, $"pty-writer-{backend.ProcessId}");
+        if (!holdStartupInput) return;
+        // A Unix pty keeps what is typed until the shell reads it; a console that is starting can lose it (StartupInput).
+        _startup = new StartupInput(Environment.TickCount64);
+        _writer.Hold();
+        _startupTimer = new Timer(static self => ((Pty)self!).CheckStartup(), this, _startup.LimitMs, Timeout.Infinite);
     }
+
+    /// <summary>Notes the child's output while input is held, and moves the release to when the child goes quiet.</summary>
+    private void NoteStartupOutput(ReadOnlySpan<byte> data)
+    {
+        lock (_startupLock)
+        {
+            if (_startup is not { } startup) return;
+            long now = Environment.TickCount64;
+            startup.Output(data, now);
+            if (startup.SawText) _startupTimer!.Change(Math.Max(0, startup.ReadyAt - now), Timeout.Infinite);
+        }
+    }
+
+    /// <summary>The timer: releases the held input once the child is ready, else waits until it may be.</summary>
+    private void CheckStartup()
+    {
+        lock (_startupLock)
+        {
+            if (_startup is not { } startup) return;
+            long now = Environment.TickCount64;
+            if (!startup.IsReady(now))
+            {
+                _startupTimer!.Change(Math.Max(1, startup.ReadyAt - now), Timeout.Infinite);
+                return;
+            }
+            _startup = null;
+            _writer.Release();
+        }
+    }
+
+    /// <summary>Whether typed input is still held back for a starting child (Windows, <see cref="StartupInput"/>).</summary>
+    public bool HoldingStartupInput => _writer.Holding;
 
     /// <summary>The input queue (<see cref="Write"/>, <see cref="WriteReply"/>): how much waits, what was dropped.</summary>
     public PtyWriter Input => _writer;
@@ -140,11 +182,18 @@ public sealed class Pty : IDisposable
         }
     }
 
-    public static Pty Spawn(PtyOptions options)
+    /// <summary>
+    /// Starts <see cref="PtyOptions.Program"/> on a new pty. On Windows, input written before the child is ready for it
+    /// is held back until it is (<see cref="StartupInput"/>, <see cref="HoldingStartupInput"/>).
+    /// </summary>
+    public static Pty Spawn(PtyOptions options) => Spawn(options, holdStartupInput: OperatingSystem.IsWindows());
+
+    /// <summary><see cref="Spawn(PtyOptions)"/>, choosing whether startup input is held (tests use it on every platform).</summary>
+    internal static Pty Spawn(PtyOptions options, bool holdStartupInput)
     {
         ArgumentNullException.ThrowIfNull(options);
-        if (OperatingSystem.IsWindows()) return new Pty(WindowsPty.Spawn(options));
-        return new Pty(UnixPty.Spawn(options));
+        if (OperatingSystem.IsWindows()) return new Pty(WindowsPty.Spawn(options), holdStartupInput);
+        return new Pty(UnixPty.Spawn(options), holdStartupInput);
     }
 
     /// <summary>
@@ -233,7 +282,7 @@ public sealed class Pty : IDisposable
     internal static string[] DefaultShellCommand(string shell, bool macOS) => macOS ? [shell, "-l"] : [shell];
 
     /// <summary>Blocking read of the child's output. Returns 0 once the child side is gone (EOF).</summary>
-    public int Read(Span<byte> buffer) => _backend.Read(buffer, null);
+    public int Read(Span<byte> buffer) => Read(buffer, null);
 
     /// <summary>
     /// <see cref="Read(Span{byte})"/> that does background work while the child is quiet: once no output has come for
@@ -242,7 +291,12 @@ public sealed class Pty : IDisposable
     /// step. Waiting for quiet keeps the work out of a flood of output, even one that comes slower than it is read.
     /// On Windows (no waitable pipe) the work runs only when a read starts after such a quiet spell.
     /// </summary>
-    public int Read(Span<byte> buffer, Func<bool>? idle) => _backend.Read(buffer, idle);
+    public int Read(Span<byte> buffer, Func<bool>? idle)
+    {
+        int n = _backend.Read(buffer, idle);
+        if (n > 0 && Volatile.Read(ref _startup) is not null) NoteStartupOutput(buffer[..n]);
+        return n;
+    }
 
     /// <summary>How long the child must have been quiet before <see cref="Read(Span{byte}, Func{bool})"/> does idle work.</summary>
     public const int IdleAfterMs = 25;
@@ -250,7 +304,7 @@ public sealed class Pty : IDisposable
     /// <summary>
     /// Queues <paramref name="data"/> as keyboard input; a writer thread hands it to the child, so this never blocks, even
     /// when the child doesn't read. False if it was dropped: <see cref="PtyWriter.Capacity"/> is already waiting, or the
-    /// child is gone.
+    /// child is gone. Windows: what comes while the child is still starting waits until it is ready (<see cref="StartupInput"/>).
     /// </summary>
     public bool Write(ReadOnlySpan<byte> data) => _writer.Write(data);
 
@@ -278,6 +332,8 @@ public sealed class Pty : IDisposable
     /// <summary>Stops the input queue (what the child takes within 50 ms still goes out), then closes the pty.</summary>
     public void Dispose()
     {
+        lock (_startupLock) _startup = null; // the timer and the reader leave it alone from now on
+        _startupTimer?.Dispose();
         _writer.Close(TimeSpan.FromMilliseconds(50));
         _backend.Dispose();
     }

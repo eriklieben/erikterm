@@ -57,6 +57,11 @@ macos_option_as_alt = "left"   # or "right", "both", "none"
 - **Console host:** the Windows download includes `conpty.dll` and `OpenConsole.exe`, the console host that Windows
   Terminal ships, which is much faster than the one built into Windows. Without those files next to `erikterm.exe`,
   or with `ERIKTERM_CONPTY=system` set, erikterm uses the built-in one.
+- **Typing into a new pane:** a shell that is still starting can lose input. Git for Windows' sh drops the first
+  characters, and PowerShell mangles keys that arrive before PSReadLine has loaded. So erikterm holds what you type,
+  paste or send with `erikterm cli send-text` until the shell has printed its prompt and then gone quiet for a moment.
+  A program that prints nothing gets its input after 3 seconds at most. Answers to the console's own queries are
+  never held.
 - **What runs in a pane:** erikterm shows the program you started, such as `nvim`, `cargo` or Claude Code, rather than
   the helpers it runs. Programs are named without `.exe`. It can't see the arguments or directory of an elevated
   program unless erikterm is elevated too.
