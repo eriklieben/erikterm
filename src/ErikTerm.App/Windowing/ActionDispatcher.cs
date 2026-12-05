@@ -139,6 +139,7 @@ internal sealed class ActionDispatcher(
             case "NewAgentWorktree" or "ShowWorktrees" or "FinishWorktree" or "CleanUpWorktrees": window.RunWorktreeAction(name); break; // Worktrees/WindowWorktrees.cs
             case "CompareWithMain": window.OpenReview(firstArg == "Pick"); break; // WindowFeatures/WindowReview.cs
             case "ToggleAgentPane": window.RunTeammateToggle(firstArg); break; // Teammates/WindowTeammates.cs
+            case "ShowTeammates": window.RunTeammateToggle(Teammates.WindowTeammates<Panes.Pane>.ListArg); break;
             case "NotificationsPanel" or "ClearNotifications" or "ToggleDesktopNotifications" or "ToggleOutputAlerts" or "AlertOnPaneOutput":
                 window.RunNotificationsAction(name); // Notifications/WindowNotifications.cs, WindowOutputAlerts.cs
                 break;

@@ -64,7 +64,9 @@ chrome_reveal = "grow"               # borderless Windows/macOS only: how the wi
 window_padding = { left = 6, right = 6, top = 6, bottom = 6 }   # pixels (or a single number)
 initial_cols = 120
 initial_rows = 32
-screensaver_after = 0                # minutes idle before digital rain covers the window; 0 = off
+screensaver_after = 0                # minutes idle before digital rain covers the windows; 0 = off
+# screensaver_color = "#a6e3a1"      # the rain's colour (default: the colour scheme's green)
+screensaver_unfocused_only = false   # true: the focused window never starts it
 
 # --- Cursor ------------------------------------------------------------------
 # SteadyBlock, BlinkingBlock, SteadyUnderline, BlinkingUnderline, SteadyBar, BlinkingBar
@@ -112,6 +114,8 @@ exit_behavior = "Close"              # when a pane's program exits: "Close", "Ho
 term = "auto"                        # TERM: "auto" = xterm-erikterm when its terminfo is installed (scripts/install-terminfo.sh:
                                      # undercurl, underline colors, true color for Neovim/tmux), else xterm-256color; or any name
 osc52 = "ask"                        # programs (tmux, nvim over ssh) setting the clipboard: "ask" (a bar in the pane), "allow", "deny"
+remote_control = "ask"               # erikterm cli reading or typing into another pane than its own: "ask", "full" or "off" (no socket)
+remote_control_agents = false        # true: coding agents may use other panes without asking (also in the palette)
 paste_sanitize = true                # strip ESC sequences / control characters from pastes outside bracketed paste (inside: always)
 allow_kitty_file_transmission = false # kitty images sent as a file path / temp file / shared memory (t=f/t=t/t=s); inline data always works
 tmux_emulation = true                # panes get $TMUX and a `tmux` that opens erikterm panes (Claude Code agent teams); README

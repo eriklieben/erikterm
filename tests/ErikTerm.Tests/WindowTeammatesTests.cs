@@ -77,7 +77,12 @@ public class WindowTeammatesTests
         public void PointerCursor() => Pointers++;
         public void DefaultCursor() => Defaults++;
         public string[] ShortcutFor(ActionSpec action) => [];
-        public void OpenMenu(List<ContextMenu.Item> items, float x, float y) { }
+        public List<ContextMenu.Item>? Menu;
+        public readonly List<FakePane> CloseRequests = [];
+        public readonly List<string> Copied = [];
+        public void OpenMenu(List<ContextMenu.Item> items, float x, float y) => Menu = items;
+        public void RequestClose(FakePane pane) => CloseRequests.Add(pane);
+        public void CopyText(string text, string what) => Copied.Add(text);
     }
 
     private readonly FakePane _lead = new(1);
@@ -341,6 +346,24 @@ public class WindowTeammatesTests
     }
 
     [Test]
+    public async Task ShowTeammatesListsTheWholeTeamAndEnterOpensOne()
+    {
+        // Arrange
+        ParkedTeammate(2);
+        ParkedTeammate(3);
+        var second = _lead.Teammates[1];
+
+        // Act
+        _sut.RunToggleAction(WindowTeammates<FakePane>.ListArg);
+        var menu = _window.Menu!;
+        menu[1].Run!();
+
+        // Assert: every teammate, in order, and the picked one opened
+        await Assert.That(menu.Count).IsEqualTo(2);
+        await Assert.That(second.LayoutHidden).IsFalse();
+    }
+
+    [Test]
     public async Task ToggleActionWithoutTeammatesSaysSo()
     {
         // Act
@@ -443,6 +466,66 @@ public class WindowTeammatesTests
         await Assert.That(off).IsFalse();
         await Assert.That(_window.Pointers).IsEqualTo(1);
         await Assert.That(_window.Defaults).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task RightClickOnAParkedPillOffersOpenCopyAndEnd()
+    {
+        // Arrange
+        var pane = ParkedTeammate();
+        _lead.StripPx = 30;
+        pane.Teammate!.PillRect = new RectF(100, 575, 60, 20);
+
+        // Act
+        bool handled = _sut.MouseDown(3, 120, 585);
+
+        // Assert: the menu, and the right click opened nothing by itself
+        await Assert.That(handled).IsTrue();
+        await Assert.That(pane.LayoutHidden).IsTrue();
+        await Assert.That(_window.Menu!.Where(i => !i.IsSeparator).Select(i => i.Label))
+            .IsEquivalentTo(["Open beside the lead", "Copy name", "End teammate…"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task PillMenuItemsDoWhatTheySay()
+    {
+        // Arrange
+        var pane = ParkedTeammate();
+        _lead.StripPx = 30;
+        pane.Teammate!.PillRect = new RectF(100, 575, 60, 20);
+        _sut.MouseDown(3, 120, 585);
+        var menu = _window.Menu!;
+
+        // Act
+        menu.Single(i => i.Label == "Copy name").Run!();
+        menu.Single(i => i.Label == "End teammate…").Run!();
+        menu.Single(i => i.Label == "Open beside the lead").Run!();
+
+        // Assert
+        await Assert.That(_window.Copied).IsEquivalentTo(["t2"], CollectionOrdering.Matching);
+        await Assert.That(_window.CloseRequests).IsEquivalentTo([pane], CollectionOrdering.Matching);
+        await Assert.That(pane.LayoutHidden).IsFalse();
+    }
+
+    [Test]
+    public async Task RightClickOnAnOpenedPillOffersFocusAndPark()
+    {
+        // Arrange
+        var pane = ParkedTeammate();
+        _lead.StripPx = 30;
+        pane.Teammate!.PillRect = new RectF(100, 575, 60, 20);
+        _sut.MouseDown(1, 120, 585); // opens it
+        _lead.StripPx = 30;
+        pane.Teammate.PillRect = new RectF(100, 575, 60, 20);
+
+        // Act
+        _sut.MouseDown(3, 120, 585);
+        _window.Menu!.Single(i => i.Label == "Park").Run!();
+
+        // Assert
+        await Assert.That(_window.Menu!.Where(i => !i.IsSeparator).Select(i => i.Label))
+            .IsEquivalentTo(["Focus", "Park", "Copy name", "End teammate…"], CollectionOrdering.Matching);
+        await Assert.That(pane.LayoutHidden).IsTrue();
     }
 
     [Test]

@@ -68,8 +68,16 @@ internal static class CliMain
         WaitForState when request.TimeoutMs is { } ms => TimeSpan.FromMilliseconds(ms) + WaitGrace,
         WaitForState => Timeout.InfiniteTimeSpan,
         "new-worktree" => NewWorktreeTimeout,
-        _ => general,
+        _ => general ?? AskTimeout(request),
     };
+
+    /// <summary>
+    /// Reading or typing into a pane may wait while remote_control = "ask" asks the user (WindowFeatures/WindowPaneAccess.cs):
+    /// as long as the question stays up, and a little more; null for everything else (the client's default).
+    /// </summary>
+    internal static TimeSpan? AskTimeout(IpcRequest request) => request.Command is "send-text" or "get-text" or "send-to-agent"
+        ? TimeSpan.FromMilliseconds(WindowFeatures.WindowPaneAccess.AskMs) + WaitGrace
+        : null;
 
     /// <summary>The instance enforces --timeout; this is for one too busy to answer.</summary>
     private static readonly TimeSpan WaitGrace = TimeSpan.FromSeconds(2);

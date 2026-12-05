@@ -50,6 +50,8 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     public int BottomPx => StripPx + HeldPx;
     /// <summary>The exit bar, and the window its buttons were made for (a held pane can move to another window).</summary>
     public ErikTerm.App.Ui.InfoBar? ExitBar;
+    /// <summary>The pane whose program opened this one through `erikterm cli` (split-pane, spawn): it may use it without asking (WindowFeatures/WindowPaneAccess.cs).</summary>
+    public int? OpenedBy;
     public object? ExitBarOwner;
     /// <summary>OSC 9;4 progress as last drawn (Windowing/WindowProgress.cs), and the finished commands already looked at (WindowFeatures/WindowRecent.cs).</summary>
     public ProgressReport Progress;

@@ -118,6 +118,7 @@ public class ScreensaverTests
         public bool SuppressText { get; set; }
         public bool Attention;
         public bool IsHidden { get; set; }
+        public bool IsFocused { get; set; }
         public bool NeedsAttention(long now) => Attention;
         public void Redraw() { }
         public void Toast(ToastKind kind, string title, string? detail = null) { }
@@ -298,6 +299,91 @@ public class ScreensaverTests
 
         // Assert
         await Assert.That(s.WakeMs(Minute + 10)).IsEqualTo(DigitalRain.FrameMs - 10);
+    }
+
+    [Test]
+    public async Task AllWindowsStartTogetherAndInputInOneEndsItEverywhere()
+    {
+        // Arrange: two windows on one clock
+        var clock = new ScreensaverClock { LastInputAt = 0 };
+        var a = new WindowScreensaver(new FakeWindow(1), clock);
+        var b = new WindowScreensaver(new FakeWindow(1), clock);
+        a.Tick(Minute);
+        b.Tick(Minute);
+        bool both = a.Active && b.Active;
+
+        // Act: a key in window a
+        bool swallowed = a.Input(ScreensaverInput.KeyDown, Minute + 5000, scancode: 4);
+        b.Tick(Minute + 5010);
+
+        // Assert
+        await Assert.That(both).IsTrue();
+        await Assert.That((swallowed, a.Active, b.Active)).IsEqualTo((true, false, false));
+    }
+
+    [Test]
+    public async Task UnfocusedOnlyLeavesTheFocusedWindowAlone()
+    {
+        // Arrange
+        var focused = new FakeWindow(1) { IsFocused = true };
+        focused.Settings = focused.Settings with { ScreensaverUnfocusedOnly = true };
+        var other = new FakeWindow(1);
+        other.Settings = other.Settings with { ScreensaverUnfocusedOnly = true };
+        var clock = new ScreensaverClock { LastInputAt = 0 };
+        var f = new WindowScreensaver(focused, clock);
+        var o = new WindowScreensaver(other, clock);
+
+        // Act
+        f.Tick(Minute);
+        o.Tick(Minute);
+        bool before = o.Active;
+        other.IsFocused = true; // the user comes back to it
+        o.Tick(Minute + 100);
+
+        // Assert
+        await Assert.That((f.Active, before, o.Active)).IsEqualTo((false, true, false));
+    }
+
+    [Test]
+    public async Task RainFallsOverTheSchemesOwnBackground()
+    {
+        // Act
+        var (bg, rain, head) = WindowScreensaver.Palette(ColorSchemes.Erik, configured: null);
+
+        // Assert
+        await Assert.That(bg).IsEqualTo(ColorSchemes.Erik.Background);
+        await Assert.That(rain == ColorSchemes.Erik.Ansi[2] || rain == ColorSchemes.Erik.Brights[2]).IsTrue();
+        await Assert.That(head).IsNotEqualTo(rain);
+    }
+
+    [Test]
+    public async Task OnALightSchemeTheDarkerGreenIsPicked()
+    {
+        // Arrange: a white background, a dark and a light green
+        var light = ColorSchemes.Erik with { Background = 0xFFFFFF, Foreground = 0x202020, Ansi = [.. ColorSchemes.Erik.Ansi], Brights = [.. ColorSchemes.Erik.Brights] };
+        light.Ansi[2] = 0x2E7D32;
+        light.Brights[2] = 0xA5D6A7;
+
+        // Act
+        var (_, rain, _) = WindowScreensaver.Palette(light, configured: null);
+
+        // Assert
+        await Assert.That(rain).IsEqualTo(0x2E7D32u);
+    }
+
+    [Test]
+    public async Task ScreensaverColorSettingWins()
+    {
+        // Arrange
+        var r = SettingsLoader.Parse("screensaver_color = \"#ff8800\"\nscreensaver_unfocused_only = true");
+
+        // Act
+        var (_, rain, _) = WindowScreensaver.Palette(ColorSchemes.Erik, r.Settings.ScreensaverColor);
+
+        // Assert
+        await Assert.That(r.Diagnostics).IsEmpty();
+        await Assert.That(rain).IsEqualTo(0xFF8800u);
+        await Assert.That(r.Settings.ScreensaverUnfocusedOnly).IsTrue();
     }
 
     [Test]

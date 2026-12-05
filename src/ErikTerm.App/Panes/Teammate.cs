@@ -26,7 +26,9 @@ internal sealed class Teammate
     public Tween Hover = new(0);
     public RectF PillRect;
     public string Label = "";
-    public float LabelWidth, LabelPx;
+    public float LabelWidth, LabelPx, NameWidth, StateWidth;
+    /// <summary>The name as the pill shows it: cut short with "…" past <c>WindowTeammates.MaxNameWidth</c> (the tooltip has it whole).</summary>
+    public string ShortName = "";
     private AgentState _labelState;
     private bool _labelBuilt;
     private string? _labelKind, _labelName;
@@ -58,13 +60,15 @@ internal static class TeamRoster
 
     /// <summary>
     /// The order a lead's strip draws its pills in when they don't all fit: the opened teammates first (their ✕ parks
-    /// them, so they mustn't end up behind "+N"), then the parked ones, each group in roster order.
+    /// them, so they mustn't end up behind "+N"), then the parked ones waiting for the user, then the other parked
+    /// ones, each group in roster order.
     /// </summary>
-    public static void OpenFirst<T>(List<T> teammates, Func<T, bool> open, List<T> into)
+    public static void OverflowOrder<T>(List<T> teammates, Func<T, bool> open, Func<T, bool> waiting, List<T> into)
     {
         into.Clear();
         foreach (var p in teammates) if (open(p)) into.Add(p);
-        foreach (var p in teammates) if (!open(p)) into.Add(p);
+        foreach (var p in teammates) if (!open(p) && waiting(p)) into.Add(p);
+        foreach (var p in teammates) if (!open(p) && !waiting(p)) into.Add(p);
     }
 
     /// <summary>The teammates the strip had no room for (behind "+N"), in roster order, so the list matches ToggleAgentPane(n).</summary>

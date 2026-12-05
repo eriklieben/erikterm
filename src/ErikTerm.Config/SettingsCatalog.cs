@@ -137,6 +137,10 @@ public static class SettingsCatalog
         Number(Window, "screensaver_after", "Screensaver", 0, new(0, 1440, 1, "min"),
             "Minutes without a key, click or mouse move before digital rain covers the window. Any key or mouse move ends it, and that input isn't passed on. It doesn't start while an agent waits for you or a notification is showing, nor with reduce motion on. 0 turns it off.")
             with { DefaultLabel = "off" },
+        Text(Window, "screensaver_color", "Screensaver colour", null, "The rain's colour, such as \"#a6e3a1\". It falls over the colour scheme's own background.")
+            with { DefaultLabel = "the colour scheme's green" },
+        Toggle(Window, "screensaver_unfocused_only", "Screensaver only when unfocused", false,
+            "Only windows without the keyboard focus start the screensaver; the one you were typing in stays as it is."),
         Number(Window, "initial_cols", "Width of a new window", 120, new(10, 1000, 1, "columns"),
             "Used when there's no saved session to bring back."),
         Number(Window, "initial_rows", "Height of a new window", 32, new(3, 500, 1, "rows"),
@@ -209,6 +213,10 @@ public static class SettingsCatalog
         Number(Shell, "scrollback_lines", "Scrollback", 10_000, new(0, 1_000_000, 1000, "lines"),
             "Lines kept above the screen in each pane. Applies at once; making it smaller keeps the newest lines."),
 
+        Choice(Safety, "remote_control", "Remote control", "ask", ["ask", "full", "off"],
+            "What erikterm cli may do. ask: a program reading or typing into another pane than its own (or one it opened) asks you first. full: no questions. off: no control socket at all, which also turns off agent teams, agent status reports and opening windows in the running erikterm; takes a restart."),
+        Toggle(Safety, "remote_control_agents", "Agents may use other panes", false,
+            "With remote_control = ask, a pane running a coding agent may read and type into other panes without asking. The palette's Allow Agents to Use Other Panes turns it on and off for the running erikterm."),
         Choice(Safety, "osc52", "Programs setting the clipboard", "ask", ["ask", "allow", "deny"],
             "For programs such as tmux, or Neovim over ssh. ask: a bar in the pane asks you first."),
         Toggle(Safety, "paste_sanitize", "Clean up pastes", true,

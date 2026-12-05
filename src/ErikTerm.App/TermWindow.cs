@@ -152,6 +152,7 @@ internal sealed unsafe class TermWindow
     private readonly WindowLinks _links;
     private readonly WindowDrop _drop;
     private readonly WindowOsc52 _osc52;
+    private readonly WindowPaneAccess _paneAccess; // remote_control = "ask" (WindowFeatures/WindowPaneAccess.cs)
     private readonly WindowRecent _recent;
     private readonly WindowSnippets _snippets;
 
@@ -254,7 +255,7 @@ internal sealed unsafe class TermWindow
         _broadcast = new WindowBroadcast(this, _lock, _tabs, _menu, _paneSelect);
         _keyInput = new KeyInputRouter(this, _lock, _broadcast);
         _progress = new WindowProgress(this, _lock, _tabs, _tabColors);
-        _screensaver = new WindowScreensaver(this);
+        _screensaver = new WindowScreensaver(this, app.ScreensaverClock); // one idle time for all windows
         _closeConfirm = new CloseConfirmFlow(this, _tabs);
         _exitHold = new ExitHoldFlow(this, _lock, _closeConfirm);
         _backgroundTabs = new BackgroundTabs(this, _lock, _tabs);
@@ -278,7 +279,8 @@ internal sealed unsafe class TermWindow
         _jobs = new BackgroundJobs(Wake);
         _ipcTargets = new IpcTargets(this);
         _tmux = new WindowTmux(this, this, _ipcTargets, _teammates, _lock);
-        _ipc = new WindowIpc(this, this, this, _ipcTargets, new IpcHandlers(_tmux, _agents, _teammates, _worktrees, _tabColors, _vim), _lock);
+        _paneAccess = new WindowPaneAccess(this, _infoBar, app.PaneAccess);
+        _ipc = new WindowIpc(this, this, this, _ipcTargets, new IpcHandlers(_tmux, _agents, _teammates, _worktrees, _tabColors, _vim, _paneAccess), _lock);
         _launches = new WindowLaunches(this, this, _ipc);
         var git = new WindowGit(this, _jobs, _tracks, _launches);
         _github = new WindowGitHub(this, _jobs, _tracks, _launches, _lock);
@@ -1492,6 +1494,7 @@ internal sealed unsafe class TermWindow
         // Quick select labels and the pane picker sit on the current view: scrolling under them would misplace them.
         if (_quickSelect.IsOpen || _paneSelect.IsOpen) return true;
         if (_tabBar.HandleWheel(lines, precise, x, y)) { _redraw = true; return true; } // an overflowing tab bar scrolls (Ui/TabBar.cs)
+        if (_teammates.HandleWheel(lines, x, y)) return true; // an overflowing teammate strip scrolls (Teammates/WindowTeammates.cs)
         return false;
     }
 
@@ -1745,6 +1748,7 @@ internal sealed unsafe class TermWindow
     internal int FloodFrameWakeMs(long now) => _frames.WakeMs(now);
     internal int ProgressWakeMs(long now) => _progress.WakeMs(now);
     internal int ScreensaverWakeMs(long now) => _screensaver.WakeMs(now);
+    internal int TeammateWakeMs(long now) => _teammates.WakeMs(now);
     internal void FlushPendingKeyIfDue(long now) => _keyInput.FlushPendingKeyIfDue(now);
     internal int PendingKeyWakeMs(long now) => _keyInput.PendingKeyWakeMs(now);
     internal void OnInternalError(string? logPath, long now) => _errors.OnInternalError(logPath, now);
@@ -1903,7 +1907,7 @@ internal sealed unsafe class TermWindow
     void IWindowIntegrations.CopyText(string text, string what) => Clipboard.Copy(this, text, what);
     string? IWindowIntegrations.PreferredEditor() => _editor.PreferredEditor();
     Tab? IWindowIntegrations.SpawnToolTab(string[] argv, string cwd, string errorTitle) => _launches.SpawnToolTab(argv, cwd, errorTitle);
-    int IWindowIntegrations.Osc52WakeMs(long now) => _osc52.WakeMs(now);
+    int IWindowIntegrations.Osc52WakeMs(long now) => Math.Min(_osc52.WakeMs(now), _paneAccess.WakeMs(now)); // also remote_control's questions
     void IWindowIntegrations.ExecuteShellAction(ActionSpec action, uint key, ushort mod) => _links.Execute(action, key, mod);
 
     void IWindowIntegrations.RunAgentAction(string name)
@@ -1934,6 +1938,7 @@ internal sealed unsafe class TermWindow
         _snippets.AddCommands(list); // Snippet: name
         _recent.AddCommands(list); // Run again: …, Go to: …
         _teammates.AddCommands(list); // Open / park teammate: … (Teammates/WindowTeammates.cs)
+        _paneAccess.AddCommands(list); // Allow Agents to Use Other Panes (WindowFeatures/WindowPaneAccess.cs)
         _notifications.AddCommands(list); // Notifications…, desktop notifications on/off
         _outputAlerts.AddCommands(list, _commands.ShortcutFor); // Pause / Resume Output Alerts, Alert When This Pane Prints…
         _integrations.AddCommands(list); // Git: …, GitHub: … for the focused pane
@@ -1969,6 +1974,7 @@ internal sealed unsafe class TermWindow
 
     Settings IScreensaverWindow.Settings => _settings;
     ColorScheme IScreensaverWindow.Scheme => Scheme;
+    bool IScreensaverWindow.IsFocused => _windowFocused;
     bool IScreensaverWindow.IsHidden => (Sdl.GetWindowFlags(_window) & (Sdl.WINDOW_MINIMIZED | Sdl.WINDOW_HIDDEN | Sdl.WINDOW_OCCLUDED)) != 0;
 
     bool IScreensaverWindow.NeedsAttention(long now)
@@ -2277,6 +2283,7 @@ internal sealed unsafe class TermWindow
     private void TickShell(long now)
     {
         _osc52.Tick(now, _settings.Osc52, _layout.LeafList);
+        _paneAccess.Tick(now); // remote_control's questions: expiry, callers that left
         _links.Tick(now, _layout);
     }
 
@@ -2509,6 +2516,8 @@ internal sealed unsafe class TermWindow
     void ITeammateWindow<Pane>.DefaultCursor() => SetCursor(_cursorDefault);
     string[] ITeammateWindow<Pane>.ShortcutFor(ActionSpec action) => _commands.ShortcutFor(action);
     void ITeammateWindow<Pane>.OpenMenu(List<ContextMenu.Item> items, float x, float y) => _menu.Open(items, x, y, _theme, Now);
+    void ITeammateWindow<Pane>.RequestClose(Pane pane) => _closeConfirm.RequestClosePane(pane);
+    void ITeammateWindow<Pane>.CopyText(string text, string what) => Clipboard.Copy(this, text, what);
 
     // ---- IWorktreeWindow (Worktrees/WindowWorktrees.cs): launches open through WindowFeatures/WindowLaunches.cs ----
 
