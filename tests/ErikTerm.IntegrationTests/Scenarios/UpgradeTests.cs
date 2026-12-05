@@ -44,7 +44,8 @@ public class UpgradeTests
         await Assert.That(history).Contains("PID=" + shellPid);
         await Assert.That(history).Contains("scroll-1\n");
         await Assert.That(history).Contains("scroll-60");
-        await Assert.That(Directory.GetFiles(Path.Combine(run.Directory, "rt", "erikterm"), "*.handoff.json")).IsEmpty();
+        // Read and deleted by the new process; it sits next to the socket (the run's own directory on Linux, the per-user temp directory on macOS).
+        await Assert.That(File.Exists(Path.Combine(Path.GetDirectoryName(run.Socket)!, $"erikterm-{erikterm}.handoff.json"))).IsFalse();
         await Checks.RenderedAsync(run, "restarted.bmp");
         await Assert.That(run.ProblemLines).IsEmpty();
         await Assert.That(run.CrashLogs).IsEmpty();

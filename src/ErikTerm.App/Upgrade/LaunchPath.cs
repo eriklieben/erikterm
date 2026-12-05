@@ -48,6 +48,7 @@ internal static class LaunchPath
     internal static string? Resolve(string? argv0, string cwd, string? pathVariable, Func<string, bool> isExecutable, string? processPath)
     {
         if (string.IsNullOrEmpty(argv0)) return processPath;
+        if (argv0.Contains('/') && !Path.IsPathFullyQualified(argv0) && !Path.IsPathFullyQualified(cwd)) return processPath; // no base to resolve against (GetFullPath would throw)
         if (argv0.Contains('/'))
         {
             string full = Path.GetFullPath(argv0, cwd);

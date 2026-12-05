@@ -388,22 +388,6 @@ public class HandoffFileTests
         await Assert.That(window).IsEqualTo(EntryKind.Window);
     }
 
-    [Test]
-    public async Task LaunchPathIsArgvZeroOnPathNotWhereTheSymlinkLeads()
-    {
-        // Arrange
-        var executables = new HashSet<string> { "/home/u/.local/bin/erikterm", "/opt/x/erikterm" };
-
-        // Act
-        string? bare = LaunchPath.Resolve("erikterm", "/tmp", "relative:/usr/bin:/home/u/.local/bin", executables.Contains, "/proc-path");
-        string? relative = LaunchPath.Resolve("../x/erikterm", "/opt/y", null, executables.Contains, "/proc-path");
-        string? missing = LaunchPath.Resolve("nothere", "/tmp", "/usr/bin", executables.Contains, "/proc-path");
-
-        // Assert
-        await Assert.That(bare).IsEqualTo("/home/u/.local/bin/erikterm");
-        await Assert.That(relative).IsEqualTo("/opt/x/erikterm");
-        await Assert.That(missing).IsEqualTo("/proc-path");
-    }
 }
 
 /// <summary>Noticing a new binary (BinaryWatch) and checking it before exec (UpgradeProbe): real files, fake binaries.</summary>
@@ -424,6 +408,25 @@ public class UpgradeDetectionTests
         File.WriteAllText(path, "#!/bin/sh\n" + body + "\n");
         File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return path;
+    }
+
+    [Test]
+    public async Task LaunchPathIsArgvZeroOnPathNotWhereTheSymlinkLeads()
+    {
+        // Arrange
+        var executables = new HashSet<string> { "/home/u/.local/bin/erikterm", "/opt/x/erikterm" };
+
+        // Act
+        string? bare = LaunchPath.Resolve("erikterm", "/tmp", "relative:/usr/bin:/home/u/.local/bin", executables.Contains, "/proc-path");
+        string? relative = LaunchPath.Resolve("../x/erikterm", "/opt/y", null, executables.Contains, "/proc-path");
+        string? missing = LaunchPath.Resolve("nothere", "/tmp", "/usr/bin", executables.Contains, "/proc-path");
+        string? noBase = LaunchPath.Resolve("./erikterm", "relative", null, executables.Contains, "/proc-path");
+
+        // Assert
+        await Assert.That(bare).IsEqualTo("/home/u/.local/bin/erikterm");
+        await Assert.That(relative).IsEqualTo("/opt/x/erikterm");
+        await Assert.That(missing).IsEqualTo("/proc-path");
+        await Assert.That(noBase).IsEqualTo("/proc-path");
     }
 
     [Test]
@@ -584,7 +587,12 @@ public class PtyHandoffTests
     public async Task TheSameShellAnswersThroughTheAdoptedCopy()
     {
         // Arrange: a shell, its pty copied for the handoff and the original closed
-        var first = Pty.Pty.Spawn(new PtyOptions { Program = "/bin/sh", Arguments = ["sh"], Environment = new Dictionary<string, string> { ["PS1"] = "$ ", ["PATH"] = "/usr/bin:/bin" } });
+        // The default environment, as a pane gets: on macOS the child starts as the spawn helper (this test app's
+        // host), which needs DOTNET_ROOT to find the runtime (Support/MacSpawnHelper.cs).
+        var env = Pty.Pty.DefaultEnvironment();
+        env["PS1"] = "$ ";
+        env["ENV"] = "/dev/null";
+        var first = Pty.Pty.Spawn(new PtyOptions { Program = "/bin/sh", Arguments = ["sh"], Environment = env });
         int pid = first.ProcessId;
         int fd = first.DuplicateForHandoff();
         first.Dispose();
