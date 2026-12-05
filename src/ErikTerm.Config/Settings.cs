@@ -197,7 +197,7 @@ public sealed record Settings
     public bool ScreensaverUnfocusedOnly { get; init; }
     /// <summary>screensaver_glyphs: "katakana", "binary" or "screen" (the text in the window).</summary>
     public string ScreensaverGlyphs { get; init; } = "katakana";
-    /// <summary>screensaver_style: "rain", or "dim" (near-black, the clock and agents' line only; no motion).</summary>
+    /// <summary>screensaver_style: "rain", or "dim" (black, the clock and agents' line only; no motion).</summary>
     public string ScreensaverStyle { get; init; } = "rain";
     /// <summary>screensaver_clock: the time in the middle of the rain.</summary>
     public bool ScreensaverShowsClock { get; init; }

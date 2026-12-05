@@ -142,7 +142,7 @@ public static class SettingsCatalog
         Toggle(Window, "screensaver_unfocused_only", "Screensaver only when unfocused", false,
             "Only windows without the keyboard focus start the screensaver; the one you were typing in stays as it is."),
         Choice(Window, "screensaver_style", "Screensaver style", "rain", ["rain", "dim"],
-            "rain: digital rain. dim: no motion, a near-black window with the clock and the agents' line, moving a little every minute; easy on OLED screens and the battery."),
+            "rain: digital rain. dim: no motion, a black window with only the clock and the agents' line, moving a little every minute; easy on OLED screens and the battery."),
         Choice(Window, "screensaver_glyphs", "Screensaver characters", "katakana", ["katakana", "binary", "screen"],
             "What the rain is made of. screen: the text in the window, revealed where the drops fall."),
         Toggle(Window, "screensaver_clock", "Clock on the screensaver", false,

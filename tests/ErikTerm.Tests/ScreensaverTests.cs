@@ -171,10 +171,25 @@ public class ScreensaverTests
         public (int, int, int) Agents;
         public int ScreenGlyphAt(float x, float y) => 0;
         public (int Working, int Done, int Idle) AgentCounts() => Agents;
-        public void DonePanes(List<RectF> into) { }
+        public void DonePanes(List<(RectF Rect, string Who)> into) { }
+        public readonly List<(string Key, string Literal)> Saved = [];
+        public readonly List<string> Toasts = [];
+        /// <summary>Applies what was saved to <see cref="Settings"/> right away (a reload), or leaves it for later.</summary>
+        public bool ReloadAtOnce = true;
+        public string? SaveSettings(IReadOnlyList<(string Key, string Literal)> values)
+        {
+            Saved.AddRange(values);
+            if (ReloadAtOnce) Reload();
+            return null;
+        }
+        public void Reload()
+        {
+            var text = string.Join("\n", Saved.Select(v => $"{v.Key} = {v.Literal}"));
+            Settings = SettingsLoader.Parse($"screensaver_after = {Settings.ScreensaverAfterMinutes}\n{text}").Settings;
+        }
         public bool NeedsAttention(long now) => Attention;
         public void Redraw() { }
-        public void Toast(ToastKind kind, string title, string? detail = null) { }
+        public void Toast(ToastKind kind, string title, string? detail = null) => Toasts.Add(title);
     }
 
     /// <summary>A screensaver whose idle time counts from <paramref name="start"/>.</summary>
@@ -535,6 +550,24 @@ public class ScreensaverTests
     }
 
     [Test]
+    [Arguments(0, null)]
+    [Arguments(1, "ready: Claude in api")]
+    [Arguments(2, "ready: Claude in api, Codex in web")]
+    [Arguments(4, "ready: Claude in api, Codex in web +2")]
+    public async Task DimNamesTheFinishedAgents(int count, string? expected)
+    {
+        // Arrange
+        string[] who = ["Claude in api", "Codex in web", "Copilot in cli", "Claude in docs"];
+        var done = who.Take(count).Select(w => (new RectF(0, 0, 10, 10), w)).ToList();
+
+        // Act
+        string? text = WindowScreensaver.DoneNames(done);
+
+        // Assert
+        await Assert.That(text).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task StyleSetting()
     {
         // Act
@@ -545,6 +578,81 @@ public class ScreensaverTests
         await Assert.That(dim.Settings.ScreensaverStyle).IsEqualTo("dim");
         await Assert.That(wrong.Diagnostics).IsNotEmpty();
         await Assert.That(new Settings().ScreensaverStyle).IsEqualTo("rain");
+    }
+
+    [Test]
+    public async Task ThePaletteOffersEachKindAndMarksTheCurrentOne()
+    {
+        // Arrange
+        var w = new FakeWindow(1);
+        var s = new WindowScreensaver(w);
+        var list = new List<Command>();
+
+        // Act
+        s.AddCommands(list);
+
+        // Assert
+        var titles = list.Select(c => c.Title).ToList();
+        await Assert.That(titles).Contains("Screensaver: Digital Rain  (current)");
+        await Assert.That(titles).Contains("Screensaver: Dim");
+        await Assert.That(titles).Contains("Screensaver Clock: On  (now off)");
+        await Assert.That(list.Count).IsEqualTo(WindowScreensaver.Kinds.Length + 1);
+    }
+
+    [Test]
+    public async Task PickingAKindSavesItAndPreviewsIt()
+    {
+        // Arrange
+        var w = new FakeWindow(15);
+        var s = new WindowScreensaver(w);
+        var list = new List<Command>();
+        s.AddCommands(list);
+
+        // Act
+        list.Single(c => c.Title.StartsWith("Screensaver: Dim", StringComparison.Ordinal)).Run!();
+
+        // Assert
+        await Assert.That(w.Saved).Contains(("screensaver_style", "\"dim\""));
+        await Assert.That(w.Settings.ScreensaverStyle).IsEqualTo("dim");
+        await Assert.That(s.Active).IsTrue();
+        await Assert.That(w.Toasts.Single()).IsEqualTo("Screensaver: Dim");
+    }
+
+    [Test]
+    public async Task ThePreviewWaitsForTheReload()
+    {
+        // Arrange
+        var w = new FakeWindow(15) { ReloadAtOnce = false };
+        var s = new WindowScreensaver(w);
+        var list = new List<Command>();
+        s.AddCommands(list);
+        list.Single(c => c.Title.StartsWith("Screensaver: Binary Rain", StringComparison.Ordinal)).Run!();
+        bool before = s.Active;
+
+        // Act
+        w.Reload();
+        s.Tick(Environment.TickCount64);
+
+        // Assert
+        await Assert.That(before).IsFalse();
+        await Assert.That(s.Active).IsTrue();
+        await Assert.That(w.Settings.ScreensaverGlyphs).IsEqualTo("binary");
+    }
+
+    [Test]
+    public async Task EachKindIsCurrentOnlyAfterItsOwnSettings()
+    {
+        // Act
+        var matrix = WindowScreensaver.Kinds.Select(k =>
+        {
+            var applied = SettingsLoader.Parse(string.Join("\n", k.Values.Select(v => $"{v.Key} = {v.Literal}"))).Settings;
+            return WindowScreensaver.Kinds.Select(other => other.IsCurrent(applied)).ToArray();
+        }).ToArray();
+
+        // Assert: the identity matrix
+        for (int i = 0; i < matrix.Length; i++)
+            for (int j = 0; j < matrix.Length; j++)
+                await Assert.That(matrix[i][j]).IsEqualTo(i == j);
     }
 
     [Test]

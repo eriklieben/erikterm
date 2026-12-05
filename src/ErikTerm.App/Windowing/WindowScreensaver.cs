@@ -12,7 +12,7 @@ internal interface IScreensaverWindow : IWindowChrome
 {
     Settings Settings { get; }
     ColorScheme Scheme { get; }
-    /// <summary>An agent waits for the user, or a notification or question bar is showing: no screensaver over that.</summary>
+    /// <summary>An agent waits for the user, or a question bar or a notification that needs the user is showing: no screensaver over that.</summary>
     bool NeedsAttention(long now);
     /// <summary>Minimized, hidden or covered: the rain stands still.</summary>
     bool IsHidden { get; }
@@ -24,8 +24,13 @@ internal interface IScreensaverWindow : IWindowChrome
     int ScreenGlyphAt(float x, float y);
     /// <summary>The window's agents by state, for the line at the bottom of the rain.</summary>
     (int Working, int Done, int Idle) AgentCounts();
+    /// <summary>
+    /// Writes these top-level settings (TOML literals) into the user's config file, which then reloads; an error
+    /// message, or null when it worked.
+    /// </summary>
+    string? SaveSettings(IReadOnlyList<(string Key, string Literal)> values);
     /// <summary>The shown panes whose agent finished a turn you haven't seen (window pixels): the rain over them turns the "done" color.</summary>
-    void DonePanes(List<RectF> into);
+    void DonePanes(List<(RectF Rect, string Who)> into);
 }
 
 /// <summary>
@@ -48,8 +53,8 @@ internal enum ScreensaverInput { KeyDown, KeyUp, Text, ButtonDown, ButtonUp, Mot
 /// doesn't start, and stops, while something needs the user (<see cref="IScreensaverWindow.NeedsAttention"/>).
 /// Reduce motion sets screensaver_after to 0 (Config/Accessibility.cs). Over the rain: a line with the window's agents
 /// (<see cref="StatusText"/>), and with screensaver_clock the time; the rain over a pane whose agent finished turns the
-/// "done" color. screensaver_glyphs picks what the rain is made of; screensaver_style = "dim" has no rain at all, a
-/// near-black screen with the captions moving a little every minute (<see cref="Drift"/>).
+/// "done" color. screensaver_glyphs picks what the rain is made of; screensaver_style = "dim" has no rain at all: a
+/// black, opaque screen with nothing in a fixed place, only the captions, which move a little every minute (<see cref="Drift"/>).
 /// </summary>
 internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverClock? sharedClock = null)
 {
@@ -79,7 +84,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
     /// <summary>Between rain frames: slower on battery.</summary>
     public int FrameMs => IsDim ? DimFrameMs : window.OnBattery ? DigitalRain.BatteryFrameMs : DigitalRain.FrameMs;
 
-    /// <summary>screensaver_style = "dim": no rain, a slow fade to near-black with the clock and the agents' line.</summary>
+    /// <summary>screensaver_style = "dim": no rain, a slow fade to black with only the clock and the agents' line.</summary>
     public bool IsDim => window.Settings.ScreensaverStyle == "dim";
 
     /// <summary>Dim redraws once a second (the clock, the agents' line); it fades in over <see cref="DimFadeMs"/>.</summary>
@@ -96,7 +101,75 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
         return (x * range, y * range);
     }
 
-    private readonly List<RectF> _done = [];
+    private readonly List<(RectF Rect, string Who)> _done = [];
+
+    // ---- Picking one from the palette ----------------------------------------------------------
+
+    /// <summary>A kind of screensaver the palette offers: what it sets, and whether the settings are it now.</summary>
+    public sealed record Kind(string Title, string Detail, (string Key, string Literal)[] Values, Func<Settings, bool> IsCurrent);
+
+    public static readonly Kind[] Kinds =
+    [
+        new("Digital Rain", "katakana falling down the window", [("screensaver_style", "\"rain\""), ("screensaver_glyphs", "\"katakana\"")],
+            s => s.ScreensaverStyle == "rain" && GlyphStyle(s.ScreensaverGlyphs) == RainGlyphs.Katakana),
+        new("Binary Rain", "zeros and ones", [("screensaver_style", "\"rain\""), ("screensaver_glyphs", "\"binary\"")],
+            s => s.ScreensaverStyle == "rain" && GlyphStyle(s.ScreensaverGlyphs) == RainGlyphs.Binary),
+        new("Rain of Your Own Text", "the drops reveal what the window shows", [("screensaver_style", "\"rain\""), ("screensaver_glyphs", "\"screen\"")],
+            s => s.ScreensaverStyle == "rain" && GlyphStyle(s.ScreensaverGlyphs) == RainGlyphs.Screen),
+        new("Dim", "no motion: black, only the clock and the agents' line", [("screensaver_style", "\"dim\"")],
+            s => s.ScreensaverStyle == "dim"),
+    ];
+
+    private Func<Settings, bool>? _previewWhen;
+    private long _previewBy;
+
+    /// <summary>
+    /// The palette's "Screensaver: …" entries: pick a kind (saved in the config file, then shown right away as a
+    /// preview), turn the clock on or off, and start it.
+    /// </summary>
+    public void AddCommands(List<Command> list)
+    {
+        var s = window.Settings;
+        foreach (var kind in Kinds)
+        {
+            bool current = kind.IsCurrent(s);
+            list.Add(new Command
+            {
+                Id = "screensaver:" + kind.Title, Category = "Window", Icon = Icons.Eye,
+                Title = "Screensaver: " + kind.Title + (current ? "  (current)" : ""),
+                Detail = kind.Detail + (current ? "" : " · saved in the config, then a preview"),
+                Run = () => Pick(kind.Values, kind.IsCurrent, $"Screensaver: {kind.Title}"),
+            });
+        }
+        bool clock = s.ScreensaverShowsClock;
+        list.Add(new Command
+        {
+            Id = "screensaver:clock", Category = "Window", Icon = Icons.History,
+            Title = clock ? "Screensaver Clock: Off  (now on)" : "Screensaver Clock: On  (now off)",
+            Detail = "the time in the middle of the screensaver · saved in the config",
+            Run = () => Pick([("screensaver_clock", clock ? "false" : "true")], x => x.ScreensaverShowsClock != clock,
+                clock ? "Screensaver clock off" : "Screensaver clock on"),
+        });
+    }
+
+    private void Pick((string Key, string Literal)[] values, Func<Settings, bool> applied, string title)
+    {
+        if (window.SaveSettings(values) is { } error)
+        {
+            window.Toast(ToastKind.Error, "Couldn't save the screensaver setting", error);
+            return;
+        }
+        string saved = string.Join(", ", values.Select(v => $"{v.Key} = {v.Literal}"));
+        window.Toast(ToastKind.Success, title, $"Saved {saved}" + (window.Settings.ScreensaverAfterMinutes == 0 ? " · screensaver_after is 0: it only starts from the palette" : ""));
+        PreviewWhen(applied, Environment.TickCount64);
+    }
+
+    /// <summary>Starts the screensaver once the settings say <paramref name="ready"/> (the config reloads a moment after it's written), at most 3 s on.</summary>
+    public void PreviewWhen(Func<Settings, bool> ready, long now)
+    {
+        if (ready(window.Settings)) { Start(now); return; }
+        (_previewWhen, _previewBy) = (ready, now + 3000);
+    }
 
     /// <summary>screensaver_glyphs as the rain's style; anything unknown is katakana.</summary>
     public static RainGlyphs GlyphStyle(string? setting) => setting switch
@@ -140,6 +213,11 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
     /// <summary>Hook from Tick: starts it after the idle time; while it runs, a frame every <see cref="FrameMs"/>.</summary>
     public void Tick(long now)
     {
+        if (_previewWhen is { } ready && (ready(window.Settings) || now >= _previewBy))
+        {
+            _previewWhen = null;
+            Start(now);
+        }
         if (_active)
         {
             // Input in any window ends it in all of them; so does focusing a window that only rains unfocused.
@@ -157,6 +235,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
     /// <summary>Hook from the loop's wake-up: the next rain frame, else when the idle time is up.</summary>
     public int WakeMs(long now)
     {
+        if (_previewWhen is not null) return 50; // the reload that brings the picked kind
         if (_active) return window.IsHidden ? 1000 : (int)Math.Clamp(_frameAt - now, 1, FrameMs);
         if (IdleMs <= 0) return int.MaxValue;
         long left = _clock.LastInputAt + IdleMs - now;
@@ -237,10 +316,11 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
         if (IsDim)
         {
             float dimFade = Math.Clamp((now - _startedAt) / (float)DimFadeMs, 0, 1);
-            dl.Rect(area, Colors.Mix(bg, 0x000000, 0.85f), 0.985f * dimFade);
-            // A finished agent's pane: a faint outline in the "done" color, so you see which one is ready.
-            foreach (var r in _done) dl.RoundedOutline(r.Inset(th.S(4)), th.S(8), MathF.Max(1, MathF.Round(th.S(2))), doneColor, 0.55f * dimFade);
-            DrawCaptions(dl, area, Colors.Mix(bg, 0x000000, 0.85f), doneColor, dimFade, now);
+            // Black and opaque: nothing of the window (borders, tab bar, text) stays lit underneath, and on an OLED
+            // screen black pixels are off. Nothing is drawn in a fixed place either: which agent finished is said in the
+            // agents' line, which moves with the clock (Drift).
+            dl.Rect(area, 0x000000, dimFade);
+            DrawCaptions(dl, area, 0x000000, doneColor, dimFade * DimTextAlpha, now, DoneNames(_done));
             return;
         }
         float fade = Math.Clamp((now - _startedAt) / (float)FadeInMs, 0, 1);
@@ -278,14 +358,25 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
         DrawCaptions(dl, area, bg, rainColor, fade, now);
     }
 
-    private static bool InAny(List<RectF> rects, float x, float y)
+    private static bool InAny(List<(RectF Rect, string Who)> panes, float x, float y)
     {
-        foreach (var r in rects) if (r.Contains(x, y)) return true;
+        foreach (var p in panes) if (p.Rect.Contains(x, y)) return true;
         return false;
     }
 
+    /// <summary>Dim's captions are drawn at this alpha: readable, and easier on the pixels they light.</summary>
+    public const float DimTextAlpha = 0.6f;
+
+    /// <summary>"ready: Claude in erikterm, Codex in api" for dim's agents' line (two at most, then "+N"); null without any.</summary>
+    public static string? DoneNames(IReadOnlyList<(RectF Rect, string Who)> done)
+    {
+        if (done.Count == 0) return null;
+        string names = string.Join(", ", done.Take(2).Select(d => d.Who));
+        return "ready: " + names + (done.Count > 2 ? $" +{done.Count - 2}" : "");
+    }
+
     /// <summary>The time in the middle (screensaver_clock) and the agents' line near the bottom, each on a quiet backing.</summary>
-    private void DrawCaptions(DrawList dl, RectF area, uint bg, uint rainColor, float fade, long now)
+    private void DrawCaptions(DrawList dl, RectF area, uint bg, uint rainColor, float fade, long now, string? more = null)
     {
         var th = window.Theme;
         uint text = window.Scheme.Foreground;
@@ -304,6 +395,8 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
         var (working, done, idle) = window.AgentCounts();
         if (StatusText(working, done, idle) is { } status)
         {
+            if (more is not null) status += " · " + more;
+            status = dl.Ellipsize(status, th.UiPx, area.W * 0.8f); // a long line is cut short, never off the edge
             float px = th.UiPx, w = dl.Measure(status, px);
             var m = dl.MetricsFor(px);
             float padX = th.S(12), padY = th.S(6);
