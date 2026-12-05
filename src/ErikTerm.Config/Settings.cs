@@ -195,6 +195,10 @@ public sealed record Settings
     public uint? ScreensaverColor { get; init; }
     /// <summary>screensaver_unfocused_only: the window with the keyboard focus never rains.</summary>
     public bool ScreensaverUnfocusedOnly { get; init; }
+    /// <summary>screensaver_glyphs: "katakana", "binary" or "screen" (the text in the window).</summary>
+    public string ScreensaverGlyphs { get; init; } = "katakana";
+    /// <summary>screensaver_clock: the time in the middle of the rain.</summary>
+    public bool ScreensaverShowsClock { get; init; }
     public bool EnableTabBar { get; init; } = true;
     public bool HideTabBarIfOnlyOneTab { get; init; } = true;
     /// <summary>ctrl_tab_order: what Ctrl+Tab cycles through ("recent" through the list, "position" by the bar's order with no list).</summary>

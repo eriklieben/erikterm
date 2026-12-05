@@ -1962,6 +1962,35 @@ internal sealed unsafe class TermWindow
     Settings IScreensaverWindow.Settings => _settings;
     ColorScheme IScreensaverWindow.Scheme => Scheme;
     bool IScreensaverWindow.IsFocused => _windowFocused;
+    bool IScreensaverWindow.OnBattery => _app.OnBattery(Now);
+
+    int IScreensaverWindow.ScreenGlyphAt(float x, float y)
+    {
+        if (PaneAt(x, y) is not { } pane) return 0;
+        lock (_lock)
+        {
+            var (col, row, _) = CellAt(pane, x, y);
+            var cell = pane.Term.GetVisibleRow(row).CellAt(col);
+            return (cell.Flags & (CellAttributes.WideTrail | CellAttributes.Hidden)) != 0 ? 0 : cell.Rune;
+        }
+    }
+
+    (int Working, int Done, int Idle) IScreensaverWindow.AgentCounts()
+    {
+        int working = 0, done = 0, idle = 0;
+        foreach (var tab in _tabs.Items)
+        {
+            if (tab.Layout is null) continue;
+            foreach (var p in tab.Layout.LeafList)
+                switch (p.Agent.State)
+                {
+                    case AgentState.Working: working++; break;
+                    case AgentState.Done: done++; break;
+                    case AgentState.Idle: idle++; break;
+                }
+        }
+        return (working, done, idle);
+    }
     bool IScreensaverWindow.IsHidden => (Sdl.GetWindowFlags(_window) & (Sdl.WINDOW_MINIMIZED | Sdl.WINDOW_HIDDEN | Sdl.WINDOW_OCCLUDED)) != 0;
 
     bool IScreensaverWindow.NeedsAttention(long now)

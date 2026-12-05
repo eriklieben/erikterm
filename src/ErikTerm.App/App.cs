@@ -62,6 +62,17 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     internal readonly Lock Lock = new();
     /// <summary>The user's last input in any window: the screensaver's shared idle time (Windowing/WindowScreensaver.cs).</summary>
     internal readonly Windowing.ScreensaverClock ScreensaverClock = new();
+    private bool _onBattery;
+    private long _powerCheckedAt = long.MinValue;
+
+    /// <summary>Whether the computer runs on its battery (the screensaver's frame rate), asked of SDL at most every 30 seconds.</summary>
+    internal bool OnBattery(long now)
+    {
+        if (now - _powerCheckedAt < 30_000) return _onBattery;
+        _powerCheckedAt = now;
+        _onBattery = Native.Sdl.GetPowerInfo(0, 0) == Native.Sdl.POWERSTATE_ON_BATTERY;
+        return _onBattery;
+    }
 
     /// <summary>OSC 52 writes from reader threads; applied on the main thread by the window that has the pane (TickClipboard).</summary>
     internal readonly ConcurrentQueue<(Terminal Term, ClipboardTarget Target, string Text)> ClipboardWrites = new();

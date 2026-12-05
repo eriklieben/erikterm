@@ -67,6 +67,8 @@ initial_rows = 32
 screensaver_after = 0                # minutes idle before digital rain covers the windows; 0 = off
 # screensaver_color = "#a6e3a1"      # the rain's colour (default: the colour scheme's green)
 screensaver_unfocused_only = false   # true: the focused window never starts it
+screensaver_glyphs = "katakana"      # katakana, binary (0 and 1) or screen (the window's own text)
+screensaver_clock = false            # true: the time in the middle of the rain
 
 # --- Cursor ------------------------------------------------------------------
 # SteadyBlock, BlinkingBlock, SteadyUnderline, BlinkingUnderline, SteadyBar, BlinkingBar
