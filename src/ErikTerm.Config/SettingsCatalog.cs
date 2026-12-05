@@ -204,6 +204,8 @@ public static class SettingsCatalog
             "What programs are told this terminal is. auto: xterm-erikterm when its terminfo is installed (undercurl, coloured underlines, true colour in Neovim and tmux), else xterm-256color."),
         Choice(Shell, "shell_integration", "Shell integration", "auto", ["auto", "off"],
             "auto: the zsh, bash, fish or PowerShell erikterm starts reports its prompts, commands and folder (OSC 133 and OSC 7), with no dotfile edits. Jumping between prompts and copying a command's output need it."),
+        Toggle(Shell, "sticky_command_header", "Sticky command header", true,
+            "Scrolled back through a command's output, the command, how it ended and how long it ran stay at the top of the pane. Click it to go to the prompt. Needs shell integration."),
         Choice(Shell, "exit_behavior", "When a program exits", "Close", ["Close", "Hold", "CloseOnCleanExit"],
             "Close: the pane closes. Hold: it stays, with Restart and Close. CloseOnCleanExit: it closes only when the program succeeded."),
         Number(Shell, "scrollback_lines", "Scrollback", 10_000, new(0, 1_000_000, 1000, "lines"),

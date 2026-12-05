@@ -281,6 +281,12 @@ public sealed record Settings
     /// </summary>
     public bool RememberCommands { get; init; } = true;
 
+    /// <summary>
+    /// While a pane is scrolled back through a command's output and its prompt is above the view, a slim bar at the
+    /// pane's top shows that command, its exit status and how long it ran; clicking it scrolls to the prompt.
+    /// </summary>
+    public bool StickyCommandHeader { get; init; } = true;
+
     /// <summary>Named pieces of text for the palette ("Snippet: name") and SendSnippet(name).</summary>
     public IReadOnlyList<Snippet> Snippets { get; init; } = [];
 

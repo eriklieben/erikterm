@@ -269,6 +269,7 @@ internal static class SettingRules
         ("editor_open", Choice("expected \"nvim\", \"split\", \"system\" or \"none\"", (s, v) => s with { EditorOpen = v }, "nvim", "split", "system", "none")),
         ("drop_files", Flag((s, v) => s with { DropFiles = v })),
         ("remember_commands", Flag((s, v) => s with { RememberCommands = v })),
+        ("sticky_command_header", Flag((s, v) => s with { StickyCommandHeader = v })),
         ("snippets", ReadSnippets),
         ("restore_session", Flag((s, v) => s with { RestoreSession = v })),
         ("single_instance", Flag((s, v) => s with { SingleInstance = v })),

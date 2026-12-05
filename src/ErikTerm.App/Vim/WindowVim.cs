@@ -965,7 +965,7 @@ internal static class VimCompletionLists
         "scrollback_lines", "inactive_pane_hsb", "visual_bell", "animation_duration_ms", "enable_tab_bar",
         "hide_tab_bar_if_only_one_tab", "ctrl_tab_order", "tab_switcher_double_ctrl", "bold_brightens_ansi_colors", "harfbuzz_features", "git_status", "github_status",
         "editor_open", "agent_status", "agent_notifications", "notification_bar_scope", "tmux_emulation", "command_palette_font_size",
-        "minimum_contrast", "exit_behavior", "shell_integration", "notify_command_duration", "remember_commands", "snippets", "git_worktree_dir", "git_worktree_setup", "worktree_open_in", "git_conflict_check",
+        "minimum_contrast", "exit_behavior", "shell_integration", "notify_command_duration", "remember_commands", "sticky_command_header", "snippets", "git_worktree_dir", "git_worktree_setup", "worktree_open_in", "git_conflict_check",
     ];
 
     public static readonly string[] LayoutNames = ["even-horizontal", "even-vertical", "main-vertical", "main-horizontal", "tiled", "even"];
