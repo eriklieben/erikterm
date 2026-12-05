@@ -272,6 +272,11 @@ public sealed record Settings
     /// looking at — as "✓ make finished in 1m 12s" / "✗ make exited 2" through the notifications; 0 turns it off.
     /// </summary>
     public double NotifyCommandDuration { get; init; } = 10;
+    /// <summary>
+    /// [[alert]] tables: a regular expression matched against each line a pane prints, and what happens on a match
+    /// (a notification, a colored dot on the tab, or a bell). Bad rules are reported and skipped (OutputAlerts.cs).
+    /// </summary>
+    public IReadOnlyList<OutputAlertRule> Alerts { get; init; } = [];
 
     // --- Developer-tool integrations (erikterm's own) ---
     /// <summary>Branch, ahead/behind and change counts per pane (git status in the background) on tabs and panes.</summary>

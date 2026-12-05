@@ -184,6 +184,8 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["NotificationsPanel"] = null,
         ["ClearNotifications"] = null,
         ["ToggleDesktopNotifications"] = null,
+        ["ToggleOutputAlerts"] = null,  // pause / resume [[alert]] rules (Notifications/WindowOutputAlerts.cs)
+        ["AlertOnPaneOutput"] = null,   // asks for a text: a notification the first time the focused pane prints it
         // Vim mode (copy mode) and pane arrangement.
         ["ActivateCopyMode"] = null,
         ["VimMode"] = null,

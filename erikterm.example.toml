@@ -141,6 +141,21 @@ sticky_command_header = true         # scrolled back through a command's output:
 notify_command_duration = 10         # seconds: a shell command (OSC 133) that ran this long and finishes out of sight
                                      # is announced ("✓ make finished in 1m 12s"); 0 = off
 
+# Alerts on output (docs/guide/notifications.md): a .NET regular expression matched against each line a pane prints.
+# action: "notify" (bar, history, desktop, with Jump), "tab" (a dot in `color` on the tab until you look at the pane)
+# or "bell"; when: "unfocused" (default: not the pane you're looking at) or "always". The same rule fires at most once
+# every 10 s per pane. Palette: Pause / Resume Output Alerts, Alert When This Pane Prints… (a one-off for that pane).
+# [[alert]]
+# match = "(?i)\\b(error|failed)\\b"
+# action = "notify"
+# when = "unfocused"
+# name = "Build failed"
+#
+# [[alert]]
+# match = "Compiled successfully"
+# action = "tab"
+# color = "green"
+
 # --- Developer tools -----------------------------------------------------------
 git_status = true                    # branch, ↑ahead ↓behind and change counts on tabs/panes (git status in the background)
 github_status = true                 # the branch's PR + CI checks via `gh` (when installed and logged in)

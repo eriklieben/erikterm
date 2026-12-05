@@ -56,6 +56,10 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     /// <summary>OSC 9;4 progress as last drawn (Windowing/WindowProgress.cs), and the finished commands already looked at (WindowFeatures/WindowRecent.cs).</summary>
     public ProgressReport Progress;
     public long SeenCommandsFinished;
+    /// <summary>Output alerts ([[alert]], Alert When This Pane Prints…), fed by the reader thread; null in panes made without a window (tests).</summary>
+    public ErikTerm.App.Notifications.OutputAlertMatcher? Alerts { get; set; }
+    /// <summary>An action = "tab" alert fired here and you haven't looked yet: its color (a tab color), shown as a dot on the tab. Main thread.</summary>
+    public string? AlertMark;
     /// <summary>The OSC 7 report last looked at (remembered directories: WindowFeatures/WindowRecent.cs).</summary>
     public string? SeenCwdUri;
     /// <summary>Made through the tmux emulation (split-window / new-window), so respawn-pane and kill-pane may target it.</summary>
@@ -264,6 +268,7 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
                         Recorder?.Output(buffer.AsSpan(0, n));
                         Term.Feed(buffer.AsSpan(0, n));
                     }
+                    Alerts?.Feed(buffer.AsSpan(0, n), Environment.TickCount64, Term.IsAlternateScreen); // completed lines only, outside the lock
                     noteOutput();
                 }
                 catch (Exception ex) when (ex is not (IOException or ObjectDisposedException or ThreadInterruptedException))
