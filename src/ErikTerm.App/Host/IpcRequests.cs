@@ -1,6 +1,7 @@
 using ErikTerm.App.Agents;
 using ErikTerm.App.Ipc;
 using ErikTerm.App.Panes;
+using ErikTerm.App.Profiles;
 using ErikTerm.App.WindowFeatures;
 
 namespace ErikTerm.App.Host;
@@ -141,12 +142,12 @@ internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, Proc
         return OpenWindowFor(r.Argv, r.Cwd ?? from ?? config.Settings.DefaultCwd);
     }
 
-    private IpcResponse OpenWindowFor(string[]? argv, string? cwd)
+    private IpcResponse OpenWindowFor(string[]? argv, string? cwd, ShellProfile? profile = null)
     {
         TermWindow w;
         try
         {
-            w = owner.CreateWindow(new TermWindow.OpenOptions { Command = argv, Cwd = cwd, Quiet = true });
+            w = owner.CreateWindow(new TermWindow.OpenOptions { Command = argv, Cwd = cwd, Profile = profile, Quiet = true });
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
@@ -175,7 +176,9 @@ internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, Proc
             return IpcResponse.Failure("this instance runs a different configuration");
         if (r.Cwd is { } cwd && !Directory.Exists(cwd)) r.Cwd = null;
         if (r.OpenLayout is { } layout) return OpenLayout(layout, r.Cwd);
-        var response = OpenWindowFor(r.Argv, r.Cwd ?? config.Settings.DefaultCwd);
+        ShellProfile? profile = null;
+        if (r.OpenProfile is { } name && (profile = ProfileCatalog.Shared.Find(config.Settings, name)) is null) throw new IpcException($"no profile named '{name}'");
+        var response = OpenWindowFor(r.Argv, r.Cwd ?? config.Settings.DefaultCwd, profile);
         if (owner.WindowById((uint)(response.WindowId ?? 0)) is { } w) w.RequestAttention();
         return response;
     }
@@ -183,7 +186,7 @@ internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, Proc
     /// <summary>A forwarded <c>erikterm --layout</c>: a tab in the focused window (a window of its own when there is none).</summary>
     private IpcResponse OpenLayout(string name, string? cwd)
     {
-        if (WindowLayouts.Plan(config.ConfigPath, name, cwd, out string? error) is not { } plan) throw new IpcException(error ?? $"no layout named '{name}'");
+        if (WindowLayouts.Plan(config.ConfigPath, config.Settings, name, cwd, out string? error) is not { } plan) throw new IpcException(error ?? $"no layout named '{name}'");
         TermWindow? target = Windows.Focused is { CloseRequested: false } focused ? focused : null;
         for (int i = 0; target is null && i < Windows.Count; i++) if (!Windows[i].CloseRequested) target = Windows[i];
         if (target is null)

@@ -203,6 +203,11 @@ public static class SettingsCatalog
         Text(Palette, "command_palette_fg_color", "Text colour", null, "A colour such as \"#cad3f5\".")
             with { DefaultLabel = "the scheme's text" },
 
+        Text(Shell, "default_profile", "Default profile", null,
+            "The profile new tabs and panes start, by name: a shell erikterm found (zsh, PowerShell, WSL: Ubuntu) or a [[profile]]. Right-click the tab bar's + for the list; Switch Pane To in the palette changes a pane's.")
+            with { DefaultLabel = "default_prog, else your login shell" },
+        InFile(Shell, "profile", "Profiles",
+            "Named ways to start a pane, as [[profile]] tables: name, command, cwd, env, color_scheme, icon, color; hidden = true hides a found shell of that name."),
         List(Shell, "default_prog", "Program", null,
             "What a new pane runs, with its arguments, separated by commas: zsh, -l.")
             with { DefaultLabel = "your login shell" },

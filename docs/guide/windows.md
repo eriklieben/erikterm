@@ -8,6 +8,7 @@ One erikterm process can have several windows, and you can move tabs between the
 - Running `erikterm` again opens a window in the running process, in the directory you ran it from. `-e PROGRAM`
   works too.
 - `erikterm --layout NAME` opens a [project layout](layouts.md) as a new tab of the running process's focused window.
+- `erikterm --profile NAME` opens a window running that [shell profile](profiles.md).
 
 Only a process with the same config file, `--set` overrides and `--class` takes the new window. To start a separate
 process instead, use `--new-process`, or set:

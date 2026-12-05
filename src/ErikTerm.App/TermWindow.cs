@@ -10,6 +10,7 @@ using ErikTerm.App.Ipc;
 using ErikTerm.App.Native;
 using ErikTerm.App.Notifications;
 using ErikTerm.App.Panes;
+using ErikTerm.App.Profiles;
 using ErikTerm.App.Search;
 using ErikTerm.App.Rendering;
 using ErikTerm.App.Session;
@@ -159,6 +160,7 @@ internal sealed unsafe class TermWindow
     private readonly WindowRecent _recent;
     private readonly WindowSnippets _snippets;
     private readonly WindowLayouts _layouts;
+    private readonly WindowProfiles _profiles;
 
     private float _scale = 1;       // how large text and chrome are drawn (the display's scale)
     private float _density = 1;     // device pixels per window point: SDL's coordinates -> ours
@@ -305,6 +307,8 @@ internal sealed unsafe class TermWindow
         _recent = new WindowRecent(this, this, this, _lock);
         _snippets = new WindowSnippets(this, this, _recent, _lock);
         _layouts = new WindowLayouts(this, this, () => _app.ConfigPath, path => _editor.OpenFile(path, 1, 1), _lock);
+        _profiles = new WindowProfiles(this, this, (items, x, y) => _menu.Open(items, x, y, _theme, Now),
+            new WindowProfiles.PaneSwitching((pane, run) => _closeConfirm.ConfirmClose(CloseScope.Switch, [pane], run), ApplySchemeTo, _lock));
     }
 
     private static long Now => Environment.TickCount64;
@@ -331,6 +335,8 @@ internal sealed unsafe class TermWindow
         public bool Handoff;
         /// <summary>erikterm --layout: the layout's tab (the only one, or after the restored ones).</summary>
         public LayoutPlan? Layout;
+        /// <summary>erikterm --profile: what the first pane runs (after restored tabs: a tab of its own).</summary>
+        public ShellProfile? Profile;
     }
 
     /// <summary>Creates the SDL window and renderer and fills it (was the first half of App.Run).</summary>
@@ -381,13 +387,16 @@ internal sealed unsafe class TermWindow
             else if (_session.RestoreSession()) restored = true; // Windowing/WindowSession.cs
             else if (o.Layout is null || !OpenFirstLayoutTab(o.Layout))
             {
-                var first = SpawnPane(o.Command, o.Cwd ?? _settings.DefaultCwd, ContentBounds());
+                var firstProfile = o.Command is null ? o.Profile ?? DefaultProfile() : null; // --profile, else default_profile
+                var first = SpawnPane(o.Command, firstProfile?.Cwd ?? o.Cwd ?? _settings.DefaultCwd, ContentBounds(), profile: firstProfile);
                 _layout = new LayoutTree<Pane>(first);
                 _focused = first;
             }
             _tabCtl.Init(_tearOff); // the first tab, the tab bar's buttons (Windowing/TabBarController.cs)
+            _profiles.WarnMissingDefault(); // default_profile that names nothing (WindowFeatures/WindowProfiles.cs)
             ApplyLayout(animate: false);
             if (restored && o.Layout is { } layout) _layouts.OpenTab(layout); // after the restored tabs (WindowFeatures/WindowLayouts.cs)
+            if (restored && o.Profile is { } profile) _profiles.NewTab(profile); // likewise --profile (WindowFeatures/WindowProfiles.cs)
             Sdl.StartTextInput(_window);
         }
         catch
@@ -451,19 +460,26 @@ internal sealed unsafe class TermWindow
 
     // ==== Panes ================================================================================
 
-    /// <summary><paramref name="prepare"/> runs on the new terminal before the program starts (session restore replays scrollback).</summary>
-    private Pane SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare = null, bool fromTmux = false)
+    /// <summary>
+    /// <paramref name="prepare"/> runs on the new terminal before the program starts (session restore replays scrollback).
+    /// Without a <paramref name="command"/> the pane runs <paramref name="profile"/>, else the default profile, else
+    /// default_prog or the platform's shell (Profiles/ProfileCatalog.cs).
+    /// </summary>
+    private Pane SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare = null, bool fromTmux = false, ShellProfile? profile = null)
     {
         int cols = Math.Max(2, area.W / _fonts.CellWidth), rows = Math.Max(1, area.H / _fonts.CellHeight);
-        string[] argv = command?.ToArray() ?? _settings.DefaultProg?.ToArray() ?? DefaultShellCommand();
+        if (command is null) profile ??= DefaultProfile();
+        else profile = null;
+        string[] argv = command?.ToArray() ?? profile?.Argv ?? _settings.DefaultProg?.ToArray() ?? DefaultShellCommand();
         var env = ChildEnvironment();
+        if (profile is not null) foreach (var (k, v) in profile.Environment) env[k] = v;
         _app.AddIpcEnvironment(env, _tmux.Emulation); // ERIKTERM_SOCKET / ERIKTERM_PANE, tmux emulation (App.Ipc.cs)
         if (cwd is not null && !Directory.Exists(cwd)) cwd = null;
         Worktrees.WorktreePorts.Shared.AddEnvironment(env, cwd); // ERIKTERM_PORT_BASE / ERIKTERM_PORT_COUNT
         // LaunchArgv stays the plain command: a restart injects again (Windowing/ExitHoldFlow.cs).
         string[] spawnArgv = command is null && !fromTmux ? WithShellIntegration(argv, env) : argv;
 
-        var term = NewTerminal(cols, rows, env.GetValueOrDefault("TERM"));
+        var term = NewTerminal(cols, rows, env.GetValueOrDefault("TERM"), profile?.Scheme);
         prepare?.Invoke(term);
         var pty = Pty.Pty.Spawn(new PtyOptions
         {
@@ -474,19 +490,22 @@ internal sealed unsafe class TermWindow
             Columns = cols,
             Rows = rows,
         });
-        var pane = new Pane(term, pty) { LaunchArgv = argv, LaunchCwd = cwd }; // Restart Pane runs them again (Windowing/ExitHoldFlow.cs)
+        var pane = new Pane(term, pty) { LaunchArgv = argv, LaunchCwd = cwd, Profile = profile }; // Restart Pane runs them again (Windowing/ExitHoldFlow.cs)
         pane.Alerts = new OutputAlertMatcher(_app.OutputAlerts); // [[alert]]: completed lines, on the reader thread
         term.Response = data => pty.WriteReply(data); // queued and capped: never blocks the reader under the lock
         pane.StartReader(_lock, Wake);
         return pane;
     }
 
-    /// <summary>A pane's terminal, set up from the settings; <paramref name="termName"/> is the TERM its program gets (XTGETTCAP TN).</summary>
-    private Terminal NewTerminal(int cols, int rows, string? termName)
+    /// <summary>
+    /// A pane's terminal, set up from the settings; <paramref name="termName"/> is the TERM its program gets (XTGETTCAP TN),
+    /// <paramref name="scheme"/> its profile's own colors (null: the window's).
+    /// </summary>
+    private Terminal NewTerminal(int cols, int rows, string? termName, ColorScheme? scheme = null)
     {
         var term = new Terminal(cols, rows, _settings.ScrollbackLines);
         if (termName is not null) term.TerminalName = termName;
-        ApplySchemeTo(term);
+        ApplySchemeTo(term, scheme);
         term.DefaultCursorShape = _settings.CursorShape;
         term.DefaultCursorBlink = _settings.CursorBlinks;
         term.AllowImageFiles = _settings.AllowKittyFileTransmission; // kitty t=f/t=t/t=s (off by default)
@@ -557,6 +576,12 @@ internal sealed unsafe class TermWindow
     /// <summary>The shell a pane runs by default (a login shell on macOS: Pty.DefaultShellCommand).</summary>
     private static string[] DefaultShellCommand() => Pty.Pty.DefaultShellCommand();
 
+    /// <summary>default_profile, when it names a profile (Profiles/ProfileCatalog.cs); null: default_prog or the shell.</summary>
+    internal ShellProfile? DefaultProfile() => ProfileCatalog.Shared.Default(_settings);
+
+    /// <summary>What a pane runs by default: the default profile's program, default_prog, or the platform's shell.</summary>
+    private string[] DefaultShellArgv() => ProfileCatalog.Shared.DefaultShell(_settings);
+
     private void Wake() => _app.Wake(); // process-wide wake event (App.Process.cs)
 
     /// <summary>The title the compositor has for this window: what tells it from the process's other windows on Hyprland.</summary>
@@ -568,7 +593,12 @@ internal sealed unsafe class TermWindow
         Sdl.SetWindowTitle(_window, title);
     }
 
-    private Pane? Split(SplitAxis axis, IReadOnlyList<string>? command = null, string? cwd = null, bool focus = true, Action<Core.Terminal>? prepare = null)
+    /// <summary>
+    /// A split next to the focused pane. Without a command it runs <paramref name="profile"/> (else the default one), in
+    /// the profile's folder when it has one, else where the focused pane is; a pane in a container splits into it.
+    /// </summary>
+    private Pane? Split(SplitAxis axis, IReadOnlyList<string>? command = null, string? cwd = null, bool focus = true, Action<Core.Terminal>? prepare = null,
+        ShellProfile? profile = null)
     {
         var target = _focused;
         if (_zoomed is not null) SetZoom(null);
@@ -578,7 +608,9 @@ internal sealed unsafe class TermWindow
         try
         {
             // A shell split from a pane in a container opens in that container (WindowFeatures/WindowContainers.cs).
-            pane = SpawnPane(command ?? (cwd is null ? _containers.ShellFor(target) : null), cwd ?? target.StartDirectory(_settings.DefaultCwd), second, prepare);
+            var run = command ?? (cwd is null && profile is null ? _containers.ShellFor(target) : null);
+            string? folder = cwd ?? (run is null ? (profile ?? DefaultProfile())?.Cwd : null) ?? target.StartDirectory(_settings.DefaultCwd);
+            pane = SpawnPane(run, folder, second, prepare, profile: profile);
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException)
         {
@@ -1641,16 +1673,19 @@ internal sealed unsafe class TermWindow
         _redraw = true;
     }
 
-    private void ApplySchemeTo(Terminal term)
+    /// <summary>The window's colors, or the pane's profile's own (a profile's color_scheme: Profiles/ShellProfile.cs).</summary>
+    private void ApplySchemeTo(Pane pane) => ApplySchemeTo(pane.Term, pane.Profile?.Scheme);
+
+    private void ApplySchemeTo(Terminal term, ColorScheme? own = null)
     {
-        (_settings with { Colors = Scheme }).ApplyTo(term.Palette);
+        (_settings with { Colors = own ?? Scheme }).ApplyTo(term.Palette);
         term.ColorsChanged(); // DECSET 2031: tells the program its colors changed
     }
 
     internal void ApplyScheme()
     {
         lock (_lock)
-            foreach (var p in _layout.LeafList) ApplySchemeTo(p.Term);
+            foreach (var p in _layout.LeafList) ApplySchemeTo(p);
         RebuildTheme();
     }
 
@@ -1688,9 +1723,10 @@ internal sealed unsafe class TermWindow
         _zoomBadge.Snap(_zoomed is null ? 0 : 1);
         lock (_lock)
         {
-            foreach (var term in _layout.LeafList.Select(p => p.Term))
+            foreach (var pane in _layout.LeafList)
             {
-                ApplySchemeTo(term);
+                var term = pane.Term;
+                ApplySchemeTo(pane);
                 term.DefaultCursorShape = _settings.CursorShape;
                 term.DefaultCursorBlink = _settings.CursorBlinks;
                 term.AllowImageFiles = _settings.AllowKittyFileTransmission; // a reload while this tab was in the background
@@ -1779,9 +1815,10 @@ internal sealed unsafe class TermWindow
 #pragma warning restore S1244
                 _fonts.SetPixelSize(FontPixels, _settings.LineHeight);
 
-            foreach (var term in _layout.LeafList.Select(p => p.Term))
+            foreach (var pane in _layout.LeafList)
             {
-                ApplySchemeTo(term);
+                var term = pane.Term;
+                ApplySchemeTo(pane);
                 term.DefaultCursorShape = _settings.CursorShape;
                 term.DefaultCursorBlink = _settings.CursorBlinks;
                 term.AllowImageFiles = _settings.AllowKittyFileTransmission;
@@ -1946,7 +1983,7 @@ internal sealed unsafe class TermWindow
     ColorScheme IWindowHost.Scheme => Scheme;
     ColorScheme? IWindowHost.SchemeOverride { get => _schemeOverride; set => _schemeOverride = value; }
     List<ColorScheme> IWindowHost.AllSchemes() => AllSchemes();
-    void IWindowHost.ApplySchemeTo(Terminal term) => ApplySchemeTo(term);
+    void IWindowHost.ApplySchemeTo(Pane pane) => ApplySchemeTo(pane);
     void IWindowHost.ApplySchemeToAllWindows() => _app.ApplySchemeToAllWindows();
     void IWindowHost.ReloadSchemesQuietly() => _app.ReloadSchemesQuietly();
     bool IWindowHost.ThemeDownloadRunning { get => _app.ThemeDownloadRunning; set => _app.ThemeDownloadRunning = value; }
@@ -1954,7 +1991,7 @@ internal sealed unsafe class TermWindow
     RectI IWindowHost.ContentBounds() => ContentBounds();
     void IWindowHost.ApplyLayout(bool animate, float durationMs) => ApplyLayout(animate, durationMs);
     void IWindowHost.ApplyFontSize() => ApplyFontSize();
-    Pane IWindowHost.SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare) => SpawnPane(command, cwd, area, prepare);
+    Pane IWindowHost.SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare, ShellProfile? profile) => SpawnPane(command, cwd, area, prepare, profile: profile);
     Pane? IWindowHost.AdoptPane(Upgrade.HandoffPane live, RectI area) => AdoptPane(live, area);
     Pane? IWindowHost.Split(SplitAxis axis, IReadOnlyList<string>? command) => Split(axis, command);
     void IWindowHost.ClosePane(Pane pane) => ClosePane(pane);
@@ -1965,10 +2002,11 @@ internal sealed unsafe class TermWindow
     string[] IWindowHost.WithShellIntegration(string[] argv, Dictionary<string, string> env) => WithShellIntegration(argv, env);
     void IWindowHost.Wake() => Wake();
 
-    Dictionary<string, string> IWindowHost.PaneEnvironment(int paneId, string? cwd)
+    Dictionary<string, string> IWindowHost.PaneEnvironment(Pane pane, string? cwd)
     {
         var env = ChildEnvironment();
-        _app.AddIpcEnvironment(env, _tmux.Emulation, paneId); // the same ERIKTERM_PANE / TMUX_PANE as before
+        if (pane.Profile is { } profile) foreach (var (k, v) in profile.Environment) env[k] = v;
+        _app.AddIpcEnvironment(env, _tmux.Emulation, pane.Id); // the same ERIKTERM_PANE / TMUX_PANE as before
         Worktrees.WorktreePorts.Shared.AddEnvironment(env, cwd);
         return env;
     }
@@ -2053,6 +2091,7 @@ internal sealed unsafe class TermWindow
     }
     void IWindowIntegrations.SendSnippetNamed(string name) => _snippets.SendNamed(name);
     void IWindowIntegrations.RunLayoutAction(string name, string arg) => _layouts.Execute(name, arg);
+    void IWindowIntegrations.RunProfileAction(string name, string arg) => _profiles.Execute(name, arg);
     void IWindowIntegrations.SendAgentNewline(uint key, ushort mod) => _agents.SendNewline(key, mod);
     void IWindowIntegrations.AddShellCommands(Action<string, string, int, string, Func<bool>?> add) => WindowPrompts.AddCommands(add);
     void IWindowIntegrations.AddAgentCommands(Action<string, string, int, string, Func<bool>?> add) => _agents.AddCommands(add);
@@ -2061,6 +2100,7 @@ internal sealed unsafe class TermWindow
     {
         _snippets.AddCommands(list); // Snippet: name
         _layouts.AddCommands(list); // Save Tab as Layout…, Open Layout…, Delete Layout… (WindowFeatures/WindowLayouts.cs)
+        _profiles.AddCommands(list); // New Tab: profile, Split Right / Down: profile (WindowFeatures/WindowProfiles.cs)
         _recent.AddCommands(list); // Run again: …, Go to: …
         _teammates.AddCommands(list); // Open / park teammate: … (Teammates/WindowTeammates.cs)
         _paneAccess.AddCommands(list); // Allow Agents to Use Other Panes (WindowFeatures/WindowPaneAccess.cs)
@@ -2187,6 +2227,8 @@ internal sealed unsafe class TermWindow
     bool IWindowIntegrations.TabInContainer(Tab tab) => WindowContainers.TabInContainer(tab);
     RepoBadgeModel? IWindowIntegrations.TabRepoBadge(Tab tab) => TabRepoBadge(tab);
     string[]? IWindowIntegrations.ContainerShellFor(Pane from) => _containers.ShellFor(from);
+    ShellProfile? IWindowIntegrations.DefaultProfile() => DefaultProfile();
+    void IWindowIntegrations.OpenProfileMenu(float x, float y) => _profiles.OpenMenu(x, y);
     bool IWindowIntegrations.ContinueWorktreeLaunch(Pane pane) => _worktrees.ContinueLaunch(pane);
     bool IWindowIntegrations.ContinueRepoPlan(Pane pane) => _repoPlans.Continue(pane);
     bool IWindowIntegrations.RepoPlanKeyDown(Pane pane, uint key) => _repoPlans.KeyDown(pane, key);
@@ -2566,16 +2608,16 @@ internal sealed unsafe class TermWindow
 
     // ---- Panes: launching, input, pointer ----
 
-    Pane IPaneLauncher.SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare, bool fromTmux) =>
-        SpawnPane(command, cwd, area, prepare, fromTmux);
-    Pane? IPaneLauncher.Split(SplitAxis axis, IReadOnlyList<string>? command, string? cwd, bool focus, Action<Terminal>? prepare) =>
-        Split(axis, command, cwd, focus, prepare);
-    bool IPaneLauncher.RespawnPane(Pane pane, string[] argv, string? cwd) => _exitHold.RespawnPane(pane, argv, cwd); // Windowing/ExitHoldFlow.cs
+    Pane IPaneLauncher.SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare, bool fromTmux, ShellProfile? profile) =>
+        SpawnPane(command, cwd, area, prepare, fromTmux, profile);
+    Pane? IPaneLauncher.Split(SplitAxis axis, IReadOnlyList<string>? command, string? cwd, bool focus, Action<Terminal>? prepare, ShellProfile? profile) =>
+        Split(axis, command, cwd, focus, prepare, profile);
+    bool IPaneLauncher.RespawnPane(Pane pane, string[] argv, string? cwd, string? banner) => _exitHold.RespawnPane(pane, argv, cwd, banner); // Windowing/ExitHoldFlow.cs
     void IPaneLauncher.ClosePane(Pane pane) => ClosePane(pane);
-    void IPaneLauncher.SpawnTabIn(string? cwd, string[]? command) => _tabCtl.SpawnTabIn(cwd, command);
+    void IPaneLauncher.SpawnTabIn(string? cwd, string[]? command, ShellProfile? profile) => _tabCtl.SpawnTabIn(cwd, command, profile);
     void IPaneLauncher.SwitchTo(Tab from, Tab to, int dir) => _tabCtl.SwitchTo(from, to, dir);
     void IPaneLauncher.ResizeBackgroundTabs() => _backgroundTabs.Resize(ContentBounds(), _tabCtl.Outgoing);
-    string[] IPaneLauncher.DefaultShell() => _settings.DefaultProg?.ToArray() ?? DefaultShellCommand();
+    string[] IPaneLauncher.DefaultShell() => DefaultShellArgv();
     Dictionary<string, string> IPaneLauncher.ChildEnvironment() => ChildEnvironment();
     void IPaneLauncher.AddIpcEnvironment(Dictionary<string, string> env, bool tmuxEmulation, int? paneId) => _app.AddIpcEnvironment(env, tmuxEmulation, paneId);
     string IPaneLauncher.ExitBarKey => ExitHoldFlow.MessageKey;
@@ -2661,7 +2703,7 @@ internal sealed unsafe class TermWindow
 
     bool IAgentResumeWindow<Pane>.StartAgentInPane(Pane pane, string[] argv, string directory)
     {
-        string[] shell = _settings.DefaultProg?.ToArray() ?? DefaultShellCommand();
+        string[] shell = DefaultShellArgv();
         var plan = new WorktreeLaunchPlan(null, argv, shell, place: "this directory");
         if (!_exitHold.RespawnPane(pane, argv, directory)) return false; // Windowing/ExitHoldFlow.cs
         pane.LaunchArgv = shell;

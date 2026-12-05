@@ -2,8 +2,11 @@ using ErikTerm.Config;
 
 namespace ErikTerm.App.Panes;
 
-/// <summary>What a close asks about: one pane, a tab, a window, the last window (quitting erikterm), or restarting a pane's program.</summary>
-internal enum CloseScope { Pane, Tab, Window, Quit, Restart }
+/// <summary>
+/// What a close asks about: one pane, a tab, a window, the last window (quitting erikterm), restarting a pane's program,
+/// or switching a pane to another profile (Profiles/ProfileSwitch.cs).
+/// </summary>
+internal enum CloseScope { Pane, Tab, Window, Quit, Restart, Switch }
 
 /// <summary>
 /// The close prompt's decisions and texts (window_close_confirmation, wezterm-style): which panes would lose something
@@ -77,6 +80,7 @@ internal static class CloseConfirmation
             CloseScope.Tab => "Close this tab?",
             CloseScope.Window => "Close this window?",
             CloseScope.Restart => "Restart this pane?",
+            CloseScope.Switch => "Switch this pane to another profile?",
             _ => "Quit erikterm?",
         };
         return $"{question} {Names(names)} {(names.Count == 1 ? "is" : "are")} still running";
@@ -89,6 +93,7 @@ internal static class CloseConfirmation
         CloseScope.Tab => "Close Tab",
         CloseScope.Window => "Close Window",
         CloseScope.Restart => "Restart",
+        CloseScope.Switch => "Switch",
         _ => "Quit",
     };
 }

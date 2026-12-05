@@ -79,10 +79,10 @@ internal sealed class TabTearOff(
         window.LoadTab(tab);
         lock (gate)
         {
-            foreach (var term in window.Layout.LeafList.Select(p => p.Term))
+            foreach (var pane in window.Layout.LeafList)
             {
-                window.ApplySchemeTo(term);
-                term.Dirty = true;
+                window.ApplySchemeTo(pane);
+                pane.Term.Dirty = true;
             }
         }
         tab.Activity = false;

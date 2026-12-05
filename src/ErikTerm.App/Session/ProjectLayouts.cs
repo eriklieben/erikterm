@@ -67,7 +67,7 @@ internal sealed record LayoutLoad(ProjectLayout? Layout, IReadOnlyList<string> P
 internal static class LayoutToml
 {
     private const string LayoutKey = "layout", SplitKey = "split", RatioKey = "ratio", FirstKey = "first", SecondKey = "second";
-    private const string CwdKey = "cwd", CommandKey = "command";
+    private const string CwdKey = "cwd", CommandKey = "command", ProfileKey = "profile";
     private const string Horizontal = "horizontal", Vertical = "vertical";
     private const int MaxDepth = 24;
 
@@ -83,6 +83,7 @@ internal static class LayoutToml
             .Append(layout.Name.Contains(' ') ? "\"" + layout.Name + "\"" : layout.Name).Append('\n');
         sb.Append("# Each pane has a folder (cwd) and what it runs (command); a pane without a command is a shell.\n");
         sb.Append("# command = \"npm run dev\" runs through the shell (sh -c; cmd /c on Windows); [\"nvim\", \"x.md\"] runs as is.\n");
+        sb.Append("# profile = \"WSL: Ubuntu\" starts the pane with that profile (its shell, folder, variables and colors).\n");
         sb.Append("# A coding agent starts fresh: to resume one, give its resume command (e.g. \"claude --resume <id>\").\n");
         sb.Append("# split = \"horizontal\" puts first and second side by side, \"vertical\" stacks them; ratio is first's share.\n\n");
         if (layout.Relative)
@@ -107,6 +108,7 @@ internal static class LayoutToml
         }
         var pane = node.Pane ?? new SessionPane();
         if (pane.Cwd is { Length: > 0 } cwd) sb.Append("cwd = ").Append(TomlEditor.Literal(cwd)).Append('\n');
+        if (pane.Profile is { Length: > 0 } profile) sb.Append("profile = ").Append(TomlEditor.Literal(profile)).Append('\n');
         if (layout.CommandOf(pane) is { } command)
         {
             sb.Append("command = ");
@@ -234,8 +236,8 @@ internal static class LayoutToml
                 return null;
             }
             foreach (string key in t.Keys)
-                if (key is not (CwdKey or CommandKey)) Warn(t.LineOf(key), $"{path}: unknown key '{key}' (a pane has cwd and command)");
-            var pane = new SessionPane { Cwd = String(t, CwdKey, path) };
+                if (key is not (CwdKey or CommandKey or ProfileKey)) Warn(t.LineOf(key), $"{path}: unknown key '{key}' (a pane has cwd, command and profile)");
+            var pane = new SessionPane { Cwd = String(t, CwdKey, path), Profile = String(t, ProfileKey, path) is { } p && p.Trim().Length > 0 ? p.Trim() : null };
             if (t.TryGet(CommandKey, out var c, out int cLine) && Command(c, path, cLine) is { } command) layout.Commands[pane] = command;
             return new SessionNode { Pane = pane };
         }
@@ -436,7 +438,7 @@ internal static class LayoutFolders
 }
 
 /// <summary>One pane of a layout about to open: its folder (null: the default one) and its process (null: the shell).</summary>
-internal sealed record LayoutPanePlan(string? Cwd, string[]? Argv, string? Display);
+internal sealed record LayoutPanePlan(string? Cwd, string[]? Argv, string? Display, string? Profile = null);
 
 /// <summary>A layout ready to open: the (sanitized) tree, its panes in <see cref="SessionLayout.Leaves"/> order, and what didn't fit.</summary>
 internal sealed record LayoutPlan(string Name, string? Title, string? Color, SessionNode Root, List<LayoutPanePlan> Panes, List<string> Warnings);
@@ -491,7 +493,7 @@ internal static class ProjectLayouts
             return new SessionNode { Axis = n.Axis, Ratio = n.Ratio, First = Strip(n.First!, layout, commands, root, home), Second = Strip(n.Second!, layout, commands, root, home) };
         var saved = n.Pane ?? new SessionPane();
         string? cwd = saved.Cwd is { Length: > 0 } c ? (root is not null ? LayoutFolders.Relativize(c, root) : LayoutFolders.Shorten(c, home)) : null;
-        var pane = new SessionPane { Cwd = cwd };
+        var pane = new SessionPane { Cwd = cwd, Profile = saved.Profile };
         if (commands.TryGetValue(saved, out var command)) layout.Commands[pane] = command;
         return new SessionNode { Pane = pane };
     }
@@ -499,10 +501,10 @@ internal static class ProjectLayouts
     /// <summary>
     /// How <paramref name="layout"/> opens from <paramref name="openedFrom"/>: each pane's full folder (a missing one
     /// falls back to the base folder, with a warning) and process (an argv whose program isn't on PATH becomes a shell,
-    /// with a warning). The tree is sanitized like a restored session's.
+    /// with a warning; so does a profile <paramref name="profileFound"/> doesn't know). The tree is sanitized like a restored session's.
     /// </summary>
     public static LayoutPlan Plan(ProjectLayout layout, string? openedFrom, Func<string, string?> repoRoot, Func<string, bool> programFound,
-        string home, bool windows)
+        string home, bool windows, Func<string, bool>? profileFound = null)
     {
         var root = SessionLayout.Sanitize(layout.Tree);
         string? baseDir = LayoutFolders.BaseFor(layout, openedFrom, repoRoot, home, windows);
@@ -529,7 +531,13 @@ internal static class ProjectLayouts
                     argv = null;
                 }
             }
-            panes.Add(new LayoutPanePlan(cwd, argv, display));
+            string? profile = leaf.Profile;
+            if (profile is not null && profileFound is not null && !profileFound(profile))
+            {
+                warnings.Add($"no profile named {profile}: the default shell instead");
+                profile = null;
+            }
+            panes.Add(new LayoutPanePlan(cwd, argv, display, profile));
         }
         return new LayoutPlan(layout.Name, layout.Title, layout.Color, root, panes, warnings);
     }

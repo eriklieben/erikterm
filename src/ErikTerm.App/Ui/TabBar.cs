@@ -36,6 +36,7 @@ internal sealed class TabBar
         public ProgressReport Progress;  // OSC 9;4, combined over the tab's panes (Windowing/WindowProgress.cs)
         public bool Attention;           // an agent waiting or something unread (the "more" button's dot)
         public bool Container;           // a pane's shell runs in a container (WindowFeatures/WindowContainers.cs): the badge before the title
+        public string? Icon;             // the focused pane's profile's icon (Profiles/ShellProfile.cs), before the title
         public uint? AlertColor;         // an output alert not looked at yet: the corner dot's color
     }
 
@@ -75,6 +76,8 @@ internal sealed class TabBar
 
     public Action<int>? Activate, Close;
     public Action? New;
+    /// <summary>Right click on the + button (pointer): the menu of profiles to open a tab with.</summary>
+    public Action<float, float>? NewMenu;
     public Action<int, int>? Move;           // tab id, new index
     public Action<int, string?>? Rename;     // null = back to the automatic title
     /// <summary>Whether a dragged tab may leave the bar (another window to go to, or more than one tab here).</summary>
@@ -137,6 +140,8 @@ internal sealed class TabBar
         public ProgressReport Progress { get; init; }
         public bool Attention { get; init; }
         public bool Container { get; init; }
+        /// <summary>Its focused pane's profile's icon (a short text), drawn before the title; null: none.</summary>
+        public string? Icon { get; init; }
         /// <summary>An output alert (action = "tab") in one of its panes, not looked at yet: a dot in this color, on the active tab too.</summary>
         public uint? AlertColor { get; init; }
     }
@@ -175,6 +180,7 @@ internal sealed class TabBar
         it.Progress = tab.Progress;
         it.Attention = tab.Attention;
         it.Container = tab.Container;
+        it.Icon = tab.Icon;
         it.AlertColor = tab.AlertColor;
     }
 
@@ -438,6 +444,7 @@ internal sealed class TabBar
             x += dl.Text(it.Number, x, baseline, px * 0.9f, numberRgb, a, FontStyle.Bold) + th.S(7);
         }
         if (it.Container) x += ContainerIcon.Draw(dl, th, x, baseline, px, MathF.Max(lit, hover), a) + th.S(6);
+        if (it.Icon is { } icon) x += dl.Text(icon, x, baseline, px, Colors.Mix(th.Muted, th.Foreground, MathF.Max(lit, hover)), a) + th.S(6);
         var paint = new TabPaint(px, m, x, baseline, accent, lit, hover, a, now);
         if (_editId == it.Id) DrawRenameField(dl, th, r, paint);
         else DrawTabTitle(dl, th, it, paint);
@@ -708,6 +715,9 @@ internal sealed class TabBar
     /// <summary>Centre of the "more" button (debug scripts click it); null while the bar isn't overflowing.</summary>
     public (float X, float Y)? MoreCenter => MoreShown ? (_more.X + _more.W / 2, _more.Y + _more.H / 2) : null;
 
+    /// <summary>Centre of the + button as last drawn (debug scripts right-click it); null before it has been placed.</summary>
+    public (float X, float Y)? PlusCenter => _plusPlaced ? (_plus.X + _plus.W / 2, _plus.Y + _plus.H / 2) : null;
+
     /// <summary>Centre of the n-th tab as last drawn (debug scripts hover it).</summary>
     public (float X, float Y)? CenterOf(int index)
     {
@@ -791,10 +801,14 @@ internal sealed class TabBar
         return true;
     }
 
-    /// <summary>The middle button closes a tab, the right one opens its menu.</summary>
+    /// <summary>The middle button closes a tab, the right one opens its menu (on the + button: the profiles to open a tab with).</summary>
     private void ClickWithOtherButton(byte button, Item? it, float x, float y)
     {
-        if (it is null) return;
+        if (it is null)
+        {
+            if (button == Sdl.BUTTON_RIGHT && _plus.Contains(x, y)) NewMenu?.Invoke(_plus.X, _plus.Bottom);
+            return;
+        }
         if (button == Sdl.BUTTON_MIDDLE) Close?.Invoke(it.Id);
         else if (button == Sdl.BUTTON_RIGHT) Menu?.Invoke(it.Id, x, y);
     }

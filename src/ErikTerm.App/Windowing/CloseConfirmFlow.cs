@@ -46,7 +46,7 @@ internal sealed class CloseConfirmFlow(IWindowHost window, TabList<Tab> tabs)
     /// <summary>Runs <paramref name="close"/> now (returns true) or asks first (returns false).</summary>
     public bool ConfirmClose(CloseScope scope, IReadOnlyList<Pane> panes, Action close)
     {
-        var names = RunningPrograms(panes);
+        var names = RunningPrograms(panes, scope);
         if (names.Count == 0)
         {
             DismissPrompt();
@@ -62,7 +62,12 @@ internal sealed class CloseConfirmFlow(IWindowHost window, TabList<Tab> tabs)
             Tone = InfoBarTone.Danger,
             Icon = Icons.Close,
             Text = CloseConfirmation.Text(scope, names),
-            Detail = scope == CloseScope.Restart ? "Enter restarts · Esc cancels" : "Enter closes · Esc cancels",
+            Detail = scope switch
+            {
+                CloseScope.Restart => "Enter restarts · Esc cancels",
+                CloseScope.Switch => "Enter switches · Esc cancels",
+                _ => "Enter closes · Esc cancels",
+            },
             Buttons =
             [
                 new InfoBarButton(CloseConfirmation.ConfirmLabel(scope), Answer(true), primary: true),
@@ -98,8 +103,11 @@ internal sealed class CloseConfirmFlow(IWindowHost window, TabList<Tab> tabs)
         return true;
     }
 
-    /// <summary>What runs in these panes that a close would end (one name per pane; empty: nothing, close at once).</summary>
-    private List<string> RunningPrograms(IReadOnlyList<Pane> panes)
+    /// <summary>
+    /// What runs in these panes that a close would end (one name per pane; empty: nothing, close at once). A switch to
+    /// another profile also counts the pane's profile's own program (wsl.exe) as its shell (Profiles/ProfileSwitch.cs).
+    /// </summary>
+    private List<string> RunningPrograms(IReadOnlyList<Pane> panes, CloseScope scope)
     {
         var names = new List<string>();
         var settings = window.Settings;
@@ -111,8 +119,10 @@ internal sealed class CloseConfirmFlow(IWindowHost window, TabList<Tab> tabs)
             if (fg is not null && CloseConfirmation.IsSkipped(fg, settings.SkipCloseConfirmationForProcessesNamed)) continue; // skips the /proc argv read
             // agent_status off: Definition stays null, so identify the agent here.
             string? agent = (p.Agent.Definition ?? AgentCatalog.Identify(fg, p.Pty.ForegroundArguments()))?.Name;
-            if (CloseConfirmation.RunningProgram(settings.WindowCloseConfirmation, fg, agent, settings.SkipCloseConfirmationForProcessesNamed) is { } name)
-                names.Add(name);
+            string? name = scope == CloseScope.Switch
+                ? Profiles.ProfileSwitch.RunningProgram(settings.WindowCloseConfirmation, fg, agent, settings.SkipCloseConfirmationForProcessesNamed, p.Profile?.ProgramName)
+                : CloseConfirmation.RunningProgram(settings.WindowCloseConfirmation, fg, agent, settings.SkipCloseConfirmationForProcessesNamed);
+            if (name is not null) names.Add(name);
         }
         return names;
     }

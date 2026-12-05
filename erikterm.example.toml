@@ -112,6 +112,8 @@ scrollback_lines = 10000             # applies live on reload (shrinking keeps t
 exit_behavior = "Close"              # when a pane's program exits: "Close", "Hold" (keep it, with Restart / Close),
                                      # "CloseOnCleanExit" (hold unless the exit status is 0); README: Panes, menus & keys
 # default_prog = ["zsh", "-l"]       # default: $SHELL
+# default_profile = "fish"           # the profile new tabs and panes start ([[profile]] below, or a found shell such as
+                                     # "zsh", "PowerShell", "WSL: Ubuntu"); default: default_prog, else $SHELL
 # default_cwd = "~"                  # default: the directory erikterm was started from
 # set_environment_variables = { EDITOR = "nvim", CLAUDE_CODE_FORCE_TERMINAL_IMAGES = "1" }  # the latter: images in Claude Code (README)
 term = "auto"                        # TERM: "auto" = xterm-erikterm when its terminfo is installed (scripts/install-terminfo.sh:
@@ -227,6 +229,23 @@ skip_close_confirmation_for_processes_named = ["bash", "sh", "zsh", "fish", "tmu
 # deploy = { text = "make deploy DIR={{cwd}}", description = "Deploy from here" }
 #
 # (or, instead of [snippets], an array of tables: [[snippets]] with name, text and optionally description)
+
+# --- Shell profiles (docs/guide/profiles.md) ---------------------------------------
+# erikterm finds the shells in /etc/shells (Windows: PowerShell, Command Prompt, Git Bash and each WSL distribution).
+# Right-click the tab bar's + for them, or "New Tab: NAME" / "Split Right: NAME" in the palette. A [[profile]] adds one,
+# or changes the found one with the same name; hidden = true hides it.
+# [[profile]]
+# name = "fish (light)"
+# command = ["fish", "-l"]           # or a command line: "fish -l"
+# cwd = "~/src"                      # default: where the new tab or split would start anyway
+# env = { EDITOR = "hx" }
+# color_scheme = "Catppuccin Latte"  # this profile's panes only
+# icon = "🐟"                        # before the tab's title
+# color = "green"                    # the color of a tab it opens
+#
+# [[profile]]
+# name = "Command Prompt"
+# hidden = true
 
 # --- New Agent Worktree: agents (README: Coding agents) --------------------------
 # Built in: claude, copilot, codex (offered when found on PATH). `args` fills the overlay's Arguments field, where you

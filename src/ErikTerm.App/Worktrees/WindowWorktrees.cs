@@ -705,7 +705,7 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
     private List<WorktreeAgent> ConfiguredAgents() =>
         WorktreeLauncher.MergeAgents(process.Settings.WorktreeAgents.Select(a => new WorktreeAgentOverride(a.Key, a.Name, a.Command, a.Args, a.PromptArgs)));
 
-    private string[] DefaultShell() => process.Settings.DefaultProg?.ToArray() ?? Pty.Pty.DefaultShellCommand();
+    private string[] DefaultShell() => Profiles.ProfileCatalog.Shared.DefaultShell(process.Settings);
 
     private (WorktreeLaunchPlan Plan, string[] Shell) PlanWorktreeLaunch(WorktreeRequest request)
     {

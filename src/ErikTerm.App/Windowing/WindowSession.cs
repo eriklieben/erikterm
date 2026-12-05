@@ -1,6 +1,7 @@
 using ErikTerm.App.Chrome;
 using ErikTerm.App.Native;
 using ErikTerm.App.Panes;
+using ErikTerm.App.Profiles;
 using ErikTerm.App.Session;
 using ErikTerm.App.Ui;
 using ErikTerm.App.Upgrade;
@@ -117,19 +118,25 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
 
     private Pane SpawnRestoredPane(SessionPane saved, RectI rect)
     {
+        var settings = window.Settings;
+        var profile = saved.Profile is { Length: > 0 } name ? ProfileCatalog.Shared.Find(settings, name) : null; // gone from the config: the default
         if (saved.Live is { } live && window.AdoptPane(live, rect) is { } adopted) // the running pane itself (Upgrade/)
         {
             if (saved.Agent is { } agent) adopted.Agent.SavedAgent = agent; // still recorded with the session until it reports again
+            if (profile is not null)
+            {
+                adopted.Profile = profile;
+                lock (gate) window.ApplySchemeTo(adopted);
+            }
             return adopted;
         }
-        var settings = window.Settings;
         string? cwd = saved.Cwd is { Length: > 0 } c && Directory.Exists(c) ? c : settings.DefaultCwd;
         int keep = settings.RestoreScrollbackLines;
         Action<Terminal>? replay = keep > 0 && saved.Scrollback is { Count: > 0 } lines
             ? t => t.Feed(SessionScrollback.Replay(lines.Skip(Math.Max(0, lines.Count - keep)).ToList()))
             : null;
         // A restored program is the pane's process (its saved argv, then the shell), never typed in (Session/RestoreLaunch.cs).
-        string[] shell = settings.DefaultProg?.ToArray() ?? Pty.Pty.DefaultShellCommand();
+        string[] shell = profile?.Argv ?? ProfileCatalog.Shared.DefaultShell(settings);
         // A shell in a container opens there again (WindowFeatures/WindowContainers.cs); else a restored program, else the shell.
         string[]? command = window.RestoreContainerCommand(saved.Container) ?? RestoreLaunch.CommandFor(saved.Program, settings.RestorePrograms, shell);
         if (command is not null)
@@ -140,11 +147,11 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
         Pane pane;
         try
         {
-            pane = window.SpawnPane(null, cwd, rect, replay);
+            pane = window.SpawnPane(null, cwd, rect, replay, profile);
         }
         catch (Exception ex) when (cwd is not null && ex is IOException or InvalidOperationException)
         {
-            pane = window.SpawnPane(null, null, rect, replay);
+            pane = window.SpawnPane(null, null, rect, replay, profile);
         }
         window.ConsiderAgentResume(pane, saved); // only a plain shell: a restored program already runs (Agents/WindowAgentResume.cs)
         return pane;
@@ -222,6 +229,10 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
 
     private static bool IsTeammate(Pane p) => p.Teammate is not null;
 
+    /// <summary>The foreground program is the pane's profile itself (wsl, say): the profile brings it back, not restore_programs.</summary>
+    internal static bool IsProfileProgram(Pane pane, string foreground) =>
+        pane.Profile is { } profile && string.Equals(RestorePrograms.NameOf(foreground), profile.ProgramName, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// This window for the handoff file (Upgrade/UpgradeRestart.cs): like <see cref="CaptureWindow"/>, with every pane
     /// (teammates too) carrying its running process, its pty copy from <paramref name="fds"/> and its terminal. Under the lock.
@@ -249,7 +260,7 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
 
     private SessionPane CaptureLive(Pane pane, IReadOnlyDictionary<Pane, int> fds)
     {
-        var saved = new SessionPane { Cwd = pane.SessionDirectory, Agent = window.CaptureAgentResume(pane) };
+        var saved = new SessionPane { Cwd = pane.SessionDirectory, Profile = pane.Profile?.Name, Agent = window.CaptureAgentResume(pane) };
         if (!fds.TryGetValue(pane, out int fd) || fd < 0) return saved; // no copy: the new process starts a shell there
         saved.Live = new HandoffPane
         {
@@ -275,9 +286,9 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
     private SessionPane CapturePane(Pane pane, bool includeScrollback)
     {
         var settings = window.Settings;
-        var saved = new SessionPane { Cwd = pane.SessionDirectory };
+        var saved = new SessionPane { Cwd = pane.SessionDirectory, Profile = pane.Profile?.Name };
         saved.Container = window.CaptureContainer(pane); // WindowFeatures/WindowContainers.cs
-        if (saved.Container is null && pane.Pty.ForegroundProcessName is { } fg && !RestorePrograms.IsShell(fg))
+        if (saved.Container is null && pane.Pty.ForegroundProcessName is { } fg && !RestorePrograms.IsShell(fg) && !IsProfileProgram(pane, fg))
             saved.Program = RestorePrograms.Capture(fg, pane.Pty.ForegroundArguments(), settings.RestorePrograms, pane.LaunchedAgent); // Worktrees/WindowWorktrees.cs
         saved.Agent = window.CaptureAgentResume(pane); // Agents/WindowAgentResume.cs
         if (includeScrollback && settings.RestoreScrollbackLines > 0)

@@ -169,6 +169,12 @@ internal static class SettingRules
         return s with { Snippets = Config.Snippets.Read(value, message => c.Diagnostics.Add($"{ConfigOverrides.Where(c.Path, line)}: {message}")) };
     }
 
+    private static Settings ReadProfiles(ParseContext c, string key, Settings s)
+    {
+        c.Root.TryGet(key, out var value, out int line);
+        return s with { Profiles = Config.Profiles.Read(value, c.CustomSchemes, message => c.Diagnostics.Add($"{ConfigOverrides.Where(c.Path, line)}: {message}")) };
+    }
+
     private static Settings ReadAlerts(ParseContext c, string key, Settings s)
     {
         c.Root.TryGet(key, out var value, out int line);
@@ -223,6 +229,8 @@ internal static class SettingRules
         ("initial_rows", Whole(3, 500, (s, v) => s with { InitialRows = v })),
         ("scrollback_lines", Whole(0, 1_000_000, (s, v) => s with { ScrollbackLines = v })),
         ("default_prog", ReadDefaultProg),
+        ("default_profile", Text((s, v) => s with { DefaultProfile = v.Trim().Length == 0 ? null : v.Trim() })),
+        ("profile", ReadProfiles),
         ("default_cwd", Text((s, v) => s with { DefaultCwd = SettingsLoader.ExpandHome(v) })),
         ("set_environment_variables", (c, key, s) => c.Reader.StringTable(key) is { } env ? s with { SetEnvironmentVariables = env } : s),
         ("term", Checked(IsTerminalName, term => $"\"{term}\" isn't a terminal name (use \"auto\", \"xterm-256color\" or \"xterm-erikterm\")", (s, v) => s with { Term = v })),

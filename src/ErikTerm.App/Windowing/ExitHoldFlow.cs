@@ -102,16 +102,19 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
         pane.WorktreeLaunch = null; // the user's restart replaces what a worktree launch still had to start
         pane.RepoPlan = null;       // likewise a plan: Restart Pane is a shell in that directory
         var settings = window.Settings;
-        string[] argv = pane.LaunchArgv.Length > 0 ? pane.LaunchArgv : settings.DefaultProg?.ToArray() ?? Pty.Pty.DefaultShellCommand();
+        string[] argv = pane.LaunchArgv.Length > 0 ? pane.LaunchArgv : Profiles.ProfileCatalog.Shared.DefaultShell(settings);
         RespawnPane(pane, argv, ExitHold.RestartDirectory(pane.WorkingDirectory, pane.LaunchCwd, settings.DefaultCwd));
     }
 
     /// <summary>Runs <paramref name="argv"/> as the pane's program, keeping its place and output; false (and a toast) when it can't be started.</summary>
-    public bool RespawnPane(Pane pane, string[] argv, string? cwd)
+    public bool RespawnPane(Pane pane, string[] argv, string? cwd, string? banner = null)
     {
-        var env = window.PaneEnvironment(pane.Id, cwd); // the same ERIKTERM_PANE / TMUX_PANE as before
-        // The default shell started again (Restart Pane, a worktree launch's shell step); agents and tools are started as they are.
-        string[] spawnArgv = argv.AsSpan().SequenceEqual(window.Settings.DefaultProg?.ToArray() ?? Pty.Pty.DefaultShellCommand()) ? window.WithShellIntegration(argv, env) : argv;
+        var env = window.PaneEnvironment(pane, cwd); // the same ERIKTERM_PANE / TMUX_PANE as before, and its profile's variables
+        // The default shell or the pane's profile started again (Restart Pane, a worktree launch's shell step); agents and
+        // tools are started as they are.
+        bool shell = argv.AsSpan().SequenceEqual(Profiles.ProfileCatalog.Shared.DefaultShell(window.Settings))
+            || (pane.Profile is { } profile && argv.AsSpan().SequenceEqual(profile.Argv));
+        string[] spawnArgv = shell ? window.WithShellIntegration(argv, env) : argv;
 
         bool wasHeld = pane.Held;
         pane.Held = false;
@@ -134,7 +137,7 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
         }
         pty.Resize(cols, rows, pane.Target.W, pane.Target.H - pane.BottomPx);
         lock (gate) pane.Term.TerminalName = env.TryGetValue("TERM", out var termName) ? termName : Core.TermCapabilities.BaseEntry;
-        pane.Respawn(pty, gate, window.Wake, keepOutput: true); // Panes/Pane.cs
+        pane.Respawn(pty, gate, window.Wake, keepOutput: true, banner); // Panes/Pane.cs
         pane.LaunchCwd = cwd;
         pane.ExitBar?.Remove(MessageKey, Now);
         pane.Agent.Pgid = -2; // identify the new program (Agents/WindowAgents.cs)
