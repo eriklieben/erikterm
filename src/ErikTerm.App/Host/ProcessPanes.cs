@@ -49,6 +49,32 @@ internal sealed class ProcessPanes(WindowSet<TermWindow, Tab> windows)
         return null;
     }
 
+    /// <summary>
+    /// The pane process <paramref name="pid"/> runs in: the pane whose shell leads its session (Unix), else the first
+    /// pane shell among its parents (Windows, or a program that started a session of its own). Null: outside erikterm.
+    /// </summary>
+    public Pane? PaneOfProcess(int pid)
+    {
+        if (pid <= 0) return null;
+        if (ErikTerm.Pty.ProcessInfo.SessionOf(pid) is > 0 and var sid && WithShell(sid) is { } leader) return leader;
+        int cur = pid;
+        for (int i = 0; i < 64 && cur > 1; i++, cur = ErikTerm.Pty.ProcessInfo.ParentOf(cur))
+            if (WithShell(cur) is { } pane) return pane;
+        return null;
+    }
+
+    private Pane? WithShell(int pid)
+    {
+        for (int i = 0; i < windows.Count; i++)
+        {
+            if (windows[i].CloseRequested) continue;
+            foreach (var tab in windows[i].Tabs.Items)
+                foreach (var p in tab.Layout.LeafList)
+                    if (p.Pty.ProcessId == pid) return p;
+        }
+        return null;
+    }
+
     // ---- Agents ------------------------------------------------------------------------------------------------
 
     /// <summary>Every window's agents, most urgent first, then longest in that state.</summary>

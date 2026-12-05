@@ -65,6 +65,12 @@ internal static unsafe class WindowsProcesses
 
         private readonly record struct Row(int Pid, int ParentPid, string Name);
 
+        /// <summary>The parent of <paramref name="pid"/>, or 0 when it isn't in the snapshot.</summary>
+        public int ParentOf(int pid) => _rowOf.TryGetValue(pid, out int r) && _rows[r].ParentPid != pid ? _rows[r].ParentPid : 0;
+
+        /// <summary>The executable's file name of <paramref name="pid"/>, or null.</summary>
+        public string? NameOf(int pid) => _rowOf.TryGetValue(pid, out int r) ? _rows[r].Name : null;
+
         /// <summary>Which snapshot this is (1, 2, …): what a pane remembers its answer by, without keeping the snapshot alive.</summary>
         public long Version { get; }
         /// <summary>The wall clock (FILETIME, UTC) when it was taken, for <see cref="WindowsProcessTree.SettleTicks"/>.</summary>

@@ -45,6 +45,8 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     private readonly AccessibilityWatcher _accessibility;
     private readonly ControlSocket _socket;
     private readonly IpcRequests _ipc;
+    /// <summary>remote_control: agents' permission and the trusted panes, for every window (WindowFeatures/WindowPaneAccess.cs).</summary>
+    internal readonly WindowFeatures.PaneAccessPolicy PaneAccess = new();
     private readonly Func<IpcRequest, IpcResponse> _handleIpc;
     private readonly SessionKeeper _session;
     private readonly QuitSignals _quitSignals;
@@ -117,7 +119,8 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             _accessibility.ApplyFirst(); // reduce motion, contrast, text size from the system (Host/AccessibilityWatcher.cs)
             _cursors.Create();
             _quitSignals.Register(); // SIGTERM / SIGHUP save the session
-            _socket.Start(); // control socket for `erikterm cli`; before the first pane spawns
+            // Control socket for `erikterm cli`; before the first pane spawns. remote_control = "off": none at all.
+            if (Settings.RemoteControl != "off") _socket.Start();
 
             if (restore.Count > 0)
             {

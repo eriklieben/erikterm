@@ -205,6 +205,10 @@ internal static unsafe partial class Native
     [LibraryImport(Libc)]
     public static partial int proc_pidinfo(int pid, int flavor, ulong arg, void* buffer, int size);
 
+    /// <summary>The session a process belongs to: a pane's shell leads one (UnixPty starts it with setsid).</summary>
+    [LibraryImport(Libc, SetLastError = true)]
+    public static partial int getsid(int pid);
+
     [LibraryImport(Libc, SetLastError = true)]
     public static partial int sysctl(int* name, uint namelen, void* oldp, nuint* oldlenp, void* newp, nuint newlen);
 }
