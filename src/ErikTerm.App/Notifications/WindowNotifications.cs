@@ -18,7 +18,8 @@ internal interface INotificationProcess : IPaneTabs
     void DrainAgentFocusRequests();
     int NotificationPaneStamp();
     void PruneNotificationPanes(long now);
-    string? NotificationTabLabel(int paneId, uint viewer);
+    /// <summary>Where panes and windows are now, for the Notifications panel.</summary>
+    INotificationPlaces NotificationPlaces { get; }
     /// <summary>"Workspace 3" or "On DELL U2720Q" when the pane is in another window, away from where you are looking; else null.</summary>
     string? NotificationElsewhere(int paneId, uint viewer);
     /// <summary>Those labels are on show: keeps what they read reasonably fresh.</summary>
@@ -336,13 +337,19 @@ internal sealed class WindowNotifications(INotificationWindow window, INotificat
     {
         long now = Now;
         window.CloseOverlaysForPanel(now);
-        _panel.Center = process.Notifications;
+        var c = process.Notifications;
+        _panel.Center = c;
         _panel.Viewer = window.Id;
+        _panel.Places = process.NotificationPlaces;
         _panel.Jump = item => Jump(item.Id);
-        _panel.TabLabel = paneId => process.NotificationTabLabel(paneId, window.Id);
+        _panel.ViewChanged = view => c.PanelView = view;
         _panel.PlacesChanged(TabScope);
-        _panel.Open(window.Theme, now);
+        _panel.Open(window.Theme, now, PanelView(c, process.Settings));
     }
+
+    /// <summary>The view the panel opens in: the last one switched to this session, else notifications_view.</summary>
+    internal static NotificationView PanelView(NotificationCenter c, Settings settings) =>
+        c.PanelView ?? (settings.NotificationsView == "detail" ? NotificationView.Detail : NotificationView.Grouped);
 
     private void Jump(long id)
     {

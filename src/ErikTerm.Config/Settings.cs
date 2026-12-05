@@ -280,6 +280,8 @@ public sealed record Settings
     public string NotificationBarScope { get; init; } = "tab";
     /// <summary>How long a notification that isn't waiting for you stays in the bar (it stays unread in the panel); 0 = until dismissed.</summary>
     public int NotificationBarTimeoutMs { get; init; } = 10_000;
+    /// <summary>How the Notifications panel opens: "grouped" (rows by window, tab and pane) or "detail" (a short list, and the selected one with a map of its window). V switches; the last switch holds until erikterm restarts.</summary>
+    public string NotificationsView { get; init; } = "grouped";
     /// <summary>
     /// Seconds a shell command (OSC 133) must run before its end is announced — when it ends in a pane you aren't
     /// looking at — as "✓ make finished in 1m 12s" / "✗ make exited 2" through the notifications; 0 turns it off.

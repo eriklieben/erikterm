@@ -262,6 +262,8 @@ public static class SettingsCatalog
             "tab: the open tab's notifications, with a count for the other tabs. all: every window's."),
         Number(Notifications, "notification_bar_timeout_ms", "Hide from the bar after", 10_000, new(0, 3_600_000, 1000, "ms"),
             "Only items that don't need you: an agent that waits stays. 0 keeps everything."),
+        Choice(Notifications, "notifications_view", "Notifications panel", "grouped", ["grouped", "detail"],
+            "grouped: rows by window, tab and pane. detail: a short list, and the selected one with its window drawn small, its panes as they look now. V switches in the panel."),
         Number(Notifications, "notify_command_duration", "Announce long commands", 10, new(0, 86_400, 5, "s"),
             "A shell command that ran at least this long and finishes while you look elsewhere is announced: ✓ make finished in 1m 12s. 0 turns it off."),
         InFile(Notifications, "alert", "Alerts on output",

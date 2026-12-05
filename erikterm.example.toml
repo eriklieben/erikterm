@@ -138,6 +138,7 @@ notification_bar = true              # the in-window bar: latest unread notifica
 notification_bar_position = "top"    # "top" (under the tab bar) or "bottom"
 notification_bar_scope = "tab"       # "tab": the open tab's notifications ("+N in other tabs"; the panel lists all); "all": every window's
 notification_bar_timeout_ms = 10000  # hide non-urgent items from the bar after this (0 = never); "waiting" stays
+notifications_view = "grouped"       # the Notifications panel: "grouped" rows, or "detail" (list + map of the window); V switches
 shell_integration = "auto"           # "auto": the zsh, bash, fish or PowerShell erikterm starts itself reports commands and its directory (OSC 133 / OSC 7) with no dotfile edits; "off": never
 sticky_command_header = true         # scrolled back through a command's output: the command, ✓/✗ and how long it ran stay at the pane's top
 notify_command_duration = 10         # seconds: a shell command (OSC 133) that ran this long and finishes out of sight

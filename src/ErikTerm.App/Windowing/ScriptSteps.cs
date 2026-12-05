@@ -97,7 +97,7 @@ internal sealed class ScriptSteps(IWindowHost window, Lock gate, TabBar bar, Win
     /// <summary>A key by its script name: down, up, enter, escape, tab, or a single character.</summary>
     public static uint Key(string name) => name switch
     {
-        "down" => Sdl.K_DOWN, "up" => Sdl.K_UP, "enter" => Sdl.K_RETURN, "escape" => Sdl.K_ESCAPE, "tab" => Sdl.K_TAB,
+        "down" => Sdl.K_DOWN, "up" => Sdl.K_UP, "left" => Sdl.K_LEFT, "right" => Sdl.K_RIGHT, "enter" => Sdl.K_RETURN, "escape" => Sdl.K_ESCAPE, "tab" => Sdl.K_TAB,
         _ => name.Length == 1 ? name[0] : 0u,
     };
 }

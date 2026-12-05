@@ -12,7 +12,7 @@ namespace ErikTerm.App.Host;
 /// notify-send, where a notification's pane is now (another window, workspace or display) and jumping to it in
 /// whichever window has it. Each window draws the bars and the panel (WindowNotifications.cs).
 /// </summary>
-internal sealed class ProcessNotifications(IWindowOwner owner, ProcessConfig config, ProcessPanes panes) : IPaneTabs
+internal sealed class ProcessNotifications(IWindowOwner owner, ProcessConfig config, ProcessPanes panes, Lock terminals) : INotificationPlaces
 {
     private readonly IWindowOwner _owner = owner;
     private readonly ProcessConfig _config = config;
@@ -48,6 +48,7 @@ internal sealed class ProcessNotifications(IWindowOwner owner, ProcessConfig con
             if (!ReferenceEquals(_centerSettings, settings))
             {
                 // Config (re)loaded: "on"/"off" there win over the remembered answer; "ask" or unset defer to it.
+                if (_centerSettings is { } old && old.NotificationsView != settings.NotificationsView) _center.PanelView = null; // the setting changed: it decides again
                 _centerSettings = settings;
                 var c = _center;
                 c.ConfigMode = PreferencesStore.ParseMode(settings.OsNotifications) is { } cm and not OsNotificationMode.Ask ? cm : null;
@@ -112,15 +113,49 @@ internal sealed class ProcessNotifications(IWindowOwner owner, ProcessConfig con
         return h;
     }
 
-    /// <summary>The panel's label for a pane's tab as it is now: "Workspace 3 · Window 2 · Tab 3 · build", or "On DELL U2720Q · …" on Windows (its own window isn't named). Null when the tab is gone.</summary>
-    public string? TabLabel(int paneId, uint viewer)
+    // ---- INotificationPlaces (the Notifications panel) ----------------------------------------------
+
+    public PanePlace? PlaceOf(int paneId)
     {
-        if (HomeTabOf(paneId, out var w, out int index) is not { } home) return null;
-        string title = NotificationText.Clean(home.Title, 32);
-        string tab = NotificationText.Join($"Tab {index + 1}", title);
-        if (w!.Id == viewer) return tab;
-        return NotificationText.Join(ElsewhereLabel(w) ?? "", NotificationText.Join($"Window {w.Id}", tab));
+        if (_panes.Find(paneId, out var tab, out var w) is not { } pane) return null;
+        return new PanePlace(w!.Id, tab!.Id, IndexOf(w.Tabs.Items, tab) + 1, tab.Layout.LeafList.IndexOf(pane) + 1);
     }
+
+    public string WindowNote(uint windowId) => _owner.WindowById(windowId) is { CloseRequested: false } w ? ElsewhereLabel(w) ?? "" : "";
+
+    public bool WindowOpen(uint windowId) => _owner.WindowById(windowId) is { CloseRequested: false };
+
+    public PaneMap? MapOf(int paneId)
+    {
+        if (_panes.Find(paneId, out var tab, out var w) is not { } own) return null;
+        var items = w!.Tabs.Items;
+        var tabs = new List<string>(items.Count);
+        for (int i = 0; i < items.Count; i++) tabs.Add(NotificationText.Join($"Tab {i + 1}", NotificationText.Clean(items[i].Title, 24)));
+        var rects = new List<(Pane Pane, ErikTerm.Ui.RectI Rect)>();
+        const int Size = 1000;
+        tab!.Layout.Layout(new ErikTerm.Ui.RectI(0, 0, Size, Size), 0, rects);
+        var leaves = tab.Layout.LeafList;
+        var panes = new List<MapPane>(rects.Count);
+        PaneShot? hidden = null;
+        lock (terminals) // the screens, as they are now
+        {
+            foreach (var (p, r) in rects)
+                panes.Add(new MapPane(p.Id, r.X / (float)Size, r.Y / (float)Size, r.W / (float)Size, r.H / (float)Size,
+                    NotificationText.Join($"pane {leaves.IndexOf(p) + 1}", PaneName(p)), PaneShot.Take(p.Term)));
+            if (!rects.Exists(x => ReferenceEquals(x.Pane, own))) hidden = PaneShot.Take(own.Term);
+        }
+        return new PaneMap(w.Id, tabs, IndexOf(items, tab), panes, hidden);
+    }
+
+    private static int IndexOf(IReadOnlyList<Tab> tabs, Tab tab)
+    {
+        for (int i = 0; i < tabs.Count; i++) if (ReferenceEquals(tabs[i], tab)) return i;
+        return -1;
+    }
+
+    /// <summary>What runs in a pane, for its map label: the agent (a teammate by its name), else the foreground program.</summary>
+    private static string PaneName(Pane p) =>
+        p.Teammate is { } tm ? tm.Name : p.Agent.Definition is not null ? p.Agent.Name : ((ErikTerm.App.Agents.IAgentPane)p).ForegroundName ?? "";
 
     /// <summary>"Workspace 3" or "On DELL U2720Q" when the pane's tab is in another window, away from where you are looking; else null.</summary>
     public string? Elsewhere(int paneId, uint viewer) =>

@@ -43,14 +43,41 @@ notification_bar_timeout_ms = 10000  # 0: until dismissed
 ## The history
 
 Click **N unread** or **+N in other tabs**, press `Ctrl+Shift+B` or choose *Notifications…* in the palette to see the
-last 100 notifications across windows, unread first.
+last 100 notifications across windows, grouped by where they came from:
+
+- **Needs you** on top: agents waiting for permission or an answer, each with its place (*this window › Tab 2 ›
+  pane 1*).
+- **This window**, then **Other windows**, one window at a time. Under a window, each pane gets a line (*Tab 1 ›
+  pane 1 · ~/src*) with its notifications below it.
+- An agent's row says who it is, *agent* or *subagent*, what happened and its last step: *Claude · agent ·
+  finished · Reading how the release workflow is triggered*. A teammate of an agent team is a *subagent* and sits
+  under its lead (└), also when the lead has no news of its own. A command or another program shows its own name.
+- A pane or window that has closed is dimmed and marked *pane closed*: Enter can't jump there. Its rows keep the
+  place they had.
+- A dot marks what you haven't seen; *×3* means the same thing came three times.
 
 | Key | |
 |---|---|
 | `Enter` | jump to the pane |
 | `Del` | dismiss one |
-| `Shift+Del` | clear all (also *Clear all*) |
-| `T` | switch between all tabs and this tab (also the **All / This tab** control) |
+| `Shift+Del` | clear what is listed (also *Clear all*) |
+| `W` | this window only, or all windows again |
+| `T` | this tab only, or all windows again (also the **All windows / This window / This tab** control) |
+| `←` / `→` | fold or unfold the selected row's window (`Enter` or a click on a folded window opens it) |
+| `V` | switch between the grouped list and the detail view (also the header's view button) |
+
+The **detail view** keeps a short list on the left. On the right is the selected notification: its text, then its
+window drawn small: the tabs, with its tab marked, and that tab's panes showing what is on their screens now, its pane
+with an accent border. When that would make its pane too small to read (several splits, a narrow panel), the panes
+move to the left and its pane is shown again on the right at a readable size, its last lines in view; a tab's only pane
+is just shown large. A teammate parked as a pill marks its lead's pane, where the pill is, and its own screen is the
+large one. The screens are read again every second while the panel is open. Then **Jump** / **Dismiss**.
+
+```toml
+notifications_view = "grouped"   # or "detail": the view the panel opens in
+```
+
+`V` switches for the rest of the session; erikterm opens the panel that way until it restarts or the setting changes.
 
 Focusing a pane marks its notifications read, and closing the history marks what it showed read.
 

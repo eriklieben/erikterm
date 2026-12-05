@@ -35,9 +35,24 @@ internal enum NotificationRoutes
 /// <param name="WindowId">The window the pane is in when it is posted (panes move between windows; jumps go by pane id).</param>
 /// <param name="TabLabel">"Tab 2" when its window has several tabs, else "".</param>
 /// <param name="Place">The pane's directory (or label).</param>
+/// <param name="Sender">Who posted it and where its pane sat, for the panel's grouping; default: worked out from App and Title.</param>
 internal readonly record struct NotificationRequest(
     int PaneId, NotificationSource Source, NotificationPriority Priority, string App, string Title, string Body,
-    uint WindowId = 0, string TabLabel = "", string Place = "", AgentState AgentState = AgentState.None);
+    uint WindowId = 0, string TabLabel = "", string Place = "", AgentState AgentState = AgentState.None,
+    NotificationSender Sender = default);
+
+/// <summary>
+/// Who posted a notification and where its pane was then: the Notifications panel groups by it and still places it
+/// after the pane has closed.
+/// </summary>
+/// <param name="Who">The agent's own name ("Claude", a teammate's "profiles-coverage"), or the program's.</param>
+/// <param name="Status">What happened, without the name: "finished", "waiting for permission"; a program's title.</param>
+/// <param name="Subagent">An agent-team teammate (Pane.Teammate), not a lead or a lone agent.</param>
+/// <param name="LeadPaneId">The teammate's lead pane; 0 when it has none (or isn't a teammate).</param>
+/// <param name="TabNumber">The pane's tab in its window, from 1; 0 when not known.</param>
+/// <param name="PaneNumber">The pane in its tab, from 1; 0 when not known.</param>
+internal readonly record struct NotificationSender(
+    string Who = "", string Status = "", bool Subagent = false, int LeadPaneId = 0, int TabNumber = 0, int PaneNumber = 0);
 
 /// <summary>Where the user is when a notification is posted.</summary>
 /// <param name="PaneSeen">The pane is the focused pane of the focused window: nothing is shown at all.</param>
@@ -60,6 +75,19 @@ internal sealed class NotificationItem
     /// <summary>A waiting item whose agent stopped waiting (answered, or the pane is gone): it may auto-hide now.</summary>
     public bool Resolved;
     public bool SentToDesktop;
+    /// <summary>Who posted it, where its pane was (cleaned); see <see cref="NotificationSender"/>.</summary>
+    public string Who = "", Status = "";
+    public bool Subagent;
+    public int LeadPaneId, TabNumber, PaneNumber;
+
+    /// <summary>An agent's notification (a lead's or a teammate's).</summary>
+    public bool IsAgent => Source == NotificationSource.Agent;
+
+    /// <summary>The name the panel shows: the agent's or program's own, else the app, else "erikterm".</summary>
+    public string Sender => Who.Length > 0 ? Who : App.Length > 0 ? App : "erikterm";
+
+    /// <summary>What happened, without the sender's name: the panel's state word; the title when nothing said it.</summary>
+    public string What => Status.Length > 0 ? Status : Title;
 
     /// <summary>Waiting for the user and not answered yet: stays in the bar until read or dismissed.</summary>
     public bool Sticky => Priority == NotificationPriority.Waiting && !Resolved;
