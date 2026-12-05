@@ -161,13 +161,13 @@ public class PtyTests
 
         // Act
         pty.Write("abc\r"u8);
-        bool heldAtFirst = pty.HoldingStartupInput;
+        bool heldAtFirst = pty.HoldingInput;
         string output = RunToEnd(pty);
 
         // Assert: echoed after the prompt (written straight away, the echo would come first), and read whole.
         await Assert.That(heldAtFirst).IsTrue();
         await Assert.That(output).IsEqualTo("ready$ abc\r\ngot-abc\r\n");
-        await Assert.That(pty.HoldingStartupInput).IsFalse();
+        await Assert.That(pty.HoldingInput).IsFalse();
     }
 
     [Test]
@@ -177,13 +177,87 @@ public class PtyTests
         using var pty = Shell("read x; echo got-$x");
 
         // Act
-        bool held = pty.HoldingStartupInput;
+        bool held = pty.HoldingInput;
         pty.Write("now\r"u8);
         string output = RunToEnd(pty);
 
         // Assert
         await Assert.That(held).IsFalse();
         await Assert.That(output).EndsWith("got-now\r\n");
+    }
+
+    private const string ShiftUp = "E[16;42;0;0;0;1_"; // ResizeNudge.ShiftUp, its ESC shown as E by tr
+
+    /// <summary><see cref="RunToEnd(Pty.Pty)"/>, hanging the child up after 10 s: a child waiting for bytes that never come fails the test.</summary>
+    private static async Task<string> RunToEndWithin10s(Pty.Pty pty)
+    {
+        var reading = Task.Run(() => RunToEnd(pty));
+        if (await Task.WhenAny(reading, Task.Delay(10_000)) != reading) pty.Hangup();
+        return await reading;
+    }
+
+    [Test]
+    public async Task AResizeIsFollowedByANudgePerResizeAheadOfWhatIsTyped()
+    {
+        // Arrange: what Windows does for every pane (ResizeNudge), here on a Unix pty; raw, so the bytes arrive as sent.
+        using var pty = Pty.Pty.Spawn(new PtyOptions
+        {
+            Program = "/bin/sh",
+            Arguments = ["sh", "-c", "stty raw -echo; printf R; head -c 34 | tr '\\033' E"],
+        }, holdStartupInput: false, nudgeResizes: true);
+        bool ready = await ReadUntil(pty, "R");
+
+        // Act: two resizes, then keys typed at once.
+        pty.Resize(100, 30);
+        pty.Resize(90, 30);
+        pty.Write("ab"u8);
+        bool heldAfterResize = pty.HoldingInput;
+        string output = await RunToEndWithin10s(pty);
+
+        // Assert: the keys waited for the two key-ups, so a swallowed record is a nudge, never "a".
+        await Assert.That(ready).IsTrue();
+        await Assert.That(heldAfterResize).IsTrue();
+        await Assert.That(output).IsEqualTo(ShiftUp + ShiftUp + "ab");
+        await Assert.That(pty.HoldingInput).IsFalse();
+    }
+
+    [Test]
+    public async Task AResizeWhileTheChildStartsSendsTheNudgeAndKeepsTheInputForThePrompt()
+    {
+        // Arrange: input typed into a starting child, then a resize (a split right after the pane opened).
+        using var pty = Pty.Pty.Spawn(new PtyOptions
+        {
+            Program = "/bin/sh",
+            Arguments = ["sh", "-c", "stty raw -echo; sleep 0.4; printf 'ready$ '; head -c 18 | tr '\\033' E"],
+        }, holdStartupInput: true, nudgeResizes: true);
+
+        // Act
+        pty.Write("ab"u8);
+        pty.Resize(100, 30);
+        string output = await RunToEndWithin10s(pty);
+
+        // Assert: the nudge first, the typed keys after it, once the prompt was up.
+        await Assert.That(output).IsEqualTo("ready$ " + ShiftUp + "ab");
+        await Assert.That(pty.HoldingInput).IsFalse();
+    }
+
+    [Test]
+    public async Task UnixResizesAreNotNudgedByDefault()
+    {
+        // Arrange
+        using var pty = Shell("stty raw -echo; printf R; head -c 2");
+        bool ready = await ReadUntil(pty, "R");
+
+        // Act
+        pty.Resize(100, 30);
+        bool held = pty.HoldingInput;
+        pty.Write("ok"u8);
+        string output = await RunToEndWithin10s(pty);
+
+        // Assert
+        await Assert.That(ready).IsTrue();
+        await Assert.That(held).IsFalse();
+        await Assert.That(output).IsEqualTo("ok");
     }
 
     [Test]
