@@ -346,6 +346,24 @@ public class WindowTeammatesTests
     }
 
     [Test]
+    public async Task ShowTeammatesListsTheWholeTeamAndEnterOpensOne()
+    {
+        // Arrange
+        ParkedTeammate(2);
+        ParkedTeammate(3);
+        var second = _lead.Teammates[1];
+
+        // Act
+        _sut.RunToggleAction(WindowTeammates<FakePane>.ListArg);
+        var menu = _window.Menu!;
+        menu[1].Run!();
+
+        // Assert: every teammate, in order, and the picked one opened
+        await Assert.That(menu.Count).IsEqualTo(2);
+        await Assert.That(second.LayoutHidden).IsFalse();
+    }
+
+    [Test]
     public async Task ToggleActionWithoutTeammatesSaysSo()
     {
         // Act

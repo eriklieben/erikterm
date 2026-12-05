@@ -16,6 +16,7 @@ Split a window into panes and tabs, and reach every action from the keyboard. If
 | `Ctrl+Shift+O` | Pane picker: press the letter shown on a pane |
 | `Ctrl+Shift+W` | Close the pane |
 | `Ctrl+Shift+A` | Every pane running a coding agent, waiting first; `Enter` jumps there |
+| `Ctrl+Shift+M` | The current lead's agent-team teammates; arrows and `Enter` open or park one |
 | `Ctrl+Shift+G` / `Ctrl+Shift+H` | New Agent Worktree / the repository's worktrees (see [Coding agents](coding-agents.md)) |
 | `Ctrl+Shift+B` | Notification history of every tab; `T` narrows it to this tab |
 | `Ctrl+Shift+Alt+I` | Broadcast input to all panes of the tab, and back |

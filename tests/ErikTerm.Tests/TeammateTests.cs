@@ -271,6 +271,30 @@ public class TeammateLayoutTests
     }
 
     [Test]
+    [Arguments(0L, "0s")]
+    [Arguments(12_400L, "12s")]
+    [Arguments(252_000L, "4m 12s")]
+    [Arguments(3_900_000L, "1h 05m")]
+    public async Task ElapsedIsShortAndPrecise(long ms, string expected)
+    {
+        // Act
+        string text = ErikTerm.App.Teammates.TeammateTooltip.Elapsed(ms);
+
+        // Assert
+        await Assert.That(text).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task TooltipSaysHowLongTheStateHasLasted()
+    {
+        // Act
+        var tip = ErikTerm.App.Teammates.TeammateTooltip.For("alpha", "working", "$0.10", parked: true, shortcut: null, stateMs: 252_000);
+
+        // Assert
+        await Assert.That(tip.Detail).IsEqualTo("working · 4m 12s · $0.10");
+    }
+
+    [Test]
     [Arguments(true, "Ctrl+Shift+1", "Click to open beside the lead · Ctrl+Shift+1")]
     [Arguments(false, null, "Click to park")]
     public async Task TooltipHintSaysWhatAClickDoes(bool parked, string? shortcut, string expected)

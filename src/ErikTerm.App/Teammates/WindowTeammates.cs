@@ -261,11 +261,21 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     }
 
     /// <summary>ToggleAgentPane(n): opens or parks the lead's n-th teammate (1-based); without n, parks the focused teammate or opens the first.</summary>
+    /// <summary>The argument ActionDispatcher passes for ShowTeammates (the list instead of one teammate).</summary>
+    public const string ListArg = "list";
+
     public void RunToggleAction(string arg)
     {
         if (CurrentLead() is not { } lead)
         {
             window.Toast(ToastKind.Info, "No agent-team teammates here", "Claude Code's teammates show as pills below its pane");
+            return;
+        }
+        if (arg == ListArg)
+        {
+            // ShowTeammates: every teammate in a menu at the lead's strip, for the arrow keys and Enter.
+            var r = lead.Target;
+            OpenTeamMenu(lead, lead.Teammates, r.X + window.Theme.S(8), r.Bottom - lead.StripPx);
             return;
         }
         if (int.TryParse(arg, out int n))
@@ -296,6 +306,12 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
                 Run = () => { if (window.Layout.Contains(p)) Toggle(p); },
             });
         }
+        list.Add(new Command
+        {
+            Id = "teammates", Category = "Agents", Title = "Show Teammates…", Icon = Icons.Eye,
+            Shortcut = window.ShortcutFor(new ActionSpec("ShowTeammates", null)),
+            Run = () => RunToggleAction(ListArg),
+        });
     }
 
     // ==== Drawing ==============================================================================
@@ -361,7 +377,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         string[] keys = index < 0 ? [] : window.ShortcutFor(new ActionSpec("ToggleAgentPane", (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)));
         var state = pane.Agent.State;
         var tip = TeammateTooltip.For(t.Name, state == AgentState.None ? null : AgentStateText.Describe(state, pane.Agent.Tracker.Kind),
-            pane.Agent.UsageText, t.Parked, keys.Length > 0 ? string.Join("+", keys) : null);
+            pane.Agent.UsageText, t.Parked, keys.Length > 0 ? string.Join("+", keys) : null, now - pane.Agent.Tracker.Since);
 
         float px = PillPx, pad = th.S(10), gap = th.S(4);
         var m = dl.MetricsFor(px);
@@ -445,10 +461,13 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     }
 
     /// <summary>Clicking "+N": a menu of the teammates without a pill on screen; picking one opens it (or parks an opened one).</summary>
-    private void OpenMoreMenu(TPane lead, float x, float y)
+    private void OpenMoreMenu(TPane lead, float x, float y) => OpenTeamMenu(lead, TeamRoster.WithoutPill(lead.Teammates, PaneHasPill), x, y);
+
+    /// <summary>A menu of <paramref name="panes"/> (the +N list, or ShowTeammates' whole team): a click or Enter opens or parks one.</summary>
+    private void OpenTeamMenu(TPane lead, IEnumerable<TPane> panes, float x, float y)
     {
         var items = new List<ContextMenu.Item>();
-        foreach (var p in TeamRoster.WithoutPill(lead.Teammates, PaneHasPill))
+        foreach (var p in panes)
         {
             var t = p.Teammate!;
             string state = p.Agent.State == AgentState.None ? "" : " · " + AgentStateText.Describe(p.Agent.State, p.Agent.Tracker.Kind);
@@ -588,8 +607,13 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     private bool TooltipFading(long now) => now - _hoverAt is >= TooltipDelayMs and < TooltipDelayMs + TooltipFadeMs;
 
     /// <summary>Hook from the loop's wake-up: when a resting pointer's tooltip is due.</summary>
-    public int WakeMs(long now) =>
-        _hoverPill is not null && now - _hoverAt < TooltipDelayMs ? (int)Math.Max(1, _hoverAt + TooltipDelayMs - now) : int.MaxValue;
+    public int WakeMs(long now)
+    {
+        if (_hoverPill is null || _hoverPane is not { } pane) return int.MaxValue;
+        if (now - _hoverAt < TooltipDelayMs) return (int)Math.Max(1, _hoverAt + TooltipDelayMs - now);
+        // The tooltip shows how long the state has lasted: redraw when that ticks over to the next second.
+        return pane.Agent.State == AgentState.None ? int.MaxValue : (int)(1000 - (now - pane.Agent.Tracker.Since) % 1000);
+    }
 
     // ==== Input ================================================================================
 
@@ -708,8 +732,10 @@ internal readonly record struct TeammateTooltip(string Title, string? Detail, st
 {
     /// <param name="state">"working", "waiting for you" …; null when there's no agent state.</param>
     /// <param name="usage">"$0.42 · 31% context", or empty.</param>
-    public static TeammateTooltip For(string name, string? state, string usage, bool parked, string? shortcut)
+    /// <param name="stateMs">How long the state has lasted: "working · 4m 12s".</param>
+    public static TeammateTooltip For(string name, string? state, string usage, bool parked, string? shortcut, long stateMs = -1)
     {
+        if (state is not null && stateMs >= 0) state += " · " + Elapsed(stateMs);
         string? detail = (state, usage.Length > 0) switch
         {
             (null, false) => null,
@@ -719,6 +745,16 @@ internal readonly record struct TeammateTooltip(string Title, string? Detail, st
         };
         string hint = (parked ? "Click to open beside the lead" : "Click to park") + (shortcut is null ? "" : " · " + shortcut);
         return new TeammateTooltip(name, detail, hint);
+    }
+
+    /// <summary>"12s", "4m 12s", "1h 05m": short, and precise where it matters.</summary>
+    public static string Elapsed(long ms)
+    {
+        long s = Math.Max(0, ms) / 1000;
+        var c = System.Globalization.CultureInfo.InvariantCulture;
+        if (s < 60) return s.ToString(c) + "s";
+        if (s < 3600) return string.Create(c, $"{s / 60}m {s % 60:00}s");
+        return string.Create(c, $"{s / 3600}h {s / 60 % 60:00}m");
     }
 }
 
