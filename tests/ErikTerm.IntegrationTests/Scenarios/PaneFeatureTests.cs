@@ -73,6 +73,136 @@ public class PaneFeatureTests
     }
 
     [Test]
+    public async Task The_notifications_panel_groups_agents_and_their_subagents_in_both_views()
+    {
+        // Arrange: an agent team (a lead and two teammates through the tmux emulation, as Claude Code makes them) in a
+        // second window that then closes; another team in this window's first tab; an agent waiting for permission in
+        // the second tab; a long command finishing in the third, split three ways. The window counts as unfocused, so
+        // nothing is read at once.
+        await using var run = AppRun.Start(new Scenario
+        {
+            Config = "window_close_confirmation = \"NeverPrompt\"\nnotify_command_duration = 1",
+            Script = """
+                sleep:600
+                new-window
+                sleep:1200
+                unfocus
+                type:sh '{dir}/team.sh' team1 'Pushed the railings scan' 'perf-size:Correct the shared block sentence' 'haarlem-r6:Running ls -l .tools/scratch'
+                key:enter
+                wait-file:team1.done
+                sleep:800
+                close-window
+                sleep:800
+                unfocus
+                type:sh '{dir}/team.sh' team2 'Reading how the release workflow is triggered' 'profiles-coverage:Checking quality-build warnings' 'profiles:Reading the screenshot'
+                key:enter
+                sleep:300
+                action:SpawnTab
+                sleep:500
+                unfocus
+                feed:\e]7501;state=blocked:kind=permission:app=claude-code:msg=QWxsb3cgZ2ggd29ya2Zsb3cgcnVuIHJlbGVhc2UueW1sPw==\e\\
+                sleep:300
+                action:SpawnTab
+                sleep:500
+                action:SplitHorizontal
+                sleep:400
+                feed:$ cargo build --release\r\n   Compiling erikterm v0.9.0\r\n\e[42;30m PASS \e[0m 12 tests ───█\r\n
+                action:SplitVertical
+                sleep:500
+                unfocus
+                feed:\e]133;A\e\\$ \e]133;B\e\\make test\r\n\e]133;C;cmdline_url=make%20test\e\\
+                sleep:1300
+                feed:\e]133;D;0\e\\
+                sleep:400
+                action:ActivateTab(0)
+                wait-file:team2.done
+                sleep:800
+                unfocus
+                shot:plain.bmp
+                action:NotificationsPanel
+                sleep:600
+                shot:grouped.bmp
+                key:up
+                key:up
+                key:left
+                sleep:400
+                shot:folded.bmp
+                key:right
+                key:v
+                sleep:600
+                shot:detail.bmp
+                key:down
+                key:down
+                key:down
+                sleep:500
+                shot:detail-lead.bmp
+                key:down
+                key:down
+                key:down
+                key:down
+                sleep:500
+                shot:detail-splits.bmp
+                move:150,262
+                click:150,262
+                key:v
+                move:500,350
+                key:w
+                key:t
+                key:t
+                click:5,705
+                wait-file:done
+                close-window
+                """,
+        });
+        // A teammate: reports working, then done with its last step (OSC 7501), and waits.
+        run.WriteScript("mate.sh", """
+            printf '\033]7501;state=working:app=claude-code\033\\'
+            printf 'teammate %s is working\r\n' "$1"
+            sleep 2
+            printf '  %s\r\n' "$2"
+            printf '\033]7501;state=done:app=claude-code:msg=%s\033\\' "$(printf '%s' "$2" | base64 | tr -d '\n')"
+            exec sleep 600
+            """);
+        // A lead (team.sh MARK MESSAGE NAME:STEP …): Claude Code's environment, a teammate split per name, then done; MARK.done when all are.
+        run.WriteScript("team.sh", """
+            export CLAUDECODE=1 AI_AGENT=claude-code_2.1.0_test CLAUDE_CODE_ENTRYPOINT=cli
+            here=$(dirname "$0"); mark=$1; msg=$2; shift 2
+            printf '\033]7501;state=working:app=claude-code\033\\'
+            for spec in "$@"; do
+              name=${spec%%:*}; text=${spec#*:}
+              new=$(tmux split-window -d -t "$TMUX_PANE" -h -P -F '#{pane_id}' -- cat)
+              tmux select-pane -t "$new" -T "$name"
+              tmux respawn-pane -k -t "$new" -- "sh '$here/mate.sh' $name '$text' --agent-id $name@team --agent-name $name --team-name team --agent-color blue"
+            done
+            sleep 3
+            printf '%s\r\n' "$msg"
+            printf '\033]7501;state=done:app=claude-code:msg=%s\033\\' "$(printf '%s' "$msg" | base64 | tr -d '\n')"
+            sleep 1
+            : > "$here/$mark.done"
+            exec sleep 600
+            """);
+
+        // Act: the shots are taken as the script goes.
+        var plain = await Checks.RenderedAsync(run, "plain.bmp");
+        var grouped = await Checks.RenderedAsync(run, "grouped.bmp");
+        var folded = await Checks.RenderedAsync(run, "folded.bmp");
+        var detail = await Checks.RenderedAsync(run, "detail.bmp");
+        var lead = await Checks.RenderedAsync(run, "detail-lead.bmp");
+        var splits = await Checks.RenderedAsync(run, "detail-splits.bmp");
+        var panes = await run.PanesAsync();
+        run.Release("done");
+
+        // Assert: the teammates are parked teammates of this window's lead; the panel draws, folds and switches views.
+        await Assert.That(panes.Count(p => p.Bool("parked"))).IsEqualTo(2).Because(string.Join("\n", panes.Select(p => p.ToString())));
+        await Checks.DifferAsync(plain, grouped, because: "the notifications panel");
+        await Checks.DifferAsync(grouped, folded, because: "the closed window folded");
+        await Checks.DifferAsync(grouped, detail, because: "the detail view");
+        await Checks.DifferAsync(detail, lead, because: "another notification in the detail view");
+        await Checks.DifferAsync(lead, splits, because: "a tab split three ways in the detail view's map");
+        await Checks.CleanExitAsync(run);
+    }
+
+    [Test]
     public async Task An_output_alert_notifies_about_a_pane_you_are_not_looking_at()
     {
         // Arrange: two [[alert]] rules; the first pane prints a match while the second pane has focus, then another

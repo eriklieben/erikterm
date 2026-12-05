@@ -370,11 +370,10 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         if (t.From == AgentState.Waiting && t.To == AgentState.Done) return; // answered elsewhere: nothing new to say
 
         string who = pane.Teammate is { } tm ? $"{a.Name} ({tm.Name})" : a.Name; // an agent-team teammate (Teammates/WindowTeammates.cs)
-        string title = t.To == AgentState.Waiting
-            ? $"{who} {AgentStateText.Describe(t.To, t.Kind)}"
-            : $"{who} finished";
+        string status = t.To == AgentState.Waiting ? AgentStateText.Describe(t.To, t.Kind) : "finished";
         var priority = t.To == AgentState.Waiting ? NotificationPriority.Waiting : NotificationPriority.Normal;
-        Deliver(tabIndex, pane, new PaneNotification(NotificationSource.Agent, priority, a.Name, title, t.Message ?? "", t.To), seen, now);
+        Deliver(tabIndex, pane, new PaneNotification(NotificationSource.Agent, priority, a.Name, $"{who} {status}", t.Message ?? "", t.To,
+            pane.Teammate?.Name ?? a.Name, status), seen, now);
     }
 
     /// <summary>A program asked for a desktop notification (OSC 9 / 777 / 99).</summary>
@@ -399,16 +398,23 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     /// </summary>
     public void Deliver(int tabIndex, TPane pane, in PaneNotification notification, bool seen, long now)
     {
-        var (source, priority, app, title, body, state) = notification;
+        var (source, priority, app, title, body, state, who, status) = notification;
         bool urgent = priority == NotificationPriority.Waiting;
         var request = new NotificationRequest(pane.Id, source, priority, app, title, body, window.Id, window.TabCount > 1 ? $"Tab {tabIndex + 1}" : "",
-            PaneDirName(pane), state);
+            PaneDirName(pane), state, Sender(tabIndex, pane, who, status));
         var route = process.Notifications.Post(request, new NotificationContext(seen, process.AnyWindowFocused, now));
         if (route == NotificationRoutes.None) return;
         if ((route & NotificationRoutes.Toast) != 0) // in the window you're in
             window.ToastInFocusedWindow(urgent ? ToastKind.Error : ToastKind.Success, title.Length > 0 ? title : body, title.Length > 0 && body.Length > 0 ? body : request.Place);
         if (urgent && !window.IsFocused && process.Settings.AgentUrgency) window.FlashTaskbar(untilFocused: true);
         window.Redraw();
+    }
+
+    /// <summary>Who posts and where the pane sits: the panel groups by it, also once the pane has closed.</summary>
+    private NotificationSender Sender(int tabIndex, TPane pane, string who, string status)
+    {
+        int paneNumber = tabIndex >= 0 && tabIndex < window.TabCount ? window.TabLayout(tabIndex).LeafList.IndexOf(pane) + 1 : 0;
+        return new NotificationSender(who, status, pane.Teammate is not null, pane.Teammate?.LeadId ?? 0, tabIndex + 1, paneNumber);
     }
 
     // ---- Navigation -------------------------------------------------------------------------------
@@ -737,8 +743,11 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
 /// <summary>What a pane's notification says, before <see cref="WindowAgents{TPane}.Deliver"/> adds where it comes from.</summary>
 /// <param name="App">Who sent it (the agent, the pane's program, "erikterm").</param>
 /// <param name="State">The agent state it reports; None for a program's notification.</param>
+/// <param name="Who">The agent's own name (a teammate's: its name in the team); "" for a program (the panel shows App).</param>
+/// <param name="Status">What happened without the name ("finished"); "" for a program (the panel shows the title).</param>
 internal readonly record struct PaneNotification(
-    NotificationSource Source, NotificationPriority Priority, string App, string Title, string Body, AgentState State = AgentState.None);
+    NotificationSource Source, NotificationPriority Priority, string App, string Title, string Body, AgentState State = AgentState.None,
+    string Who = "", string Status = "");
 
 /// <summary>Key hints of the Send-to-Agent palette; outside the generic class so there is one instance of each.</summary>
 

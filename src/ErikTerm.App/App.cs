@@ -102,7 +102,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
         _handleIpc = _ipc.Handle;
         _session = new SessionKeeper(SessionStore.DefaultPath(WindowClass), CaptureSession);
         _quitSignals = new QuitSignals(() => { _quit = true; Wake(); });
-        _notifications = new ProcessNotifications(this, _config, _panes);
+        _notifications = new ProcessNotifications(this, _config, _panes, Lock);
         _tearOff = new TabTearOff(this);
         _script = new DebugScript(this, _tearOff);
         _pacer = new FramePacer(Windows, _errors, _tearOff);
@@ -639,7 +639,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     void INotificationProcess.DrainAgentFocusRequests() => _panes.DrainFocusRequests();
     int INotificationProcess.NotificationPaneStamp() => _notifications.PaneStamp();
     void INotificationProcess.PruneNotificationPanes(long now) => _notifications.PrunePanes(now);
-    string? INotificationProcess.NotificationTabLabel(int paneId, uint viewer) => _notifications.TabLabel(paneId, viewer);
+    INotificationPlaces INotificationProcess.NotificationPlaces => _notifications;
     string? INotificationProcess.NotificationElsewhere(int paneId, uint viewer) => _notifications.Elsewhere(paneId, viewer);
     void INotificationProcess.RefreshNotificationPlaces(long now) => _notifications.RefreshPlaces(now);
     bool INotificationProcess.JumpToNotification(NotificationItem item) => _notifications.Jump(item);

@@ -276,6 +276,7 @@ internal static class SettingRules
         ("notification_bar_position", Choice("expected \"top\" or \"bottom\"", (s, v) => s with { NotificationBarPosition = v }, "top", "bottom")),
         ("notification_bar_scope", Choice("expected \"tab\" or \"all\"", (s, v) => s with { NotificationBarScope = v }, "tab", "all")),
         ("notification_bar_timeout_ms", Whole(0, 3_600_000, (s, v) => s with { NotificationBarTimeoutMs = v })),
+        ("notifications_view", Choice("expected \"grouped\" or \"detail\"", (s, v) => s with { NotificationsView = v }, "grouped", "detail")),
         ("notify_command_duration", Number(0, 86_400, (s, v) => s with { NotifyCommandDuration = v })),
         ("alert", ReadAlerts),
         ("git_status", Flag((s, v) => s with { GitStatus = v })),

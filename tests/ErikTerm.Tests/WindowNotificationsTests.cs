@@ -20,7 +20,8 @@ public class WindowNotificationsTests
         public void DrainAgentFocusRequests() { }
         public int NotificationPaneStamp() => 1;
         public void PruneNotificationPanes(long now) { }
-        public string? NotificationTabLabel(int paneId, uint viewer) => null;
+        public FakeNotificationPlaces Places { get; } = new();
+        public INotificationPlaces NotificationPlaces => Places;
         public string? Workspace;
         public int WorkspaceRefreshes;
         public string? NotificationElsewhere(int paneId, uint viewer) => Workspace;

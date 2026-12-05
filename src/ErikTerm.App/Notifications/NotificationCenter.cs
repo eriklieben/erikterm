@@ -43,6 +43,12 @@ internal sealed class NotificationCenter(IDesktopNotifier desktop)
 
     public OsNotificationMode Mode => ConfigMode ?? StoredMode ?? OsNotificationMode.Ask;
 
+    /// <summary>
+    /// The view the Notifications panel was last switched to (V) in any window: it opens that way until erikterm
+    /// restarts or notifications_view changes. Null: notifications_view decides.
+    /// </summary>
+    public NotificationView? PanelView;
+
     /// <summary>Bumped on every change: windows re-read the bar and panel when it moved.</summary>
     public int Version { get; private set; }
 
@@ -137,6 +143,13 @@ internal sealed class NotificationCenter(IDesktopNotifier desktop)
         item.Body = body;
         item.TabLabel = NotificationText.Clean(r.TabLabel, 32);
         item.Place = NotificationText.Clean(r.Place, NotificationText.MaxPlace);
+        var sender = r.Sender;
+        item.Who = NotificationText.Clean(sender.Who, NotificationText.MaxApp);
+        item.Status = NotificationText.Clean(sender.Status, NotificationText.MaxTitle);
+        item.Subagent = sender.Subagent;
+        item.LeadPaneId = sender.LeadPaneId;
+        item.TabNumber = sender.TabNumber;
+        item.PaneNumber = sender.PaneNumber;
         _items.Add(item);
         while (_items.Count > Capacity) _items.RemoveAt(0);
         return item;
