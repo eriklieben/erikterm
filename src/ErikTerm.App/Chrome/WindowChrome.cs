@@ -82,6 +82,7 @@ internal sealed class WindowChrome(
         renderer.CursorHeightEm = (float)settings.CursorHeight;
         renderer.Scale = window.Scale;
         renderer.SmoothScrolling = window.SmoothScrolling;
+        renderer.StickyCommandHeader = settings.StickyCommandHeader;
         search.Tick(now);
         _switcher.Tick(now); // Tabs/WindowTabSwitcher.cs
         tabs.TickOutgoing(now);

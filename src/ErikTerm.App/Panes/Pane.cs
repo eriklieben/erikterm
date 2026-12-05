@@ -86,6 +86,8 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     public Tween Scrollbar = new(0); // overlay scrollbar visibility
     /// <summary>Prompts and failed commands for the scrollbar's ticks (ScrollbarRenderer.cs).</summary>
     public readonly ScrollMarks ScrollMarks = new();
+    /// <summary>The command pinned at the top while scrolled back (StickyHeaderRenderer.cs, WindowStickyHeaders.cs).</summary>
+    public readonly StickyHeader StickyHeader = new();
     public long ScrollActivityAt;
     public int SeenBellCount;
     public Tween Bell = new(0);

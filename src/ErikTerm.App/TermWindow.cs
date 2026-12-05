@@ -108,6 +108,7 @@ internal sealed unsafe class TermWindow
     private readonly WindowChrome _chrome;
     private readonly FramePacing _frames = new();
     private readonly WindowScrollbar _scrollbar;
+    private readonly WindowStickyHeaders _stickyHeaders;
     private readonly WindowSearch _windowSearch;
     private readonly WindowBroadcast _broadcast;
     private readonly KeyInputRouter _keyInput;
@@ -251,6 +252,7 @@ internal sealed unsafe class TermWindow
         _hitTest = new WindowHitTest(this, _floating, _tabBar);
         _windowSearch = new WindowSearch(this, _lock, _search, _vim, _paneSearch, _menu, _palette);
         _scrollbar = new WindowScrollbar(this, _lock, _paneRenderer, _windowSearch);
+        _stickyHeaders = new WindowStickyHeaders(this, _lock);
         _broadcast = new WindowBroadcast(this, _lock, _tabs, _menu, _paneSelect);
         _keyInput = new KeyInputRouter(this, _lock, _broadcast);
         _progress = new WindowProgress(this, _lock, _tabs, _tabColors);
@@ -531,6 +533,7 @@ internal sealed unsafe class TermWindow
         if (_selecting == pane) _selecting = null;
         if (_mouseReportPane == pane) _mouseReportPane = null;
         _scrollbar.Forget(pane);
+        _stickyHeaders.Forget(pane);
         pane.Dispose();
         if (next is null)
         {
@@ -1310,7 +1313,8 @@ internal sealed unsafe class TermWindow
     {
         var divider = DividerAt(x, y);
         SetHoverDivider(divider, now);
-        if (divider is null && _scrollbar.Hover(x, y, now)) { _links.Hover(false, x, y, now); return; } // reveals the scrollbar (Panes/WindowScrollbar.cs)
+        if (divider is null && _scrollbar.Hover(x, y, now)) { _links.Hover(false, x, y, now); _stickyHeaders.Hover(-1, -1); return; } // reveals the scrollbar (Panes/WindowScrollbar.cs)
+        if (divider is null && _stickyHeaders.Hover(x, y)) { _links.Hover(false, x, y, now); return; } // a sticky command header (Panes/WindowStickyHeaders.cs)
         if (_links.Hover(divider is null, x, y, now)) return; // armed link / prompt gutter set the cursor (WindowFeatures/WindowLinks.cs)
         if (divider is not null) SetCursor(divider.Axis == SplitAxis.Horizontal ? _cursorEw : _cursorNs);
         else if (PaneAt(x, y) is { } over)
@@ -1387,6 +1391,7 @@ internal sealed unsafe class TermWindow
             return true;
         }
         if (left && _scrollbar.MouseDown(x, y, now)) return true; // a tick, or the thumb (Panes/WindowScrollbar.cs)
+        if (left && _stickyHeaders.MouseDown(x, y, now)) return true; // a sticky command header: go to its prompt (Panes/WindowStickyHeaders.cs)
         return left && _links.TryGutterClick(x, y); // select a command's output (WindowFeatures/WindowLinks.cs)
     }
 
@@ -1621,6 +1626,7 @@ internal sealed unsafe class TermWindow
         _selecting = null;
         _mouseReportPane = null;
         _scrollbar.Forget(null);
+        _stickyHeaders.Forget(null);
         _hoverDivider = _dragDivider = null;
     }
 
@@ -1640,6 +1646,7 @@ internal sealed unsafe class TermWindow
         if (_selecting == pane) _selecting = null;
         if (_mouseReportPane == pane) _mouseReportPane = null;
         _scrollbar.Forget(pane);
+        _stickyHeaders.Forget(pane);
         _search.Detach(pane);
         _tabCtl.ForgetOutgoing(pane);
         // The pane may live on in another window: drop this window's hover / scroll state for it.

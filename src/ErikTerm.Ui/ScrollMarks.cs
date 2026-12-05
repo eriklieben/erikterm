@@ -51,6 +51,9 @@ public sealed class ScrollMarks
     /// <summary>The <paramref name="i"/>-th prompt's absolute line (oldest first).</summary>
     public long LineAt(int i) => _lines[_start + i];
 
+    /// <summary>The prompts' absolute lines, oldest first (valid until the next <see cref="Update"/>).</summary>
+    public ReadOnlySpan<long> Lines => _lines.AsSpan(_start, _count);
+
     /// <summary>Whether the <paramref name="i"/>-th prompt's command failed.</summary>
     public bool FailedAt(int i) => _failed[_start + i];
 

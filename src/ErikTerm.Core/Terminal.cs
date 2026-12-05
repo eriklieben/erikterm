@@ -335,6 +335,9 @@ public sealed class Terminal : ISynchronizedOutputTarget, ILinkedRows, ITerminal
     /// <summary>Commands started so far (OSC 133;C): lets callers tell command output from a prompt redraw.</summary>
     public long CommandsStarted => _shell.CommandsStarted;
 
+    /// <summary>Absolute line of the latest prompt (OSC 133;A), or -1.</summary>
+    public long PromptLine => _shell.PromptLine;
+
     /// <summary>Exit status of the last command that reported one (OSC 133;D), or null.</summary>
     public int? LastExitCode => _shell.LastExitCode;
 
@@ -362,6 +365,15 @@ public sealed class Terminal : ISynchronizedOutputTarget, ILinkedRows, ITerminal
     /// (OSC 133;B up to where output began), or "" when that has scrolled out of the history.
     /// </summary>
     public string CommandText(in FinishedCommand command) => _shell.CommandText(command);
+
+    /// <summary>
+    /// How long the command entered at the prompt on <paramref name="line"/> ran (ms), or -1 when unknown: still running,
+    /// not a prompt, or older than the latest few commands.
+    /// </summary>
+    public long CommandDurationMs(long line) => _altActive ? -1 : _shell.CommandDurationMs(line);
+
+    /// <summary>The command line entered at the prompt on <paramref name="line"/> (sent by the shell, else typed after it), or "".</summary>
+    public string PromptCommandText(long line) => _altActive ? "" : _shell.PromptCommandText(line);
 
     /// <summary>The nearest prompt line before (dir &lt; 0) or after (dir &gt; 0) <paramref name="fromLine"/>.</summary>
     public long? FindPrompt(long fromLine, int dir) => _altActive ? null : _shell.FindPrompt(fromLine, dir);

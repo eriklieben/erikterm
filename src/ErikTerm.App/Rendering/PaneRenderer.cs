@@ -29,6 +29,8 @@ internal sealed class PaneRenderer
     /// <summary>cursor_height: a bar's height in multiples of the font size; 0 fills the cell.</summary>
     public float CursorHeightEm = CursorMotion.DefaultBarHeightEm;
     public bool SmoothScrolling = true;
+    /// <summary>sticky_command_header: pin the command whose output is at the top while scrolled back (StickyHeaderRenderer.cs).</summary>
+    public bool StickyCommandHeader = true;
 
     /// <summary>When a kitty animation drawn in the last frame changes frame next (long.MaxValue: none).</summary>
     public long NextAnimationAt => _images.NextAnimationAt;
@@ -101,6 +103,7 @@ internal sealed class PaneRenderer
             theme.CursorBorder, CursorBlinkPhase, CursorThicknessPoints, CursorThicknessCells, Scale, CursorHeightEm));
         if (pane.Vim is not null) VimCursorRenderer.Draw(in frame, theme, focused && windowFocused);
 
+        StickyHeaderRenderer.Draw(dl, pane, rect, theme, appear, StickyCommandHeader); // the scrolled-off command (StickyHeaderRenderer.cs)
         ScrollbarRenderer.Draw(dl, pane, rect, theme, now, Search);
 
         float bell = pane.Bell.Value(now);
