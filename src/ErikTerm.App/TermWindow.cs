@@ -158,6 +158,7 @@ internal sealed unsafe class TermWindow
     private readonly WindowPaneAccess _paneAccess; // remote_control = "ask" (WindowFeatures/WindowPaneAccess.cs)
     private readonly WindowRecent _recent;
     private readonly WindowSnippets _snippets;
+    private readonly WindowLayouts _layouts;
 
     private float _scale = 1;       // how large text and chrome are drawn (the display's scale)
     private float _density = 1;     // device pixels per window point: SDL's coordinates -> ours
@@ -303,6 +304,7 @@ internal sealed unsafe class TermWindow
         _osc52 = new WindowOsc52(this, _infoBar, app.ClipboardWrites);
         _recent = new WindowRecent(this, this, this, _lock);
         _snippets = new WindowSnippets(this, this, _recent, _lock);
+        _layouts = new WindowLayouts(this, this, () => _app.ConfigPath, path => _editor.OpenFile(path, 1, 1), _lock);
     }
 
     private static long Now => Environment.TickCount64;
@@ -325,6 +327,8 @@ internal sealed unsafe class TermWindow
         /// <summary>Desktop position in points; compositors that place windows themselves (Wayland) ignore it.</summary>
         public (int X, int Y)? Position;
         public bool Quiet;
+        /// <summary>erikterm --layout: the layout's tab (the only one, or after the restored ones).</summary>
+        public LayoutPlan? Layout;
     }
 
     /// <summary>Creates the SDL window and renderer and fills it (was the first half of App.Run).</summary>
@@ -332,6 +336,7 @@ internal sealed unsafe class TermWindow
     {
         _session.PrepareRestore(o.Restore); // saved tabs + font zoom (Windowing/WindowSession.cs)
         if (o.Command is not null) SavesSession = false;
+        bool restored = false;
         try
         {
             ulong flags = Sdl.WINDOW_RESIZABLE | Sdl.WINDOW_HIGH_PIXEL_DENSITY | Sdl.WINDOW_TRANSPARENT | Sdl.WINDOW_HIDDEN;
@@ -371,7 +376,8 @@ internal sealed unsafe class TermWindow
             _paneSelect.Selected = Focus;
 
             if (o.Adopt is { } adopted) _tearOff.AdoptFirstTab(adopted); // a tab torn off another window (Windowing/TabTearOff.cs)
-            else if (!_session.RestoreSession()) // Windowing/WindowSession.cs
+            else if (_session.RestoreSession()) restored = true; // Windowing/WindowSession.cs
+            else if (o.Layout is null || !OpenFirstLayoutTab(o.Layout))
             {
                 var first = SpawnPane(o.Command, o.Cwd ?? _settings.DefaultCwd, ContentBounds());
                 _layout = new LayoutTree<Pane>(first);
@@ -379,6 +385,7 @@ internal sealed unsafe class TermWindow
             }
             _tabCtl.Init(_tearOff); // the first tab, the tab bar's buttons (Windowing/TabBarController.cs)
             ApplyLayout(animate: false);
+            if (restored && o.Layout is { } layout) _layouts.OpenTab(layout); // after the restored tabs (WindowFeatures/WindowLayouts.cs)
             Sdl.StartTextInput(_window);
         }
         catch
@@ -387,6 +394,24 @@ internal sealed unsafe class TermWindow
             throw;
         }
     }
+
+    /// <summary>Instead of the first shell: the layout's tab as the window's first (and only) tab. False when its panes couldn't start.</summary>
+    private bool OpenFirstLayoutTab(LayoutPlan plan)
+    {
+        var tab = WindowLayouts.NewTab(plan);
+        _tabs.Add(tab);
+        if (!_layouts.Fill(tab, plan))
+        {
+            _tabs.Remove(tab);
+            return false;
+        }
+        LoadTab(tab);
+        _layouts.ReportWarnings(plan);
+        return true;
+    }
+
+    /// <summary>A layout in a new tab (a forwarded <c>erikterm --layout</c>); its focused pane, or null when it couldn't open.</summary>
+    internal Pane? OpenLayoutTab(LayoutPlan plan) => _layouts.OpenTab(plan);
 
     /// <summary>Frees the window (was the cleanup of App.Run). Panes still in it are closed unless they moved on.</summary>
     public void Destroy(bool disposePanes = true)
@@ -1948,6 +1973,7 @@ internal sealed unsafe class TermWindow
         if (!_outputAlerts.Execute(name)) _notifications.Execute(name); // ToggleOutputAlerts, AlertOnPaneOutput: Notifications/WindowOutputAlerts.cs
     }
     void IWindowIntegrations.SendSnippetNamed(string name) => _snippets.SendNamed(name);
+    void IWindowIntegrations.RunLayoutAction(string name, string arg) => _layouts.Execute(name, arg);
     void IWindowIntegrations.SendAgentNewline(uint key, ushort mod) => _agents.SendNewline(key, mod);
     void IWindowIntegrations.AddShellCommands(Action<string, string, int, string, Func<bool>?> add) => WindowPrompts.AddCommands(add);
     void IWindowIntegrations.AddAgentCommands(Action<string, string, int, string, Func<bool>?> add) => _agents.AddCommands(add);
@@ -1955,6 +1981,7 @@ internal sealed unsafe class TermWindow
     void IWindowIntegrations.AddIntegrationCommandGroup(List<Command> list)
     {
         _snippets.AddCommands(list); // Snippet: name
+        _layouts.AddCommands(list); // Save Tab as Layout…, Open Layout…, Delete Layout… (WindowFeatures/WindowLayouts.cs)
         _recent.AddCommands(list); // Run again: …, Go to: …
         _teammates.AddCommands(list); // Open / park teammate: … (Teammates/WindowTeammates.cs)
         _paneAccess.AddCommands(list); // Allow Agents to Use Other Panes (WindowFeatures/WindowPaneAccess.cs)

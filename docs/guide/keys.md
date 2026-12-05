@@ -143,7 +143,11 @@ Bind keys in `[keys]` with wezterm's action names. *Show Key Bindings* in the pa
 "ALT+h"  = "AdjustPaneSize(Left, 3)"
 "CTRL+SHIFT+x" = "None"                    # disable a default
 "CTRL+ALT+1" = "ToggleAgentPane(1)"        # open / park Claude Code's first teammate
+"CTRL+ALT+w" = "OpenLayout(web)"           # open the project layout "web" in a new tab
 ```
+
+[Project layouts](layouts.md) have `SaveLayout`, `OpenLayout` (a name, or none for the list) and `DeleteLayout`; they
+have no default keys.
 
 For the same keys across Neovim splits, see
 [Scripting](scripting.md#neovim-smart-splitsnvim-across-neovim-splits-and-erikterm-panes).

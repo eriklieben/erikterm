@@ -80,6 +80,8 @@ internal sealed class IpcRequest
     public string? ConfigFile { get; set; }
     public string[]? Overrides { get; set; }
     public string? WindowClass { get; set; }
+    /// <summary>new-window (erikterm --layout NAME): open this project layout as a tab, its relative folders from <see cref="Cwd"/>.</summary>
+    public string? OpenLayout { get; set; }
     /// <summary>set-agent-status: waiting / working / done / idle / clear.</summary>
     public string? State { get; set; }
     /// <summary>set-agent-status: what the agent is doing or asking.</summary>

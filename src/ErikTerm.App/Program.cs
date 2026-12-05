@@ -6,7 +6,7 @@ namespace ErikTerm.App;
 internal static class Program
 {
     private const string Usage = """
-        usage: erikterm [--config-file PATH] [--set KEY=VALUE]... [--class NAME] [--no-restore] [--new-process] [-e PROGRAM [ARGS...]]
+        usage: erikterm [--config-file PATH] [--set KEY=VALUE]... [--class NAME] [--no-restore] [--new-process] [--layout NAME] [-e PROGRAM [ARGS...]]
                erikterm cli <subcommand> [options]     (erikterm cli --help)
                erikterm ssh [ssh options] destination  (ssh with TERM=xterm-erikterm; installs the entry there first)
                erikterm tmux-shim <tmux arguments>     (what `tmux` runs in a pane with tmux_emulation)
@@ -23,6 +23,8 @@ internal static class Program
           --class NAME         window class / Wayland app id (e.g. for a Hyprland dropdown rule)
           --no-restore         start fresh instead of restoring the last session
           --new-process        don't open the window in a running erikterm (single_instance)
+          --layout NAME        open a saved project layout (layouts/NAME.toml next to the config) in a new tab;
+                               relative folders are relative to the current directory's git repository
           --remote-control     erikterm cli may read and type into any pane without asking (remote_control = "full")
           --no-remote-control  no control socket at all (remote_control = "off"); both start a process of their own
           -e PROGRAM ...       run PROGRAM instead of default_prog / $SHELL (no session restore)
@@ -112,6 +114,7 @@ internal static class Program
                 case "--class" when i < args.Length: App.WindowClass = args[i++]; Sdl.SetHint("SDL_APP_ID", App.WindowClass); break;
                 case "--no-restore": App.NoRestore = true; break;
                 case "--new-process": App.NewProcess = true; break;
+                case "--layout" when i < args.Length: App.LayoutName = args[i++]; break;
                 // The control socket is the process's: a launch that sets it gets a process of its own.
                 case "--remote-control" or "--no-remote-control":
                     overrides.Add(ConfigOverrides.TryParse($"remote_control=\"{(arg == "--remote-control" ? "full" : "off")}\"", out var rc, out _) ? rc! : throw new InvalidOperationException());
@@ -121,6 +124,11 @@ internal static class Program
                 case "-h" or "--help": Console.WriteLine(Usage); return 0;
                 default: Console.Error.WriteLine($"erikterm: unexpected argument '{arg}'\n{Usage}"); return 2;
             }
+        }
+        if (App.LayoutName is not null && command is not null)
+        {
+            Console.Error.WriteLine("erikterm: --layout and -e can't be used together");
+            return 2;
         }
         return null;
     }

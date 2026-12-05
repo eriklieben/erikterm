@@ -23,6 +23,8 @@ internal sealed class CommandPalette
         public Action<string, RunModifiers>? Prompt;
         /// <summary>The line shown under a prompt's field (what Enter will do).</summary>
         public string? PromptHint;
+        /// <summary>The text the field starts with (a prompt's suggestion, e.g. a name to keep or change).</summary>
+        public string Initial = "";
         /// <summary>Count label: "N commands" (default), "N themes", …</summary>
         public string Noun = "commands";
     }
@@ -62,7 +64,7 @@ internal sealed class CommandPalette
         _options = options ?? DefaultOptions;
         _commands = commands;
         _animMs = th.AnimationMs;
-        _query = "";
+        _query = _options.Initial;
         _open = true;
         _visible.Set(1, now, _animMs);
         _caretResetAt = now;

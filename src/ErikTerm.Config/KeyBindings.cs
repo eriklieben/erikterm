@@ -167,6 +167,9 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["ToggleRecording"] = null, // record the focused pane to a .cast file, or stop (Recording/WindowRecording.cs)
         ["PlayRecording"] = null,   // pick a recording and play it in a new tab
         ["SendSnippet"] = [],  // a [snippets] name
+        ["SaveLayout"] = null,
+        ["OpenLayout"] = [],   // a layout name (layouts/NAME.toml); none: pick one
+        ["DeleteLayout"] = null,
         ["SendToAgent"] = null,
         ["BrowseThemes"] = null,
         // Links & shell integration (OSC 133 prompts).

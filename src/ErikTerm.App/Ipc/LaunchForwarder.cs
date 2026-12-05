@@ -11,12 +11,12 @@ namespace ErikTerm.App.Ipc;
 internal static class LaunchForwarder
 {
     /// <summary>Hands this launch to a running erikterm. True when one took it.</summary>
-    public static bool TryForward(string[]? command, string configPath, IReadOnlyList<ConfigOverride> overrides, string? windowClass)
+    public static bool TryForward(string[]? command, string configPath, IReadOnlyList<ConfigOverride> overrides, string? windowClass, string? layout = null)
     {
         string dir;
         try { dir = IpcPaths.Directory(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
-        var request = Request(command, Environment.CurrentDirectory, configPath, overrides, windowClass);
+        var request = Request(command, Environment.CurrentDirectory, configPath, overrides, windowClass, layout);
         List<string> sockets;
         try { sockets = IpcPaths.LiveSockets(dir); }
         catch (ArgumentException) { return false; } // a socket path too long for the platform
@@ -27,7 +27,8 @@ internal static class LaunchForwarder
                 var response = IpcClient.Send(socket, request, TimeSpan.FromSeconds(3));
                 if (response.Ok)
                 {
-                    Console.Error.WriteLine($"erikterm: opened window {response.WindowId} in the running instance ({socket}); --new-process starts a separate one");
+                    string what = layout is null ? "window" : $"layout {layout} in window";
+                    Console.Error.WriteLine($"erikterm: opened {what} {response.WindowId} in the running instance ({socket}); --new-process starts a separate one");
                     return true;
                 }
             }
@@ -36,8 +37,12 @@ internal static class LaunchForwarder
         return false;
     }
 
-    /// <summary>The <c>new-window</c> request a launch sends: what to run, where, and what the instance must match.</summary>
-    internal static IpcRequest Request(string[]? command, string cwd, string configPath, IReadOnlyList<ConfigOverride> overrides, string? windowClass) => new()
+    /// <summary>
+    /// The <c>new-window</c> request a launch sends: what to run, where, and what the instance must match. With
+    /// <paramref name="layout"/> (--layout) the instance opens that layout as a tab of its focused window instead.
+    /// </summary>
+    internal static IpcRequest Request(string[]? command, string cwd, string configPath, IReadOnlyList<ConfigOverride> overrides, string? windowClass,
+        string? layout = null) => new()
     {
         Command = "new-window",
         Argv = command,
@@ -45,5 +50,6 @@ internal static class LaunchForwarder
         ConfigFile = configPath,
         Overrides = overrides.Count > 0 ? overrides.Select(o => o.Text).ToArray() : null,
         WindowClass = windowClass,
+        OpenLayout = layout,
     };
 }
