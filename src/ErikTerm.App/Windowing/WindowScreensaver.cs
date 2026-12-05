@@ -24,6 +24,8 @@ internal interface IScreensaverWindow : IWindowChrome
     int ScreenGlyphAt(float x, float y);
     /// <summary>The window's agents by state, for the line at the bottom of the rain.</summary>
     (int Working, int Done, int Idle) AgentCounts();
+    /// <summary>The shown panes whose agent finished a turn you haven't seen (window pixels): the rain over them turns the "done" color.</summary>
+    void DonePanes(List<RectF> into);
 }
 
 /// <summary>
@@ -45,7 +47,9 @@ internal enum ScreensaverInput { KeyDown, KeyUp, Text, ButtonDown, ButtonUp, Mot
 /// is swallowed (with the key's text and release, or the button's release), so it doesn't reach the program. It
 /// doesn't start, and stops, while something needs the user (<see cref="IScreensaverWindow.NeedsAttention"/>).
 /// Reduce motion sets screensaver_after to 0 (Config/Accessibility.cs). Over the rain: a line with the window's agents
-/// (<see cref="StatusText"/>), and with screensaver_clock the time. screensaver_glyphs picks what the rain is made of.
+/// (<see cref="StatusText"/>), and with screensaver_clock the time; the rain over a pane whose agent finished turns the
+/// "done" color. screensaver_glyphs picks what the rain is made of; screensaver_style = "dim" has no rain at all, a
+/// near-black screen with the captions moving a little every minute (<see cref="Drift"/>).
 /// </summary>
 internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverClock? sharedClock = null)
 {
@@ -73,7 +77,26 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
     private long IdleMs => window.Settings.ScreensaverAfterMinutes * 60_000L;
 
     /// <summary>Between rain frames: slower on battery.</summary>
-    public int FrameMs => window.OnBattery ? DigitalRain.BatteryFrameMs : DigitalRain.FrameMs;
+    public int FrameMs => IsDim ? DimFrameMs : window.OnBattery ? DigitalRain.BatteryFrameMs : DigitalRain.FrameMs;
+
+    /// <summary>screensaver_style = "dim": no rain, a slow fade to near-black with the clock and the agents' line.</summary>
+    public bool IsDim => window.Settings.ScreensaverStyle == "dim";
+
+    /// <summary>Dim redraws once a second (the clock, the agents' line); it fades in over <see cref="DimFadeMs"/>.</summary>
+    public const int DimFrameMs = 1000, DimFadeMs = 3000;
+
+    /// <summary>
+    /// Where the captions sit this minute, as an offset from the middle in points: a small step every minute, so nothing
+    /// stays on the same pixels for hours (OLED screens). Within ±<paramref name="range"/> on each axis.
+    /// </summary>
+    public static (float X, float Y) Drift(long minute, float range = 24)
+    {
+        // Two coprime walks over 9 and 7 positions: the pair repeats only every 63 minutes.
+        float x = (minute * 4 % 9 - 4) / 4f, y = (minute * 3 % 7 - 3) / 3f;
+        return (x * range, y * range);
+    }
+
+    private readonly List<RectF> _done = [];
 
     /// <summary>screensaver_glyphs as the rain's style; anything unknown is katakana.</summary>
     public static RainGlyphs GlyphStyle(string? setting) => setting switch
@@ -207,8 +230,20 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
         if (!_active || area.W <= 0 || area.H <= 0) return;
         var th = window.Theme;
         var scheme = window.Scheme;
-        float fade = Math.Clamp((now - _startedAt) / (float)FadeInMs, 0, 1);
         var (bg, rainColor, head) = Palette(scheme, window.Settings.ScreensaverColor);
+        _done.Clear();
+        window.DonePanes(_done);
+        uint doneColor = AgentBadge.Color(th, ErikTerm.Ui.AgentStatus.AgentState.Done), doneHead = Colors.Mix(doneColor, scheme.Foreground, 0.75f);
+        if (IsDim)
+        {
+            float dimFade = Math.Clamp((now - _startedAt) / (float)DimFadeMs, 0, 1);
+            dl.Rect(area, Colors.Mix(bg, 0x000000, 0.85f), 0.985f * dimFade);
+            // A finished agent's pane: a faint outline in the "done" color, so you see which one is ready.
+            foreach (var r in _done) dl.RoundedOutline(r.Inset(th.S(4)), th.S(8), MathF.Max(1, MathF.Round(th.S(2))), doneColor, 0.55f * dimFade);
+            DrawCaptions(dl, area, Colors.Mix(bg, 0x000000, 0.85f), doneColor, dimFade, now);
+            return;
+        }
+        float fade = Math.Clamp((now - _startedAt) / (float)FadeInMs, 0, 1);
         dl.Rect(area, bg, 0.97f * fade);
 
         float px = MathF.Round(th.UiPx * 1.15f);
@@ -235,17 +270,27 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
                 float b = _rain.Brightness(c, r);
                 if (b <= 0) continue;
                 float baseline = area.Y + r * cellH + m.Ascender;
-                dl.Glyph(_rain.Glyph(c, r), x, baseline, px, _rain.IsHead(c, r) ? head : rainColor, b * fade);
+                bool overDone = _done.Count > 0 && InAny(_done, x + cellW / 2, area.Y + (r + 0.5f) * cellH);
+                uint color = _rain.IsHead(c, r) ? (overDone ? doneHead : head) : (overDone ? doneColor : rainColor);
+                dl.Glyph(_rain.Glyph(c, r), x, baseline, px, color, b * fade);
             }
         }
-        DrawCaptions(dl, area, bg, rainColor, fade);
+        DrawCaptions(dl, area, bg, rainColor, fade, now);
+    }
+
+    private static bool InAny(List<RectF> rects, float x, float y)
+    {
+        foreach (var r in rects) if (r.Contains(x, y)) return true;
+        return false;
     }
 
     /// <summary>The time in the middle (screensaver_clock) and the agents' line near the bottom, each on a quiet backing.</summary>
-    private void DrawCaptions(DrawList dl, RectF area, uint bg, uint rainColor, float fade)
+    private void DrawCaptions(DrawList dl, RectF area, uint bg, uint rainColor, float fade, long now)
     {
         var th = window.Theme;
         uint text = window.Scheme.Foreground;
+        var (dx, dy) = Drift(DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 60, th.S(24));
+        area = area.Offset(MathF.Round(dx), MathF.Round(dy));
         if (window.Settings.ScreensaverShowsClock)
         {
             string time = DateTime.Now.ToString("t", System.Globalization.CultureInfo.CurrentCulture);

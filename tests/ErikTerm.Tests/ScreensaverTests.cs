@@ -171,6 +171,7 @@ public class ScreensaverTests
         public (int, int, int) Agents;
         public int ScreenGlyphAt(float x, float y) => 0;
         public (int Working, int Done, int Idle) AgentCounts() => Agents;
+        public void DonePanes(List<RectF> into) { }
         public bool NeedsAttention(long now) => Attention;
         public void Redraw() { }
         public void Toast(ToastKind kind, string title, string? detail = null) { }
@@ -503,6 +504,47 @@ public class ScreensaverTests
         // Assert
         await Assert.That(r.Diagnostics).IsNotEmpty();
         await Assert.That(r.Settings.ScreensaverGlyphs).IsEqualTo("katakana");
+    }
+
+    [Test]
+    public async Task DimRedrawsOnceASecond()
+    {
+        // Arrange
+        var w = new FakeWindow(1) { Settings = new() { ScreensaverAfterMinutes = 1, ScreensaverStyle = "dim" } };
+        var s = At(w, 0);
+
+        // Act
+        s.Tick(Minute);
+        s.Tick(Minute + 10);
+
+        // Assert
+        await Assert.That(s.IsDim).IsTrue();
+        await Assert.That(s.WakeMs(Minute + 10)).IsEqualTo(WindowScreensaver.DimFrameMs - 10);
+    }
+
+    [Test]
+    public async Task TheCaptionsDriftWithinRangeAndDontRepeatForAnHour()
+    {
+        // Act
+        var spots = Enumerable.Range(0, 63).Select(m => WindowScreensaver.Drift(m, range: 24)).ToList();
+
+        // Assert
+        await Assert.That(spots.All(p => MathF.Abs(p.X) <= 24 && MathF.Abs(p.Y) <= 24)).IsTrue();
+        await Assert.That(spots.Distinct().Count()).IsEqualTo(63);
+        await Assert.That(WindowScreensaver.Drift(63, 24)).IsEqualTo(spots[0]);
+    }
+
+    [Test]
+    public async Task StyleSetting()
+    {
+        // Act
+        var dim = SettingsLoader.Parse("screensaver_style = \"dim\"");
+        var wrong = SettingsLoader.Parse("screensaver_style = \"pipes\"");
+
+        // Assert
+        await Assert.That(dim.Settings.ScreensaverStyle).IsEqualTo("dim");
+        await Assert.That(wrong.Diagnostics).IsNotEmpty();
+        await Assert.That(new Settings().ScreensaverStyle).IsEqualTo("rain");
     }
 
     [Test]

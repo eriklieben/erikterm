@@ -105,7 +105,13 @@ screensaver_color = "#a6e3a1"      # the rain's colour instead of the scheme's g
 screensaver_unfocused_only = true  # the window you were typing in never starts it
 screensaver_glyphs = "screen"      # katakana (default), binary (0 and 1) or screen: your own text, revealed by the drops
 screensaver_clock = true           # the time in the middle of the rain
+screensaver_style = "dim"          # no rain: near-black, with the clock and the agents' line
 ```
+
+The rain over a pane whose agent finished a turn turns the "done" blue, so you can see which one is ready. The `dim`
+style has no motion at all and redraws once a second: a near-black window with the clock and the agents' line,
+which move a little every minute so nothing stays on the same pixels for hours (kind to OLED screens), and a faint
+blue outline around a finished agent's pane.
 
 While the window has agents, a line near the bottom of the rain says what they are doing, such as
 "3 agents · 2 working · 1 done", so you can see from across the room whether one finished. On battery the rain

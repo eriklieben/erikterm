@@ -1975,6 +1975,12 @@ internal sealed unsafe class TermWindow
         }
     }
 
+    void IScreensaverWindow.DonePanes(List<RectF> into)
+    {
+        foreach (var p in VisiblePanes())
+            if (p.Agent.State == AgentState.Done) into.Add(p.Target);
+    }
+
     (int Working, int Done, int Idle) IScreensaverWindow.AgentCounts()
     {
         int working = 0, done = 0, idle = 0;
