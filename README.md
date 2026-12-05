@@ -91,6 +91,8 @@ Programs can show images inline with the kitty graphics protocol, iTerm2 images 
 
 - **Tabs, splits and windows:** drag a tab into its own window and back with its programs still running, zoom a pane,
   pick panes by letter, broadcast input, and restore your session after a restart.
+- **Shell profiles:** right-click + for a tab with PowerShell, a WSL distribution, fish or a profile of your own, with
+  its own folder, variables and colors.
 - **Shell integration:** jump between prompts, see which commands failed, and click file paths to open them in Neovim
   at the right line.
 - **Developer tools:** the git branch and status of every pane, and GitHub pull request and CI status, right in the
@@ -191,8 +193,8 @@ and [`erikterm.example.toml`](erikterm.example.toml) lists every option.
 
 ## Documentation
 
-- [User guide](docs/README.md): keys, panes and tabs, sessions, shell integration, developer tools, coding agents,
-  configuration and scripting.
+- [User guide](docs/README.md): keys, panes and tabs, sessions, shell profiles, shell integration, developer tools,
+  coding agents, configuration and scripting.
 - [FAQ](docs/faq.md): ssh and TERM, how erikterm compares, where settings live, and privacy: erikterm sends no
   telemetry.
 - [Developing erikterm](docs/development/README.md): architecture, building and debugging.

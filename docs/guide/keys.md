@@ -150,7 +150,8 @@ Bind keys in `[keys]` with wezterm's action names. *Show Key Bindings* in the pa
 ```
 
 [Project layouts](layouts.md) have `SaveLayout`, `OpenLayout` (a name, or none for the list) and `DeleteLayout`; they
-have no default keys.
+have no default keys. [Shell profiles](profiles.md) have `NewTabWithProfile`, `SplitHorizontalWithProfile`, `SplitVerticalWithProfile` and
+`SwitchPaneProfile`, each with a profile's name (`NewTabWithProfile(WSL: Ubuntu)`) or none for the list.
 
 For the same keys across Neovim splits, see
 [Scripting](scripting.md#neovim-smart-splitsnvim-across-neovim-splits-and-erikterm-panes).

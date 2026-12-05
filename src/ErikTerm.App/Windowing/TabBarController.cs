@@ -65,10 +65,11 @@ internal sealed class TabBarController(
     /// <summary>Open hook: the first tab (unless restored or adopted) and the bar's buttons. <paramref name="tearOff"/> has the tab menu.</summary>
     public void Init(TabTearOff tearOff)
     {
-        if (tabs.Count == 0) tabs.Add(new Tab { Layout = window.Layout, Focused = window.Focused }); // else restored (App.Session.cs)
+        if (tabs.Count == 0) tabs.Add(new Tab { Layout = window.Layout, Focused = window.Focused, Color = window.Focused.Profile?.Color }); // else restored (App.Session.cs)
         bar.Activate = id => { if (TabById(id) is { } t) ActivateTabIndex(tabs.IndexOf(t)); };
         bar.Close = id => { if (TabById(id) is { } t) closeConfirm.RequestCloseTab(t); };
         bar.New = () => SpawnTab();
+        bar.NewMenu = window.OpenProfileMenu; // right click on +: New Tab with a profile (WindowFeatures/WindowProfiles.cs)
         bar.Move = (id, to) =>
         {
             if (TabById(id) is { } t) tabs.Move(tabs.IndexOf(t), to);
@@ -113,15 +114,23 @@ internal sealed class TabBarController(
         return true;
     }
 
-    /// <summary>A new tab where the focused pane is: in its container too, when it is in one (WindowFeatures/WindowContainers.cs).</summary>
+    /// <summary>
+    /// A new tab where the focused pane is: in its container too, when it is in one (WindowFeatures/WindowContainers.cs);
+    /// else it runs the default profile, in that profile's folder when it has one.
+    /// </summary>
     public void SpawnTab()
     {
         var focused = window.Focused;
-        SpawnTabIn(focused.StartDirectory(window.Settings.DefaultCwd), window.ContainerShellFor(focused));
+        var container = window.ContainerShellFor(focused);
+        string? profileCwd = container is null ? window.DefaultProfile()?.Cwd : null;
+        SpawnTabIn(profileCwd ?? focused.StartDirectory(window.Settings.DefaultCwd), container);
     }
 
-    /// <summary>A new tab whose shell starts in <paramref name="cwd"/> (or runs <paramref name="command"/>: a shell in a container).</summary>
-    public void SpawnTabIn(string? cwd, string[]? command = null)
+    /// <summary>
+    /// A new tab whose shell (<paramref name="profile"/>, else the default one) starts in <paramref name="cwd"/>, or that
+    /// runs <paramref name="command"/> (a shell in a container). A profile with a color gives the tab that color.
+    /// </summary>
+    public void SpawnTabIn(string? cwd, string[]? command = null, Profiles.ShellProfile? profile = null)
     {
         SyncActive();
         var from = tabs.Active!;
@@ -130,7 +139,7 @@ internal sealed class TabBarController(
         Pane pane;
         try
         {
-            pane = window.SpawnPane(command, cwd, window.ContentBounds());
+            pane = window.SpawnPane(command, cwd, window.ContentBounds(), profile: profile);
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException)
         {
@@ -141,6 +150,7 @@ internal sealed class TabBarController(
         }
         tab.Layout = new LayoutTree<Pane>(pane);
         tab.Focused = pane;
+        if (pane.Profile?.Color is { } color) tab.Color = color;
         SwitchTo(from, tab, +1);
     }
 
@@ -368,7 +378,7 @@ internal sealed class TabBarController(
                 {
                     Title = tab.Title, Active = ReferenceEquals(tab, tabs.Active), Activity = tab.Activity, Agent = tab.AgentState,
                     Badge = window.TabRepoBadge(tab), // git/GitHub badge (WindowFeatures/WindowIntegrations.cs)
-                    Color = tabColors.ColorOf(tab), Progress = tab.Progress, Attention = NeedsAttention(tab), Container = tab.InContainer, // Tabs/WindowTabColors.cs, Windowing/WindowProgress.cs, Tabs/WindowTabSwitcher.cs
+                    Color = tabColors.ColorOf(tab), Progress = tab.Progress, Attention = NeedsAttention(tab), Container = tab.InContainer, Icon = tab.Focused?.Profile?.Icon, // Tabs/WindowTabColors.cs, Windowing/WindowProgress.cs, Tabs/WindowTabSwitcher.cs
                     AlertColor = tab.AlertMark is { } mark ? ErikTerm.Config.TabColors.Resolve(mark, window.Scheme) : null, // Notifications/WindowOutputAlerts.cs
                 }, now);
             }

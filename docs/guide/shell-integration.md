@@ -6,8 +6,8 @@ recent commands and snippets.
 
 ## Shell integration
 
-It works out of the box for zsh, bash, fish and PowerShell. When erikterm starts your default shell, or a
-`default_prog` naming one of them, it loads the integration itself. Nothing is installed and your dotfiles aren't
+It works out of the box for zsh, bash, fish and PowerShell. When erikterm starts your default shell, a
+`default_prog` naming one of them, or a [profile](profiles.md) that runs one, it loads the integration itself. Nothing is installed and your dotfiles aren't
 changed.
 
 ```toml

@@ -38,6 +38,8 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     /// <summary>The program and directory the pane was started with: Restart Pane runs them again.</summary>
     public string[] LaunchArgv { get; set; } = [];
     public string? LaunchCwd { get; set; }
+    /// <summary>The profile the pane was started with (its environment, colors and tab icon; saved with the session); null: none.</summary>
+    public ErikTerm.App.Profiles.ShellProfile? Profile { get; set; }
     /// <summary>A worktree tab's programs still to come (setup, agent, shell); null otherwise (Worktrees/WindowWorktrees.cs).</summary>
     public ErikTerm.Ui.WorktreeLaunchPlan? WorktreeLaunch { get; set; }
     /// <summary>The agent a worktree tab started: never saved with the session, its prompt and arguments were for that launch.</summary>
@@ -330,7 +332,11 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     /// keeps the old output and only resets what the old program set (Terminal.ResetForNewProgram). The pane keeps its
     /// id, place and scrollback settings.
     /// </summary>
-    public void Respawn(Pty.Pty pty, Lock gate, Action wake, bool keepOutput = false)
+    /// <summary>
+    /// <paramref name="pty"/>'s program becomes the pane's; the old one is hung up. <paramref name="banner"/> is written
+    /// after the reset and before the new program's first output (Switch Pane To's separator line).
+    /// </summary>
+    public void Respawn(Pty.Pty pty, Lock gate, Action wake, bool keepOutput = false, string? banner = null)
     {
         var old = Pty;
         lock (gate)
@@ -339,6 +345,7 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
             Term.Response = data => pty.WriteReply(data);
             if (keepOutput) Term.ResetForNewProgram();
             else Term.Feed("\ec"u8);
+            if (banner is not null) Term.Feed(System.Text.Encoding.UTF8.GetBytes(banner));
         }
         old.Hangup();
         old.Dispose();
@@ -392,6 +399,9 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     }
 
     /// <summary>Where a split / tab / window opened from this pane starts (OSC 7, foreground program, shell, default; see PaneCwd).</summary>
+    /// <summary>The folder the pane's shell last reported (OSC 7) as it is, even one that isn't a folder here (a WSL shell's /home/x on Windows).</summary>
+    public string? ReportedDirectory => PaneCwd.FromOsc7(Term.WorkingDirectoryUri);
+
     public string? StartDirectory(string? defaultCwd) => PaneCwd.Resolve(
         WorkingDirectory,
         () => Pty.ForegroundProcessGroup() is > 0 and var pgid && pgid != Pty.ProcessId ? ProcessInfo.WorkingDirectory(pgid) : null,

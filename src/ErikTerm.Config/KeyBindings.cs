@@ -155,6 +155,10 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["Search"] = [],
         ["SearchAllPanes"] = null,
         ["SpawnTab"] = ["", "CurrentPaneDomain", "DefaultDomain"],
+        ["NewTabWithProfile"] = [],          // a profile name ("WSL: Ubuntu", "zsh", a [[profile]]); none: pick one
+        ["SplitHorizontalWithProfile"] = [], // the same, as a split to the right
+        ["SplitVerticalWithProfile"] = [],   // the same, as a split below
+        ["SwitchPaneProfile"] = [],          // the focused pane's program becomes the profile's (asks when a program runs)
         ["CloseCurrentTab"] = [],
         ["ActivateTab"] = [],
         ["ActivateTabRelative"] = [],

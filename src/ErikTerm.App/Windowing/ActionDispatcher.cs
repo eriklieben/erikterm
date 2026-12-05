@@ -30,7 +30,7 @@ internal sealed class ActionDispatcher(
         string firstArg = arg.Split(',')[0].Trim().Trim('\'', '"');
         if (!RunPaneAction(action.Name, arg, firstArg, key, mod, now) && !RunViewAction(action, arg, firstArg, key, mod)
             && !RunTabAction(action.Name, firstArg, mod, now))
-            RunFeatureAction(action.Name, firstArg);
+            RunFeatureAction(action.Name, arg, firstArg);
         window.Redraw();
     }
 
@@ -137,10 +137,13 @@ internal sealed class ActionDispatcher(
     }
 
     /// <summary>Agents, worktrees, review, teammates, notifications, snippets and layouts (the git and integrations side of the window).</summary>
-    private void RunFeatureAction(string name, string firstArg)
+    private void RunFeatureAction(string name, string arg, string firstArg)
     {
         switch (name)
         {
+            case "NewTabWithProfile" or "SplitHorizontalWithProfile" or "SplitVerticalWithProfile" or "SwitchPaneProfile":
+                window.RunProfileAction(name, arg.Trim('\'', '"').Trim()); // a profile name may hold a comma (WindowFeatures/WindowProfiles.cs)
+                break;
             case "AgentsOverview" or "SendToAgent": window.RunAgentAction(name); break; // Agents/WindowAgents.cs
             case "NewAgentWorktree" or "ShowWorktrees" or "FinishWorktree" or "CleanUpWorktrees": window.RunWorktreeAction(name); break; // Worktrees/WindowWorktrees.cs
             case "CompareWithMain": window.OpenReview(firstArg == "Pick"); break; // WindowFeatures/WindowReview.cs

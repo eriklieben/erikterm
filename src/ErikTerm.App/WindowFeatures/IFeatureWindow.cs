@@ -50,19 +50,20 @@ internal interface IFeatureWindow : IWindowPanes<Pane>, IWindowChrome
 internal interface IPaneLauncher
 {
     /// <summary>A new pane's terminal and program, not yet in a layout; throws when the program can't start.</summary>
-    Pane SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare = null, bool fromTmux = false);
+    /// <summary>Without a command: <paramref name="profile"/>, else the default profile, else default_prog or the shell.</summary>
+    Pane SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare = null, bool fromTmux = false, Profiles.ShellProfile? profile = null);
     /// <summary>A split next to the focused pane; null (and a toast) when it couldn't start.</summary>
-    Pane? Split(SplitAxis axis, IReadOnlyList<string>? command = null, string? cwd = null, bool focus = true, Action<Terminal>? prepare = null);
-    /// <summary>Starts a program in an exited pane; false when it couldn't start.</summary>
-    bool RespawnPane(Pane pane, string[] argv, string? cwd);
+    Pane? Split(SplitAxis axis, IReadOnlyList<string>? command = null, string? cwd = null, bool focus = true, Action<Terminal>? prepare = null, Profiles.ShellProfile? profile = null);
+    /// <summary>Starts a program in the pane (the running one is hung up); false when it couldn't start. <paramref name="banner"/>: a line written before it.</summary>
+    bool RespawnPane(Pane pane, string[] argv, string? cwd, string? banner = null);
     void ClosePane(Pane pane);
-    /// <summary>A new tab whose shell starts in <paramref name="cwd"/> (or runs <paramref name="command"/>).</summary>
-    void SpawnTabIn(string? cwd, string[]? command = null);
+    /// <summary>A new tab whose shell (or <paramref name="profile"/>) starts in <paramref name="cwd"/>, or that runs <paramref name="command"/>.</summary>
+    void SpawnTabIn(string? cwd, string[]? command = null, Profiles.ShellProfile? profile = null);
     /// <summary>Makes <paramref name="to"/> the live tab, sliding in from <paramref name="dir"/>.</summary>
     void SwitchTo(Tab from, Tab to, int dir);
     /// <summary>Applies a layout change in the other tabs.</summary>
     void ResizeBackgroundTabs();
-    /// <summary>default_prog, else the platform's shell.</summary>
+    /// <summary>The default profile's program, else default_prog, else the platform's shell.</summary>
     string[] DefaultShell();
     /// <summary>The environment a pane's program gets (TERM, set_environment_variables).</summary>
     Dictionary<string, string> ChildEnvironment();

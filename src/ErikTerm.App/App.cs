@@ -6,6 +6,7 @@ using ErikTerm.App.Ipc;
 using ErikTerm.App.Native;
 using ErikTerm.App.Notifications;
 using ErikTerm.App.Panes;
+using ErikTerm.App.Profiles;
 using ErikTerm.App.Search;
 using ErikTerm.App.Session;
 using ErikTerm.App.Ui;
@@ -43,6 +44,8 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     internal static bool NoRestore { get; set; }
     /// <summary>--layout NAME: open that project layout (layouts/NAME.toml) in a tab (WindowFeatures/WindowLayouts.cs).</summary>
     internal static string? LayoutName { get; set; }
+    /// <summary>--profile NAME: the first window runs that profile (Profiles/ProfileCatalog.cs).</summary>
+    internal static string? ProfileName { get; set; }
 
     private readonly string[]? _command;
     private readonly ProcessConfig _config;
@@ -119,26 +122,38 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     {
         layout = null;
         if (LayoutName is not { } layoutName) return true;
-        layout = WindowLayouts.Plan(ConfigPath, layoutName, Environment.CurrentDirectory, out string? layoutError);
+        layout = WindowLayouts.Plan(ConfigPath, Settings, layoutName, Environment.CurrentDirectory, out string? layoutError);
         if (layout is not null) return true;
         Console.Error.WriteLine($"erikterm: --layout {layoutName}: {layoutError}");
         return false;
     }
 
+    /// <summary>--profile NAME: the profile (null without --profile), or false after saying in the terminal that asked that there is none by that name.</summary>
+    private bool TryFindProfile(out ShellProfile? profile)
+    {
+        profile = null;
+        if (ProfileName is not { } name) return true;
+        profile = ProfileCatalog.Shared.Find(Settings, name);
+        if (profile is not null) return true;
+        var known = ProfileCatalog.Shared.All(Settings).Select(p => p.Name).ToList();
+        Console.Error.WriteLine($"erikterm: --profile {name}: no such profile ({(known.Count == 0 ? "none found" : string.Join(", ", known))})");
+        return false;
+    }
+
     /// <summary>
-    /// The windows a start opens: the previous erikterm's (an upgrade restart), else the saved session's (--layout's tab
-    /// in the first), else one new window.
+    /// The windows a start opens: the previous erikterm's (an upgrade restart), else the saved session's (--layout's or
+    /// --profile's tab in the first), else one new window.
     /// </summary>
-    private void OpenFirstWindows(HandoffFile? handoff, bool handedOver, List<SessionWindow> restore, LayoutPlan? layout)
+    private void OpenFirstWindows(HandoffFile? handoff, bool handedOver, List<SessionWindow> restore, LayoutPlan? layout, ShellProfile? profile)
     {
         if (handoff is not null) OpenHandedOver(handoff);
         else if (restore.Count > 0)
         {
             for (int i = 0; i < restore.Count; i++)
-                CreateWindow(new TermWindow.OpenOptions { Restore = restore[i], Quiet = i > 0, Layout = i == 0 ? layout : null });
+                CreateWindow(new TermWindow.OpenOptions { Restore = restore[i], Quiet = i > 0, Layout = i == 0 ? layout : null, Profile = i == 0 ? profile : null });
             restore.Clear();
         }
-        else CreateWindow(new TermWindow.OpenOptions { Command = handedOver ? null : _command, Layout = layout });
+        else CreateWindow(new TermWindow.OpenOptions { Command = handedOver ? null : _command, Layout = layout, Profile = profile });
         if (handedOver) UpgradeRestart.FinishIncoming(handoff, Windows.Count > 0 ? Windows[0] : null); // hangs up what wasn't adopted
     }
 
@@ -151,8 +166,12 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
         // --layout: a file that can't open is reported here, in the terminal that asked, before anything starts.
         LayoutPlan? layout = null;
         if (!handedOver && !TryPlanLayout(out layout)) return 1;
+        ShellProfile? profile = null;
+        if (!handedOver && !TryFindProfile(out profile)) return 1;
+        ProfileCatalog.Shared.Prime(); // Windows: WSL's distributions are looked up while SDL starts
         // single_instance: a window in the running erikterm instead (Ipc/LaunchForwarder.cs); --layout: a tab there
-        if (!handedOver && !NewProcess && Settings.SingleInstance && LaunchForwarder.TryForward(_command, ConfigPath, _config.Overrides, WindowClass, LayoutName)) return 0;
+        if (!handedOver && !NewProcess && Settings.SingleInstance
+            && LaunchForwarder.TryForward(_command, ConfigPath, _config.Overrides, WindowClass, LayoutName, ProfileName)) return 0;
         _accessibility.StartRead(); // Linux: gsettings / the portal while SDL starts
         (Rendering.FontLocator.Current as Rendering.FontconfigLocator)?.Prefetch(Settings.Font); // runs while SDL starts
         _recent.Apply(Settings.RememberCommands); // recent commands and directories
@@ -179,7 +198,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             // Control socket for `erikterm cli`; before the first pane spawns. remote_control = "off": none at all.
             if (Settings.RemoteControl != "off") _socket.Start();
 
-            OpenFirstWindows(handoff, handedOver, restore, layout);
+            OpenFirstWindows(handoff, handedOver, restore, layout, profile);
             _session.Started = true;
 
             _config.Watch();

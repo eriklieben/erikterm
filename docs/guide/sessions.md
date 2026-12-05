@@ -10,7 +10,8 @@ erikterm saves when it exits and shortly after the layout changes. The next star
 and brings back every window's tabs (order, active tab, the names you gave them), splits, zoomed and focused pane,
 size, full screen and font zoom. Each pane gets a fresh shell in its directory (the one its shell reported, else the
 foreground program's, such as a shell started from it, else its shell's), or the program it was running if that
-program is in `restore_programs`.
+program is in `restore_programs`. A pane opened with a [profile](profiles.md) gets that profile again (a WSL
+distribution comes back as WSL).
 
 ```toml
 restore_session = true                                     # --no-restore skips it once; -e never restores

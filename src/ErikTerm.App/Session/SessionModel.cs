@@ -71,6 +71,8 @@ internal sealed class SessionNode
 internal sealed class SessionPane
 {
     public string? Cwd { get; set; }
+    /// <summary>The profile the pane was started with (Profiles/ProfileCatalog.cs): it opens with that profile again; a layout's <c>profile</c>.</summary>
+    public string? Profile { get; set; }
     /// <summary>The foreground program when it wasn't the shell.</summary>
     public SessionProgram? Program { get; set; }
     /// <summary>The coding agent that was running with a known session id (absent in files from before it was saved).</summary>

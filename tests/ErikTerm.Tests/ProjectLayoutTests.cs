@@ -151,7 +151,7 @@ public class LayoutTomlTests
 
         // Assert
         await Assert.That(layout).IsNotNull();
-        await Assert.That(problems).IsEquivalentTo(["line 1: unknown key 'colour'", "line 4: layout: unknown key 'comand' (a pane has cwd and command)"], CollectionOrdering.Matching);
+        await Assert.That(problems).IsEquivalentTo(["line 1: unknown key 'colour'", "line 4: layout: unknown key 'comand' (a pane has cwd, command and profile)"], CollectionOrdering.Matching);
     }
 
     [Test]

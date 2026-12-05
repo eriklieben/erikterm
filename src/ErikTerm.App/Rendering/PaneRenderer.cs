@@ -58,9 +58,10 @@ internal sealed class PaneRenderer
         float appear = pane.Appear.Value(now);
 
         dl.PushClip(rect);
-        // OSC 11: the program changed this pane's background, which the window clear (the scheme's) doesn't show.
-        // erikterm's own pages (the settings page) ask for it as a card with rounded corners, as see-through as the window.
-        if (pal.HasBackgroundOverride)
+        // OSC 11: the program changed this pane's background, which the window clear (the scheme's) doesn't show; so
+        // does a profile's own color_scheme (Profiles/ShellProfile.cs). erikterm's own pages (the settings page) ask for
+        // it as a card with rounded corners, as see-through as the window.
+        if (pal.HasBackgroundOverride || pane.Profile?.Scheme is not null)
         {
             if (IsCard(t)) dl.RoundRect(rect, CardRadius(cw, ch), _dim.Apply(pal.Background), theme.WindowOpacity * appear);
             else dl.Rect(rect, _dim.Apply(pal.Background), theme.WindowOpacity * appear);

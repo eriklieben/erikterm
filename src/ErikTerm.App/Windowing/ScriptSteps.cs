@@ -29,7 +29,7 @@ internal sealed class ScriptSteps(IWindowHost window, Lock gate, TabBar bar, Win
                 break;
             }
             case "hovertab": HoverTab(arg, now); break;
-            case "menutab": MenuTab(arg, now); break; // right click on tab n
+            case "menutab": MenuTab(arg, now); break; // right click on tab n; menutab:+ on the + button (the profiles)
             case "presstab": PressTab(arg, now); break;
             case "down": { var (x, y) = Point(arg); window.MouseMove(x, y, now); window.MouseDown(Sdl.BUTTON_LEFT, 1, x, y, now); break; }
             case "up": { var (x, y) = Point(arg); window.MouseUp(Sdl.BUTTON_LEFT, x, y, now); break; }
@@ -64,7 +64,7 @@ internal sealed class ScriptSteps(IWindowHost window, Lock gate, TabBar bar, Win
 
     private void MenuTab(string arg, long now)
     {
-        if (bar.CenterOf(ActionDispatcher.ParseInt(arg, 0)) is not var (x, y)) return;
+        if ((arg.Trim() == "+" ? bar.PlusCenter : bar.CenterOf(ActionDispatcher.ParseInt(arg, 0))) is not var (x, y)) return;
         window.MouseMove(x, y, now);
         window.MouseDown(Sdl.BUTTON_RIGHT, 1, x, y, now);
         window.MouseUp(Sdl.BUTTON_RIGHT, x, y, now);

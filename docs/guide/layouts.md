@@ -75,12 +75,15 @@ command = "npm run dev"
 
 [layout.second.second]
 cwd = "."                # no command: a shell
+profile = "fish"         # optional: the shell profile it opens with
 ```
 
 - `command = "npm run dev"` runs through `sh -c` (`cmd /c` on Windows), so `&&`, pipes and variables work; your
   shell's aliases and functions don't. A list, `command = ["nvim", "notes.md"]`, starts the program directly.
 - `cwd` may start with `~`; a relative one is relative to the project (or `root`). Without `cwd` the pane opens in the
   base folder.
+- `profile` names a [shell profile](profiles.md): the pane's shell, its variables and colors (*Save Tab as Layout…*
+  records it for panes opened with one). A profile that doesn't exist gives the default shell, with a note in the toast.
 - A tab holds at most 32 panes. A file that can't be used opens nothing and says why, with the line:
   `erikterm --layout` prints it, the palette shows it in the list and in a toast. Unknown keys are only reported.
 

@@ -160,6 +160,13 @@ public sealed record Settings
 
     public int ScrollbackLines { get; init; } = 10_000;
     public IReadOnlyList<string>? DefaultProg { get; init; }
+    /// <summary>
+    /// The profile new tabs and panes start (a detected shell or a [[profile]], by name). Unset, or a name that isn't
+    /// found: default_prog, else the platform's shell, as before profiles existed.
+    /// </summary>
+    public string? DefaultProfile { get; init; }
+    /// <summary>[[profile]]: profiles to add, and changes to (or hidden = true for) the detected ones (Profiles.cs).</summary>
+    public IReadOnlyList<ProfileSettings> Profiles { get; init; } = [];
     public string? DefaultCwd { get; init; }
     public IReadOnlyDictionary<string, string> SetEnvironmentVariables { get; init; } = new Dictionary<string, string>();
     /// <summary>What a pane does when its program exits (wezterm's names): close, hold, or close only on exit status 0.</summary>

@@ -52,6 +52,8 @@ internal interface IWindowIntegrations
     void SendSnippetNamed(string name);
     /// <summary>SaveLayout, OpenLayout (<paramref name="arg"/>: a layout name, or empty for the picker), DeleteLayout.</summary>
     void RunLayoutAction(string name, string arg);
+    /// <summary>NewTabWithProfile, SplitHorizontalWithProfile, SplitVerticalWithProfile, SwitchPaneProfile (<paramref name="arg"/>: a profile name, or empty for the picker).</summary>
+    void RunProfileAction(string name, string arg);
     void SendAgentNewline(uint key, ushort mod);
     void AddShellCommands(Action<string, string, int, string, Func<bool>?> add);
     void AddAgentCommands(Action<string, string, int, string, Func<bool>?> add);
@@ -71,6 +73,10 @@ internal interface IWindowIntegrations
     bool TabInContainer(Tab tab);
     RepoBadgeModel? TabRepoBadge(Tab tab);
     string[]? ContainerShellFor(Pane from);
+    /// <summary>default_profile, when it names a profile (Profiles/ProfileCatalog.cs); null: default_prog or the shell.</summary>
+    Profiles.ShellProfile? DefaultProfile();
+    /// <summary>The + button's menu: New Tab with each profile (WindowFeatures/WindowProfiles.cs).</summary>
+    void OpenProfileMenu(float x, float y);
 
     // Exited panes
     bool ContinueWorktreeLaunch(Pane pane);
@@ -125,7 +131,7 @@ internal interface IWindowHost : IWindowSurface, IWindowPanes<Pane>, ITabSync, I
     ColorScheme? SchemePreview { get; set; }
     ColorScheme? SchemeOverride { get; set; }
     List<ColorScheme> AllSchemes();
-    void ApplySchemeTo(Terminal term);
+    void ApplySchemeTo(Pane pane);
     void ApplySchemeToAllWindows();
     void ReloadSchemesQuietly();
     bool ThemeDownloadRunning { get; set; }
@@ -134,7 +140,8 @@ internal interface IWindowHost : IWindowSurface, IWindowPanes<Pane>, ITabSync, I
     RectI ContentBounds();
     void ApplyLayout(bool animate, float durationMs);
     void ApplyFontSize();
-    Pane SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare = null);
+    /// <summary>Without a command: <paramref name="profile"/>, else the default profile, else default_prog or the shell.</summary>
+    Pane SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare = null, Profiles.ShellProfile? profile = null);
     /// <summary>A pane handed over by the erikterm this process replaced; null (its process hung up) when it can't be adopted.</summary>
     Pane? AdoptPane(Upgrade.HandoffPane live, RectI area);
     Pane? Split(SplitAxis axis, IReadOnlyList<string>? command = null);
@@ -145,7 +152,8 @@ internal interface IWindowHost : IWindowSurface, IWindowPanes<Pane>, ITabSync, I
     /// <summary>Takes <paramref name="pane"/> out of the active tab's split (unzooming first), fixing focus and pointer state.</summary>
     void TakePaneOut(Pane pane);
     Theme PaneOverlayTheme(Pane? pane, long now);
-    Dictionary<string, string> PaneEnvironment(int paneId, string? cwd);
+    /// <summary>The environment for a program started again in <paramref name="pane"/>: its own ids, its profile's variables.</summary>
+    Dictionary<string, string> PaneEnvironment(Pane pane, string? cwd);
     string[] WithShellIntegration(string[] argv, Dictionary<string, string> env);
     void Wake();
 

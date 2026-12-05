@@ -47,6 +47,8 @@ internal sealed class FakeFeatureWindow : IRecentWindow, IIpcWindow, ITmuxWindow
     public Exception? SpawnFails;
     /// <summary>What Split returns: a new pane (default) or null, as when it couldn't start.</summary>
     public bool SplitFails;
+    /// <summary>Makes RespawnPane report that the new program couldn't start.</summary>
+    public bool RespawnFails;
 
     // ---- Building it ---------------------------------------------------------------------------
 
@@ -168,26 +170,41 @@ internal sealed class FakeFeatureWindow : IRecentWindow, IIpcWindow, ITmuxWindow
 
     // ---- IPaneLauncher -------------------------------------------------------------------------
 
-    public Pane SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare = null, bool fromTmux = false)
+    public Pane SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare = null, bool fromTmux = false,
+        ErikTerm.App.Profiles.ShellProfile? profile = null)
     {
         if (SpawnFails is { } ex) throw ex;
         Spawned.Add((command, cwd));
         var pane = NewPane();
+        pane.Profile = profile;
         prepare?.Invoke(pane.Term);
         return pane;
     }
-    public Pane? Split(SplitAxis axis, IReadOnlyList<string>? command = null, string? cwd = null, bool focus = true, Action<Terminal>? prepare = null)
+    public Pane? Split(SplitAxis axis, IReadOnlyList<string>? command = null, string? cwd = null, bool focus = true, Action<Terminal>? prepare = null,
+        ErikTerm.App.Profiles.ShellProfile? profile = null)
     {
         Splits.Add((axis, command, cwd, focus));
+        ProfilesOpened.Add((axis.ToString(), profile?.Name));
         if (SplitFails) return null;
         var pane = NewPane();
         Layout.Split(Focused, pane, axis);
         if (focus) Focus(pane);
         return pane;
     }
-    public bool RespawnPane(Pane pane, string[] argv, string? cwd) { Calls.Add("Respawn " + string.Join(' ', argv)); return true; }
+    public bool RespawnPane(Pane pane, string[] argv, string? cwd, string? banner = null)
+    {
+        Calls.Add("Respawn " + string.Join(' ', argv));
+        return !RespawnFails;
+    }
     public void ClosePane(Pane pane) => Calls.Add("ClosePane " + pane.Id);
-    public void SpawnTabIn(string? cwd, string[]? command = null) => TabsSpawnedIn.Add(cwd ?? "");
+    public void SpawnTabIn(string? cwd, string[]? command = null, ErikTerm.App.Profiles.ShellProfile? profile = null)
+    {
+        TabsSpawnedIn.Add(cwd ?? "");
+        ProfilesOpened.Add(("Tab", profile?.Name));
+    }
+
+    /// <summary>Tabs ("Tab") and splits (the axis) opened, with the profile they were asked to run.</summary>
+    public List<(string Where, string? Profile)> ProfilesOpened { get; } = [];
     public void SwitchTo(Tab from, Tab to, int dir)
     {
         Switches.Add((from, to, dir));

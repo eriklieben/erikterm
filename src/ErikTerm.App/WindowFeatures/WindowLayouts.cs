@@ -81,10 +81,10 @@ internal sealed class WindowLayouts(IFeatureWindow window, IPaneLauncher launche
 
     private SessionPane CapturePane(Pane pane, Dictionary<SessionPane, LayoutCommand> commands)
     {
-        var saved = new SessionPane { Cwd = pane.SessionDirectory };
+        var saved = new SessionPane { Cwd = pane.SessionDirectory, Profile = pane.Profile?.Name };
         if (pane.Container is not null || pane.Exited) return saved; // a container's shell isn't something a layout starts
         string? foreground = pane.Pty.ForegroundProcessName;
-        if (foreground is null || RestorePrograms.IsShell(foreground)) return saved;
+        if (foreground is null || RestorePrograms.IsShell(foreground) || Windowing.WindowSession.IsProfileProgram(pane, foreground)) return saved;
         var argv = pane.Pty.ForegroundArguments();
         string? typed;
         lock (gate) typed = pane.Term.RunningCommandLine;
@@ -215,7 +215,7 @@ internal sealed class WindowLayouts(IFeatureWindow window, IPaneLauncher launche
     /// Loads and plans a layout (<c>erikterm --layout</c> before any window, the palette, a forwarded launch). Error:
     /// why it can't open (the file's problems, one per line).
     /// </summary>
-    public static LayoutPlan? Plan(string configPath, string name, string? openedFrom, out string? error)
+    public static LayoutPlan? Plan(string configPath, Settings settings, string name, string? openedFrom, out string? error)
     {
         var load = LayoutStore.Load(LayoutStore.DirectoryFor(configPath), name);
         if (load.Layout is not { } layout)
@@ -225,7 +225,8 @@ internal sealed class WindowLayouts(IFeatureWindow window, IPaneLauncher launche
         }
         error = null;
         bool windows = OperatingSystem.IsWindows();
-        return ProjectLayouts.Plan(layout, openedFrom, WorktreePorts.WorktreeRoot, p => ProgramFound(p, windows), Home, windows);
+        return ProjectLayouts.Plan(layout, openedFrom, WorktreePorts.WorktreeRoot, p => ProgramFound(p, windows), Home, windows,
+            name => Profiles.ProfileCatalog.Shared.Find(settings, name) is not null);
     }
 
     // Windows: only an .exe can be the pane's process (a command line goes through cmd /c, which finds .cmd shims too).
@@ -235,7 +236,7 @@ internal sealed class WindowLayouts(IFeatureWindow window, IPaneLauncher launche
     /// <summary>Opens a layout in a new tab of this window. Returns the tab's focused pane, or null (and a toast) when it couldn't.</summary>
     public Pane? Open(string name, string? openedFrom)
     {
-        if (Plan(configPath(), name, openedFrom, out string? error) is not { } plan)
+        if (Plan(configPath(), window.Settings, name, openedFrom, out string? error) is not { } plan)
         {
             window.Toast(ToastKind.Error, $"Couldn't open layout “{name}”", error);
             return null;
@@ -298,7 +299,8 @@ internal sealed class WindowLayouts(IFeatureWindow window, IPaneLauncher launche
     /// </summary>
     private Pane SpawnPane(LayoutPanePlan p, RectI rect)
     {
-        string[] shell = launcher.DefaultShell();
+        var profile = p.Profile is { } name ? Profiles.ProfileCatalog.Shared.Find(window.Settings, name) : null;
+        string[] shell = profile?.Argv ?? launcher.DefaultShell();
         if (p.Argv is { } argv)
         {
             try
@@ -318,11 +320,11 @@ internal sealed class WindowLayouts(IFeatureWindow window, IPaneLauncher launche
         }
         try
         {
-            return launcher.SpawnPane(null, p.Cwd, rect);
+            return launcher.SpawnPane(null, p.Cwd, rect, profile: profile);
         }
         catch (Exception ex) when (p.Cwd is not null && ex is IOException or InvalidOperationException)
         {
-            return launcher.SpawnPane(null, null, rect);
+            return launcher.SpawnPane(null, null, rect, profile: profile);
         }
     }
 
