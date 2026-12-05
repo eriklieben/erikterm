@@ -72,6 +72,7 @@ public static class DefaultKeys
         ("SHIFT+down", "ScrollToPrompt(1)"),
         ("CTRL+SHIFT+x", "ActivateCopyMode"), // wezterm's copy-mode key: vim mode
         ("CTRL+SHIFT+ALT+i", "ToggleBroadcastInput"), // iTerm2's Cmd+Opt+I
+        ("CTRL+SHIFT+ALT+r", "ToggleRecording"), // record the focused pane (asciicast), or stop
         // A newline in Claude Code's input box even when the kitty keyboard protocol is off (ESC CR); everywhere else
         // Shift+Enter goes to the program as usual. "SHIFT+enter" = "None" turns it off.
         ("SHIFT+enter", "SendAgentNewline"),

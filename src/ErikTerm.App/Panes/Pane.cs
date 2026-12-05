@@ -131,6 +131,14 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
         return BottomPx > 0 ? r with { H = MathF.Max(0, r.H - BottomPx) } : r;
     }
 
+    /// <summary>
+    /// The recording of this pane's output while one runs (Recording/WindowRecording.cs); null otherwise. Set on the
+    /// main thread, read by the reader thread for each chunk.
+    /// </summary>
+    public volatile ErikTerm.Ui.Recording.CastRecorder? Recorder;
+    /// <summary>When the recording started (Environment.TickCount64), for the REC pill's clock.</summary>
+    public long RecordingSince;
+
     /// <summary>Cached per-row quads (PaneRenderer).</summary>
     public readonly RowCache RowCache = new();
 
@@ -249,7 +257,13 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
             {
                 try
                 {
-                    lock (gate) Term.Feed(buffer.AsSpan(0, n));
+                    lock (gate)
+                    {
+                        // A copy into its queue (its own thread writes the file). Under the lock, so a recording that
+                        // starts with a snapshot of the screen gets exactly the output that comes after it.
+                        Recorder?.Output(buffer.AsSpan(0, n));
+                        Term.Feed(buffer.AsSpan(0, n));
+                    }
                     noteOutput();
                 }
                 catch (Exception ex) when (ex is not (IOException or ObjectDisposedException or ThreadInterruptedException))
@@ -359,6 +373,8 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
 
     public void Dispose()
     {
+        Recorder?.Stop(2000); // finish the file before the process may exit (the writer only has to drain its queue)
+        Recorder = null;
         Pty.Hangup();
         Pty.Dispose();
         Agent.Turns.Release(Agents.AgentTurnGit.PaneRefDir(Environment.ProcessId, Id)); // its turn snapshots' refs (Agents/AgentTurns.cs)

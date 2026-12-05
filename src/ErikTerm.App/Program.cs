@@ -14,6 +14,7 @@ internal static class Program
                erikterm compare <a> <b>                (compare two files in the terminal; a side may be main:src/a.ts)
                erikterm review [--base BRANCH]         (review this branch like a pull request, in the terminal)
                erikterm settings                       (every setting explained; changes save at once)
+               erikterm play <file.cast>               (play a recording: space pause, arrows seek, +/- speed, q quit)
 
           --config-file PATH   settings file (default: ~/.config/erikterm/erikterm.toml)
           --set KEY=VALUE      override a setting, as a TOML value (repeatable; also --config KEY=VALUE).
@@ -44,7 +45,7 @@ internal static class Program
         // tmux emulation: run as `tmux` (the pane's shim symlink, a hard-linked tmux.exe on Windows) or
         // `erikterm tmux-shim ...` (Tmux/TmuxShim.cs). Decided before the console is touched, since the shim is a
         // short-lived command-line program like `cli`, not the window.
-        WindowsConsole.AttachToParent(args, entry is EntryKind.TmuxShim or EntryKind.Ssh or EntryKind.Devcontainer or EntryKind.MergeTool or EntryKind.Compare or EntryKind.Review or EntryKind.Settings); // Windows: GUI-subsystem exe; reuse the launching console
+        WindowsConsole.AttachToParent(args, entry is EntryKind.TmuxShim or EntryKind.Ssh or EntryKind.Devcontainer or EntryKind.MergeTool or EntryKind.Compare or EntryKind.Review or EntryKind.Settings or EntryKind.Play); // Windows: GUI-subsystem exe; reuse the launching console
         if (RunWithoutWindow(entry, args) is { } exitCode) return exitCode;
 
         NativeLibraries.Register();
@@ -83,6 +84,7 @@ internal static class Program
             case EntryKind.Compare: return Compare.CompareTool.Start(args[1..]); // side-by-side compare, the same way
             case EntryKind.Review: return Compare.ReviewTool.Start(args[1..]); // a local pull request of this branch, the same way
             case EntryKind.Settings: return SettingsPage.SettingsTool.Start(args[1..]); // the settings page, the same way
+            case EntryKind.Play: return Recording.PlayTool.Start(args[1..]); // an asciicast recording, played in this terminal
             default: return null;
         }
     }

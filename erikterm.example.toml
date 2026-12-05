@@ -150,6 +150,9 @@ editor_open = "nvim"                 # Ctrl+click on path:line → "nvim" (a run
 drop_files = true                    # dropping files on a pane pastes their shell-quoted paths
 remember_commands = true             # recent commands (OSC 133) and directories (OSC 7) in the palette, kept in the state directory;
                                      # a command typed with a leading space never is. false: nothing recorded, shown or written
+# recording_folder = "~/Videos/erikterm"   # Start Recording Pane saves .cast files here (unset: the videos folder's erikterm/, else ~/erikterm-recordings)
+recording_idle_limit = 2.0           # seconds: longer pauses in a recording are cut to this (idle_time_limit); 0 keeps every pause
+recording_input = false              # also record what you type ("i" events); off because input includes passwords
 
 # --- Windows & session -------------------------------------------------------
 # One erikterm process can have several windows (Ctrl+Shift+N, tearing a tab off). Launching erikterm again opens a
