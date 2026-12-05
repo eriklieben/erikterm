@@ -50,16 +50,24 @@ internal static class Program
         // the binary is called. --class replaces it; App.WindowClass stays null so sessions and IPC are unaffected.
         Sdl.SetHint("SDL_APP_ID", "erikterm");
         var overrides = new List<ConfigOverride>();
-        if (ParseWindowArguments(args, overrides, out string? configFile, out string[]? command) is { } argumentExit) return argumentExit;
+        if (ParseWindowArguments(args, overrides, out string? configFile, out string[]? command) is { } argumentExit)
+        {
+            Upgrade.UpgradeRestart.AbandonIncoming(); // a handover this process can't take: no orphaned shells, no scrollback left on disk
+            return argumentExit;
+        }
 
         // Any thread: keep the stack trace (CrashLog.cs). App.Run saves the session on the way out of a fatal error.
         AppDomain.CurrentDomain.UnhandledException += (_, e) => CrashLog.Write("unhandled exception", e.ExceptionObject as Exception);
         try
         {
-            return new App(Path.GetFullPath(SettingsLoader.DefaultPath(configFile)), command, overrides).Run();
+            int code = new App(Path.GetFullPath(SettingsLoader.DefaultPath(configFile)), command, overrides).Run();
+            Upgrade.UpgradeRestart.AbandonIncoming(); // Run stopped before it took a handover in (no display): nothing left behind
+            // Restart erikterm (Keep Shells): the windows are closed, the panes handed over; become the new binary.
+            return Upgrade.UpgradeRestart.Pending is not null ? Upgrade.UpgradeRestart.ExecPending(args) : code;
         }
         catch (Exception ex)
         {
+            Upgrade.UpgradeRestart.AbandonIncoming();
             Console.Error.WriteLine($"erikterm: {ex.Message}");
             if (CrashLog.Write("fatal error", ex) is { } log) Console.Error.WriteLine($"erikterm: details in {log}");
             return 1;
@@ -74,6 +82,7 @@ internal static class Program
             case EntryKind.TmuxShim: return Tmux.TmuxShim.RunMain(args is ["tmux-shim", .. var rest] ? rest : args);
             case EntryKind.Version: Console.WriteLine(Ui.AboutProbe.VersionText()); return 0;
             case EntryKind.Terminfo: Console.Out.Write(Core.TermCapabilities.TerminfoSource()); return 0;
+            case EntryKind.HandoffFormat: Console.WriteLine(Upgrade.HandoffFile.CurrentVersion); return 0; // Upgrade/UpgradeProbe.cs
             case EntryKind.Cli: return Cli.CliMain.Run(args[1..]); // the control client: no SDL, no window
             case EntryKind.Ssh: return Cli.SshCommand.Run(args[1..]); // ssh with the terminfo entry on the remote
             case EntryKind.Devcontainer: return Cli.DevcontainerCommand.Run(args[1..]); // a shell in a dev container, set up the same way
@@ -108,6 +117,12 @@ internal static class Program
                 case "--class" when i < args.Length: App.WindowClass = args[i++]; Sdl.SetHint("SDL_APP_ID", App.WindowClass); break;
                 case "--no-restore": App.NoRestore = true; break;
                 case "--new-process": App.NewProcess = true; break;
+                case Upgrade.HandoffArguments.FileArgument when i < args.Length: // the previous erikterm exec'd into this one (Upgrade/)
+                    Upgrade.UpgradeRestart.Incoming = (args[i++], Upgrade.UpgradeRestart.Incoming?.Panes ?? []);
+                    break;
+                case Upgrade.HandoffArguments.PanesArgument when i < args.Length:
+                    Upgrade.UpgradeRestart.Incoming = (Upgrade.UpgradeRestart.Incoming?.File ?? "", Upgrade.HandoffArguments.ParsePanes(args[i++]));
+                    break;
                 case "-e" when i < args.Length: command = args[i..]; i = args.Length; break;
                 case "-h" or "--help": Console.WriteLine(Usage); return 0;
                 default: Console.Error.WriteLine($"erikterm: unexpected argument '{arg}'\n{Usage}"); return 2;

@@ -11,6 +11,8 @@ internal enum EntryKind
     Version,
     /// <summary><c>--terminfo</c>: the xterm-erikterm source.</summary>
     Terminfo,
+    /// <summary><c>--handoff-format</c>: the handoff file version this build reads (asked by an erikterm about to restart into it).</summary>
+    HandoffFormat,
     /// <summary><c>erikterm cli …</c>: the control client.</summary>
     Cli,
     /// <summary><c>erikterm ssh …</c>: ssh with erikterm's terminfo installed on the remote (Cli/SshCommand.cs).</summary>
@@ -42,6 +44,7 @@ internal static class EntryCommand
         if (invokedAsTmux || args is ["tmux-shim", ..]) return EntryKind.TmuxShim;
         if (args is ["--version" or "-V"] or ["cli", "--version" or "-V"]) return EntryKind.Version;
         if (args is ["--terminfo"]) return EntryKind.Terminfo;
+        if (args is ["--handoff-format"]) return EntryKind.HandoffFormat;
         return (args.Length > 0 ? args[0] : "") switch
         {
             "cli" => EntryKind.Cli,

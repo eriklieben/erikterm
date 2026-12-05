@@ -155,6 +155,7 @@ single_instance = true
 restore_session = true
 restore_programs = ["nvim", "btop", "htop", "less", "man"]   # foreground programs re-run on restore
 restore_scrollback_lines = 0         # > 0: also save/replay the last N lines of each pane
+update_restart = "ask"               # a new version installed: offer to restart into it, shells kept running (Linux, macOS); "never"
 
 # --- Closing (README: Panes, menus & keys) --------------------------------------
 window_close_confirmation = "AlwaysPrompt"   # ask before closing a pane/tab/window that runs a program or a coding agent; "NeverPrompt"

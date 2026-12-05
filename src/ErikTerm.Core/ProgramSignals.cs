@@ -64,6 +64,13 @@ internal sealed class ProgramSignals(TerminalReplies replies)
         Version++;
     }
 
+    /// <summary>Takes the records a snapshot carried (TerminalSnapshot).</summary>
+    public void Load(IEnumerable<ProgramStatusRecord> records)
+    {
+        foreach (var r in records) StoreProgramStatus(r);
+        Version++;
+    }
+
     /// <summary>Drops the records with an id, or all of them when it is null.</summary>
     private void RemoveProgramStatus(string? id)
     {

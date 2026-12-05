@@ -271,6 +271,7 @@ internal static class SettingRules
         ("remember_commands", Flag((s, v) => s with { RememberCommands = v })),
         ("snippets", ReadSnippets),
         ("restore_session", Flag((s, v) => s with { RestoreSession = v })),
+        ("update_restart", Named<UpdateRestartMode>("expected \"ask\" or \"never\"", (s, v) => s with { UpdateRestart = v })),
         ("single_instance", Flag((s, v) => s with { SingleInstance = v })),
         ("restore_programs", Words((s, v) => s with { RestorePrograms = v })),
         ("restore_scrollback_lines", Whole(0, 100_000, (s, v) => s with { RestoreScrollbackLines = v })),

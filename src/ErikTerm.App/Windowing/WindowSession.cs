@@ -3,6 +3,7 @@ using ErikTerm.App.Native;
 using ErikTerm.App.Panes;
 using ErikTerm.App.Session;
 using ErikTerm.App.Ui;
+using ErikTerm.App.Upgrade;
 using ErikTerm.App.WindowFeatures;
 using ErikTerm.Core;
 using ErikTerm.Pty;
@@ -19,6 +20,7 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
 #pragma warning restore S6640
 {
     private SessionWindow? _restoreWindow;
+    private bool _handoff; // the saved window is a handoff: its panes are running (Upgrade/)
     private long _sessionCheckAt;
     private (int W, int H) _windowedSize;
 
@@ -27,11 +29,15 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
 
     // ---- Startup hooks (called from Open) ------------------------------------------------------
 
-    /// <summary>Hook at the start of Open: the saved window to rebuild, applying its font zoom before the fonts load.</summary>
-    public void PrepareRestore(SessionWindow? saved)
+    /// <summary>
+    /// Hook at the start of Open: the saved window to rebuild, applying its font zoom before the fonts load.
+    /// <paramref name="handoff"/>: it comes from the erikterm this process replaced, with its panes still running.
+    /// </summary>
+    public void PrepareRestore(SessionWindow? saved, bool handoff = false)
     {
         if (saved?.Tabs is not { Count: > 0 }) return;
         _restoreWindow = saved;
+        _handoff = handoff;
         if (double.IsFinite(saved.FontZoom) && saved.FontZoom > 0) window.FontZoom = (float)Math.Clamp(saved.FontZoom, 0.4, 4);
     }
 
@@ -51,11 +57,9 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
         var added = new List<(Tab Tab, SessionTab Saved)>();
         foreach (var s in saved)
         {
-            var tab = new Tab
-            {
-                CustomTitle = s.Title is { Length: > 0 } title ? title : null,
-                Color = Config.TabColors.TryNormalize(s.Color, out var color) ? color : null, // a hand-edited file may hold anything
-            };
+            var tab = _handoff && s.Id is int id and > 0 ? new Tab(id) : new Tab();
+            tab.CustomTitle = s.Title is { Length: > 0 } title ? title : null;
+            tab.Color = Config.TabColors.TryNormalize(s.Color, out var color) ? color : null; // a hand-edited file may hold anything
             tabs.Add(tab);
             added.Add((tab, s));
         }
@@ -64,7 +68,8 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
 
     private void RestoreTabPanes(Tab tab, SessionTab s, RectI bounds, List<Pane> spawned)
     {
-        var root = SessionLayout.Sanitize(s.Layout);
+        // A handoff keeps every running pane: the limit is for files that would spawn shells.
+        var root = SessionLayout.Sanitize(s.Layout, _handoff ? HandoffMaxPanes : SessionLayout.MaxPanesPerTab);
         var leaves = SessionLayout.Leaves(root);
         var rects = SessionLayout.LeafRects(root, bounds, window.Gap);
         var panes = new List<Pane>(leaves.Count);
@@ -86,7 +91,7 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
         var saved = _restoreWindow;
         _restoreWindow = null;
         if (saved?.Tabs is null) return false;
-        var savedTabs = saved.Tabs.Where(t => t is not null).Take(SessionLayout.MaxTabs).ToList();
+        var savedTabs = saved.Tabs.Where(t => t is not null).Take(_handoff ? HandoffMaxPanes : SessionLayout.MaxTabs).ToList();
         if (savedTabs.Count == 0) return false;
 
         // Tabs first: the tab bar's height depends on how many there are, and panes are spawned at their final size.
@@ -109,14 +114,22 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
         }
 
         window.LoadTab(tabs.Active!);
-        window.Toast(ToastKind.Info, $"Restored {Plural(restored.Count, "tab")}, {Plural(spawned.Count, "pane")}");
+        if (!_handoff) window.Toast(ToastKind.Info, $"Restored {Plural(restored.Count, "tab")}, {Plural(spawned.Count, "pane")}");
         return true;
     }
+
+    /// <summary>More panes than a handoff could hold: Sanitize's limit for a window whose panes are all running.</summary>
+    private const int HandoffMaxPanes = 4096;
 
     private static string Plural(int n, string word) => $"{n} {word}{(n == 1 ? "" : "s")}";
 
     private Pane SpawnRestoredPane(SessionPane saved, RectI rect)
     {
+        if (saved.Live is { } live && window.AdoptPane(live, rect) is { } adopted) // the running pane itself (Upgrade/)
+        {
+            if (saved.Agent is { } agent) adopted.Agent.SavedAgent = agent; // still recorded with the session until it reports again
+            return adopted;
+        }
         var settings = window.Settings;
         string? cwd = saved.Cwd is { Length: > 0 } c && Directory.Exists(c) ? c : settings.DefaultCwd;
         int keep = settings.RestoreScrollbackLines;
@@ -216,6 +229,56 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
     }
 
     private static bool IsTeammate(Pane p) => p.Teammate is not null;
+
+    /// <summary>
+    /// This window for the handoff file (Upgrade/UpgradeRestart.cs): like <see cref="CaptureWindow"/>, with every pane
+    /// (teammates too) carrying its running process, its pty copy from <paramref name="fds"/> and its terminal. Under the lock.
+    /// </summary>
+    public SessionWindow? CaptureHandoff(IReadOnlyDictionary<Pane, int> fds)
+    {
+        if (CaptureWindow(includeScrollback: false) is not { } captured) return null;
+        captured.Tabs.Clear();
+        foreach (var tab in tabs.Items)
+        {
+            if (tab.Layout is null) continue;
+            int zoomed = SessionLayout.LeafIndex(tab.Layout, tab.Zoomed);
+            captured.Tabs.Add(new SessionTab
+            {
+                Id = tab.Id,
+                Title = tab.CustomTitle,
+                Color = tab.Color,
+                Focused = Math.Max(0, SessionLayout.LeafIndex(tab.Layout, tab.Focused)),
+                Zoomed = zoomed >= 0 ? zoomed : null,
+                Layout = SessionLayout.Capture(tab.Layout, p => CaptureLive(p, fds)),
+            });
+        }
+        return captured;
+    }
+
+    private SessionPane CaptureLive(Pane pane, IReadOnlyDictionary<Pane, int> fds)
+    {
+        var saved = new SessionPane { Cwd = pane.SessionDirectory, Agent = window.CaptureAgentResume(pane) };
+        if (!fds.TryGetValue(pane, out int fd) || fd < 0) return saved; // no copy: the new process starts a shell there
+        saved.Live = new HandoffPane
+        {
+            Id = pane.Id,
+            Fd = fd,
+            Pid = pane.Pty.ProcessId,
+            LaunchArgv = [.. pane.LaunchArgv],
+            LaunchCwd = pane.LaunchCwd,
+            CloseOnExit = pane.CloseOnExit,
+            CreatedByTmux = pane.CreatedByTmux,
+            TmuxTitle = pane.TmuxTitle,
+            ExitCode = pane.Exited ? pane.ExitCode : null,
+            LaunchedAgent = pane.LaunchedAgent?.ToList(),
+            Teammate = pane.Teammate is { } t ? new HandoffTeammate
+            {
+                LeadId = t.LeadId, Name = t.Name, Team = t.Team, AgentId = t.AgentId, Color = t.Color, Parked = t.Parked, Confirmed = t.Confirmed,
+            } : null,
+        };
+        lock (gate) saved.Live.Terminal = pane.Term.CaptureSnapshot();
+        return saved;
+    }
 
     private SessionPane CapturePane(Pane pane, bool includeScrollback)
     {

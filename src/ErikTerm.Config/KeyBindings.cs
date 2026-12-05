@@ -136,6 +136,7 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["CopyTo"] = ["Clipboard", "PrimarySelection", "ClipboardAndPrimarySelection"],
         ["PasteFrom"] = ["Clipboard", "PrimarySelection"],
         ["ReloadConfiguration"] = null,
+        ["RestartKeepShells"] = null, // restart into the installed erikterm binary, shells kept running (App/Upgrade/)
         ["OpenSettings"] = null, // the settings page in a split (SettingsPage/)
         ["IncreaseFontSize"] = null,
         ["DecreaseFontSize"] = null,

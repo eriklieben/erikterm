@@ -62,6 +62,42 @@ internal sealed unsafe partial class UnixPty : IPtyBackend
         }
     }
 
+    /// <summary>
+    /// Takes over a pty master and its child that this process inherited (the upgrade restart: the previous erikterm
+    /// exec'd into this one, App/Upgrade/). Checks that <paramref name="fd"/> is a pty master and <paramref name="pid"/>
+    /// a child of this process, then makes the descriptor close-on-exec and non-blocking like a spawned one.
+    /// </summary>
+    public static UnixPty Adopt(int fd, int pid)
+    {
+        if (fd < 0 || fcntl(fd, F_GETFD, 0) < 0) throw new IOException($"descriptor {fd} isn't open");
+        byte* nameBuf = stackalloc byte[256];
+        int rc = ptsname_r(fd, nameBuf, 256);
+        if (rc != 0) throw new IOException($"descriptor {fd} isn't a pseudo-terminal (ptsname_r: errno {rc})");
+        string slavePath = Marshal.PtrToStringUTF8((nint)nameBuf)!;
+        var pty = new UnixPty(fd, pid, slavePath);
+        int status;
+        int waited = waitpid(pid, &status, WNOHANG);
+        if (waited < 0) throw new IOException($"process {pid} isn't a child of this process (waitpid: errno {Marshal.GetLastPInvokeError()})");
+        if (waited == pid) pty._exitCode = DecodeStatus(status); // it exited during the handoff: the pane reports that
+        if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) throw Error("fcntl(F_SETFD)");
+        int flags = fcntl(fd, F_GETFL, 0);
+        if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) throw Error("fcntl(F_SETFL)");
+        return pty;
+    }
+
+    /// <summary>
+    /// The upgrade restart: a copy of the master descriptor that survives exec (no close-on-exec), for the next process
+    /// to <see cref="Adopt"/>. -1 when the pty is already closed.
+    /// </summary>
+    public int DuplicateMaster()
+    {
+        int fd = Volatile.Read(ref _master);
+        if (fd < 0) return -1;
+        int copy = fcntl(fd, F_DUPFD, 3);
+        if (copy < 0) throw Error("fcntl(F_DUPFD)");
+        return copy;
+    }
+
     private static int SpawnChild(string program, IReadOnlyList<string> argv, IReadOnlyDictionary<string, string> env,
         string slavePath, string? cwd)
     {

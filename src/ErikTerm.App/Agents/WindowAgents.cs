@@ -355,7 +355,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         a.RefreshText();
         window.Redraw();
         if (t.From == AgentState.Waiting && t.To != AgentState.Waiting) process.Notifications.ResolveWaiting(pane.Id); // answered
-        if (seen) return;
+        if (seen || a.InHandoverQuiet(now)) return;
         if (t.To is not (AgentState.Waiting or AgentState.Done)) return;
         if (t.From == AgentState.Waiting && t.To == AgentState.Done) return; // answered elsewhere: nothing new to say
 

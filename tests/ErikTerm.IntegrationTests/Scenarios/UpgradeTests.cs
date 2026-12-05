@@ -1,0 +1,62 @@
+using TUnit.Core.Enums;
+using ErikTerm.IntegrationTests.Harness;
+
+namespace ErikTerm.IntegrationTests.Scenarios;
+
+/// <summary>
+/// Restart erikterm (Keep Shells): the process execs its binary again and adopts its own panes (App/Upgrade/). The
+/// shell must be the same process afterwards, still attached to the pane, with its output still there.
+/// </summary>
+[RunOn(OS.Linux | OS.MacOs)]
+public class UpgradeTests
+{
+    [Test]
+    public async Task Restart_keeps_the_shell_its_scrollback_and_the_process()
+    {
+        // Arrange: a shell that printed its pid and more than a screen of output
+        await using var run = AppRun.Start(new Scenario
+        {
+            Script = """
+                wait-file:go
+                action:RestartKeepShells
+                """,
+            // The debug script runs once per launch; the screenshot after a delay is taken by each process, the new one too.
+            Env = { ["ERIKTERM_SCREENSHOT"] = "{dir}/restarted.bmp" },
+        });
+        await run.TypeAsync("echo PID=$$; i=0; while [ $i -lt 60 ]; do i=$((i+1)); echo scroll-$i; done");
+        string before = await run.WaitForTextAsync("scroll-60", ["--start-line", "-500"]);
+        string shellPid = before.Split('\n').Select(l => l.Trim()).First(l => l.StartsWith("PID=", StringComparison.Ordinal))[4..];
+        int erikterm = run.ProcessId;
+
+        // Act
+        run.Release("go");
+        await WaitForAsync(() => run.Output.Contains("erikterm: restarted as", StringComparison.Ordinal), run);
+        File.Delete(run.PathOf("restarted.bmp")); // the first process's, if it got that far
+        await run.WaitForSocketAsync();
+        await run.TypeAsync("echo AFTER=$$");
+        string after = await run.WaitForTextAsync("AFTER=" + shellPid);
+        string history = await run.CliAsync("get-text", "--start-line", "-500");
+
+        // Assert
+        await Assert.That(after).Contains("AFTER=" + shellPid);
+        await Assert.That(run.ProcessId).IsEqualTo(erikterm);
+        await Assert.That(run.Output).Contains("1 panes kept, 0 not");
+        await Assert.That(history).Contains("PID=" + shellPid);
+        await Assert.That(history).Contains("scroll-1\n");
+        await Assert.That(history).Contains("scroll-60");
+        await Assert.That(Directory.GetFiles(Path.Combine(run.Directory, "rt", "erikterm"), "*.handoff.json")).IsEmpty();
+        await Checks.RenderedAsync(run, "restarted.bmp");
+        await Assert.That(run.ProblemLines).IsEmpty();
+        await Assert.That(run.CrashLogs).IsEmpty();
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition, AppRun run, int timeoutMs = 30_000)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (sw.ElapsedMilliseconds > timeoutMs) throw new TimeoutException($"erikterm never restarted:\n{run.Output}");
+            await Task.Delay(100);
+        }
+    }
+}

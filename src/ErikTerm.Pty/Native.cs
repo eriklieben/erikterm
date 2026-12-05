@@ -105,6 +105,10 @@ internal static unsafe partial class Native
     [LibraryImport(Libc, EntryPoint = "ioctl", SetLastError = true)]
     private static partial int ioctl_stack(int fd, ulong request, nint x2, nint x3, nint x4, nint x5, nint x6, nint x7, void* arg);
 
+    // fcntl commands besides F_SETFD / FD_CLOEXEC (ConsoleTerminal.cs, with fcntl itself): the same on Linux
+    // (asm-generic/fcntl.h) and macOS (sys/fcntl.h).
+    public const int F_DUPFD = 0, F_GETFD = 1, F_GETFL = 3, F_SETFL = 4;
+
     [LibraryImport(Libc, SetLastError = true)]
     public static partial nint read(int fd, byte* buf, nint count);
 

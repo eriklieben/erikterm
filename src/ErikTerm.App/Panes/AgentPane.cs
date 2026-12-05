@@ -33,6 +33,15 @@ internal sealed class AgentPane
     public long LastOutputAt, LastInputAt;
     public int BellCount = -1;
 
+    /// <summary>
+    /// When an upgrade restart handed the pane over (Upgrade/); long.MinValue otherwise. For <see cref="HandoverQuietMs"/>
+    /// after that, status changes are shown but not notified: the old process already told you, and the replayed
+    /// screen looks like fresh output to the tracker.
+    /// </summary>
+    public long HandedOverAt = long.MinValue;
+    public const int HandoverQuietMs = 5000;
+    public bool InHandoverQuiet(long now) => HandedOverAt != long.MinValue && now - HandedOverAt < HandoverQuietMs;
+
     // The prompt last answered from the overview, and the state it was answered in: not offered twice.
     public string? AnsweredPrompt;
     public long AnsweredSince;
