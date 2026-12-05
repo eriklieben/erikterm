@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using System.Text;
+using ErikTerm.App.Agents;
 using ErikTerm.App.Integrations;
 using ErikTerm.App.Ipc;
 using ErikTerm.Ui;
@@ -12,7 +13,9 @@ internal static class ReviewTool
 {
     public const string Usage = """
         usage: erikterm review [--base BRANCH]
-          review this branch against its base, merge-base diff, like a pull request
+               erikterm review --turn TREE [--turn-label TEXT]
+          review this branch against its base, merge-base diff, like a pull request;
+          --turn: the working tree against a snapshot of it (an agent's turn, from the palette)
         """;
 
     public static int Start(string[] args)
@@ -20,6 +23,7 @@ internal static class ReviewTool
         if (args is ["-h" or "--help"]) { Console.WriteLine(Usage); return 0; }
         string? @base = null;
         bool pickBase = false;
+        string? turnTree = null, turnLabel = null;
         int i = 0;
         while (i < args.Length)
         {
@@ -27,6 +31,8 @@ internal static class ReviewTool
             if (arg == "--base" && i < args.Length) @base = args[i++];
             else if (arg.StartsWith("--base=", StringComparison.Ordinal)) @base = arg["--base=".Length..];
             else if (arg == "--pick-base") pickBase = true;
+            else if (arg == "--turn" && i < args.Length) turnTree = args[i++];
+            else if (arg == "--turn-label" && i < args.Length) turnLabel = args[i++];
             else
             {
                 Console.Error.WriteLine($"erikterm review: unknown argument '{arg}'\n{Usage}");
@@ -39,19 +45,21 @@ internal static class ReviewTool
             Console.Error.WriteLine($"erikterm review: not in a git repository: {cwd}");
             return 2;
         }
-        return TuiHost.Run(console => Run(console, @base, cwd, console, pickBase), "review");
+        var turn = turnTree is null ? null : new ReviewTurn(turnTree, string.IsNullOrWhiteSpace(turnLabel) ? "the turn's start" : turnLabel.Trim());
+        return TuiHost.Run(console => Run(console, @base, cwd, console, pickBase, turn), "review");
     }
 
     /// <summary>The program behind a terminal, testable with a fake one.</summary>
-    public static int Run(ITuiTerminal terminal, string? @base, string cwd, TuiConsole? console = null, bool pickBase = false)
+    public static int Run(ITuiTerminal terminal, string? @base, string cwd, TuiConsole? console = null, bool pickBase = false, ReviewTurn? turn = null)
     {
         var loop = new TuiLoop(terminal);
         console?.CatchSignals(loop.Stop);
-        var source = new GitReviewSource(cwd);
+        var source = new GitReviewSource(cwd, turn);
         var screen = new ReviewScreen(loop, source, @base, pickBase, new ReviewCommentHost());
         screen.Start();
         loop.Attach(screen);
-        string? root = GitTool.TopLevel(cwd);
+        // A turn review isn't the branch's review: "Compare with main" opens its own tab rather than jumping here.
+        string? root = turn is null ? GitTool.TopLevel(cwd) : null;
         if (root is not null) SetReviewVariable(terminal, root);
         try { loop.Run(); }
         finally
@@ -71,12 +79,15 @@ internal static class ReviewTool
     }
 }
 
+/// <summary>A turn review: the working tree against <paramref name="Tree"/>, a snapshot taken when an agent's turn started.</summary>
+internal sealed record ReviewTurn(string Tree, string Label);
+
 /// <summary>
 /// The review's git side. Every command runs at the top level of the worktree, as an argv, with optional locks off and
 /// the index refresh turned off, so nothing here writes to the repository: <see cref="Predict"/> keeps merge-tree's
 /// objects in a temporary directory, and only <see cref="Fetch"/>, on request, changes anything.
 /// </summary>
-internal sealed class GitReviewSource(string cwd) : IReviewSource
+internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null) : IReviewSource
 {
     private const string RevParse = "rev-parse";
     private const string Quiet = "--quiet";
@@ -105,6 +116,8 @@ internal sealed class GitReviewSource(string cwd) : IReviewSource
     public ReviewSnapshot Load(string? baseOverride)
     {
         if (GitTool.TopLevel(cwd) is not { } root) return ReviewSnapshot.Failed(ReviewState.NotARepository, $"Not in a git repository: {cwd}");
+
+        if (turn is not null) return LoadTurn(root, turn);
 
         var head = Git(root, RevParse, "--verify", Quiet, "HEAD^{commit}");
         if (!head.Ok) return ReviewSnapshot.Failed(ReviewState.NoCommits, "This repository has no commits yet.");
@@ -154,6 +167,33 @@ internal sealed class GitReviewSource(string cwd) : IReviewSource
             HasOrigin = Git(root, "remote", "get-url", "origin").Ok,
             LinkedWorktree = IsLinked(root),
             Operation = operation,
+        };
+    }
+
+    /// <summary>
+    /// The working tree against a turn's snapshot (Agents/AgentTurnGit.cs): every file it changed, added or deleted,
+    /// untracked ones included. It shows as the "uncommitted" scope, so the right side is read from the working tree.
+    /// </summary>
+    private static ReviewSnapshot LoadTurn(string root, ReviewTurn turn)
+    {
+        if (!Git(root, "cat-file", "-e", EndOfOptions, turn.Tree + "^{tree}").Ok)
+            return ReviewSnapshot.Failed(ReviewState.UnknownBase, $"The snapshot of {turn.Label} is gone from this repository.");
+        if (AgentTurnGit.Changes(root, turn.Tree) is not { } files)
+            return ReviewSnapshot.Failed(ReviewState.UnknownBase, "git couldn't compare the working tree with the snapshot.");
+        var symbolic = Git(root, "symbolic-ref", Quiet, "--short", "HEAD");
+        return new ReviewSnapshot
+        {
+            State = ReviewState.Ok,
+            Root = root,
+            Branch = symbolic.Ok ? symbolic.Text : "HEAD",
+            HeadOid = turn.Tree,
+            Base = turn.Label,
+            BaseOid = turn.Tree,
+            MergeBase = turn.Tree,
+            Committed = files,
+            WithUncommitted = files,
+            UncommittedCount = files.Count,
+            Turn = turn.Label,
         };
     }
 

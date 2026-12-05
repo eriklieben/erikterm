@@ -1,3 +1,4 @@
+using ErikTerm.App.Agents;
 using ErikTerm.App.Session;
 using ErikTerm.Core;
 using ErikTerm.Ui;
@@ -37,8 +38,13 @@ internal sealed class AgentPane
     public string? AnsweredPrompt;
     public long AnsweredSince;
 
+    /// <summary>Snapshots of the working tree at each turn's start (Agents/WindowAgentTurns.cs).</summary>
+    public readonly AgentTurns Turns = new();
+
     // Badge (pill) and waiting rim, faded with the state.
     public Tween Pill = new(0);
+    /// <summary>Where the pill was last drawn (empty while hidden): a click there opens the turn menu.</summary>
+    public RectF PillRect;
     public Tween Rim = new(0);
 
     // Cached strings for drawing (rebuilt when the state or usage changes, never per frame).

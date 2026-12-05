@@ -868,6 +868,62 @@ public class ReviewScreenTests
         // Assert
         await Assert.That(frame.AllText()).Contains("3 FILES");
     }
+
+    private static ReviewSnapshot TurnSnapshot() => NewSnapshot() with
+    {
+        Turn = "the start of Claude's last turn",
+        Committed = [F("a.ts")],
+        WithUncommitted = [F("a.ts")],
+        UncommittedCount = 1,
+        Commits = [],
+    };
+
+    [Test]
+    public async Task TurnReviewComparesTheTurnsStartWithTheWorkingTree()
+    {
+        // Arrange
+        var (screen, _) = Start(TurnSnapshot());
+
+        // Act
+        var text = Render(screen, 160, 40).AllText();
+
+        // Assert
+        await Assert.That(screen.TurnMode).IsTrue();
+        await Assert.That(text).Contains("the start of Claude's last turn ← working tree");
+        await Assert.That(text).DoesNotContain("merges cleanly");
+        await Assert.That(text).DoesNotContain("c 0 commits");
+    }
+
+    [Test]
+    public async Task TurnReviewHasNoBranchCommands()
+    {
+        // Arrange
+        var (screen, source) = Start(TurnSnapshot());
+
+        // Act
+        Press(screen, 'c');
+        Press(screen, 'F');
+        Press(screen, 'f');
+
+        // Assert
+        await Assert.That(screen.CommitsOpen).IsFalse();
+        await Assert.That(source.Fetches).IsEqualTo(0);
+        await Assert.That(source.Finishes).IsEqualTo(0);
+        await Assert.That(screen.Status).Contains("one agent turn");
+    }
+
+    [Test]
+    public async Task TurnReviewWithNoChangesSaysSo()
+    {
+        // Arrange
+        var (screen, _) = Start(TurnSnapshot() with { Committed = [], WithUncommitted = [], UncommittedCount = 0 });
+
+        // Act
+        var text = Render(screen, 160, 40).AllText();
+
+        // Assert
+        await Assert.That(text).Contains("Nothing changed since the start of Claude's last turn.");
+    }
 }
 
 public class ReviewIntegrationTests
