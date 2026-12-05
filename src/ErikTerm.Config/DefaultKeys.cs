@@ -30,6 +30,7 @@ public static class DefaultKeys
         ("CTRL+SHIFT+z", "TogglePaneZoomState"),
         ("CTRL+SHIFT+o", "PaneSelect"),
         ("CTRL+SHIFT+a", "AgentsOverview"),
+        ("CTRL+SHIFT+m", "ShowTeammates"),
         ("CTRL+SHIFT+g", "NewAgentWorktree"),
         ("CTRL+SHIFT+h", "ShowWorktrees"),
         ("CTRL+SHIFT+b", "NotificationsPanel"), // b for bell (CTRL+SHIFT+n is a new window)
