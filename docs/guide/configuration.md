@@ -98,12 +98,18 @@ it everywhere. That input isn't passed on to the program underneath. It doesn't 
 waits for you or a notification or question bar is showing. Reduce motion turns it off.
 
 The rain falls over your color scheme's own background, in whichever of the scheme's two greens stands out more
-against it, so it suits dark and light schemes alike. Two more settings change it:
+against it, so it suits dark and light schemes alike. More settings change it:
 
 ```toml
 screensaver_color = "#a6e3a1"      # the rain's colour instead of the scheme's green
 screensaver_unfocused_only = true  # the window you were typing in never starts it
+screensaver_glyphs = "screen"      # katakana (default), binary (0 and 1) or screen: your own text, revealed by the drops
+screensaver_clock = true           # the time in the middle of the rain
 ```
+
+While the window has agents, a line near the bottom of the rain says what they are doing, such as
+"3 agents · 2 working · 1 done", so you can see from across the room whether one finished. On battery the rain
+moves at 10 frames a second instead of 20.
 
 ## Color schemes
 

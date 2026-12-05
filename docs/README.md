@@ -12,6 +12,7 @@ New to erikterm? Start with the [README](../README.md) to install it, then [Pane
 - [Links and shell integration](guide/shell-integration.md): prompt marks, hyperlinks, quick select, file links and snippets.
 - [Developer tools](guide/developer-tools.md): git and GitHub status, Neovim, dev containers, drag and drop.
 - [Compare and merge](guide/compare-and-merge.md): side-by-side review and conflict resolution.
+- [Recording panes](guide/recording.md): record a pane to an asciicast file and play it back, for demos and bug reports.
 - [Coding agents](guide/coding-agents.md): agent status, permission prompts, worktrees and resuming.
 - [Notifications](guide/notifications.md): info bars, the notification panel and desktop notifications.
 - [Images](guide/images.md): kitty graphics, iTerm2 and sixel images.

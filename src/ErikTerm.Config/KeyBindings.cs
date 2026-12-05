@@ -164,6 +164,8 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["SetTabColor"] = [], // a scheme color name, #rrggbb, or none (TabColors.cs)
         ["RestartPane"] = null,
         ["ToggleBroadcastInput"] = ["", "All", "Selected"], // all the tab's panes (default), or the ones picked
+        ["ToggleRecording"] = null, // record the focused pane to a .cast file, or stop (Recording/WindowRecording.cs)
+        ["PlayRecording"] = null,   // pick a recording and play it in a new tab
         ["SendSnippet"] = [],  // a [snippets] name
         ["SendToAgent"] = null,
         ["BrowseThemes"] = null,

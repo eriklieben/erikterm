@@ -111,6 +111,18 @@ public static unsafe class ProcessInfo
         return Directory.Exists($"/proc/{pid}");
     }
 
+    /// <summary>
+    /// Field <paramref name="field"/> (1-based, as in proc(5)) of a Linux <c>/proc/&lt;pid&gt;/stat</c> line, or null.
+    /// The name (field 2) is in parentheses and may hold spaces and parentheses, so fields are counted after the last ')'.
+    /// </summary>
+    public static string? StatField(string stat, int field)
+    {
+        int close = stat.LastIndexOf(')');
+        if (close < 0 || field < 3) return null;
+        var fields = stat[(close + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return field - 3 < fields.Length ? fields[field - 3] : null;
+    }
+
     // ---- macOS -------------------------------------------------------------------------------------------
 
     /// <summary>

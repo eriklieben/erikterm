@@ -14,7 +14,7 @@ namespace ErikTerm.App.Windowing;
 /// </summary>
 #pragma warning disable S107 // TermWindow's wiring: each part takes the peers it calls, so its dependencies stay visible; a bundle of them would only hide that
 internal sealed class CommandCatalog(
-    IWindowHost window, TabBarController tabBar, TabTearOff tearOff, WindowThemes themes, WindowBroadcast broadcast, ExitHoldFlow exitHold,
+    IWindowHost window, TabBarController tabBar, TabTearOff tearOff, WindowThemes themes, WindowBroadcast broadcast, Recording.WindowRecording recording, ExitHoldFlow exitHold,
     CloseConfirmFlow closeConfirm, PaneActions paneActions, AboutPanel about, WindowVim<Pane> vim, WindowTabColors<Tab> tabColors, ContextMenu menu)
 #pragma warning restore S107
 {
@@ -88,6 +88,7 @@ internal sealed class CommandCatalog(
         window.AddAgentCommands(Add); // Agents… (Agents/WindowAgents.cs)
         Add("Agents", "Send to Agent…", Icons.Send, "SendToAgent"); // Agents/WindowAgents.cs
         broadcast.AddCommands(list); // Broadcast Input (Windowing/WindowBroadcast.cs)
+        recording.AddCommands(list); // Start Recording Pane, Play Recording… (Recording/WindowRecording.cs)
         window.AddIntegrationCommandGroup(list); // snippets, recent, teammates, notifications, git, worktrees, review, containers
         list.Add(new Command { Id = "keys", Category = "Help", Title = "Show Key Bindings (in a new pane)", Icon = Icons.Keyboard, Run = ShowKeyBindings });
         Add("Help", "About erikterm", Icons.Info, "ShowAbout");

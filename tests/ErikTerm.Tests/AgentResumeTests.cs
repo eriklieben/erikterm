@@ -359,6 +359,64 @@ public class AgentResumeTests
     }
 
     [Test]
+    public async Task TwoPanesWithTheSameSessionAreOfferedItOnce()
+    {
+        // Arrange (both panes had resumed the same Claude Code session)
+        var first = Offered();
+        var second = Offered();
+        Offered("copilot-cli", "0a0b0c0d-0000-4000-8000-000000000000");
+
+        // Act
+        _resume.Tick(T0);
+
+        // Assert
+        await Assert.That(_resume.Label).IsEqualTo("Resume 2 agents");
+        await Assert.That(first.Agent.SavedAgent).IsNotNull();
+        await Assert.That(second.Agent.SavedAgent).IsNotNull();
+    }
+
+    [Test]
+    public async Task TheSameSessionIsStartedOnceAndTheToastSaysSo()
+    {
+        // Arrange
+        var first = Offered();
+        var second = Offered();
+        _resume.Tick(T0);
+
+        // Act
+        _resume.Resume();
+
+        // Assert
+        await Assert.That(_window.Started.Count).IsEqualTo(1);
+        await Assert.That(_window.Started[0].Pane).IsEqualTo(first);
+        await Assert.That(second.Agent.SavedAgent).IsNull();
+        await Assert.That(_window.Toasts.Single()).IsEqualTo("Resumed 1 of 1 agent: 1 pane had a session that is already open in another pane");
+    }
+
+    [Test]
+    public async Task ASessionAnotherWindowResumedIsNotStartedAgain()
+    {
+        // Arrange (two windows of one process share what was resumed)
+        var shared = new ResumedSessions();
+        var otherWindow = new FakeWindow();
+        var other = new WindowAgentResume<FakePane>(otherWindow, shared);
+        var mine = new WindowAgentResume<FakePane>(_window, shared);
+        var otherPane = new FakePane(90);
+        otherWindow.Tabs.Add(new LayoutTree<FakePane>(otherPane));
+        other.Consider(otherPane, Saved());
+        mine.Consider(AddPane(), Saved());
+        other.Resume();
+
+        // Act
+        mine.Resume();
+
+        // Assert
+        await Assert.That(otherWindow.Started.Count).IsEqualTo(1);
+        await Assert.That(_window.Started.Count).IsEqualTo(0);
+        await Assert.That(_window.Toasts.Single()).Contains("already open in another pane");
+    }
+
+    [Test]
     public async Task TheOfferIsGoneOnceUsed()
     {
         // Arrange
@@ -475,6 +533,40 @@ public class AgentResumeTests
         // Assert
         await Assert.That(saved!.Id).IsEqualTo("claude-code");
         await Assert.That(saved.SessionId).IsEqualTo(SessionId);
+    }
+
+    [Test]
+    public async Task ASessionFoundOnDiskIsCapturedWithoutTheStatusLine()
+    {
+        // Arrange (Copilot CLI: no status line; AgentSessionTracker found its session for the process in front)
+        var pane = AddPane();
+        pane.Agent.Definition = AgentCatalog.Copilot;
+        pane.Agent.Pgid = pane.Agent.SessionPid = 42;
+        pane.Agent.FoundSessionId = SessionId;
+
+        // Act
+        var saved = _resume.Capture(pane);
+
+        // Assert
+        await Assert.That(saved!.Id).IsEqualTo("copilot-cli");
+        await Assert.That(saved.SessionId).IsEqualTo(SessionId);
+    }
+
+    [Test]
+    public async Task TheStatusLinesSessionIdIsCapturedOverTheOneFoundOnDisk()
+    {
+        // Arrange
+        var pane = AddPane();
+        pane.Agent.Definition = AgentCatalog.Claude;
+        pane.Agent.Pgid = pane.Agent.SessionPid = 42;
+        pane.Agent.FoundSessionId = "0a0b0c0d-0000-4000-8000-000000000000";
+        pane.Agent.Usage = new AgentUsage("Opus", null, null, null, null, SessionId);
+
+        // Act
+        var saved = _resume.Capture(pane);
+
+        // Assert
+        await Assert.That(saved!.SessionId).IsEqualTo(SessionId);
     }
 
     [Test]

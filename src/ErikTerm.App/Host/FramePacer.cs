@@ -53,6 +53,7 @@ internal sealed class FramePacer(ErikTerm.Ui.WindowSet<TermWindow, Tab> windows,
         timeout = Math.Min(timeout, w.TeammateWakeMs(now)); // a pill's tooltip after the pointer rests (Teammates/WindowTeammates.cs)
         timeout = Math.Min(timeout, w.ScreensaverWakeMs(now)); // the idle timer, the rain's frames (Windowing/WindowScreensaver.cs)
         timeout = Math.Min(timeout, w.ProgressWakeMs(now)); // a gliding indeterminate progress bar (Windowing/WindowProgress.cs)
+        timeout = Math.Min(timeout, w.RecordingWakeMs(now)); // the REC pill's clock (Recording/WindowRecording.cs)
         timeout = Math.Min(timeout, w.AccessibilityWakeMs(now)); // screen-reader announcements (Accessibility/WindowAccessibility.cs)
         timeout = Math.Min(timeout, w.NotificationWakeMs(now)); // bar auto-hide, "N min ago" (Notifications/WindowNotifications.cs)
         return Math.Min(timeout, w.IntegrationWakeMs(now)); // git/gh results, repo pill, CI spinner, drag (WindowFeatures/WindowIntegrations.cs)

@@ -18,6 +18,12 @@ internal interface IScreensaverWindow : IWindowChrome
     bool IsHidden { get; }
     /// <summary>The window has the keyboard focus (screensaver_unfocused_only).</summary>
     bool IsFocused { get; }
+    /// <summary>The computer runs on its battery: the rain moves at <see cref="DigitalRain.BatteryFrameMs"/>.</summary>
+    bool OnBattery { get; }
+    /// <summary>The character shown at window point (x, y), or 0 (screensaver_glyphs = "screen").</summary>
+    int ScreenGlyphAt(float x, float y);
+    /// <summary>The window's agents by state, for the line at the bottom of the rain.</summary>
+    (int Working, int Done, int Idle) AgentCounts();
 }
 
 /// <summary>
@@ -38,7 +44,8 @@ internal enum ScreensaverInput { KeyDown, KeyUp, Text, ButtonDown, ButtonUp, Mot
 /// cheap. Output from programs doesn't count as activity. Any key, click, wheel or mouse move ends it, and that input
 /// is swallowed (with the key's text and release, or the button's release), so it doesn't reach the program. It
 /// doesn't start, and stops, while something needs the user (<see cref="IScreensaverWindow.NeedsAttention"/>).
-/// Reduce motion sets screensaver_after to 0 (Config/Accessibility.cs).
+/// Reduce motion sets screensaver_after to 0 (Config/Accessibility.cs). Over the rain: a line with the window's agents
+/// (<see cref="StatusText"/>), and with screensaver_clock the time. screensaver_glyphs picks what the rain is made of.
 /// </summary>
 internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverClock? sharedClock = null)
 {
@@ -48,9 +55,12 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
     public const int MoveGraceMs = 600;
     public const int FadeInMs = 800;
 
-    private readonly DigitalRain _rain = new(Environment.TickCount);
+    /// <summary>How often the screen's characters are read again (screensaver_glyphs = "screen"): output goes on under the rain.</summary>
+    public const int PinEveryMs = 1000;
+
+    private DigitalRain _rain = new(Environment.TickCount);
     private readonly ScreensaverClock _clock = sharedClock ?? new ScreensaverClock();
-    private long _startedAt, _frameAt, _steppedAt;
+    private long _startedAt, _frameAt, _steppedAt, _pinnedAt = long.MinValue;
     private bool _active;
     private int? _swallowScancode;
     private int _swallowButtons;
@@ -62,13 +72,36 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
 
     private long IdleMs => window.Settings.ScreensaverAfterMinutes * 60_000L;
 
+    /// <summary>Between rain frames: slower on battery.</summary>
+    public int FrameMs => window.OnBattery ? DigitalRain.BatteryFrameMs : DigitalRain.FrameMs;
+
+    /// <summary>screensaver_glyphs as the rain's style; anything unknown is katakana.</summary>
+    public static RainGlyphs GlyphStyle(string? setting) => setting switch
+    {
+        "binary" => RainGlyphs.Binary,
+        "screen" => RainGlyphs.Screen,
+        _ => RainGlyphs.Katakana,
+    };
+
+    /// <summary>"3 agents · 2 working · 1 done" for the line under the rain; null without agents.</summary>
+    public static string? StatusText(int working, int done, int idle)
+    {
+        int total = working + done + idle;
+        if (total == 0) return null;
+        var parts = new List<string>(4) { total == 1 ? "1 agent" : $"{total} agents" };
+        if (working > 0) parts.Add($"{working} working");
+        if (done > 0) parts.Add($"{done} done");
+        if (idle > 0) parts.Add($"{idle} idle");
+        return string.Join(" · ", parts);
+    }
+
     /// <summary>Starts it now (the palette, or the idle timer).</summary>
     public void Start(long now)
     {
         if (_active) return;
         _active = true;
         _startedAt = _steppedAt = now;
-        _frameAt = now + DigitalRain.FrameMs; // this redraw is the first frame
+        _frameAt = now + FrameMs; // this redraw is the first frame
         _anchorX = float.NaN;
         window.Redraw();
     }
@@ -81,7 +114,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
         window.Redraw();
     }
 
-    /// <summary>Hook from Tick: starts it after the idle time; while it runs, a frame every <see cref="DigitalRain.FrameMs"/>.</summary>
+    /// <summary>Hook from Tick: starts it after the idle time; while it runs, a frame every <see cref="FrameMs"/>.</summary>
     public void Tick(long now)
     {
         if (_active)
@@ -91,7 +124,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
             if (window.IsHidden || now < _frameAt) return;
             _rain.Step(now - _steppedAt);
             _steppedAt = now;
-            _frameAt = now + DigitalRain.FrameMs;
+            _frameAt = now + FrameMs;
             window.Redraw();
             return;
         }
@@ -101,7 +134,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
     /// <summary>Hook from the loop's wake-up: the next rain frame, else when the idle time is up.</summary>
     public int WakeMs(long now)
     {
-        if (_active) return window.IsHidden ? 1000 : (int)Math.Clamp(_frameAt - now, 1, DigitalRain.FrameMs);
+        if (_active) return window.IsHidden ? 1000 : (int)Math.Clamp(_frameAt - now, 1, FrameMs);
         if (IdleMs <= 0) return int.MaxValue;
         long left = _clock.LastInputAt + IdleMs - now;
         // Idle time up but held back (an agent waits): look again now and then, not on every pass.
@@ -181,9 +214,18 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
         float px = MathF.Round(th.UiPx * 1.15f);
         var m = dl.MetricsFor(px);
         float cellW = MathF.Ceiling(MathF.Max(1, m.Advance) * 1.25f), cellH = MathF.Ceiling(MathF.Max(1, m.Height) * 1.05f);
+        var style = GlyphStyle(window.Settings.ScreensaverGlyphs);
+        if (_rain.Style != style) _rain = new DigitalRain(Environment.TickCount, style);
+        int cols = _rain.Columns, rows = _rain.Rows;
         _rain.Resize((int)(area.W / cellW), (int)(area.H / cellH) + 1);
 
         float left = area.X + (area.W - _rain.Columns * cellW) / 2;
+        // The screen's text under each cell's middle: read at the start, after a resize and every PinEveryMs.
+        if (style == RainGlyphs.Screen && (cols != _rain.Columns || rows != _rain.Rows || _pinnedAt < _startedAt || now - _pinnedAt >= PinEveryMs))
+        {
+            _pinnedAt = now;
+            _rain.Pin((c, r) => window.ScreenGlyphAt(left + (c + 0.5f) * cellW, area.Y + (r + 0.5f) * cellH));
+        }
         for (int c = 0; c < _rain.Columns; c++)
         {
             var (first, last) = _rain.LitRows(c);
@@ -195,6 +237,34 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
                 float baseline = area.Y + r * cellH + m.Ascender;
                 dl.Glyph(_rain.Glyph(c, r), x, baseline, px, _rain.IsHead(c, r) ? head : rainColor, b * fade);
             }
+        }
+        DrawCaptions(dl, area, bg, rainColor, fade);
+    }
+
+    /// <summary>The time in the middle (screensaver_clock) and the agents' line near the bottom, each on a quiet backing.</summary>
+    private void DrawCaptions(DrawList dl, RectF area, uint bg, uint rainColor, float fade)
+    {
+        var th = window.Theme;
+        uint text = window.Scheme.Foreground;
+        if (window.Settings.ScreensaverShowsClock)
+        {
+            string time = DateTime.Now.ToString("t", System.Globalization.CultureInfo.CurrentCulture);
+            float px = MathF.Round(th.UiPx * 4), w = dl.Measure(time, px);
+            var m = dl.MetricsFor(px);
+            float padX = th.S(28), padY = th.S(12);
+            var box = new RectF(MathF.Round(area.X + (area.W - w) / 2 - padX), MathF.Round(area.Y + (area.H - m.Height) / 2 - padY), MathF.Round(w + 2 * padX), MathF.Round(m.Height + 2 * padY));
+            dl.RoundRect(box, th.S(14), bg, 0.85f * fade);
+            dl.Text(time, box.X + padX, box.Y + padY + m.Ascender, px, text, 0.9f * fade);
+        }
+        var (working, done, idle) = window.AgentCounts();
+        if (StatusText(working, done, idle) is { } status)
+        {
+            float px = th.UiPx, w = dl.Measure(status, px);
+            var m = dl.MetricsFor(px);
+            float padX = th.S(12), padY = th.S(6);
+            var box = new RectF(MathF.Round(area.X + (area.W - w) / 2 - padX), MathF.Round(area.Bottom - th.S(28) - m.Height - 2 * padY), MathF.Round(w + 2 * padX), MathF.Round(m.Height + 2 * padY));
+            dl.Panel(box, box.H / 2, bg, 0.88f * fade, rainColor, 0.5f * fade, MathF.Max(1, MathF.Round(th.Scale)));
+            dl.Text(status, box.X + padX, box.Y + padY + m.Ascender, px, text, 0.85f * fade);
         }
     }
 

@@ -20,7 +20,10 @@ internal sealed class Toasts
         // Optional click action ("Open", …): the whole toast is the button.
         public string? ActionLabel;
         public Action? Action;
-        public RectF Rect;
+        // A second button to the left of the first ("Open Folder" beside "Play"): a click on it runs this instead.
+        public string? SecondLabel;
+        public Action? SecondAction;
+        public RectF Rect, SecondRect;
     }
 
     private readonly List<Toast> _toasts = [];
@@ -33,7 +36,8 @@ internal sealed class Toasts
             var t = _toasts[i];
             if (t.Action is null || t.Visible.Target == 0 || !t.Rect.Contains(x, y)) continue;
             t.Visible.Set(0, now, th.AnimationMs * 1.2f);
-            t.Action();
+            if (t.SecondAction is not null && t.SecondRect.Contains(x, y)) t.SecondAction();
+            else t.Action();
             return true;
         }
         return false;
@@ -46,6 +50,15 @@ internal sealed class Toasts
         t.Action = action;
         t.ActionLabel = action is null ? null : actionLabel ?? "Open";
         if (action is not null) t.Expires = now + 9000;
+    }
+
+    /// <summary>A toast with two buttons: <paramref name="second"/> left of the first; a click elsewhere runs the first.</summary>
+    public void Show(ToastKind kind, string title, string? detail, Theme th, long now, (string Label, Action Run) first, (string Label, Action Run) second)
+    {
+        Show(kind, title, detail, th, now, first.Label, first.Run);
+        var t = _toasts[^1];
+        t.SecondLabel = second.Label;
+        t.SecondAction = second.Run;
     }
 
     public void Show(ToastKind kind, string title, string? detail, Theme th, long now)
@@ -74,7 +87,7 @@ internal sealed class Toasts
     private readonly record struct ToastArea(RectF Window, List<RectF>? Avoid);
 
     /// <summary>A toast's measured text and size this frame.</summary>
-    private readonly record struct ToastSize(string? Detail, float ActionW, float W, float H);
+    private readonly record struct ToastSize(string? Detail, float ActionW, float SecondW, float W, float H);
 
     /// <summary>Draws the stack up from the bottom-right corner; a toast that would cover an <paramref name="avoid"/> rect goes above it.</summary>
     public void Draw(DrawList dl, Theme th, RectF window, long now, List<RectF>? avoid = null)
@@ -128,9 +141,11 @@ internal sealed class Toasts
         string? detail = t.Detail is null ? null : dl.Ellipsize(t.Detail, px * 0.9f, th.S(460));
         float detailW = detail is null ? 0 : dl.Measure(detail, px * 0.9f);
         float actionW = t.ActionLabel is null ? 0 : dl.Measure(t.ActionLabel, px * 0.9f, FontStyle.Bold) + th.S(20);
-        float w = MathF.Round(f.Pad * 2 + f.IconW + MathF.Max(titleW, detailW) + (actionW > 0 ? th.S(14) + actionW : 0));
+        float secondW = t.SecondLabel is null ? 0 : dl.Measure(t.SecondLabel, px * 0.9f, FontStyle.Bold) + th.S(20);
+        float buttonsW = (actionW > 0 ? th.S(14) + actionW : 0) + (secondW > 0 ? th.S(8) + secondW : 0);
+        float w = MathF.Round(f.Pad * 2 + f.IconW + MathF.Max(titleW, detailW) + buttonsW);
         float h = MathF.Round(f.Pad * 2 + f.LineH * (detail is null ? 1 : 2));
-        return new ToastSize(detail, actionW, w, h);
+        return new ToastSize(detail, actionW, secondW, w, h);
     }
 
     /// <summary>The highest <paramref name="targetY"/> needs to go so the toast overlaps none of the rects.</summary>
@@ -169,6 +184,13 @@ internal sealed class Toasts
             var br = new RectF(r.Right - pad - size.ActionW, MathF.Round(r.Y + (r.H - bh) / 2), size.ActionW, bh);
             dl.Panel(br, bh / 2, Colors.Mix(th.PanelBg, accent, 0.22f), v, accent, 0.6f * v);
             dl.Text(t.ActionLabel, br.X + th.S(10), Widgets.Baseline(dl, px * 0.9f, br.Y, br.H), px * 0.9f, th.PanelFg, v, FontStyle.Bold);
+            if (t.SecondLabel is not null)
+            {
+                var sr = new RectF(br.X - th.S(8) - size.SecondW, br.Y, size.SecondW, bh);
+                dl.Panel(sr, bh / 2, Colors.Mix(th.PanelBg, th.PanelFg, 0.08f), v, th.Muted, 0.4f * v);
+                dl.Text(t.SecondLabel, sr.X + th.S(10), Widgets.Baseline(dl, px * 0.9f, sr.Y, sr.H), px * 0.9f, th.PanelFg, v, FontStyle.Bold);
+                t.SecondRect = sr;
+            }
         }
     }
 }

@@ -108,8 +108,10 @@ internal sealed unsafe class TermWindow
     private readonly WindowChrome _chrome;
     private readonly FramePacing _frames = new();
     private readonly WindowScrollbar _scrollbar;
+    private readonly WindowStickyHeaders _stickyHeaders;
     private readonly WindowSearch _windowSearch;
     private readonly WindowBroadcast _broadcast;
+    private readonly Recording.WindowRecording _recording;
     private readonly KeyInputRouter _keyInput;
     private readonly ImeComposer _ime = new();
     private readonly WindowProgress _progress;
@@ -149,6 +151,7 @@ internal sealed unsafe class TermWindow
     private readonly WindowContainers _containers;
     private readonly WindowIntegrations _integrations;
     private readonly WindowReview _review;
+    private readonly WindowAgentTurns _agentTurns;
     private readonly WindowLinks _links;
     private readonly WindowDrop _drop;
     private readonly WindowOsc52 _osc52;
@@ -242,7 +245,7 @@ internal sealed unsafe class TermWindow
         _vim = new WindowVim<Pane>(this, app, _search, _lock);
         _worktrees = new WindowWorktrees<Pane>(this, app, _lock);
         _agents = new WindowAgents<Pane>(this, app, _lock);
-        _agentResume = new WindowAgentResume<Pane>(this);
+        _agentResume = new WindowAgentResume<Pane>(this, ResumedSessions.Process);
         _paneSearch = new WindowPaneSearch<Pane>(this, _lock);
         _teammates = new WindowTeammates<Pane>(this);
         _tabColors = new WindowTabColors<Tab>(this);
@@ -252,7 +255,9 @@ internal sealed unsafe class TermWindow
         _hitTest = new WindowHitTest(this, _floating, _tabBar);
         _windowSearch = new WindowSearch(this, _lock, _search, _vim, _paneSearch, _menu, _palette);
         _scrollbar = new WindowScrollbar(this, _lock, _paneRenderer, _windowSearch);
+        _stickyHeaders = new WindowStickyHeaders(this, _lock);
         _broadcast = new WindowBroadcast(this, _lock, _tabs, _menu, _paneSelect);
+        _recording = new Recording.WindowRecording(this, _lock, _toasts);
         _keyInput = new KeyInputRouter(this, _lock, _broadcast);
         _progress = new WindowProgress(this, _lock, _tabs, _tabColors);
         _screensaver = new WindowScreensaver(this, app.ScreensaverClock); // one idle time for all windows
@@ -267,9 +272,9 @@ internal sealed unsafe class TermWindow
         _errors = new WindowErrors(this);
         _aboutPanel = new AboutPanel(this, _about, _menu, _palette, _paneSelect);
         _paneActions = new PaneActions(this, _lock, _paneSelect, _backdrop);
-        _commands = new CommandCatalog(this, _tabCtl, _tearOff, _themes, _broadcast, _exitHold, _closeConfirm, _paneActions, _aboutPanel, _vim,
+        _commands = new CommandCatalog(this, _tabCtl, _tearOff, _themes, _broadcast, _recording, _exitHold, _closeConfirm, _paneActions, _aboutPanel, _vim,
             _tabColors, _menu);
-        _actions = new ActionDispatcher(this, _paneActions, _tabCtl, _tabs, _windowSearch, _closeConfirm, _exitHold, _broadcast, _themes, _aboutPanel,
+        _actions = new ActionDispatcher(this, _paneActions, _tabCtl, _tabs, _windowSearch, _closeConfirm, _exitHold, _broadcast, _recording, _themes, _aboutPanel,
             _commands, _tabSwitcher, _tabColors, _vim, _menu, _palette);
         _chrome = new WindowChrome(this, _tabCtl, _windowSearch, _paneSearch, _paneRenderer);
         _script = new ScriptSteps(this, _lock, _tabBar, _tabSwitcher, _vim, _exitHold);
@@ -291,6 +296,8 @@ internal sealed unsafe class TermWindow
         _containers = new WindowContainers(this, this, _jobs, _tracks);
         _integrations = new WindowIntegrations(this, scan, _github, gitOps, _containers, _editor);
         _review = new WindowReview(this, _jobs, _tracks, gitOps, _launches, _lock);
+        _agentTurns = new WindowAgentTurns(this, _jobs, _tracks, _launches, _infoBar, (items, x, y) => _menu.Open(items, x, y, _theme, Now));
+        _agents.TurnStarted = _agentTurns.TurnStarted; // snapshot of the files at each turn's start (Agents/WindowAgentTurns.cs)
         _links = new WindowLinks(this, this, _quickSelect, _editor, new WindowPrompts(this, this, _lock), _lock);
         _drop = new WindowDrop(this, this, this);
         _osc52 = new WindowOsc52(this, _infoBar, app.ClipboardWrites);
@@ -531,6 +538,7 @@ internal sealed unsafe class TermWindow
         if (_selecting == pane) _selecting = null;
         if (_mouseReportPane == pane) _mouseReportPane = null;
         _scrollbar.Forget(pane);
+        _stickyHeaders.Forget(pane);
         pane.Dispose();
         if (next is null)
         {
@@ -674,6 +682,7 @@ internal sealed unsafe class TermWindow
         _notifications.Tick(now); // notification bar, question bar, panel
         _vim.Tick(); // vim mode: evicted lines, incremental search (Vim/WindowVim.cs)
         _broadcast.Tick(); // Windowing/WindowBroadcast.cs
+        _recording.Tick(now); // the REC pills' clocks, recorded programs that exited (Recording/WindowRecording.cs)
         _worktrees.Tick(now); // Worktrees/WindowWorktrees.cs
         _paneSearch.Tick(); // results of the search across panes (Search/WindowPaneSearch.cs)
         _themes.Tick(now); // Windowing/WindowThemes.cs
@@ -779,6 +788,7 @@ internal sealed unsafe class TermWindow
         _progress.Draw(_dl, _theme, now); // OSC 9;4 along the panes' top edges (Windowing/WindowProgress.cs)
         _agents.DrawBadges(_dl, now); // pane pills, waiting rims (Agents/WindowAgents.cs)
         _broadcast.Draw(_dl, _theme, _layout, now); // the panes receiving broadcast input (Windowing/WindowBroadcast.cs)
+        _recording.Draw(_dl, _theme, now); // "● REC 0:42" on recorded panes (Recording/WindowRecording.cs)
         _ime.Draw(_dl, _theme, _focused, now); // text being composed in an input method (Windowing/ImeComposer.cs)
         _teammates.DrawStrips(_dl, now); // agent-team teammates below their lead (Teammates/WindowTeammates.cs)
         _exitHold.Draw(_dl, _theme, VisiblePanes(), now); // held panes: "make exited with code 2 [Restart] [Close]" (Windowing/ExitHoldFlow.cs)
@@ -1139,6 +1149,7 @@ internal sealed unsafe class TermWindow
     /// </summary>
     private void WriteInput(Pane pane, ReadOnlySpan<byte> data)
     {
+        pane.Recorder?.Input(data); // kept only with recording_input = true (Recording/WindowRecording.cs)
         if (pane.Pty.Write(data) || pane.Exited) return;
         long now = Now;
         if (now - _inputDroppedToastAt < 5000) return;
@@ -1256,6 +1267,7 @@ internal sealed unsafe class TermWindow
         if (_exitHold.MouseMove(x, y)) return true; // Windowing/ExitHoldFlow.cs
         if (_chrome.MouseMove(x, y, now)) return true; // Chrome/WindowChrome.cs
         if (_broadcast.MouseMove(x, y)) return true; // the BROADCAST pills (Windowing/WindowBroadcast.cs)
+        if (_recording.MouseMove(x, y)) return true; // the REC pills (Recording/WindowRecording.cs)
         if (_scrollbar.MouseDrag(y, now)) return true; // dragging a thumb (Panes/WindowScrollbar.cs)
         return _dragDivider is null && _mouseReportPane is null && _selecting is not { Selection.Dragging: true } && _teammates.MouseMove(x, y, now); // Teammates/WindowTeammates.cs
     }
@@ -1311,7 +1323,8 @@ internal sealed unsafe class TermWindow
     {
         var divider = DividerAt(x, y);
         SetHoverDivider(divider, now);
-        if (divider is null && _scrollbar.Hover(x, y, now)) { _links.Hover(false, x, y, now); return; } // reveals the scrollbar (Panes/WindowScrollbar.cs)
+        if (divider is null && _scrollbar.Hover(x, y, now)) { _links.Hover(false, x, y, now); _stickyHeaders.Hover(-1, -1); return; } // reveals the scrollbar (Panes/WindowScrollbar.cs)
+        if (divider is null && _stickyHeaders.Hover(x, y)) { _links.Hover(false, x, y, now); return; } // a sticky command header (Panes/WindowStickyHeaders.cs)
         if (_links.Hover(divider is null, x, y, now)) return; // armed link / prompt gutter set the cursor (WindowFeatures/WindowLinks.cs)
         if (divider is not null) SetCursor(divider.Axis == SplitAxis.Horizontal ? _cursorEw : _cursorNs);
         else if (PaneAt(x, y) is { } over)
@@ -1375,10 +1388,12 @@ internal sealed unsafe class TermWindow
     {
         bool left = button == Sdl.BUTTON_LEFT;
         if (left && (_notifications.BarsMouseDown(x, y) || _agentResume.MouseDown(x, y))) return true; // the info and notification bars, then the pill
+        if (left && _agentTurns.MouseDown(x, y)) return true; // an agent pill: its turn's changes (Agents/WindowAgentTurns.cs)
         if (left && _exitHold.MouseDown(x, y)) return true; // Windowing/ExitHoldFlow.cs
         if (_chrome.MouseDown(button, clicks, x, y, now)) return true; // Chrome/WindowChrome.cs
         if (_teammates.MouseDown(button, x, y)) return true; // pills: open / park a teammate (Teammates/WindowTeammates.cs)
         if (left && _broadcast.MouseDown(x, y)) return true; // the BROADCAST pill's ✕ (Windowing/WindowBroadcast.cs)
+        if (left && _recording.MouseDown(x, y)) return true; // a REC pill stops its recording (Recording/WindowRecording.cs)
 
         if (left && DividerAt(x, y) is { } divider)
         {
@@ -1387,6 +1402,7 @@ internal sealed unsafe class TermWindow
             return true;
         }
         if (left && _scrollbar.MouseDown(x, y, now)) return true; // a tick, or the thumb (Panes/WindowScrollbar.cs)
+        if (left && _stickyHeaders.MouseDown(x, y, now)) return true; // a sticky command header: go to its prompt (Panes/WindowStickyHeaders.cs)
         return left && _links.TryGutterClick(x, y); // select a command's output (WindowFeatures/WindowLinks.cs)
     }
 
@@ -1621,6 +1637,7 @@ internal sealed unsafe class TermWindow
         _selecting = null;
         _mouseReportPane = null;
         _scrollbar.Forget(null);
+        _stickyHeaders.Forget(null);
         _hoverDivider = _dragDivider = null;
     }
 
@@ -1640,6 +1657,7 @@ internal sealed unsafe class TermWindow
         if (_selecting == pane) _selecting = null;
         if (_mouseReportPane == pane) _mouseReportPane = null;
         _scrollbar.Forget(pane);
+        _stickyHeaders.Forget(pane);
         _search.Detach(pane);
         _tabCtl.ForgetOutgoing(pane);
         // The pane may live on in another window: drop this window's hover / scroll state for it.
@@ -1747,6 +1765,7 @@ internal sealed unsafe class TermWindow
     internal bool HoldsFloodFrame(long now) => _frames.IsHolding(now);
     internal int FloodFrameWakeMs(long now) => _frames.WakeMs(now);
     internal int ProgressWakeMs(long now) => _progress.WakeMs(now);
+    internal int RecordingWakeMs(long now) => _recording.WakeMs(now);
     internal int ScreensaverWakeMs(long now) => _screensaver.WakeMs(now);
     internal int TeammateWakeMs(long now) => _teammates.WakeMs(now);
     internal void FlushPendingKeyIfDue(long now) => _keyInput.FlushPendingKeyIfDue(now);
@@ -1944,6 +1963,7 @@ internal sealed unsafe class TermWindow
         _integrations.AddCommands(list); // Git: …, GitHub: … for the focused pane
         _worktrees.AddCommands(list); // New Agent Worktree…, Git: Worktrees…, Finish, Clean Up (Worktrees/WindowWorktrees.cs)
         _review.AddCommands(list); // Git: Compare with main
+        _agentTurns.AddCommands(list); // Show What This Agent Changed, Undo This Turn… (Agents/WindowAgentTurns.cs)
         _containers.AddCommands(list); // Dev Container: Open, Rebuild
         list.Add(new Command
         {
@@ -1975,6 +1995,35 @@ internal sealed unsafe class TermWindow
     Settings IScreensaverWindow.Settings => _settings;
     ColorScheme IScreensaverWindow.Scheme => Scheme;
     bool IScreensaverWindow.IsFocused => _windowFocused;
+    bool IScreensaverWindow.OnBattery => _app.OnBattery(Now);
+
+    int IScreensaverWindow.ScreenGlyphAt(float x, float y)
+    {
+        if (PaneAt(x, y) is not { } pane) return 0;
+        lock (_lock)
+        {
+            var (col, row, _) = CellAt(pane, x, y);
+            var cell = pane.Term.GetVisibleRow(row).CellAt(col);
+            return (cell.Flags & (CellAttributes.WideTrail | CellAttributes.Hidden)) != 0 ? 0 : cell.Rune;
+        }
+    }
+
+    (int Working, int Done, int Idle) IScreensaverWindow.AgentCounts()
+    {
+        int working = 0, done = 0, idle = 0;
+        foreach (var tab in _tabs.Items)
+        {
+            if (tab.Layout is null) continue;
+            foreach (var p in tab.Layout.LeafList)
+                switch (p.Agent.State)
+                {
+                    case AgentState.Working: working++; break;
+                    case AgentState.Done: done++; break;
+                    case AgentState.Idle: idle++; break;
+                }
+        }
+        return (working, done, idle);
+    }
     bool IScreensaverWindow.IsHidden => (Sdl.GetWindowFlags(_window) & (Sdl.WINDOW_MINIMIZED | Sdl.WINDOW_HIDDEN | Sdl.WINDOW_OCCLUDED)) != 0;
 
     bool IScreensaverWindow.NeedsAttention(long now)
@@ -2193,6 +2242,7 @@ internal sealed unsafe class TermWindow
             (pane.Term.CellPixelWidth, pane.Term.CellPixelHeight) = (_fonts.CellWidth, _fonts.CellHeight); // image sizing
             if (resize) pane.Term.Resize(cols, rows);
         }
+        if (resize) pane.Recorder?.Resize(cols, rows); // an "r" event (Recording/WindowRecording.cs)
         if (resize) pane.Pty.Resize(cols, rows, r.W, r.H - strip);
         return resize;
     }
