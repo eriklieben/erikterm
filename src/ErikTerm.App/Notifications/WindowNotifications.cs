@@ -77,6 +77,7 @@ internal sealed class WindowNotifications(INotificationWindow window, INotificat
     private readonly List<FinishedCommandNotice> _finished = [];
     private int _version = -1;
     private long _hideAt = long.MaxValue, _ageAt = long.MaxValue;
+    private bool _barSticky; // the notification bar shows something that needs the user (an agent waiting)
     private long _elsewhereHiddenAt = long.MinValue; // ✕ on the other-tabs bar: nothing older shows there again
     private int _paneStamp;
     private (int Top, int Bottom) _reserve;
@@ -178,6 +179,7 @@ internal sealed class WindowNotifications(INotificationWindow window, INotificat
         var settings = process.Settings;
         var scope = BarScope;
         var item = settings.NotificationBar ? c.BarItem(now, settings.NotificationBarTimeoutMs, out _hideAt, scope) : null;
+        _barSticky = item?.Sticky ?? false;
         int elsewhere = scope is { } counted ? c.CountElsewhere(counted) : 0;
         if (item is null && settings.NotificationBar && scope is { } s &&
             c.NewestElsewhere(now, settings.NotificationBarTimeoutMs, _elsewhereHiddenAt, s, out _hideAt) is not null)
@@ -256,6 +258,12 @@ internal sealed class WindowNotifications(INotificationWindow window, INotificat
     // ---- Drawing (hooks from DrawOverlays) ----------------------------------------------------------
 
     public bool AnyBarVisible(long now) => infoBar.IsVisible(now) || _bar.IsVisible(now);
+
+    /// <summary>
+    /// A bar the user must act on: a question (the info bar: OSC 52, remote control, git…) or a sticky notification (an
+    /// agent waiting). "Claude finished" and other news don't count: the screensaver shows those itself.
+    /// </summary>
+    public bool NeedsUser(long now) => infoBar.IsVisible(now) || _barSticky && _bar.IsVisible(now);
 
     /// <summary>The bars, in window pixels; <paramref name="tabBar"/> is the room the tab bar takes.</summary>
     public void DrawBars(DrawList dl, int windowWidth, int windowHeight, Padding pad, int tabBar, long now)

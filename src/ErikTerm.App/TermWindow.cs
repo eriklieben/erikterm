@@ -1960,9 +1960,10 @@ internal sealed unsafe class TermWindow
         list.Add(new Command
         {
             Id = "screensaver", Category = "Window", Title = "Start Screensaver", Icon = Icons.Eye,
-            Detail = "digital rain until a key or the mouse",
+            Detail = "the kind you picked, until a key or the mouse",
             Run = () => _screensaver.Start(Now),
         });
+        _screensaver.AddCommands(list); // Screensaver: Digital Rain / Binary Rain / … / Dim, the clock
     }
 
     // ==== Screensaver (Windowing/WindowScreensaver.cs) ==========================================
@@ -2000,6 +2001,31 @@ internal sealed unsafe class TermWindow
         }
     }
 
+    string? IScreensaverWindow.SaveSettings(IReadOnlyList<(string Key, string Literal)> values)
+    {
+        try
+        {
+            string path = _configPath;
+            string text = File.Exists(path) ? File.ReadAllText(path) : "";
+            foreach (var (key, literal) in values) text = TomlEditor.Set(text, key, literal);
+            if (Path.GetDirectoryName(path) is { Length: > 0 } dir) Directory.CreateDirectory(dir);
+            File.WriteAllText(path, text);
+            _app.OnConfigChanged(); // the watcher would too; this doesn't wait for it
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ex.Message;
+        }
+    }
+
+    void IScreensaverWindow.DonePanes(List<(RectF Rect, string Who)> into)
+    {
+        foreach (var p in VisiblePanes())
+            if (p.Agent.State == AgentState.Done)
+                into.Add((p.Target, $"{p.Agent.Name} in {Path.GetFileName(WindowAgents<Pane>.PaneDirName(p).TrimEnd('/', '\\'))}")); // the folder's name, not its path
+    }
+
     (int Working, int Done, int Idle) IScreensaverWindow.AgentCounts()
     {
         int working = 0, done = 0, idle = 0;
@@ -2020,7 +2046,7 @@ internal sealed unsafe class TermWindow
 
     bool IScreensaverWindow.NeedsAttention(long now)
     {
-        if (_notifications.AnyBarVisible(now)) return true; // a notification or question bar
+        if (_notifications.NeedsUser(now)) return true; // a question bar, or a notification that needs the user (not "finished")
         foreach (var tab in _tabs.Items)
         {
             if (tab.Layout is null) continue;

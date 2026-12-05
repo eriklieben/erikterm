@@ -120,12 +120,11 @@ public class DigitalRainTests
     }
 
     [Test]
-    public async Task PinnedScreenTextStaysAndBlanksKeepTheRainsCharacters()
+    public async Task PinnedScreenTextStaysAndBlanksStayDark()
     {
         // Arrange
         var rain = new DigitalRain(seed: 4, RainGlyphs.Screen);
         rain.Resize(3, 1);
-        int blank = rain.Glyph(2, 0);
 
         // Act
         rain.Pin((c, _) => c switch { 0 => 'A', 1 => 'b', _ => ' ' });
@@ -133,8 +132,22 @@ public class DigitalRainTests
 
         // Assert
         await Assert.That((rain.Glyph(0, 0), rain.Glyph(1, 0))).IsEqualTo(('A', 'b'));
-        await Assert.That(rain.Glyph(2, 0)).IsNotEqualTo(' ');
-        await Assert.That(blank).IsGreaterThan(0x20);
+        await Assert.That(rain.Glyph(2, 0)).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task AScreenWithHardlyAnyTextKeepsTheRainsCharacters()
+    {
+        // Arrange: one character in 100 cells, under MinTextShare
+        var rain = new DigitalRain(seed: 4, RainGlyphs.Screen);
+        rain.Resize(10, 10);
+
+        // Act
+        rain.Pin((c, r) => c == 0 && r == 0 ? 'A' : ' ');
+
+        // Assert
+        await Assert.That(rain.Glyph(0, 0)).IsEqualTo('A');
+        await Assert.That(rain.Glyph(5, 5)).IsGreaterThan(0x20);
     }
 
     [Test]
@@ -171,9 +184,25 @@ public class ScreensaverTests
         public (int, int, int) Agents;
         public int ScreenGlyphAt(float x, float y) => 0;
         public (int Working, int Done, int Idle) AgentCounts() => Agents;
+        public void DonePanes(List<(RectF Rect, string Who)> into) { }
+        public readonly List<(string Key, string Literal)> Saved = [];
+        public readonly List<string> Toasts = [];
+        /// <summary>Applies what was saved to <see cref="Settings"/> right away (a reload), or leaves it for later.</summary>
+        public bool ReloadAtOnce = true;
+        public string? SaveSettings(IReadOnlyList<(string Key, string Literal)> values)
+        {
+            Saved.AddRange(values);
+            if (ReloadAtOnce) Reload();
+            return null;
+        }
+        public void Reload()
+        {
+            var text = string.Join("\n", Saved.Select(v => $"{v.Key} = {v.Literal}"));
+            Settings = SettingsLoader.Parse($"screensaver_after = {Settings.ScreensaverAfterMinutes}\n{text}").Settings;
+        }
         public bool NeedsAttention(long now) => Attention;
         public void Redraw() { }
-        public void Toast(ToastKind kind, string title, string? detail = null) { }
+        public void Toast(ToastKind kind, string title, string? detail = null) => Toasts.Add(title);
     }
 
     /// <summary>A screensaver whose idle time counts from <paramref name="start"/>.</summary>
@@ -506,6 +535,141 @@ public class ScreensaverTests
     }
 
     [Test]
+    public async Task DimRedrawsOnceASecond()
+    {
+        // Arrange
+        var w = new FakeWindow(1) { Settings = new() { ScreensaverAfterMinutes = 1, ScreensaverStyle = "dim" } };
+        var s = At(w, 0);
+
+        // Act
+        s.Tick(Minute);
+        s.Tick(Minute + 10);
+
+        // Assert
+        await Assert.That(s.IsDim).IsTrue();
+        await Assert.That(s.WakeMs(Minute + 10)).IsEqualTo(WindowScreensaver.DimFrameMs - 10);
+    }
+
+    [Test]
+    public async Task TheCaptionsDriftWithinRangeAndDontRepeatForAnHour()
+    {
+        // Act
+        var spots = Enumerable.Range(0, 63).Select(m => WindowScreensaver.Drift(m, range: 24)).ToList();
+
+        // Assert
+        await Assert.That(spots.All(p => MathF.Abs(p.X) <= 24 && MathF.Abs(p.Y) <= 24)).IsTrue();
+        await Assert.That(spots.Distinct().Count()).IsEqualTo(63);
+        await Assert.That(WindowScreensaver.Drift(63, 24)).IsEqualTo(spots[0]);
+    }
+
+    [Test]
+    [Arguments(0, null)]
+    [Arguments(1, "ready: Claude in api")]
+    [Arguments(2, "ready: Claude in api, Codex in web")]
+    [Arguments(4, "ready: Claude in api, Codex in web +2")]
+    public async Task DimNamesTheFinishedAgents(int count, string? expected)
+    {
+        // Arrange
+        string[] who = ["Claude in api", "Codex in web", "Copilot in cli", "Claude in docs"];
+        var done = who.Take(count).Select(w => (new RectF(0, 0, 10, 10), w)).ToList();
+
+        // Act
+        string? text = WindowScreensaver.DoneNames(done);
+
+        // Assert
+        await Assert.That(text).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task StyleSetting()
+    {
+        // Act
+        var dim = SettingsLoader.Parse("screensaver_style = \"dim\"");
+        var wrong = SettingsLoader.Parse("screensaver_style = \"pipes\"");
+
+        // Assert
+        await Assert.That(dim.Settings.ScreensaverStyle).IsEqualTo("dim");
+        await Assert.That(wrong.Diagnostics).IsNotEmpty();
+        await Assert.That(new Settings().ScreensaverStyle).IsEqualTo("rain");
+    }
+
+    [Test]
+    public async Task ThePaletteOffersEachKindAndMarksTheCurrentOne()
+    {
+        // Arrange
+        var w = new FakeWindow(1);
+        var s = new WindowScreensaver(w);
+        var list = new List<Command>();
+
+        // Act
+        s.AddCommands(list);
+
+        // Assert
+        var titles = list.Select(c => c.Title).ToList();
+        await Assert.That(titles).Contains("Screensaver: Digital Rain  (current)");
+        await Assert.That(titles).Contains("Screensaver: Dim");
+        await Assert.That(titles).Contains("Screensaver Clock: On  (now off)");
+        await Assert.That(list.Count).IsEqualTo(WindowScreensaver.Kinds.Length + 1);
+        await Assert.That(titles).Contains("Screensaver: Aquarium");
+    }
+
+    [Test]
+    public async Task PickingAKindSavesItAndPreviewsIt()
+    {
+        // Arrange
+        var w = new FakeWindow(15);
+        var s = new WindowScreensaver(w);
+        var list = new List<Command>();
+        s.AddCommands(list);
+
+        // Act
+        list.Single(c => c.Title.StartsWith("Screensaver: Dim", StringComparison.Ordinal)).Run!();
+
+        // Assert
+        await Assert.That(w.Saved).Contains(("screensaver_style", "\"dim\""));
+        await Assert.That(w.Settings.ScreensaverStyle).IsEqualTo("dim");
+        await Assert.That(s.Active).IsTrue();
+        await Assert.That(w.Toasts.Single()).IsEqualTo("Screensaver: Dim");
+    }
+
+    [Test]
+    public async Task ThePreviewWaitsForTheReload()
+    {
+        // Arrange
+        var w = new FakeWindow(15) { ReloadAtOnce = false };
+        var s = new WindowScreensaver(w);
+        var list = new List<Command>();
+        s.AddCommands(list);
+        list.Single(c => c.Title.StartsWith("Screensaver: Binary Rain", StringComparison.Ordinal)).Run!();
+        bool before = s.Active;
+
+        // Act
+        w.Reload();
+        s.Tick(Environment.TickCount64);
+
+        // Assert
+        await Assert.That(before).IsFalse();
+        await Assert.That(s.Active).IsTrue();
+        await Assert.That(w.Settings.ScreensaverGlyphs).IsEqualTo("binary");
+    }
+
+    [Test]
+    public async Task EachKindIsCurrentOnlyAfterItsOwnSettings()
+    {
+        // Act
+        var matrix = WindowScreensaver.Kinds.Select(k =>
+        {
+            var applied = SettingsLoader.Parse(string.Join("\n", k.Values.Select(v => $"{v.Key} = {v.Literal}"))).Settings;
+            return WindowScreensaver.Kinds.Select(other => other.IsCurrent(applied)).ToArray();
+        }).ToArray();
+
+        // Assert: the identity matrix
+        for (int i = 0; i < matrix.Length; i++)
+            for (int j = 0; j < matrix.Length; j++)
+                await Assert.That(matrix[i][j]).IsEqualTo(i == j);
+    }
+
+    [Test]
     public async Task ScreensaverAfterSetting()
     {
         // Act
@@ -527,5 +691,101 @@ public class ScreensaverTests
 
         // Assert
         await Assert.That(s.ScreensaverAfterMinutes).IsEqualTo(0);
+    }
+}
+
+/// <summary>The starfield and aquarium screensavers' models (ErikTerm.Ui/Starfield.cs, Aquarium.cs).</summary>
+public class StarfieldAndAquariumTests
+{
+    [Test]
+    public async Task StarsComeCloserAndStartAgainFarAway()
+    {
+        // Arrange
+        var field = new Starfield(seed: 1, count: 50);
+        field.Reset();
+        float before = field.Stars[0].Z;
+
+        // Act
+        field.Step(100, aspect: 1.5f);
+        float after = field.Stars[0].Z;
+        for (int i = 0; i < 200; i++) field.Step(100, aspect: 1.5f);
+
+        // Assert
+        await Assert.That(after < before || after == 1).IsTrue();
+        foreach (var s in field.Stars.ToArray()) await Assert.That(s.Z).IsGreaterThan(Starfield.Near);
+    }
+
+    [Test]
+    public async Task AFinishedAgentsStarsAreBlue()
+    {
+        // Arrange
+        var field = new Starfield(seed: 2, count: 400);
+        field.Agents(working: 0, done: 1, idle: 0);
+
+        // Act
+        field.Reset();
+        var tints = field.Stars.ToArray().Select(s => s.Tint).Distinct().ToList();
+
+        // Assert
+        await Assert.That(tints).Contains(Starfield.Tint.Done);
+        await Assert.That(tints).DoesNotContain(Starfield.Tint.Working);
+    }
+
+    [Test]
+    public async Task EachAgentHasAFishAndAFinishedOneRisesToTheTop()
+    {
+        // Arrange
+        var tank = new Aquarium(seed: 3);
+        tank.Resize(80, 30);
+
+        // Act
+        tank.Agents(working: 2, done: 1, idle: 0);
+        for (int i = 0; i < 300; i++) tank.Step(100);
+
+        // Assert
+        await Assert.That(tank.AllFish.Count(f => f.Kind == Aquarium.Kind.Working)).IsEqualTo(2);
+        var done = tank.AllFish.Single(f => f.Kind == Aquarium.Kind.Done);
+        await Assert.That(done.Y).IsEqualTo(1f);
+        foreach (var f in tank.AllFish) await Assert.That(f.X).IsBetween(-8f, 81f);
+    }
+
+    [Test]
+    public async Task AnEmptyTankDoesNothing()
+    {
+        // Arrange
+        var tank = new Aquarium(seed: 4);
+        tank.Agents(1, 0, 0);
+
+        // Act
+        tank.Step(100);
+        tank.Resize(0, 0);
+        tank.Step(100);
+
+        // Assert
+        await Assert.That(tank.Bubbles).IsEmpty();
+    }
+
+    [Test]
+    public async Task WeedNeverDividesByZero()
+    {
+        // Act
+        var heights = Enumerable.Range(0, 22).Select(Aquarium.WeedHeight).ToList();
+
+        // Assert
+        await Assert.That(heights.Max()).IsEqualTo(3);
+        await Assert.That(heights.Count(h => h > 0)).IsGreaterThan(2);
+    }
+
+    [Test]
+    [Arguments("starfield")]
+    [Arguments("aquarium")]
+    public async Task TheStylesAreSettings(string style)
+    {
+        // Act
+        var parsed = SettingsLoader.Parse($"screensaver_style = \"{style}\"");
+
+        // Assert
+        await Assert.That(parsed.Diagnostics).IsEmpty();
+        await Assert.That(parsed.Settings.ScreensaverStyle).IsEqualTo(style);
     }
 }
