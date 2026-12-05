@@ -16,7 +16,8 @@ public interface IPtySink
 /// can never block the caller (the UI thread for keys and pastes, a reader thread for terminal replies). The queue is a
 /// byte ring that grows up to <see cref="Capacity"/>; what doesn't fit is dropped whole (a paste is never cut in half).
 /// Terminal replies (DA, DSR, OSC queries) are only queued while less than <see cref="ReplyLimit"/> is waiting: a program
-/// that floods queries without reading the answers gets the first 64 KB and no more.
+/// that floods queries without reading the answers gets the first 64 KB and no more. Input can be held back while replies
+/// still go out (<see cref="Hold"/>, <see cref="Release"/>): for a child that is still starting.
 /// </summary>
 public sealed class PtyWriter : IDisposable
 {
@@ -32,6 +33,7 @@ public sealed class PtyWriter : IDisposable
     private byte[] _ring = new byte[4096];
     private int _head, _count;
     private bool _closed, _gone, _writing;
+    private MemoryStream? _held; // input waiting for Release while the writer holds it; null when not holding
     private Thread? _thread;
     private long _droppedBytes, _droppedReplies, _written;
 
@@ -46,8 +48,8 @@ public sealed class PtyWriter : IDisposable
     public int Capacity { get; }
     public int ReplyLimit { get; }
 
-    /// <summary>Bytes queued and not yet taken by the child.</summary>
-    public int Pending { get { lock (_sync) return _count; } }
+    /// <summary>Bytes queued (held ones included) and not yet taken by the child.</summary>
+    public int Pending { get { lock (_sync) return _count + (int)(_held?.Length ?? 0); } }
     /// <summary>Input bytes dropped because the queue was full (the child isn't reading).</summary>
     public long DroppedBytes => Interlocked.Read(ref _droppedBytes);
     /// <summary>Terminal replies dropped because <see cref="ReplyLimit"/> was already waiting.</summary>
@@ -61,32 +63,72 @@ public sealed class PtyWriter : IDisposable
     /// <summary>Queues a terminal reply. False when it was dropped (<see cref="ReplyLimit"/> waiting, or the child is gone).</summary>
     public bool WriteReply(ReadOnlySpan<byte> data) => Enqueue(data, ReplyLimit, reply: true);
 
+    /// <summary>Whether input is being held back (<see cref="Hold"/>) until <see cref="Release"/>.</summary>
+    public bool Holding { get { lock (_sync) return _held is not null; } }
+
+    /// <summary>
+    /// Holds input back: what <see cref="Write"/> queues from now on waits until <see cref="Release"/>, while terminal
+    /// replies still go out at once (a starting console host can wait for an answer to its queries). For a child that
+    /// would lose input arriving while it starts (<see cref="StartupInput"/>).
+    /// </summary>
+    public void Hold()
+    {
+        lock (_sync)
+        {
+            if (!_closed && !_gone) _held ??= new MemoryStream();
+        }
+    }
+
+    /// <summary>Queues what was held, in order, after the replies sent meanwhile, and stops holding. Does nothing when not holding.</summary>
+    public void Release()
+    {
+        lock (_sync)
+        {
+            if (_held is not { } held) return;
+            _held = null;
+            if (_closed || _gone || held.Length == 0) return;
+            Append(held.GetBuffer().AsSpan(0, (int)held.Length));
+        }
+    }
+
     private bool Enqueue(ReadOnlySpan<byte> data, int limit, bool reply)
     {
         if (data.IsEmpty) return true;
         lock (_sync)
         {
             if (_closed || _gone) return false;
-            if ((long)_count + data.Length > limit)
+            long waiting = _count + (reply ? 0 : _held?.Length ?? 0);
+            if (waiting + data.Length > limit)
             {
                 if (reply) _droppedReplies++;
                 else _droppedBytes += data.Length;
                 return false;
             }
-            EnsureRoom(_count + data.Length);
-            int tail = (_head + _count) % _ring.Length;
-            int first = Math.Min(data.Length, _ring.Length - tail);
-            data[..first].CopyTo(_ring.AsSpan(tail));
-            data[first..].CopyTo(_ring);
-            _count += data.Length;
-            if (_thread is null)
+            if (!reply && _held is not null)
             {
-                _thread = new Thread(Run) { IsBackground = true, Name = _name };
-                _thread.Start();
+                _held.Write(data);
+                return true;
             }
-            else Monitor.Pulse(_sync);
+            Append(data);
         }
         return true;
+    }
+
+    /// <summary>Puts <paramref name="data"/> at the end of the ring and wakes the writer thread (started on first use). Under the lock.</summary>
+    private void Append(ReadOnlySpan<byte> data)
+    {
+        EnsureRoom(_count + data.Length);
+        int tail = (_head + _count) % _ring.Length;
+        int first = Math.Min(data.Length, _ring.Length - tail);
+        data[..first].CopyTo(_ring.AsSpan(tail));
+        data[first..].CopyTo(_ring);
+        _count += data.Length;
+        if (_thread is null)
+        {
+            _thread = new Thread(Run) { IsBackground = true, Name = _name };
+            _thread.Start();
+        }
+        else Monitor.Pulse(_sync);
     }
 
     /// <summary>Grows the ring (doubling) so <paramref name="needed"/> bytes fit; the queued bytes move to the front.</summary>
@@ -197,7 +239,8 @@ public sealed class PtyWriter : IDisposable
                     Monitor.Wait(_sync, (int)Math.Max(1, deadline - Environment.TickCount64));
             }
             _closed = true;
-            _droppedBytes += _count;
+            _droppedBytes += _count + (_held?.Length ?? 0);
+            _held = null;
             // The chunk being written (if any) finishes; the thread drops the rest and exits after it.
             if (!_writing) { _count = 0; _head = 0; }
             thread = _thread;

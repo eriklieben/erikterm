@@ -57,6 +57,28 @@ public class PlatformTests
     }
 
     [Test]
+    [RunOn(OS.Windows)] // a console program that is still starting loses input waiting for it; a Unix pty keeps it
+    public async Task Text_typed_into_a_new_pane_at_once_arrives_whole()
+    {
+        // Arrange: Git for Windows' sh (the MSYS2 runtime) dropped what came while it started: "claude" ran as "laude".
+        await using var run = AppRun.Start(new Scenario { Script = "wait-file:done\nclose-window" });
+
+        // Act: each line is sent the moment its pane exists, long before its shell has printed a prompt.
+        string right = (await run.CliAsync("split-pane", "--right")).Trim();
+        await run.CliAsync("send-text", "--no-paste", "--pane-id", right, "echo typed-$((6*7))\r");
+        string below = (await run.CliAsync("split-pane", "--bottom", "--pane-id", right)).Trim();
+        await run.CliAsync("send-text", "--no-paste", "--pane-id", below, "echo typed-$((6*8))\r");
+        string rightText = await run.WaitForTextAsync("typed-42", ["--pane-id", right], 30_000);
+        string belowText = await run.WaitForTextAsync("typed-48", ["--pane-id", below], 30_000);
+
+        // Assert: the whole command ran, first character included (Pty/StartupInput.cs held it until the prompt).
+        await Assert.That(rightText).Contains("echo typed-$((6*7))");
+        await Assert.That(belowText).Contains("echo typed-$((6*8))");
+        run.Release("done");
+        await Checks.CleanExitAsync(run);
+    }
+
+    [Test]
     [RunOn(OS.Windows | OS.MacOs)] // Linux looks fonts up with fontconfig, which every scenario already does
     public async Task Fonts_come_from_the_platform_lookup_with_fallbacks()
     {
