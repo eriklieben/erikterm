@@ -135,6 +135,8 @@ internal sealed class FakeFeatureWindow : IRecentWindow, IIpcWindow, ITmuxWindow
     public void OpenPalette(List<Command> commands, CommandPalette.Options options) => Palette = (commands, options);
     public string[] ShortcutFor(ActionSpec action) => [];
     public void OpenMenu(List<ContextMenu.Item> items, float x, float y) { }
+    public void RequestClose(Pane pane) { }
+    public void CopyText(string text, string what) { }
     public string? ShortcutText(string action) => null;
 
     // ---- The feature-specific windows ----------------------------------------------------------

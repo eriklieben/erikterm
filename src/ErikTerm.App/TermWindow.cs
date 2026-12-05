@@ -1488,6 +1488,7 @@ internal sealed unsafe class TermWindow
         // Quick select labels and the pane picker sit on the current view: scrolling under them would misplace them.
         if (_quickSelect.IsOpen || _paneSelect.IsOpen) return true;
         if (_tabBar.HandleWheel(lines, precise, x, y)) { _redraw = true; return true; } // an overflowing tab bar scrolls (Ui/TabBar.cs)
+        if (_teammates.HandleWheel(lines, x, y)) return true; // an overflowing teammate strip scrolls (Teammates/WindowTeammates.cs)
         return false;
     }
 
@@ -1741,6 +1742,7 @@ internal sealed unsafe class TermWindow
     internal int FloodFrameWakeMs(long now) => _frames.WakeMs(now);
     internal int ProgressWakeMs(long now) => _progress.WakeMs(now);
     internal int ScreensaverWakeMs(long now) => _screensaver.WakeMs(now);
+    internal int TeammateWakeMs(long now) => _teammates.WakeMs(now);
     internal void FlushPendingKeyIfDue(long now) => _keyInput.FlushPendingKeyIfDue(now);
     internal int PendingKeyWakeMs(long now) => _keyInput.PendingKeyWakeMs(now);
     internal void OnInternalError(string? logPath, long now) => _errors.OnInternalError(logPath, now);
@@ -2501,6 +2503,8 @@ internal sealed unsafe class TermWindow
     void ITeammateWindow<Pane>.DefaultCursor() => SetCursor(_cursorDefault);
     string[] ITeammateWindow<Pane>.ShortcutFor(ActionSpec action) => _commands.ShortcutFor(action);
     void ITeammateWindow<Pane>.OpenMenu(List<ContextMenu.Item> items, float x, float y) => _menu.Open(items, x, y, _theme, Now);
+    void ITeammateWindow<Pane>.RequestClose(Pane pane) => _closeConfirm.RequestClosePane(pane);
+    void ITeammateWindow<Pane>.CopyText(string text, string what) => Clipboard.Copy(this, text, what);
 
     // ---- IWorktreeWindow (Worktrees/WindowWorktrees.cs): launches open through WindowFeatures/WindowLaunches.cs ----
 

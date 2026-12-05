@@ -207,7 +207,7 @@ public class TeammateLayoutTests
         var order = new List<P>();
 
         // Act
-        TeamRoster.OpenFirst(mates, p => !p.LayoutHidden, order);
+        TeamRoster.OverflowOrder(mates, p => !p.LayoutHidden, _ => false, order);
 
         // Assert
         await Assert.That(order.Select(p => p.Id)).IsEquivalentTo([4, 6, 2, 3, 5], CollectionOrdering.Matching);
@@ -238,6 +238,75 @@ public class TeammateLayoutTests
 
         // Assert
         await Assert.That(label).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task WaitingTeammatesComeRightAfterTheOpenedOnes()
+    {
+        // Arrange: 4 is opened; 3 and 6 are parked and wait for the user (6 opened would stay with the opened ones).
+        var mates = Enumerable.Range(2, 5).Select(id => new P(id, new Teammate { LeadId = 1, Parked = id != 4 })).ToList();
+        var waiting = new HashSet<int> { 3, 4, 6 };
+        var order = new List<P>();
+
+        // Act
+        TeamRoster.OverflowOrder(mates, p => !p.LayoutHidden, p => waiting.Contains(p.Id), order);
+
+        // Assert
+        await Assert.That(order.Select(p => p.Id)).IsEquivalentTo([4, 3, 6, 2, 5], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    [Arguments("waiting for you", "$0.42 · 31% context", "waiting for you · $0.42 · 31% context")]
+    [Arguments("working", "", "working")]
+    [Arguments(null, "$0.10", "$0.10")]
+    [Arguments(null, "", null)]
+    public async Task TooltipDetailJoinsStateAndUsage(string? state, string usage, string? expected)
+    {
+        // Act
+        var tip = ErikTerm.App.Teammates.TeammateTooltip.For("road-markings", state, usage, parked: true, shortcut: null);
+
+        // Assert
+        await Assert.That(tip.Title).IsEqualTo("road-markings");
+        await Assert.That(tip.Detail).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments(true, "Ctrl+Shift+1", "Click to open beside the lead · Ctrl+Shift+1")]
+    [Arguments(false, null, "Click to park")]
+    public async Task TooltipHintSaysWhatAClickDoes(bool parked, string? shortcut, string expected)
+    {
+        // Act
+        var tip = ErikTerm.App.Teammates.TeammateTooltip.For("alpha", "working", "", parked, shortcut);
+
+        // Assert
+        await Assert.That(tip.Hint).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments(300f, 200f, 400f, false, false)]
+    [Arguments(500f, 300f, 400f, true, false)]
+    [Arguments(600f, 450f, 400f, true, true)]
+    public async Task PillsGoCompactBeforeTheyOverflow(float full, float compact, float room, bool expectCompact, bool expectOverflow)
+    {
+        // Act
+        var fit = ErikTerm.App.Teammates.PillFit.Choose(full, compact, room);
+
+        // Assert
+        await Assert.That((fit.Compact, fit.Overflow)).IsEqualTo((expectCompact, expectOverflow));
+    }
+
+    [Test]
+    [Arguments(-3, 5, 0)]
+    [Arguments(2, 5, 2)]
+    [Arguments(9, 5, 4)]
+    [Arguments(3, 0, 0)]
+    public async Task StripScrollKeepsAPillInView(int first, int count, int expected)
+    {
+        // Act
+        int clamped = ErikTerm.App.Teammates.StripScroll.Clamp(first, count);
+
+        // Assert
+        await Assert.That(clamped).IsEqualTo(expected);
     }
 
     [Test]
