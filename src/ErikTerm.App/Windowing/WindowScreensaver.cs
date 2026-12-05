@@ -347,12 +347,12 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
             // agents' line, which moves with the clock (Drift).
             uint night = Colors.Mix(scheme.Background, 0x000000, 0.75f); // the theme's background, most of the way to black
             dl.Rect(area, night, dimFade);
-            DrawCaptions(dl, area, night, doneColor, dimFade * DimTextAlpha, now, DoneNames(_done));
+            DrawCaptions(dl, area, night, doneColor, dimFade * DimTextAlpha, DoneNames(_done));
             return;
         }
         float fade = Math.Clamp((now - _startedAt) / (float)FadeInMs, 0, 1);
-        if (Style == "starfield") { DrawStars(dl, area, fade, now); return; }
-        if (Style == "aquarium") { DrawTank(dl, area, bg, rainColor, fade, now); return; }
+        if (Style == "starfield") { DrawStars(dl, area, fade); return; }
+        if (Style == "aquarium") { DrawTank(dl, area, rainColor, fade, now); return; }
         dl.Rect(area, bg, 0.97f * fade);
 
         float px = MathF.Round(th.UiPx * 1.15f);
@@ -384,7 +384,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
                 if (_rain.Glyph(c, r) is var glyph and not 0) dl.Glyph(glyph, x, baseline, px, color, b * fade);
             }
         }
-        DrawCaptions(dl, area, bg, rainColor, fade, now);
+        DrawCaptions(dl, area, bg, rainColor, fade);
     }
 
     private float _aspect = 1;
@@ -403,7 +403,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
     }
 
     /// <summary>screensaver_style = "starfield": the theme's background, stars in its foreground streaking out of the middle; the agents' ones in their colors.</summary>
-    private void DrawStars(DrawList dl, RectF area, float fade, long now)
+    private void DrawStars(DrawList dl, RectF area, float fade)
     {
         var th = window.Theme;
         _aspect = area.W / MathF.Max(1, area.H);
@@ -421,14 +421,14 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
             if (s.Tint != Starfield.Tint.Plain) width *= 1.6f;
             dl.Capsule(cx + x0 * hw, cy + y0 * hh, cx + x1 * hw, cy + y1 * hh, width, color, b * fade);
         }
-        DrawCaptions(dl, area, sky, white, fade, now);
+        DrawCaptions(dl, area, sky, white, fade);
     }
 
     /// <summary>
     /// screensaver_style = "aquarium": an opaque tank (deep water darkening downward, faint light from the surface, sand
     /// and swaying weed) with fish in it, one per agent in its state's color plus a few plain ones in the scheme's.
     /// </summary>
-    private void DrawTank(DrawList dl, RectF area, uint bg, uint accent, float fade, long now)
+    private void DrawTank(DrawList dl, RectF area, uint accent, float fade, long now)
     {
         var th = window.Theme;
         var scheme = window.Scheme;
@@ -515,7 +515,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
                 x += cellW;
             }
         }
-        DrawCaptions(dl, area, deep, accent, fade, now);
+        DrawCaptions(dl, area, deep, accent, fade);
     }
 
     private static bool InAny(List<(RectF Rect, string Who)> panes, float x, float y)
@@ -536,7 +536,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
     }
 
     /// <summary>The time in the middle (screensaver_clock) and the agents' line near the bottom, each on a quiet backing.</summary>
-    private void DrawCaptions(DrawList dl, RectF area, uint bg, uint rainColor, float fade, long now, string? more = null)
+    private void DrawCaptions(DrawList dl, RectF area, uint bg, uint rainColor, float fade, string? more = null)
     {
         var th = window.Theme;
         uint text = window.Scheme.Foreground;
