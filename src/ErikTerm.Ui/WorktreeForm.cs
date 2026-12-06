@@ -98,7 +98,8 @@ public sealed class TextInput(int maxChars, bool multiline = false)
     }
 }
 
-public enum WorktreeField { Prompt, Arguments, Branch, Base }
+/// <summary>The form's fields. Model and Effort are choices (Tab or ←/→ cycle them), shown when the agent offers any.</summary>
+public enum WorktreeField { Prompt, Arguments, Branch, Base, Model, Effort }
 
 /// <summary>What the form knows when it opens.</summary>
 public sealed class WorktreeFormOptions
@@ -115,6 +116,9 @@ public sealed class WorktreeFormOptions
     public string? Setup { get; init; }
     public string? LastAgent { get; init; }
     public IReadOnlyDictionary<string, string>? RememberedArguments { get; init; }
+    /// <summary>Per agent: the model and effort last launched with (a choice that is no longer offered is dropped).</summary>
+    public IReadOnlyDictionary<string, string>? RememberedModels { get; init; }
+    public IReadOnlyDictionary<string, string>? RememberedEfforts { get; init; }
     /// <summary>Generated branch names for launches without a prompt.</summary>
     public int NameSeed { get; init; }
     /// <summary>worktree_open_in: Enter opens the agent here, Alt+Enter in the other place.</summary>
@@ -126,6 +130,9 @@ public sealed record WorktreeRequest(string Branch, string Directory, string Bas
 {
     /// <summary>Set: check out this pull request's head branch (fetched first) instead of creating <see cref="Branch"/> from <see cref="Base"/>.</summary>
     public PullRequestCheckout? PullRequest { get; init; }
+    /// <summary>The model and effort passed (null: the agent's own default).</summary>
+    public string? Model { get; init; }
+    public string? Effort { get; init; }
 }
 
 /// <summary>
@@ -135,10 +142,13 @@ public sealed record WorktreeRequest(string Branch, string Directory, string Bas
 public sealed class WorktreeForm
 {
     private const int PreviewPromptChars = 60;
+    private static readonly WorktreeField[] FocusOrder =
+        [WorktreeField.Prompt, WorktreeField.Model, WorktreeField.Effort, WorktreeField.Arguments, WorktreeField.Branch, WorktreeField.Base];
 
     private readonly WorktreeFormOptions _options;
     private readonly HashSet<string> _taken;
     private readonly Dictionary<string, string> _arguments = [];
+    private readonly Dictionary<string, (string? Model, string? Effort)> _choices = [];
     private int _nameSeed;
     private bool _branchEdited;
     private int _lookedUp, _lookingUp;
@@ -147,6 +157,13 @@ public sealed class WorktreeForm
     public TextInput Arguments { get; } = new(4096);
     public TextInput Branch { get; } = new(200);
     public TextInput Base { get; } = new(200);
+    /// <summary>What <see cref="Field"/> gives for a choice field: it takes no text.</summary>
+    private readonly TextInput _noText = new(0);
+
+    /// <summary>The model chosen; null: the agent's own default (no flag).</summary>
+    public string? Model { get; private set; }
+    /// <summary>The effort chosen; null: the agent's own default (no flag).</summary>
+    public string? Effort { get; private set; }
 
     public WorktreeField Focus { get; set; } = WorktreeField.Prompt;
     public int AgentIndex { get; private set; }
@@ -181,21 +198,56 @@ public sealed class WorktreeForm
         AgentIndex = last >= 0 ? last : 0;
         Base.Set(options.DefaultBase);
         LoadArguments();
+        LoadChoices();
         Recompute();
     }
 
+    /// <summary>A text field's input; a choice field (Model, Effort) has none.</summary>
     public TextInput Field(WorktreeField field) => field switch
     {
         WorktreeField.Prompt => Prompt,
         WorktreeField.Arguments => Arguments,
         WorktreeField.Branch => Branch,
-        _ => Base,
+        WorktreeField.Base => Base,
+        _ => _noText,
     };
 
+    public static bool IsChoice(WorktreeField field) => field is WorktreeField.Model or WorktreeField.Effort;
+
+    /// <summary>Whether the field is on the form: Model and Effort only when the agent offers choices.</summary>
+    public bool IsShown(WorktreeField field) => field switch
+    {
+        WorktreeField.Model => Agent?.OffersModels == true,
+        WorktreeField.Effort => Agent?.OffersEfforts == true,
+        _ => true,
+    };
+
+    /// <summary>A choice field's choices: null (the agent's default) first, then the configured ones.</summary>
+    public IReadOnlyList<string?> Choices(WorktreeField field)
+    {
+        var offered = field switch
+        {
+            WorktreeField.Model when IsShown(field) => Agent!.Models,
+            WorktreeField.Effort when IsShown(field) => Agent!.Efforts,
+            _ => [],
+        };
+        return offered.Count == 0 ? [] : [null, .. offered];
+    }
+
+    /// <summary>A choice field's value: <see cref="Model"/> or <see cref="Effort"/>.</summary>
+    public string? Choice(WorktreeField field) => field == WorktreeField.Effort ? Effort : Model;
+
+    /// <summary>Moves to the next (or previous) field on the form, skipping hidden ones.</summary>
     public void MoveFocus(int delta)
     {
-        const int count = 4;
-        Focus = (WorktreeField)(((int)Focus + delta + count) % count);
+        int at = Array.IndexOf(FocusOrder, Focus);
+        for (int step = 0; step < FocusOrder.Length; step++)
+        {
+            at = (at + delta + FocusOrder.Length) % FocusOrder.Length;
+            if (!IsShown(FocusOrder[at])) continue;
+            Focus = FocusOrder[at];
+            return;
+        }
     }
 
     public void CycleAgent(int delta) => SelectAgent(AgentIndex + delta);
@@ -204,9 +256,45 @@ public sealed class WorktreeForm
     {
         if (Agent is not { } agent) return;
         _arguments[agent.Key] = Arguments.Text;
+        _choices[agent.Key] = (Model, Effort);
         AgentIndex = (index % _options.Agents.Count + _options.Agents.Count) % _options.Agents.Count;
         LoadArguments();
+        LoadChoices();
+        if (!IsShown(Focus)) MoveFocus(1);
         Recompute();
+    }
+
+    /// <summary>The next (or previous) choice of a choice field, wrapping round; the agent's default is one of them.</summary>
+    public void CycleChoice(WorktreeField field, int delta)
+    {
+        var choices = Choices(field);
+        if (choices.Count == 0) return;
+        int at = Math.Max(0, IndexOf(choices, Choice(field)));
+        SelectChoice(field, ((at + delta) % choices.Count + choices.Count) % choices.Count);
+    }
+
+    /// <summary>Picks choice <paramref name="index"/> of <see cref="Choices"/> (a click on it).</summary>
+    public void SelectChoice(WorktreeField field, int index)
+    {
+        var choices = Choices(field);
+        if (index < 0 || index >= choices.Count) return;
+        SetChoice(field, choices[index]);
+    }
+
+    /// <summary>Sets a model or effort, also one that isn't offered (new-worktree --model); <see cref="Error"/> says when it can't be passed.</summary>
+    public void SetChoice(WorktreeField field, string? value)
+    {
+        value = value is { Length: > 0 } ? value : null;
+        if (field == WorktreeField.Effort) Effort = value;
+        else if (field == WorktreeField.Model) Model = value;
+        Recompute();
+    }
+
+    private static int IndexOf(IReadOnlyList<string?> choices, string? value)
+    {
+        for (int i = 0; i < choices.Count; i++)
+            if (choices[i] == value) return i;
+        return -1;
     }
 
     /// <summary>A field's text changed. Typing in the branch field stops the suggestion from following the prompt.</summary>
@@ -273,6 +361,22 @@ public sealed class WorktreeForm
         else Arguments.Set(WorktreeLauncher.JoinArguments(agent.Args));
     }
 
+    /// <summary>The agent's model and effort: as left in this form, else as last launched (if still offered), else its default.</summary>
+    private void LoadChoices()
+    {
+        if (Agent is not { } agent) return;
+        if (_choices.TryGetValue(agent.Key, out var edited))
+        {
+            (Model, Effort) = edited;
+            return;
+        }
+        Model = Remembered(_options.RememberedModels, agent.Key, agent.OffersModels ? agent.Models : []);
+        Effort = Remembered(_options.RememberedEfforts, agent.Key, agent.OffersEfforts ? agent.Efforts : []);
+    }
+
+    private static string? Remembered(IReadOnlyDictionary<string, string>? remembered, string key, IReadOnlyList<string> offered) =>
+        remembered?.TryGetValue(key, out var value) == true && offered.Contains(value) ? value : null;
+
     private string DirectoryFor(string branch) =>
         WorktreeLauncher.ExpandDirectory(_options.DirTemplate, _options.RepoName, branch, _options.MainRoot, _options.Home);
 
@@ -308,9 +412,9 @@ public sealed class WorktreeForm
         }
         bool argumentsOk = WorktreeLauncher.TryParseArguments(Arguments.Text, out var arguments, out string? argumentsError);
         string shortPrompt = prompt.Length > PreviewPromptChars ? prompt[..PreviewPromptChars] + "…" : prompt;
-        Preview = argumentsOk ? WorktreeLauncher.JoinArguments(WorktreeLauncher.AgentArgv(agent, arguments, shortPrompt)) : "";
+        Preview = argumentsOk ? WorktreeLauncher.JoinArguments(WorktreeLauncher.AgentArgv(agent, arguments, shortPrompt, Model, Effort)) : "";
 
-        Error = argumentsError ?? BranchError(branch) ?? WorktreeLauncher.BaseProblem(Base.Text);
+        Error = argumentsError ?? ChoiceError(agent) ?? BranchError(branch) ?? WorktreeLauncher.BaseProblem(Base.Text);
         if (WorktreeLauncher.BypassesPermissions(Arguments.Text)) Warning = "These arguments turn off the agent's permission checks";
         else if (prompt.Length > 0 && !WorktreeLauncher.TakesPrompt(agent)) Warning = $"{agent.Name} takes no first prompt: this text is not passed on";
     }
@@ -321,6 +425,18 @@ public sealed class WorktreeForm
         if (Linked is { } issue) return WorktreeLauncher.UniqueName(IssueLink.BranchFor(issue), IsTaken);
         string slug = WorktreeLauncher.Slug(prompt);
         return slug.Length > 0 && !IsTaken(slug) ? slug : FreeGeneratedName();
+    }
+
+    private string? ChoiceError(WorktreeAgent agent)
+    {
+        if (Model is { } model)
+        {
+            if (agent.ModelFlag is not { Length: > 0 }) return $"{agent.Name} takes no model (no model_flag in [worktree_agents.{agent.Key}])";
+            if (WorktreeLauncher.ChoiceProblem("model", model) is { } problem) return problem;
+        }
+        if (Effort is not { } effort) return null;
+        if (agent.EffortFlag is not { Length: > 0 }) return $"{agent.Name} takes no effort (no effort_flag in [worktree_agents.{agent.Key}])";
+        return WorktreeLauncher.ChoiceProblem("effort", effort);
     }
 
     private string? BranchError(string branch)
@@ -340,9 +456,11 @@ public sealed class WorktreeForm
         WorktreeLauncher.TryParseArguments(Arguments.Text, out var arguments, out _);
         string prompt = WorktreeLauncher.SanitizePrompt(Prompt.Text);
         return new WorktreeRequest(Branch.Text, Directory, Base.Text, agent, Arguments.Text,
-            WorktreeLauncher.AgentArgv(agent, arguments, prompt), _options.Setup, _options.Cwd)
+            WorktreeLauncher.AgentArgv(agent, arguments, prompt, Model, Effort), _options.Setup, _options.Cwd)
         {
             PullRequest = Linked is { IsPullRequest: true, HeadBranch: { } head } pr ? new PullRequestCheckout(pr.Number, head, pr.Url) : null,
+            Model = Model,
+            Effort = Effort,
         };
     }
 

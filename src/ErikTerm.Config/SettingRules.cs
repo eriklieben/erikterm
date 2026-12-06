@@ -181,6 +181,12 @@ internal static class SettingRules
         return s with { Alerts = OutputAlerts.Read(value, message => c.Diagnostics.Add($"{ConfigOverrides.Where(c.Path, line)}: {message}")) };
     }
 
+    private static Settings ReadAutomations(ParseContext c, string key, Settings s)
+    {
+        c.Root.TryGet(key, out var value, out int line);
+        return s with { Automations = Config.AutomationConfig.Read(value, message => c.Diagnostics.Add($"{ConfigOverrides.Where(c.Path, line)}: {message}")) };
+    }
+
     private static Settings ApplyWorktreeSetup(ParseContext c, string key, Settings s) =>
         ReadWorktreeSetup(c.Root, c.Reader) is { } setup ? s with { GitWorktreeSetup = setup } : s;
 
@@ -290,6 +296,7 @@ internal static class SettingRules
             (s, v) => s with { GitWorktreeDir = v })),
         ("git_worktree_setup", ApplyWorktreeSetup),
         ("worktree_agents", Elsewhere),
+        ("automation", ReadAutomations),
         ("worktree_open_in", Choice("expected \"tab\" or \"split\"", (s, v) => s with { WorktreeOpenIn = v }, "tab", "split")),
         ("git_conflict_check", Flag((s, v) => s with { GitConflictCheck = v })),
         ("editor_open", Choice("expected \"nvim\", \"split\", \"system\" or \"none\"", (s, v) => s with { EditorOpen = v }, "nvim", "split", "system", "none")),

@@ -5,14 +5,32 @@ namespace ErikTerm.Ui;
 /// <summary>
 /// A coding agent the launcher can start. <see cref="PromptArgs"/> is how it takes a first prompt: the arguments added
 /// after the user's own, where an element holding <c>{prompt}</c> gets the text. Empty: it can't take one.
+/// <see cref="Models"/> and <see cref="Efforts"/> are the choices the form offers (cycled with Tab or the arrows), passed
+/// with <see cref="ModelFlag"/> / <see cref="EffortFlag"/>; a field without choices or a flag isn't shown.
 /// </summary>
-public sealed record WorktreeAgent(string Key, string Name, string Command, IReadOnlyList<string> Args, IReadOnlyList<string> PromptArgs);
+public sealed record WorktreeAgent(string Key, string Name, string Command, IReadOnlyList<string> Args, IReadOnlyList<string> PromptArgs)
+{
+    public IReadOnlyList<string> Models { get; init; } = [];
+    public string? ModelFlag { get; init; }
+    public IReadOnlyList<string> Efforts { get; init; } = [];
+    public string? EffortFlag { get; init; }
+
+    /// <summary>The form shows a Model field: there are choices and a flag to pass one with.</summary>
+    public bool OffersModels => Models.Count > 0 && ModelFlag is { Length: > 0 };
+    public bool OffersEfforts => Efforts.Count > 0 && EffortFlag is { Length: > 0 };
+}
 
 /// <summary>Where a launched agent opens: a new tab, or a split next to the focused pane.</summary>
 public enum WorktreePlacement { Tab, Split }
 
 /// <summary>What the config says about one agent (<c>[worktree_agents.NAME]</c>); null keeps the built-in value.</summary>
-public sealed record WorktreeAgentOverride(string Key, string? Name, string? Command, IReadOnlyList<string>? Args, IReadOnlyList<string>? PromptArgs);
+public sealed record WorktreeAgentOverride(string Key, string? Name, string? Command, IReadOnlyList<string>? Args, IReadOnlyList<string>? PromptArgs)
+{
+    public IReadOnlyList<string>? Models { get; init; }
+    public string? ModelFlag { get; init; }
+    public IReadOnlyList<string>? Efforts { get; init; }
+    public string? EffortFlag { get; init; }
+}
 
 /// <summary>
 /// The pure part of "New Agent Worktree": agents, argv construction, branch naming and the directory template. No git,
@@ -33,17 +51,34 @@ public static class WorktreeLauncher
     /// parser is commander, which ends options at <c>--</c>.</item>
     /// <item>Codex 0.167 (<c>codex --help</c>: <c>[OPTIONS] [PROMPT]</c>). Its parser is clap, whose own error message
     /// suggests <c>-- --value</c>.</item>
-    /// <item>GitHub Copilot CLI (not installed here; from the docs,
+    /// <item>GitHub Copilot CLI 1.0.107 (<c>copilot --help</c>; <c>--model</c> also takes "auto",
+    /// <c>--reasoning-effort</c> none … max, which ones work depending on the model;
     /// https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference):
     /// <c>-i PROMPT, --interactive=PROMPT</c> "Start an interactive session and automatically execute this prompt".
     /// The <c>=</c> form is one argument, so a prompt starting with <c>-</c> can't be read as a flag.</item>
     /// </list>
     /// Flags such as <c>--yolo</c> are never translated between agents: Codex accepts it, Claude Code doesn't.
+    /// <para>
+    /// Model and effort: Claude Code 2.1 has <c>--model &lt;model&gt;</c> (an alias such as sonnet or opus, or a full name)
+    /// and <c>--effort &lt;level&gt;</c> (low, medium, high, xhigh, max). The Copilot CLI documents <c>--model</c>, but its
+    /// model names change with the service, so it offers none until <c>models</c> is set in the config.
+    /// </para>
     /// </summary>
     public static readonly IReadOnlyList<WorktreeAgent> BuiltIn =
     [
-        new("claude", "Claude Code", "claude", [], ["--", PromptPlaceholder]),
-        new("copilot", "GitHub Copilot", "copilot", [], ["--interactive=" + PromptPlaceholder]),
+        new("claude", "Claude Code", "claude", [], ["--", PromptPlaceholder])
+        {
+            Models = ["sonnet", "opus", "haiku"], ModelFlag = "--model",
+            Efforts = ["low", "medium", "high", "xhigh", "max"], EffortFlag = "--effort",
+        },
+        new("copilot", "GitHub Copilot", "copilot", [], ["--interactive=" + PromptPlaceholder])
+        {
+            // A short list from "copilot help config", which lists many more; models = [...] replaces it.
+            Models = ["auto", "claude-sonnet-5.5", "claude-opus-5.5", "gpt-6.2-sol", "gemini-4-neon"],
+            ModelFlag = "--model",
+            Efforts = ["low", "medium", "high", "xhigh"],
+            EffortFlag = "--reasoning-effort",
+        },
         new("codex", "Codex", "codex", [], ["--", PromptPlaceholder]),
     ];
 
@@ -57,7 +92,11 @@ public static class WorktreeLauncher
         {
             int at = agents.FindIndex(a => a.Key == o.Key);
             var old = at >= 0 ? agents[at] : new WorktreeAgent(o.Key, o.Key, o.Key, [], ["--", PromptPlaceholder]);
-            var merged = new WorktreeAgent(o.Key, o.Name ?? old.Name, o.Command ?? old.Command, o.Args ?? old.Args, o.PromptArgs ?? old.PromptArgs);
+            var merged = new WorktreeAgent(o.Key, o.Name ?? old.Name, o.Command ?? old.Command, o.Args ?? old.Args, o.PromptArgs ?? old.PromptArgs)
+            {
+                Models = o.Models ?? old.Models, ModelFlag = o.ModelFlag ?? old.ModelFlag,
+                Efforts = o.Efforts ?? old.Efforts, EffortFlag = o.EffortFlag ?? old.EffortFlag,
+            };
             if (at >= 0) agents[at] = merged; else agents.Add(merged);
         }
         agents.RemoveAll(a => a.Command.Length == 0);
@@ -74,15 +113,39 @@ public static class WorktreeLauncher
     private static bool IsBatchFile(string path) =>
         path.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The argv that starts <paramref name="agent"/>: its command, exactly the arguments shown, then the prompt (none when empty).</summary>
-    public static string[] AgentArgv(WorktreeAgent agent, IReadOnlyList<string> arguments, string prompt)
+    /// <summary>
+    /// The argv that starts <paramref name="agent"/>: its command, the model and effort chosen (null: the agent's own
+    /// default, no flag), exactly the arguments shown, then the prompt (none when empty).
+    /// </summary>
+    public static string[] AgentArgv(WorktreeAgent agent, IReadOnlyList<string> arguments, string prompt, string? model = null, string? effort = null)
     {
-        var argv = new List<string>(arguments.Count + agent.PromptArgs.Count + 1) { agent.Command };
+        var argv = new List<string>(arguments.Count + agent.PromptArgs.Count + 5) { agent.Command };
+        AddChoice(argv, agent.ModelFlag, model);
+        AddChoice(argv, agent.EffortFlag, effort);
         argv.AddRange(arguments);
         if (prompt.Length == 0) return [.. argv];
         foreach (string template in agent.PromptArgs)
             argv.Add(template == PromptPlaceholder ? GuardBareWord(prompt) : template.Replace(PromptPlaceholder, prompt, StringComparison.Ordinal));
         return [.. argv];
+    }
+
+    /// <summary>A flag ending in '=' takes the value in the same argument (<c>--model=opus</c>); any other is followed by it.</summary>
+    private static void AddChoice(List<string> argv, string? flag, string? value)
+    {
+        if (flag is not { Length: > 0 } || value is not { Length: > 0 }) return;
+        if (flag.EndsWith('=')) argv.Add(flag + value);
+        else { argv.Add(flag); argv.Add(value); }
+    }
+
+    /// <summary>
+    /// Why <paramref name="value"/> can't be a model or effort (it is one argument, never read as a flag), or null.
+    /// </summary>
+    public static string? ChoiceProblem(string what, string value)
+    {
+        if (value.Length == 0) return $"Enter a {what}";
+        if (value[0] == '-') return $"A {what} can't start with -";
+        if (value.Length > 200) return $"A {what} can't be longer than 200 characters";
+        return value.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)) ? $"A {what} can't contain spaces or control characters" : null;
     }
 
     /// <summary>

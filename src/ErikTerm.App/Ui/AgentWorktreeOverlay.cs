@@ -8,7 +8,8 @@ namespace ErikTerm.App.Ui;
 /// The New Agent Worktree form: prompt, agent, arguments, branch, base, and a preview of exactly what will run. All
 /// state and rules are in <see cref="WorktreeForm"/>; this draws it and turns keys and clicks into edits.
 /// Enter creates and switches, Ctrl+Enter creates in the background and stays open, Tab cycles the agent, Up/Down
-/// move between the fields, Esc cancels. A <c>#123</c> at the start of the prompt is looked up (<see cref="Resolve"/>) a
+/// move between the fields, Esc cancels. On the Model and Effort rows (shown when the agent offers choices) Tab and
+/// Left/Right cycle that row's choice instead. A <c>#123</c> at the start of the prompt is looked up (<see cref="Resolve"/>) a
 /// moment after typing stops, when the prompt loses the focus, or on Tab or Enter; a spinner, then a line under the
 /// prompt, shows how it went.
 /// </summary>
@@ -42,6 +43,8 @@ internal sealed class AgentWorktreeOverlay
     private readonly RectF[] _fieldRects = new RectF[Fields.Length];
     private readonly float[] _fieldScroll = new float[Fields.Length];
     private readonly List<RectF> _agentRects = [];
+    /// <summary>The chips of the Model and Effort rows as drawn, with the field and the choice each picks.</summary>
+    private readonly List<(RectF Rect, WorktreeField Field, int Choice)> _choiceRects = [];
 
     /// <summary>Starts the launch the form describes (form, request, in the background, where it opens).</summary>
     public Action<WorktreeForm, WorktreeRequest, bool, WorktreePlacement>? Launch;
@@ -101,7 +104,7 @@ internal sealed class AgentWorktreeOverlay
 
     public void HandleText(string text, long now)
     {
-        if (!_open || _form is not { } form) return;
+        if (!_open || _form is not { } form || WorktreeForm.IsChoice(form.Focus)) return;
         form.Field(form.Focus).Insert(text);
         Edited(form, now);
     }
@@ -110,6 +113,7 @@ internal sealed class AgentWorktreeOverlay
     {
         if (!_open || _form is not { } form) return;
         bool ctrl = (mod & (Sdl.KMOD_CTRL | Sdl.KMOD_GUI)) != 0, shift = (mod & Sdl.KMOD_SHIFT) != 0;
+        if (WorktreeForm.IsChoice(form.Focus) && ChoiceKey(form, key, shift, now)) return;
         var field = form.Field(form.Focus);
         switch (key)
         {
@@ -134,6 +138,22 @@ internal sealed class AgentWorktreeOverlay
             case 'w': field.Backspace(word: true); Edited(form, now); break;
             case 'v': field.Insert(Sdl.GetClipboardText()); Edited(form, now); break;
         }
+    }
+
+    /// <summary>On the Model or Effort row: Tab and Left/Right cycle its choice; other keys act as on any field.</summary>
+    private bool ChoiceKey(WorktreeForm form, uint key, bool shift, long now)
+    {
+        int delta = key switch
+        {
+            Sdl.K_TAB => shift ? -1 : 1,
+            Sdl.K_RIGHT => 1,
+            Sdl.K_LEFT => -1,
+            _ => 0,
+        };
+        if (delta == 0) return false;
+        form.CycleChoice(form.Focus, delta);
+        _caretResetAt = now;
+        return true;
     }
 
     /// <summary>Tab cycles the agent, unless the prompt has a #123 to look up first.</summary>
@@ -166,6 +186,15 @@ internal sealed class AgentWorktreeOverlay
         if (!_panel.Contains(x, y)) { Close(now); return; }
         for (int i = 0; i < _agentRects.Count && i < form.Agents.Count; i++)
             if (_agentRects[i].Contains(x, y)) { form.SelectAgent(i); return; }
+        foreach (var (rect, choiceField, choice) in _choiceRects)
+        {
+            if (!rect.Contains(x, y)) continue;
+            if (form.Focus == WorktreeField.Prompt) TryResolve(form);
+            form.Focus = choiceField;
+            form.SelectChoice(choiceField, choice);
+            _caretResetAt = now;
+            return;
+        }
         for (int i = 0; i < Fields.Length; i++)
         {
             if (!_fieldRects[i].Contains(x, y)) continue;
@@ -231,7 +260,8 @@ internal sealed class AgentWorktreeOverlay
         var statusLines = status is null ? null : Wrap(dl, status, small, textW - px * 1.4f, 3);
         int infoLines = 1 + previewLines.Count + (form.Setup is null ? 0 : 1) + (statusLines?.Count ?? 0);
         bool linkLine = form.Resolving || form.LinkNote is not null;
-        float panelH = headerH + 5 * rowH + (linkLine ? lineH : 0) + th.S(10) + infoLines * lineH + th.S(10) + footerH;
+        int choiceRows = (form.IsShown(WorktreeField.Model) ? 1 : 0) + (form.IsShown(WorktreeField.Effort) ? 1 : 0);
+        float panelH = headerH + (5 + choiceRows) * rowH + (linkLine ? lineH : 0) + th.S(10) + infoLines * lineH + th.S(10) + footerH;
 
         float slide = (1 - Ease.OutCubic(v)) * th.S(-14);
         var panel = new RectF(MathF.Round(window.X + (window.W - width) / 2), MathF.Round(window.Y + MathF.Max(th.S(12), window.H * 0.10f) + slide), width, panelH);
@@ -252,6 +282,13 @@ internal sealed class AgentWorktreeOverlay
         }
         DrawAgents(dl, th, form, in rows, y);
         y += rowH;
+        _choiceRects.Clear();
+        foreach (var choiceField in (ReadOnlySpan<WorktreeField>)[WorktreeField.Model, WorktreeField.Effort])
+        {
+            if (!form.IsShown(choiceField)) continue;
+            DrawChoices(dl, th, form, choiceField, in rows, y);
+            y += rowH;
+        }
         DrawField(dl, th, form, 1, in rows, y, now);
         y += rowH;
         DrawField(dl, th, form, 2, in rows, y, now);
@@ -324,7 +361,12 @@ internal sealed class AgentWorktreeOverlay
         hints.Add(["↵"], "create");
         hints.Add(["Ctrl", "↵"], "in background");
         hints.Add(["Alt", "↵"], form.Placement == WorktreePlacement.Tab ? "in a split" : "in a tab");
-        hints.Add(["Tab"], "agent");
+        hints.Add(["Tab"], form.Focus switch
+        {
+            WorktreeField.Model => "model",
+            WorktreeField.Effort => "effort",
+            _ => "agent",
+        });
         hints.Add(["↑", "↓"], "field");
         hints.Add(["esc"], "cancel");
     }
@@ -388,6 +430,35 @@ internal sealed class AgentWorktreeOverlay
             if (selected)
             {
                 dl.RoundRect(chip, th.S(6), th.Accent, 0.22f * v);
+                dl.RoundRect(new RectF(chip.X + th.S(4), chip.Bottom - th.S(3), chip.W - th.S(8), th.S(2)), th.S(1), th.Accent, v);
+            }
+            dl.Text(name, x + chipPad, baseline, px * 0.92f, selected ? th.PanelFg : th.Muted, v);
+            x += w + th.S(6);
+        }
+    }
+
+    /// <summary>The Model or Effort row: "default" (the agent's own) and each configured choice as chips, the chosen one marked.</summary>
+    private void DrawChoices(DrawList dl, Theme th, WorktreeForm form, WorktreeField field, in FormRows rows, float y)
+    {
+        var (panel, rowH, labelW, pad, v) = rows;
+        float px = th.UiPx, chipPad = px * 0.7f;
+        bool focused = form.Focus == field;
+        float baseline = Widgets.Baseline(dl, px, y, rowH);
+        dl.Text(field == WorktreeField.Model ? "Model" : "Effort", panel.X + pad, baseline, px * 0.92f, focused ? th.PanelFg : th.Muted, v);
+        float x = panel.X + pad + labelW, right = panel.Right - pad, inset = th.S(4);
+        var choices = form.Choices(field);
+        string? chosen = form.Choice(field);
+        for (int i = 0; i < choices.Count; i++)
+        {
+            string name = choices[i] ?? "default";
+            float w = dl.Measure(name, px * 0.92f) + 2 * chipPad;
+            if (x + w > right) break; // more choices than room: Tab and the arrows still reach them
+            var chip = new RectF(x, y + inset, w, rowH - 2 * inset);
+            _choiceRects.Add((chip, field, i));
+            bool selected = choices[i] == chosen;
+            if (selected)
+            {
+                dl.RoundRect(chip, th.S(6), th.Accent, (focused ? 0.32f : 0.18f) * v);
                 dl.RoundRect(new RectF(chip.X + th.S(4), chip.Bottom - th.S(3), chip.W - th.S(8), th.S(2)), th.S(1), th.Accent, v);
             }
             dl.Text(name, x + chipPad, baseline, px * 0.92f, selected ? th.PanelFg : th.Muted, v);

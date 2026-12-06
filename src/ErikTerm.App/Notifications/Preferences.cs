@@ -16,6 +16,9 @@ internal sealed class PreferencesFile
     [JsonPropertyName("worktree_agent")] public string? WorktreeAgent { get; set; }
     /// <summary>Per agent: the arguments field as last launched, where it differs from the config. Only ever applied by showing it in that field.</summary>
     [JsonPropertyName("worktree_agent_arguments")] public Dictionary<string, string>? WorktreeAgentArguments { get; set; }
+    /// <summary>Per agent: the model and the effort last launched with in New Agent Worktree (none: the agent's default).</summary>
+    [JsonPropertyName("worktree_agent_models")] public Dictionary<string, string>? WorktreeAgentModels { get; set; }
+    [JsonPropertyName("worktree_agent_efforts")] public Dictionary<string, string>? WorktreeAgentEfforts { get; set; }
     /// <summary>Per repository (its main worktree): how Finish Worktree was last done.</summary>
     [JsonPropertyName("worktree_finish_options")] public Dictionary<string, string>? WorktreeFinishOptions { get; set; }
 }

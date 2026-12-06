@@ -254,6 +254,13 @@ skip_close_confirmation_for_processes_named = ["bash", "sh", "zsh", "fish", "tmu
 # [worktree_agents.claude]
 # args = ["--model", "sonnet"]
 #
+# models / efforts: the form's Model and Effort fields (Tab or the arrows cycle them; "default" passes no flag),
+# passed with model_flag / effort_flag ("--model=" joins the value on). Claude Code has sonnet, opus, haiku with
+# --model and low … max with --effort built in; Copilot auto, claude-sonnet-5.5, claude-opus-5.5, gpt-6.2-sol,
+# gemini-4-neon with --model and low … xhigh with --reasoning-effort. A field without choices is hidden.
+# [worktree_agents.copilot]
+# models = ["auto", "gpt-6.2-sol"]                # replaces the built-in list; "copilot help config" lists them all
+#
 # prompt_args: how the agent takes a first prompt; {prompt} is replaced, and [] means it can't take one.
 # [worktree_agents.aider]
 # name = "Aider"
@@ -262,3 +269,19 @@ skip_close_confirmation_for_processes_named = ["bash", "sh", "zsh", "fish", "tmu
 #
 # [worktree_agents.codex]
 # command = ""                             # an empty command removes an agent from the picker
+
+# --- Scheduled agent runs (docs/guide/coding-agents.md#scheduled-agent-runs) -------
+# An agent started on a schedule in a new worktree and branch (from the default branch), in a background tab. Runs
+# happen only while erikterm is running: a run missed while it wasn't is not made up, the Agents list (Ctrl+Shift+A)
+# says "missed". Only this file can hold one (not --set or :set).
+# schedule: "daily 09:30", "weekdays 07:30", "weekends 10:00", "mon,wed 18:00", "every 2h", "every 30m", or cron "30 9 * * 1-5"
+# [[automation]]
+# name = "nightly-deps"                    # letters, digits, . _ -; part of the branch
+# schedule = "weekdays 07:30"
+# repo = "~/src/shop"                      # must be a git repository, else the run is skipped with a notification
+# agent = "claude"                         # a built-in agent or a [worktree_agents.NAME]
+# prompt = "Update the dependencies, run the tests and summarise what changed"
+# branch_prefix = "auto/{name}-{date}"     # the default; {time} is HHmm; a taken name gets -2, -3, …
+# model = "sonnet"                         # optional, as the form's Model and Effort
+# effort = "medium"
+# enabled = true

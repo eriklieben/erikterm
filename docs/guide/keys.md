@@ -15,9 +15,9 @@ Split a window into panes and tabs, and reach every action from the keyboard. If
 | `Ctrl+Shift+Z` | Zoom / unzoom the pane |
 | `Ctrl+Shift+O` | Pane picker: press the letter shown on a pane |
 | `Ctrl+Shift+W` | Close the pane |
-| `Ctrl+Shift+A` | Every pane running a coding agent, waiting first; `Enter` jumps there |
+| `Ctrl+Shift+A` | Every pane running a coding agent, waiting first; `Enter` jumps there. Under them, your [scheduled runs](coding-agents.md#scheduled-agent-runs) |
 | `Ctrl+Shift+M` | The current lead's agent-team teammates; arrows and `Enter` open or park one |
-| `Ctrl+Shift+G` / `Ctrl+Shift+H` | New Agent Worktree / the repository's worktrees (see [Coding agents](coding-agents.md)) |
+| `Ctrl+Shift+G` / `Ctrl+Shift+H` | New Agent Worktree / the repository's worktrees (see [Coding agents](coding-agents.md)); in its form, `Tab` or `←` / `→` cycle the Model and Effort rows |
 | `Ctrl+Shift+B` | Notification history of every window, grouped by window, tab and pane; `W` / `T` narrow it to this window or tab, `V` switches to the detail view |
 | `Ctrl+Shift+Alt+I` | Broadcast input to all panes of the tab, and back |
 | `Ctrl+Shift+Alt+R` | [Record the pane](recording.md) to a `.cast` file, and stop |
@@ -49,6 +49,9 @@ version without stopping your shells; see [Sessions](sessions.md#updating-withou
 
 *Help › About erikterm* (palette or right-click menu) shows the version, renderer, fonts, session and third-party
 licenses; `Ctrl+C` copies the diagnostics.
+
+*Automation: Run Now…* and *Automation: Enable or Disable…* (palette, shown when the config has an `[[automation]]`)
+pick one of your [scheduled agent runs](coding-agents.md#scheduled-agent-runs) to start now, or to turn off or on.
 
 ## Closing panes, tabs and windows
 

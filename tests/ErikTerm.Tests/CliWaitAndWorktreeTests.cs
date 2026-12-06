@@ -11,6 +11,29 @@ public class NewCliCommandParsingTests
     private static IpcRequest Req(params string[] args) => CliParser.Parse(args).Request;
 
     [Test]
+    public async Task NewWorktreeCarriesTheModelAndEffort()
+    {
+        // Act
+        var r = Req("new-worktree", "--agent", "claude", "--model", "opus", "--effort", "high");
+
+        // Assert
+        await Assert.That(r.Model).IsEqualTo("opus");
+        await Assert.That(r.Effort).IsEqualTo("high");
+    }
+
+    [Test]
+    [Arguments("--model")]
+    [Arguments("--effort")]
+    public async Task AModelOrEffortNeedsAnAgent(string flag)
+    {
+        // Act
+        var thrown = Assert.Throws<CliUsageException>(() => CliParser.Parse(["new-worktree", flag, "x"]));
+
+        // Assert
+        await Assert.That(thrown.Message).Contains("need --agent");
+    }
+
+    [Test]
     public async Task NewWorktreeCarriesEveryFlag()
     {
         // Act

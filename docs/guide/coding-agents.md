@@ -180,9 +180,15 @@ repository.
 |---|---|
 | **Prompt** | What to do. Empty just opens the agent. `#123` starts from an [issue or pull request](#from-an-issue-or-pull-request). |
 | **Agent** | Claude Code, GitHub Copilot, Codex, or a `[worktree_agents.NAME]`, if on `PATH`. `Tab` cycles. |
+| **Model** | *default* (no flag: the agent's own choice) or one of the agent's `models`. `Tab` or `←` / `→` cycle it while the row has the focus. Claude Code offers sonnet, opus and haiku; GitHub Copilot auto, claude-sonnet-5.5, claude-opus-5.5, gpt-6.2-sol and gemini-4-neon. Hidden when the agent has none. |
+| **Effort** | *default* or one of the agent's `efforts`, the same way. Claude Code offers low, medium, high, xhigh and max (`--effort`); GitHub Copilot low, medium, high and xhigh (`--reasoning-effort`; which ones work depends on the model). Hidden when the agent has none. |
 | **Arguments** | Extra arguments for this launch (`--model "x y"`). The label turns yellow with a warning when they bypass permission checks. |
 | **Branch** | Made from the prompt, or a name like `floating-boat-lift-a23fd`. |
 | **Base** | The default branch. Not fetched first. |
+
+The command line under the form shows the flags the Model and Effort fields add (`claude --model opus --effort high
+-- '…'`). The form remembers each agent's last model and effort, as it remembers its arguments; a choice that is no
+longer offered falls back to *default*.
 
 `Enter` creates it and switches to it; `Ctrl+Enter` creates it in the background and keeps the form open;
 `Alt+Enter` opens it in a split instead of a tab (or the other way round); `Ctrl+Alt+Enter` does both; `↑` / `↓`
@@ -199,12 +205,22 @@ git_worktree_setup = "pnpm install"               # or a table per repository na
 worktree_open_in = "tab"                          # or "split"
 
 [worktree_agents.claude]
-args = ["--model", "sonnet"]                      # fills the Arguments field
+args = ["--verbose"]                              # fills the Arguments field
 
-[worktree_agents.aider]                           # your own agent: name, command, args, prompt_args
+[worktree_agents.copilot]
+models = ["auto", "gpt-6.2-sol"]                  # replaces the built-in choices; model_flag stays "--model"
+
+[worktree_agents.aider]                           # your own agent: name, command, args, prompt_args, models, …
 command = "aider"
 prompt_args = ["--message", "{prompt}"]           # how it takes a first prompt; [] when it can't
+models = ["sonnet", "gpt-4o"]
+model_flag = "--model"                            # the value follows the flag; "--model=" joins it on
+efforts = ["low", "high"]
+effort_flag = "--reasoning-effort"                # model_flag = "" hides a built-in agent's Model field
 ```
+
+Each choice is passed as one argument: it can't hold spaces or start with `-`. Copilot's built-in models are a short
+list; its models change with the service, and `copilot help config` lists the ones your version takes.
 
 Flags aren't translated between agents; a wrong one fails visibly in the pane.
 
@@ -226,6 +242,66 @@ number stays: `#123 and also add a test` adds "and also add a test" to the end o
 If `gh` isn't installed or signed in, the repository has no GitHub remote, or there is no such number, a quiet line
 says so and the prompt stays as you typed it. `Enter` then launches it as it is. erikterm runs only `gh api
 repos/{owner}/{repo}/issues/N` and, for a pull request, `gh pr view N`. It never reads gh's token.
+
+## Scheduled agent runs
+
+An `[[automation]]` starts an agent on a schedule: when it is due, erikterm does what New Agent Worktree does, with a
+new worktree and branch from the repository's default branch and the agent with your prompt in a **background tab**.
+The notification bar says when the agent waits for you, finishes or exits, and the Agents list (`Ctrl+Shift+A`)
+has an **Automations** section with each one's schedule, next run, last run (when, how it went, and its cost when
+the agent reports one) and whether it is enabled.
+
+**Runs happen only while erikterm is running.** erikterm is not a background service: nothing runs while it is closed
+or the computer sleeps. A run missed that way is not made up when erikterm starts again: the list shows
+*missed* with its time, and the next run is the next one on the schedule. A run that is still going (or waiting for
+you) when the next one is due skips that one, with a notification, so runs of one automation never overlap, also
+across erikterm processes.
+
+```toml
+[[automation]]
+name = "nightly-deps"                    # letters, digits, . _ -; part of the branch name
+schedule = "weekdays 07:30"
+repo = "~/src/shop"                      # an absolute path or ~/…
+agent = "claude"                         # claude, copilot, codex or a [worktree_agents.NAME]
+prompt = "Update the dependencies, run the tests and summarise what changed"
+branch_prefix = "auto/{name}-{date}"     # optional; this is the default
+model = "sonnet"                         # optional, as the form's Model field
+effort = "medium"                        # optional, as the form's Effort field
+enabled = true                           # optional
+```
+
+| Key | |
+|---|---|
+| `name` | Required. Up to 48 letters, digits, `.`, `_` and `-`. |
+| `schedule` | Required. See below. |
+| `repo` | Required. The repository's directory. It must exist and be a git repository when the run starts, else the run is skipped with a notification. |
+| `agent` | Required. The agent's key, as in the form. It must be on `PATH`. |
+| `prompt` | Required. The agent's first prompt; a multi-line TOML string works. |
+| `branch_prefix` | The branch: `{name}`, `{date}` (2026-12-07) and `{time}` (0730) are filled in. Without any `{…}` it is a prefix: `bots/` gives `bots/nightly-deps-2026-12-07`. A taken name gets `-2`, `-3`, …. Default `auto/{name}-{date}`. |
+| `model`, `effort` | Passed with the agent's `model_flag` / `effort_flag`, as the form does. Default: none. |
+| `enabled` | `false` keeps it in the list without running it. Default `true`. |
+
+**Schedules** are in local time:
+
+| Schedule | Runs |
+|---|---|
+| `daily 09:30` | every day at 09:30; several times with commas: `daily 09:00,17:30` |
+| `weekdays 07:30` / `weekends 10:00` | Monday to Friday / Saturday and Sunday |
+| `mon,wed 18:00`, `mon-fri 08:00` | those days (three-letter or full names, ranges wrap round the week end) |
+| `every 2h`, `every 30m` | counted from midnight: `every 2h` is 00:00, 02:00, …; at least every 5 minutes, at most every 24 hours |
+| `30 9 * * 1-5` | a cron line: minute, hour, day of the month, month, day of the week, with `*`, lists, ranges, steps and names; also `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly` |
+
+When the clocks go forward, a time that doesn't exist that day runs as much later (02:30 becomes 03:30); when they go
+back, a time that happens twice runs once.
+
+In the palette, **Automation: Run Now…** starts one at once (also a disabled one) and **Automation: Enable or
+Disable…** turns one off or on until you change its `enabled` in the config. erikterm keeps the last run and these
+choices in `automations.json` next to its other state (`$XDG_STATE_HOME/erikterm`, `%LOCALAPPDATA%\erikterm`).
+
+**Safety.** Automations run only from your config file: `--set`, `:set` and a launch handed to a running erikterm
+can't add or change one, and there is no `erikterm cli` command for them. The agent runs with the same permissions
+as when you start it from the form: an automation can't answer its permission prompts, so set them up in the agent
+itself if it should work unattended. A run's branch and worktree stay until you finish or clean them up.
 
 ## Worktrees
 

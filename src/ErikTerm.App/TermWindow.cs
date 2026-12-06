@@ -2262,6 +2262,7 @@ internal sealed unsafe class TermWindow
         _tmux.AddCommands(list);
         _app.AddSessionCommands(list, this); // App.Session.cs
         _app.AddConfigCommands(list, this); // Show Config Problems (App.Process.cs)
+        _app.AddAutomationCommands(list, this); // Automation: Run Now…, Enable or Disable… (Automations/AutomationRunner.cs)
     }
 
     void IWindowIntegrations.AddShellMenuItems(List<ContextMenu.Item> items, float x, float y) => _links.AddMenuItems(items, x, y);
@@ -2856,6 +2857,21 @@ internal sealed unsafe class TermWindow
 
     /// <summary>The walk over every pane that also feeds the recent directories and commands (WindowFeatures/WindowRecent.cs).</summary>
     void INotificationWindow.CollectFinishedCommands(List<FinishedCommandNotice> into, long now) => _recent.CollectFinishedCommands(into, now);
+
+    /// <summary>An automation's run reports (Automations/AppAutomationHost.cs): from its pane, so Jump goes there.</summary>
+    internal void DeliverAutomationNotice(Tab tab, Pane pane, string title, string body, bool urgent)
+    {
+        int tabIndex = -1;
+        for (int i = 0; i < _tabs.Items.Count && tabIndex < 0; i++) if (ReferenceEquals(_tabs.Items[i], tab)) tabIndex = i;
+        if (tabIndex < 0) return;
+        bool seen = ReferenceEquals(tab, _tabs.Active) && pane == _focused && _windowFocused;
+        var state = urgent ? AgentState.Waiting : AgentState.Done;
+        _agents.Deliver(tabIndex, pane, new PaneNotification(NotificationSource.Agent, urgent ? NotificationPriority.Waiting : NotificationPriority.Normal, pane.Agent.Name,
+            title, body, state, pane.Agent.Name, title), seen, Now); // Agents/WindowAgents.cs
+    }
+
+    /// <summary>Starts an automation's run like <c>erikterm cli new-worktree --background</c> (Automations/AppAutomationHost.cs).</summary>
+    internal IpcResponse StartAutomation(IpcRequest request) => _worktrees.IpcNewWorktree(_focused, request); // Worktrees/WindowWorktrees.cs
 
     void INotificationWindow.DeliverFinishedCommand(int tabIndex, int paneId, string title, string body, long now)
     {

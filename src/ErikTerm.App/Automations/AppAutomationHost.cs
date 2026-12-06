@@ -1,0 +1,101 @@
+using System.Diagnostics;
+using ErikTerm.App.Host;
+using ErikTerm.App.Ipc;
+using ErikTerm.App.Notifications;
+using ErikTerm.App.Ui;
+using ErikTerm.Config;
+
+namespace ErikTerm.App.Automations;
+
+/// <summary>
+/// The runner's view of the process: the config's automations, a window to start a run in (the one in front, as
+/// <c>erikterm cli new-worktree --background</c> would), every window's panes, and the notification bar.
+/// </summary>
+internal sealed class AppAutomationHost(App app, ProcessPanes panes) : IAutomationHost
+{
+    public IReadOnlyList<AutomationSettings> Automations => app.Settings.Automations;
+    public DateTimeOffset Now => DateTimeOffset.Now;
+    public TimeZoneInfo Zone => TimeZoneInfo.Local;
+    public int ProcessId => Environment.ProcessId;
+
+    public Task<AutomationLaunch> Launch(AutomationSettings automation, string branch)
+    {
+        if (FrontWindow() is not { } window) return Task.FromResult(new AutomationLaunch(null, "no erikterm window is open"));
+        try
+        {
+            return Outcome(window.StartAutomation(Request(automation, branch)));
+        }
+        catch (IpcException ex)
+        {
+            return Task.FromResult(new AutomationLaunch(null, ex.Message));
+        }
+    }
+
+    /// <summary>A new-worktree reply as a launch: the pane once git is done (the reply comes later), or why not.</summary>
+    internal static async Task<AutomationLaunch> Outcome(IpcResponse response)
+    {
+        if (response.Later is { } later) response = await later.Task.ConfigureAwait(false);
+        return response.Ok && response.PaneId is { } pane ? new AutomationLaunch(pane, null) : new AutomationLaunch(null, response.Error ?? "the launch failed");
+    }
+
+    /// <summary>What the run asks of new-worktree: the agent with the prompt, in a background tab, on a branch made unique.</summary>
+    internal static IpcRequest Request(AutomationSettings automation, string branch) => new()
+    {
+        Command = "new-worktree",
+        Cwd = automation.Repo,
+        Agent = automation.Agent,
+        Prompt = automation.Prompt,
+        Model = automation.Model,
+        Effort = automation.Effort,
+        Branch = branch,
+        UniqueBranch = true,
+        Placement = "tab",
+        NoFocus = true,
+    };
+
+    private TermWindow? FrontWindow()
+    {
+        if (app.Windows.Focused is { CloseRequested: false } focused) return focused;
+        for (int i = 0; i < app.Windows.Count; i++) if (!app.Windows[i].CloseRequested) return app.Windows[i];
+        return null;
+    }
+
+    public void Adopt(int paneId, string? automation)
+    {
+        if (panes.Find(paneId, out _, out _) is { } pane) pane.Agent.Automation = automation;
+    }
+
+    public AutomationPaneView? Observe(int paneId)
+    {
+        if (panes.Find(paneId, out _, out _) is not { } pane) return null;
+        var a = pane.Agent;
+        return new AutomationPaneView(a.Active && !pane.Exited, a.State, a.Usage?.CostUsd, a.Tracker.Message, LaunchOver: pane.WorktreeLaunch is null || pane.Exited);
+    }
+
+    public void Notify(int paneId, string title, string body, bool urgent)
+    {
+        if (panes.Find(paneId, out var tab, out var window) is { } pane && window is not null && tab is not null)
+        {
+            window.DeliverAutomationNotice(tab, pane, title, body, urgent);
+            return;
+        }
+        var request = new NotificationRequest(0, NotificationSource.Program, urgent ? NotificationPriority.Waiting : NotificationPriority.Normal, "erikterm", title, body,
+            Sender: new NotificationSender("Automation", title));
+        var route = app.Notifications.Post(request, new NotificationContext(false, ((Agents.IAgentProcess<Panes.Pane>)app).AnyWindowFocused, Environment.TickCount64));
+        if ((route & NotificationRoutes.Toast) != 0) FrontWindow()?.Toast(urgent ? ToastKind.Error : ToastKind.Info, title, body);
+        for (int i = 0; i < app.Windows.Count; i++) app.Windows[i].RequestRedraw();
+    }
+
+    public bool IsProcessAlive(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+}
