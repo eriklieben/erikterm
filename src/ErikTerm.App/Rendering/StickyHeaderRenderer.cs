@@ -76,7 +76,7 @@ internal static class StickyHeaderRenderer
                 break;
             case StickyCommandStatus.Running:
                 float size = MathF.Round(px * 0.9f);
-                RepoBadge.Spinner(dl, x + size / 2, r.Y + r.H / 2, size / 2, th.Warning, a, 0);
+                Spinner.DrawEm(dl, th, x + size / 2, r.Y + r.H / 2, px, th.Warning, a, 0); // a still ring
                 x += size;
                 break;
             default:

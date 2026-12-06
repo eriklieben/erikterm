@@ -26,12 +26,14 @@ namespace ErikTerm.App.Worktrees;
 /// TermWindow forwards its hook points here: keys, text, mouse, tick, drawing, actions, the palette and a launch's
 /// program exiting.
 /// </summary>
-internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWorktreeProcess<TPane> process, Lock gate, Func<List<string>, Dictionary<string, List<AspireDashboard>>>? dashboards = null)
+internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWorktreeProcess<TPane> process, Lock gate,
+    Func<List<string>, Dictionary<string, List<AspireDashboard>>>? dashboards = null, Func<string, int, GitHubLookup>? lookUpIssue = null)
     where TPane : class, IWorktreePane
 {
     private const int WorktreeStatusFreshMs = 4000, WorktreeRowsRefreshMs = 1000, DashboardsFreshMs = 5000;
 
     private readonly Func<List<string>, Dictionary<string, List<AspireDashboard>>> _readDashboards = dashboards ?? AspireCli.DashboardsByWorktree;
+    private readonly Func<string, int, GitHubLookup> _lookUpIssue = lookUpIssue ?? ((cwd, number) => GitHubIssues.Lookup(cwd, number));
 
     private readonly AgentWorktreeOverlay _launchOverlay = new();
     private readonly WorktreesOverlay _listOverlay = new();
@@ -98,9 +100,10 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
         }
     }
 
-    /// <summary>Hook from Tick (open only): statuses refresh in the background, rows follow panes and agents.</summary>
+    /// <summary>Hook from Tick: the form's debounced #123 lookup; while the list is open, statuses refresh in the background and rows follow panes and agents.</summary>
     public void Tick(long now)
     {
+        _launchOverlay.Tick(now);
         if (!_listOverlay.IsOpen || now < _rowsAt) return;
         RefreshWorktreeRows();
     }
@@ -622,6 +625,7 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
         long now = Now;
         window.CloseMenus(now);
         _launchOverlay.Launch = StartAgentWorktree;
+        _launchOverlay.Resolve = LookUpReference;
         _launchOverlay.Open(new WorktreeForm(new WorktreeFormOptions
         {
             Cwd = cwd,
@@ -640,6 +644,17 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
             Placement = WorktreeLauncher.ParsePlacement(process.Settings.WorktreeOpenIn),
         }), window.Theme, now);
         window.Redraw();
+    }
+
+    /// <summary>The prompt's #123, looked up with gh off the main thread; the form takes the answer if the prompt still starts with it.</summary>
+    private void LookUpReference(WorktreeForm form, int number)
+    {
+        string cwd = form.Cwd;
+        window.RunInBackground(() => _lookUpIssue(cwd, number), result =>
+        {
+            form.CompleteLookup(number, result?.Item, result?.Error);
+            window.Redraw();
+        }, wake: true);
     }
 
     /// <summary>The form was confirmed. Enter keeps it up until git is done, so a failure loses nothing; Ctrl+Enter returns to it at once.</summary>
@@ -748,12 +763,27 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
     {
         var repo = WorktreeGit.Probe(cwd, out string? error);
         if (repo is null) return new CliWorktree(null, error ?? $"Couldn't read the repository at {cwd}");
+        GitHubItem? linked = null;
+        if (CliReference(r) is var (number, kind))
+        {
+            var found = GitHubIssues.Lookup(cwd, number, kind);
+            if (found.Item is null) return new CliWorktree(null, $"can't use #{number}: {found.Error}");
+            linked = found.Item;
+        }
         string? path = Environment.GetEnvironmentVariable("PATH");
         var context = new CliWorktreeContext(agents, shell, command => ToolRunner.Search(command, path), settings.GitWorktreeDir,
-            WorktreeLauncher.SetupFor(settings.GitWorktreeSetup, repo.Name));
+            WorktreeLauncher.SetupFor(settings.GitWorktreeSetup, repo.Name), linked);
         var request = PlanCliWorktree(r, repo, cwd, in context, out error);
         if (request is null) return new CliWorktree(null, error);
         return new CliWorktree(request, WorktreeGit.Create(request));
+    }
+
+    /// <summary>--issue N or --pr N, with the kind gh's answer must have.</summary>
+    private static (int Number, GitHubItemKind Kind)? CliReference(IpcRequest r)
+    {
+        if (r.Issue is > 0 and var issue) return (issue, GitHubItemKind.Issue);
+        if (r.PullRequest is > 0 and var pr) return (pr, GitHubItemKind.PullRequest);
+        return null;
     }
 
     /// <summary>
@@ -762,7 +792,7 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
     /// </summary>
     internal static WorktreeRequest? PlanCliWorktree(IpcRequest r, WorktreeRepo repo, string cwd, in CliWorktreeContext context, out string? error)
     {
-        var (agents, shell, findOnPath, dirTemplate, setup) = context;
+        var (agents, shell, findOnPath, dirTemplate, setup, linked) = context;
         error = null;
 
         var agent = r.Agent is null ? new WorktreeAgent("", "A shell", shell[0], shell[1..], []) : ChooseCliAgent(r, agents, findOnPath, out error);
@@ -774,6 +804,7 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
             PathExists = path => Directory.Exists(path) || File.Exists(path), Setup = setup, NameSeed = Environment.TickCount,
         });
         form.Prompt.Set(r.Prompt ?? "");
+        if (linked is not null) form.Link(linked, r.Prompt ?? ""); // --prompt comes after the issue's text
         if (r.AgentArguments is { } arguments) form.Arguments.Set(arguments);
         if (r.Base is { } baseRef) form.Base.Set(baseRef);
         if (r.Branch is { } branch) form.Branch.Set(branch);
@@ -864,6 +895,8 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
 
 /// <summary>
 /// What a <c>new-worktree</c> request is planned with, besides the request and its repository: the agents erikterm knows,
-/// the shell for a request without one, how to find a command on PATH, and the settings' directory template and setup.
+/// the shell for a request without one, how to find a command on PATH, the settings' directory template and setup, and
+/// the issue or pull request of <c>--issue</c> / <c>--pr</c>, already looked up.
 /// </summary>
-internal readonly record struct CliWorktreeContext(IReadOnlyList<WorktreeAgent> Agents, string[] Shell, Func<string, string?> FindOnPath, string DirTemplate, string? Setup);
+internal readonly record struct CliWorktreeContext(IReadOnlyList<WorktreeAgent> Agents, string[] Shell, Func<string, string?> FindOnPath, string DirTemplate, string? Setup,
+    GitHubItem? Linked = null);

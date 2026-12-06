@@ -122,7 +122,11 @@ public sealed class WorktreeFormOptions
 }
 
 /// <summary>A launch the user confirmed: everything is settled and visible in the overlay.</summary>
-public sealed record WorktreeRequest(string Branch, string Directory, string Base, WorktreeAgent Agent, string ArgumentsText, string[] AgentArgv, string? Setup, string Cwd);
+public sealed record WorktreeRequest(string Branch, string Directory, string Base, WorktreeAgent Agent, string ArgumentsText, string[] AgentArgv, string? Setup, string Cwd)
+{
+    /// <summary>Set: check out this pull request's head branch (fetched first) instead of creating <see cref="Branch"/> from <see cref="Base"/>.</summary>
+    public PullRequestCheckout? PullRequest { get; init; }
+}
 
 /// <summary>
 /// The overlay's state and rules, without drawing: which agent, what the fields hold, the suggested branch, the exact
@@ -137,6 +141,7 @@ public sealed class WorktreeForm
     private readonly Dictionary<string, string> _arguments = [];
     private int _nameSeed;
     private bool _branchEdited;
+    private int _lookedUp, _lookingUp;
 
     public TextInput Prompt { get; } = new(WorktreeLauncher.MaxPromptChars);
     public TextInput Arguments { get; } = new(4096);
@@ -152,6 +157,14 @@ public sealed class WorktreeForm
     public string Directory { get; private set; } = "";
     public string Preview { get; private set; } = "";
     public string RepoName => _options.RepoName;
+    public string Cwd => _options.Cwd;
+
+    /// <summary>The issue or pull request the prompt was filled in from; a PR's launch checks out its branch.</summary>
+    public GitHubItem? Linked { get; private set; }
+    /// <summary>A <c>#123</c> is being looked up (the overlay shows a spinner).</summary>
+    public bool Resolving => _lookingUp > 0;
+    /// <summary>The line under the prompt: the confirmation, or why <c>#123</c> stays as typed.</summary>
+    public string? LinkNote { get; private set; }
     public string? Setup => _options.Setup;
     public IReadOnlyList<WorktreeAgent> Agents => _options.Agents;
     public WorktreeAgent? Agent => _options.Agents.Count > 0 ? _options.Agents[AgentIndex] : null;
@@ -200,6 +213,55 @@ public sealed class WorktreeForm
     public void Changed(WorktreeField field)
     {
         if (field == WorktreeField.Branch) _branchEdited = Branch.Text.Length > 0;
+        if (field == WorktreeField.Prompt) PromptChanged();
+        Recompute();
+    }
+
+    /// <summary>An emptied prompt drops the link; a note about another number goes.</summary>
+    private void PromptChanged()
+    {
+        if (Linked is not null)
+        {
+            if (Prompt.Text.Trim().Length == 0) { Linked = null; LinkNote = null; }
+            return;
+        }
+        if (!Resolving && IssueLink.Parse(Prompt.Text)?.Number != _lookedUp) LinkNote = null;
+    }
+
+    // ---- #123: an issue or pull request -------------------------------------------------------------
+
+    /// <summary>The <c>#123</c> at the start of the prompt that hasn't been looked up yet, or null.</summary>
+    public int? ReferenceToResolve() =>
+        Linked is null && IssueLink.Parse(Prompt.Text) is { Number: var n } && n != _lookedUp && n != _lookingUp ? n : null;
+
+    /// <summary>A lookup of #<paramref name="number"/> started; it is tried once until the number changes.</summary>
+    public void BeginLookup(int number)
+    {
+        _lookedUp = number;
+        _lookingUp = number;
+        LinkNote = null;
+    }
+
+    /// <summary>
+    /// The lookup of #<paramref name="number"/> came back: the item fills in the prompt (and the branch), else
+    /// <paramref name="failure"/> shows quietly and the prompt stays as typed. Ignored when the prompt moved on.
+    /// </summary>
+    public void CompleteLookup(int number, GitHubItem? item, string? failure)
+    {
+        if (_lookingUp == number) _lookingUp = 0;
+        if (Linked is not null || IssueLink.Parse(Prompt.Text) is not { } reference || reference.Number != number) return;
+        if (item is not null) Link(item, reference.Rest);
+        else LinkNote = IssueLink.FormNote(number, failure ?? IssueLink.Reason(LookupFailure.Other, number));
+        Recompute();
+    }
+
+    /// <summary>Fills the prompt from <paramref name="item"/>, with <paramref name="rest"/> (what was typed after #123) at the end.</summary>
+    public void Link(GitHubItem item, string rest)
+    {
+        Linked = item;
+        _lookedUp = item.Number;
+        Prompt.Set(IssueLink.Prompt(item, rest));
+        LinkNote = IssueLink.Confirmation(item);
         Recompute();
     }
 
@@ -230,11 +292,8 @@ public sealed class WorktreeForm
     private void Recompute()
     {
         string prompt = WorktreeLauncher.SanitizePrompt(Prompt.Text);
-        if (!_branchEdited)
-        {
-            string slug = WorktreeLauncher.Slug(prompt);
-            Branch.Set(slug.Length > 0 && !IsTaken(slug) ? slug : FreeGeneratedName());
-        }
+        if (Linked is { IsPullRequest: true } pr) Branch.Set(pr.HeadBranch ?? "");
+        else if (!_branchEdited) Branch.Set(SuggestedBranch(prompt));
 
         string branch = Branch.Text;
         Error = null;
@@ -256,9 +315,18 @@ public sealed class WorktreeForm
         else if (prompt.Length > 0 && !WorktreeLauncher.TakesPrompt(agent)) Warning = $"{agent.Name} takes no first prompt: this text is not passed on";
     }
 
+    /// <summary>An issue's <c>123-title</c> (or the next free one), else the prompt's slug, else a generated name.</summary>
+    private string SuggestedBranch(string prompt)
+    {
+        if (Linked is { } issue) return WorktreeLauncher.UniqueName(IssueLink.BranchFor(issue), IsTaken);
+        string slug = WorktreeLauncher.Slug(prompt);
+        return slug.Length > 0 && !IsTaken(slug) ? slug : FreeGeneratedName();
+    }
+
     private string? BranchError(string branch)
     {
         if (WorktreeLauncher.BranchProblem(branch) is { } problem) return problem;
+        if (Linked is { IsPullRequest: true }) return _options.PathExists(Directory) ? $"{Directory} already exists" : null; // the branch may well exist: it is checked out
         if (_taken.Contains(branch)) return $"Branch {branch} already exists: try {WorktreeLauncher.UniqueName(branch, IsTaken)}";
         return _options.PathExists(Directory) ? $"{Directory} already exists" : null;
     }
@@ -266,13 +334,16 @@ public sealed class WorktreeForm
     /// <summary>The launch, or null when something is wrong (see <see cref="Error"/>).</summary>
     public WorktreeRequest? TrySubmit()
     {
-        if (Busy) return null;
+        if (Busy || Resolving) return null;
         Recompute();
         if (Error is not null || Agent is not { } agent) return null;
         WorktreeLauncher.TryParseArguments(Arguments.Text, out var arguments, out _);
         string prompt = WorktreeLauncher.SanitizePrompt(Prompt.Text);
         return new WorktreeRequest(Branch.Text, Directory, Base.Text, agent, Arguments.Text,
-            WorktreeLauncher.AgentArgv(agent, arguments, prompt), _options.Setup, _options.Cwd);
+            WorktreeLauncher.AgentArgv(agent, arguments, prompt), _options.Setup, _options.Cwd)
+        {
+            PullRequest = Linked is { IsPullRequest: true, HeadBranch: { } head } pr ? new PullRequestCheckout(pr.Number, head, pr.Url) : null,
+        };
     }
 
     /// <summary>After a launch in the background: the name is taken now, and the form is ready for the next one (same agent and arguments).</summary>
@@ -282,6 +353,9 @@ public sealed class WorktreeForm
         _branchEdited = false;
         _nameSeed++;
         Prompt.Clear();
+        Linked = null;
+        LinkNote = null;
+        _lookedUp = 0;
         Focus = WorktreeField.Prompt;
         Recompute();
     }

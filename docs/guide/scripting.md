@@ -64,6 +64,17 @@ the pane given by `--pane-id`, else the current directory. `--agent KEY` (`claud
 `[worktree_agents]` key; without it you get a shell), `--prompt`, `--agent-args`, `--branch`, `--base` and `--tab` /
 `--split` stand in for the form. `--background` leaves the focus where it is.
 
+`--issue N` starts from GitHub issue N, as [`#N` in the form](coding-agents.md#from-an-issue-or-pull-request) does.
+The issue's title and body make the prompt, with `--prompt` added at the end, and the branch is `N-title-slug`
+unless you give `--branch`. `--pr N` checks out pull request N's branch instead of creating one, so it takes no
+`--branch` or `--base`. Both need `gh`. A fork's pull request, the wrong kind of number, or a failed lookup is an
+error.
+
+```sh
+erikterm cli new-worktree --issue 123 --agent claude --prompt "add a regression test"
+erikterm cli new-worktree --pr 45 --agent claude
+```
+
 ### wait-for-state
 
 Blocks until the pane reaches one of the given states (comma-separated):

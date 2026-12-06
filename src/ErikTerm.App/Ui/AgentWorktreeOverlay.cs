@@ -8,16 +8,20 @@ namespace ErikTerm.App.Ui;
 /// The New Agent Worktree form: prompt, agent, arguments, branch, base, and a preview of exactly what will run. All
 /// state and rules are in <see cref="WorktreeForm"/>; this draws it and turns keys and clicks into edits.
 /// Enter creates and switches, Ctrl+Enter creates in the background and stays open, Tab cycles the agent, Up/Down
-/// move between the fields, Esc cancels.
+/// move between the fields, Esc cancels. A <c>#123</c> at the start of the prompt is looked up (<see cref="Resolve"/>) a
+/// moment after typing stops, when the prompt loses the focus, or on Tab or Enter; a spinner, then a line under the
+/// prompt, shows how it went.
 /// </summary>
 internal sealed class AgentWorktreeOverlay
 {
+    private const long LookupDebounceMs = 700;
+
     private static readonly WorktreeField[] Fields = [WorktreeField.Prompt, WorktreeField.Arguments, WorktreeField.Branch, WorktreeField.Base];
 
     /// <summary>Each of <see cref="Fields"/>' label and the placeholder its empty box shows.</summary>
     private static readonly (string Label, string Placeholder)[] FieldTexts =
     [
-        ("Prompt", "What should the agent do? (empty: it just opens)"),
+        ("Prompt", "What should the agent do? #123: an issue or PR (empty: it just opens)"),
         ("Arguments", "Extra arguments for this launch"),
         ("Branch", "Branch name"),
         ("Base", "Base branch or commit"),
@@ -30,6 +34,7 @@ internal sealed class AgentWorktreeOverlay
     private bool _open;
     private Tween _visible = new(0);
     private long _caretResetAt;
+    private long _lookupAt;
     private float _animMs = 160;
     private RectF _panel;
     private float _textPx = 16;
@@ -40,6 +45,9 @@ internal sealed class AgentWorktreeOverlay
 
     /// <summary>Starts the launch the form describes (form, request, in the background, where it opens).</summary>
     public Action<WorktreeForm, WorktreeRequest, bool, WorktreePlacement>? Launch;
+
+    /// <summary>Looks up the prompt's #123 (form, number); the answer goes to <see cref="WorktreeForm.CompleteLookup"/>.</summary>
+    public Action<WorktreeForm, int>? Resolve;
 
     public bool IsOpen => _open;
     public bool IsShowing(WorktreeForm form) => _open && ReferenceEquals(_form, form);
@@ -52,6 +60,33 @@ internal sealed class AgentWorktreeOverlay
         _open = true;
         Array.Clear(_fieldScroll);
         _visible.Set(1, now, _animMs);
+        _caretResetAt = now;
+        _lookupAt = 0;
+    }
+
+    /// <summary>Hook from the window's tick: the debounced lookup of a #123 typed in the prompt.</summary>
+    public void Tick(long now)
+    {
+        if (!_open || _lookupAt == 0 || now < _lookupAt || _form is not { } form) return;
+        _lookupAt = 0;
+        TryResolve(form);
+    }
+
+    /// <summary>Starts looking up the prompt's #123, if it has one not tried yet. True: a lookup is running.</summary>
+    private bool TryResolve(WorktreeForm form)
+    {
+        if (form.ReferenceToResolve() is { } number && Resolve is { } resolve)
+        {
+            form.BeginLookup(number);
+            resolve(form, number);
+        }
+        return form.Resolving;
+    }
+
+    private void MoveFocus(WorktreeForm form, int delta, long now)
+    {
+        if (form.Focus == WorktreeField.Prompt) TryResolve(form);
+        form.MoveFocus(delta);
         _caretResetAt = now;
     }
 
@@ -80,9 +115,9 @@ internal sealed class AgentWorktreeOverlay
         {
             case Sdl.K_ESCAPE: Close(now); return;
             case Sdl.K_RETURN or Sdl.K_KP_ENTER: Submit(form, background: ctrl, alternate: (mod & Sdl.KMOD_LALT) != 0, now); return;
-            case Sdl.K_TAB: form.CycleAgent(shift ? -1 : 1); _caretResetAt = now; return;
-            case Sdl.K_UP: form.MoveFocus(-1); _caretResetAt = now; return;
-            case Sdl.K_DOWN: form.MoveFocus(1); _caretResetAt = now; return;
+            case Sdl.K_TAB: Tab(form, shift, now); return;
+            case Sdl.K_UP: MoveFocus(form, -1, now); return;
+            case Sdl.K_DOWN: MoveFocus(form, 1, now); return;
             case Sdl.K_LEFT: field.Left(ctrl); _caretResetAt = now; return;
             case Sdl.K_RIGHT: field.Right(ctrl); _caretResetAt = now; return;
             case Sdl.K_HOME: field.Home(); _caretResetAt = now; return;
@@ -101,15 +136,27 @@ internal sealed class AgentWorktreeOverlay
         }
     }
 
+    /// <summary>Tab cycles the agent, unless the prompt has a #123 to look up first.</summary>
+    private void Tab(WorktreeForm form, bool shift, long now)
+    {
+        _caretResetAt = now;
+        if (form.Focus == WorktreeField.Prompt && form.ReferenceToResolve() is not null) { _lookupAt = 0; TryResolve(form); return; }
+        form.CycleAgent(shift ? -1 : 1);
+    }
+
     private void Edited(WorktreeForm form, long now)
     {
         form.Changed(form.Focus);
         _caretResetAt = now;
+        if (form.Focus == WorktreeField.Prompt) _lookupAt = now + LookupDebounceMs;
     }
 
+    /// <summary>A #123 not looked up yet is looked up first (Enter again launches); nothing launches while it is.</summary>
     private void Submit(WorktreeForm form, bool background, bool alternate, long now)
     {
         _caretResetAt = now;
+        _lookupAt = 0;
+        if (TryResolve(form)) return;
         if (form.TrySubmit() is { } request) Launch?.Invoke(form, request, background, form.PlacementFor(alternate));
     }
 
@@ -122,6 +169,7 @@ internal sealed class AgentWorktreeOverlay
         for (int i = 0; i < Fields.Length; i++)
         {
             if (!_fieldRects[i].Contains(x, y)) continue;
+            if (form.Focus == WorktreeField.Prompt && Fields[i] != WorktreeField.Prompt) TryResolve(form);
             form.Focus = Fields[i];
             PlaceCaret(form.Field(Fields[i]), x - _fieldRects[i].X - FieldPad + _fieldScroll[i]);
             _caretResetAt = now;
@@ -182,7 +230,8 @@ internal sealed class AgentWorktreeOverlay
         string? status = form.Busy ? "Creating the worktree…" : form.Error ?? form.Warning;
         var statusLines = status is null ? null : Wrap(dl, status, small, textW - px * 1.4f, 3);
         int infoLines = 1 + previewLines.Count + (form.Setup is null ? 0 : 1) + (statusLines?.Count ?? 0);
-        float panelH = headerH + 5 * rowH + th.S(10) + infoLines * lineH + th.S(10) + footerH;
+        bool linkLine = form.Resolving || form.LinkNote is not null;
+        float panelH = headerH + 5 * rowH + (linkLine ? lineH : 0) + th.S(10) + infoLines * lineH + th.S(10) + footerH;
 
         float slide = (1 - Ease.OutCubic(v)) * th.S(-14);
         var panel = new RectF(MathF.Round(window.X + (window.W - width) / 2), MathF.Round(window.Y + MathF.Max(th.S(12), window.H * 0.10f) + slide), width, panelH);
@@ -196,6 +245,11 @@ internal sealed class AgentWorktreeOverlay
         var rows = new FormRows(panel, rowH, labelW, pad, v);
         DrawField(dl, th, form, 0, in rows, y, now);
         y += rowH;
+        if (linkLine)
+        {
+            DrawLinkLine(dl, th, form, in rows, y, lineH, now);
+            y += lineH;
+        }
         DrawAgents(dl, th, form, in rows, y);
         y += rowH;
         DrawField(dl, th, form, 1, in rows, y, now);
@@ -226,6 +280,24 @@ internal sealed class AgentWorktreeOverlay
         string repo = dl.Ellipsize(form.RepoName, small, panel.W * 0.4f);
         dl.Text(repo, panel.Right - pad - dl.Measure(repo, small), baseline, small, th.Muted, v);
         dl.Rect(new RectF(panel.X + th.S(1), panel.Y + headerH - 1, panel.W - th.S(2), MathF.Max(1, th.S(1))), th.Border, v);
+    }
+
+    /// <summary>Under the prompt: a spinner while #123 is looked up, then "✓ #123 Title", or quietly why it stays as typed.</summary>
+    private static void DrawLinkLine(DrawList dl, Theme th, WorktreeForm form, in FormRows rows, float y, float lineH, long now)
+    {
+        var (panel, _, labelW, pad, v) = rows;
+        float small = th.UiPx * 0.85f, x = panel.X + pad + labelW + th.S(4), width = panel.Right - pad - x;
+        float b = Widgets.Baseline(dl, small, y, lineH);
+        if (form.Resolving)
+        {
+            // About the text's cap height (0.8 em across), centred on the caps.
+            float outer = small * 0.4f;
+            Spinner.DrawEm(dl, th, x + outer, b - small * 0.36f, small, th.Accent, v, now);
+            dl.Text("Looking up on GitHub…", x + 2 * outer + th.S(6), b, small, th.Muted, v);
+            return;
+        }
+        if (form.LinkNote is not { } note) return;
+        dl.Text(dl.Ellipsize(note, small, width), x, b, small, form.Linked is null ? th.Muted : th.Success, v);
     }
 
     /// <summary>The busy, error or warning text; its first line has the icon.</summary>

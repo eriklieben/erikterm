@@ -40,6 +40,7 @@ internal static class WorktreeGit
     /// </summary>
     public static string? Create(WorktreeRequest request)
     {
+        if (request.PullRequest is { } pr) return CreateFromPullRequest(request, pr);
         string cwd = request.Cwd;
         if (WorktreeLauncher.BranchProblem(request.Branch) is { } problem) return problem;
         if (WorktreeLauncher.BaseProblem(request.Base) is { } baseProblem) return baseProblem;
@@ -49,19 +50,58 @@ internal static class WorktreeGit
         if (!Git(cwd, ProbeTimeoutMs, "rev-parse", "--verify", "--quiet", request.Base + "^{commit}").Ok) return $"Unknown base: {request.Base}";
         if (Git(cwd, ProbeTimeoutMs, "show-ref", "--verify", "--quiet", "refs/heads/" + request.Branch).Ok) return $"Branch {request.Branch} already exists";
         if (Directory.Exists(request.Directory) || File.Exists(request.Directory)) return $"{request.Directory} already exists";
+        if (CreateParent(request.Directory) is { } parentProblem) return parentProblem;
 
+        // --no-track: a base like origin/main must not become the new branch's upstream (a plain push would go there).
+        var add = Git(cwd, CreateTimeoutMs, "worktree", "add", "--no-track", "-b", request.Branch, "--", request.Directory, request.Base);
+        return add.Ok ? null : Failure(add, "git worktree add failed");
+    }
+
+    /// <summary>
+    /// A pull request's worktree: its head branch, fetched from the remote that holds the PR's repository, checked out
+    /// as it is when a local branch has that name already, else as a new branch tracking the remote one (so a push
+    /// updates the PR). Pull requests from forks are refused before they get here.
+    /// </summary>
+    private static string? CreateFromPullRequest(WorktreeRequest request, PullRequestCheckout pr)
+    {
+        string cwd = request.Cwd, branch = pr.HeadBranch;
+        if (WorktreeLauncher.BranchProblem(branch) is { } problem) return problem;
+        var format = Git(cwd, ProbeTimeoutMs, "check-ref-format", "--branch", branch);
+        if (!format.Ok || format.Stdout.Trim() != branch) return Failure(format, $"\"{branch}\" isn't a valid branch name");
+        if (Directory.Exists(request.Directory) || File.Exists(request.Directory)) return $"{request.Directory} already exists";
+
+        var remotes = Git(cwd, ProbeTimeoutMs, "config", "--get-regexp", @"^remote\..*\.url$"); // as configured, before any insteadOf
+        if (IssueLink.RemoteFor(remotes.Ok ? remotes.Stdout : "", pr.Url) is not { } remote)
+            return $"No remote of this repository points at {IssueLink.RepoOf(pr.Url) ?? "the pull request's repository"}";
+        string tracking = $"refs/remotes/{remote}/{branch}";
+        var fetch = Git(cwd, CreateTimeoutMs, "fetch", "--no-tags", "--", remote, $"+refs/heads/{branch}:{tracking}");
+        if (!fetch.Ok) return Failure(fetch, $"git fetch {remote} {branch} failed");
+        if (CreateParent(request.Directory) is { } parentProblem) return parentProblem;
+
+        if (Git(cwd, ProbeTimeoutMs, "show-ref", "--verify", "--quiet", "refs/heads/" + branch).Ok)
+        {
+            var existing = Git(cwd, CreateTimeoutMs, "worktree", "add", "--", request.Directory, branch);
+            return existing.Ok ? null : Failure(existing, "git worktree add failed");
+        }
+        var add = Git(cwd, CreateTimeoutMs, "worktree", "add", "--no-track", "-b", branch, "--", request.Directory, tracking);
+        if (!add.Ok) return Failure(add, "git worktree add failed");
+        // The upstream by hand: --track refuses a ref outside the remote's fetch refspec (a --single-branch clone).
+        bool tracked = Git(cwd, ProbeTimeoutMs, "config", $"branch.{branch}.remote", remote).Ok
+            && Git(cwd, ProbeTimeoutMs, "config", $"branch.{branch}.merge", "refs/heads/" + branch).Ok;
+        return tracked ? null : $"The worktree is at {request.Directory}, but {branch} doesn't track {remote}/{branch}";
+    }
+
+    private static string? CreateParent(string directory)
+    {
         try
         {
-            if (Path.GetDirectoryName(request.Directory) is { Length: > 0 } parent) Directory.CreateDirectory(parent);
+            if (Path.GetDirectoryName(directory) is { Length: > 0 } parent) Directory.CreateDirectory(parent);
+            return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             return $"Couldn't create the directory: {ex.Message}";
         }
-
-        // --no-track: a base like origin/main must not become the new branch's upstream (a plain push would go there).
-        var add = Git(cwd, CreateTimeoutMs, "worktree", "add", "--no-track", "-b", request.Branch, "--", request.Directory, request.Base);
-        return add.Ok ? null : Failure(add, "git worktree add failed");
     }
 
     private static string Failure(ToolResult result, string fallback)

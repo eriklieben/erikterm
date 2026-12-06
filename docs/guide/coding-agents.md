@@ -134,7 +134,7 @@ repository.
 
 | Field | |
 |---|---|
-| **Prompt** | What to do. Empty just opens the agent. |
+| **Prompt** | What to do. Empty just opens the agent. `#123` starts from an [issue or pull request](#from-an-issue-or-pull-request). |
 | **Agent** | Claude Code, GitHub Copilot, Codex, or a `[worktree_agents.NAME]`, if on `PATH`. `Tab` cycles. |
 | **Arguments** | Extra arguments for this launch (`--model "x y"`). The label turns yellow with a warning when they bypass permission checks. |
 | **Branch** | Made from the prompt, or a name like `floating-boat-lift-a23fd`. |
@@ -163,6 +163,25 @@ prompt_args = ["--message", "{prompt}"]           # how it takes a first prompt;
 ```
 
 Flags aren't translated between agents; a wrong one fails visibly in the pane.
+
+### From an issue or pull request
+
+Type `#123` at the start of the prompt to start from GitHub issue or pull request 123. erikterm looks it up with
+`gh` a moment after you stop typing, or when you press `Tab`, move to another field or press `Enter`. A spinner shows
+while it looks, then a line under the prompt such as `✓ #123 Crash when the config file is empty`. Text after the
+number stays: `#123 and also add a test` adds "and also add a test" to the end of the prompt.
+
+- **An issue** fills the prompt with `Fix #123:`, the title and the body. The body is cut at 1,500 characters, and
+  its line breaks become spaces, since the prompt is one line. The branch becomes `123-crash-when-the-config-file-is-empty`,
+  unless you typed one yourself.
+- **A pull request** checks out its branch instead of creating a new one, so the Base field doesn't apply. erikterm
+  fetches the branch from the remote that points at the pull request's repository, then checks it out in the new
+  worktree, tracking that remote, so a push updates the pull request. A local branch with that name is used as it is.
+  Pull requests from forks aren't supported: use `gh pr checkout` for those.
+
+If `gh` isn't installed or signed in, the repository has no GitHub remote, or there is no such number, a quiet line
+says so and the prompt stays as you typed it. `Enter` then launches it as it is. erikterm runs only `gh api
+repos/{owner}/{repo}/issues/N` and, for a pull request, `gh pr view N`. It never reads gh's token.
 
 ## Worktrees
 
