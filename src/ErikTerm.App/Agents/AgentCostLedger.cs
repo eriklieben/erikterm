@@ -61,13 +61,19 @@ internal readonly record struct AgentCostTotals(double CostUsd, long DurationMs,
 /// totals, so each session's last totals are kept too and a report adds only the difference to today: a session is never
 /// counted twice, one resumed later (same id) carries on, and one whose cost went down (/clear starts at 0 again) counts
 /// from there. GitHub Copilot CLI's premium requests are a running count too and are added the same way, as their own
-/// total (never dollars); its cost estimated from AI credits goes into the cost like Claude Code's. Bounded: <see cref="KeepDays"/> days and at most <see cref="MaxSessions"/> sessions, the oldest dropped.
+/// total (never dollars); its cost estimated from AI credits goes into the cost like Claude Code's. Bounded: <see cref="KeepDays"/> days
+/// (13 months, for this month and last month's totals), and sessions not seen for <see cref="SessionKeepDays"/> days or past
+/// <see cref="MaxSessions"/> dropped, the oldest first; only daily records are kept, so the file stays small.
 /// Saving merges with the file, so two erikterm processes add up instead of overwriting each other. Main thread only.
 /// </summary>
 internal sealed class AgentCostLedger
 {
     public const string FileName = "agent-usage.json";
-    public const int KeepDays = 35, MaxSessions = 400, MaxIdLength = 128;
+    /// <summary>Days kept: 13 months and a bit, so last month is whole on any day of this one.</summary>
+    public const int KeepDays = 400;
+    /// <summary>A session's last totals are kept this long: enough to resume it without counting it twice.</summary>
+    public const int SessionKeepDays = 35;
+    public const int MaxSessions = 400, MaxIdLength = 128;
     private const long MaxFileBytes = 256 << 10;
 
     private readonly Dictionary<string, AgentCostDay> _days = new(StringComparer.Ordinal);
@@ -147,24 +153,36 @@ internal sealed class AgentCostLedger
         _days.TryGetValue(DayKey(day), out var d) ? new AgentCostTotals(d.CostUsd, d.DurationMs, d.ApiDurationMs, d.Sessions, d.PremiumRequests) : default;
 
     /// <summary>The <paramref name="count"/> days up to and including <paramref name="today"/>, summed.</summary>
-    public AgentCostTotals LastDays(DateOnly today, int count)
+    public AgentCostTotals LastDays(DateOnly today, int count) => Between(today.AddDays(1 - count), today);
+
+    /// <summary>The calendar month of <paramref name="today"/> (local time), from its first day up to and including today.</summary>
+    public AgentCostTotals MonthToDate(DateOnly today) => Between(new DateOnly(today.Year, today.Month, 1), today);
+
+    /// <summary>The whole calendar month before the one <paramref name="today"/> is in.</summary>
+    public AgentCostTotals LastMonth(DateOnly today)
     {
+        var first = new DateOnly(today.Year, today.Month, 1);
+        return Between(first.AddMonths(-1), first.AddDays(-1));
+    }
+
+    /// <summary>The days from <paramref name="first"/> to <paramref name="last"/>, both included, summed.</summary>
+    public AgentCostTotals Between(DateOnly first, DateOnly last)
+    {
+        string from = DayKey(first), to = DayKey(last);
         AgentCostTotals sum = default;
-        for (int i = 0; i < count; i++)
-        {
-            var d = Day(today.AddDays(-i));
-            sum = new AgentCostTotals(sum.CostUsd + d.CostUsd, sum.DurationMs + d.DurationMs, sum.ApiDurationMs + d.ApiDurationMs, sum.Sessions + d.Sessions,
-                sum.PremiumRequests + d.PremiumRequests);
-        }
+        foreach (var d in _days.Values)
+            if (string.CompareOrdinal(d.Day, from) >= 0 && string.CompareOrdinal(d.Day, to) <= 0)
+                sum = new AgentCostTotals(sum.CostUsd + d.CostUsd, sum.DurationMs + d.DurationMs, sum.ApiDurationMs + d.ApiDurationMs, sum.Sessions + d.Sessions,
+                    sum.PremiumRequests + d.PremiumRequests);
         return sum;
     }
 
-    /// <summary>Drops days older than <see cref="KeepDays"/>, sessions not seen in that time, and the oldest sessions past <see cref="MaxSessions"/>.</summary>
+    /// <summary>Drops days older than <see cref="KeepDays"/>, sessions not seen for <see cref="SessionKeepDays"/>, and the oldest sessions past <see cref="MaxSessions"/>.</summary>
     public void Prune(DateOnly today, long unixMs)
     {
         string oldest = DayKey(today.AddDays(-(KeepDays - 1)));
         foreach (var key in _days.Keys.Where(k => string.CompareOrdinal(k, oldest) < 0).ToList()) _days.Remove(key);
-        long cutoff = unixMs - KeepDays * 86_400_000L;
+        long cutoff = unixMs - SessionKeepDays * 86_400_000L;
         var stale = _sessions.Values.Where(s => s.Seen < cutoff).Select(s => s.Id)
             .Concat(_sessions.Values.OrderByDescending(s => s.Seen).Skip(MaxSessions).Select(s => s.Id)).ToList();
         foreach (var id in stale) _sessions.Remove(id);

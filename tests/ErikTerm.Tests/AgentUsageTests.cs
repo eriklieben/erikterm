@@ -193,6 +193,179 @@ public class AgentUsageTests
         finally { Remove(path); }
     }
 
+    // ---- Months and retention ------------------------------------------------------------------
+
+    [Test]
+    public async Task This_month_and_last_month_end_at_the_month_boundaries()
+    {
+        // Arrange
+        var ledger = new AgentCostLedger();
+        ledger.Record("a", 1.00, null, null, new DateOnly(2026, 10, 31), T0, 0);
+        ledger.Record("b", 2.00, null, null, new DateOnly(2026, 11, 1), T0 + 1, 0);
+        ledger.Record("c", 4.00, null, null, new DateOnly(2026, 11, 30), T0 + 2, 0, premiumRequests: 3);
+        ledger.Record("d", 8.00, null, null, new DateOnly(2026, 12, 1), T0 + 3, 0);
+        ledger.Record("e", 16.00, null, null, new DateOnly(2026, 12, 6), T0 + 4, 0, premiumRequests: 5);
+        var today = new DateOnly(2026, 12, 6);
+
+        // Act
+        var month = ledger.MonthToDate(today);
+        var last = ledger.LastMonth(today);
+        var firstDay = ledger.MonthToDate(new DateOnly(2026, 12, 1));
+
+        // Assert
+        await Assert.That((month.CostUsd, month.PremiumRequests, month.Sessions)).IsEqualTo((24.0, 5.0, 2));
+        await Assert.That((last.CostUsd, last.PremiumRequests)).IsEqualTo((6.0, 3.0));
+        await Assert.That(firstDay.CostUsd).IsEqualTo(8.0);
+    }
+
+    [Test]
+    public async Task Last_month_of_January_is_December_of_the_year_before()
+    {
+        // Arrange
+        var ledger = new AgentCostLedger();
+        ledger.Record("a", 1.50, null, null, new DateOnly(2026, 12, 31), T0, 0);
+        ledger.Record("b", 2.50, null, null, new DateOnly(2027, 1, 1), T0 + 1, 0);
+
+        // Act
+        var last = ledger.LastMonth(new DateOnly(2027, 1, 15));
+        var month = ledger.MonthToDate(new DateOnly(2027, 1, 15));
+
+        // Assert
+        await Assert.That(last.CostUsd).IsEqualTo(1.50).Within(1e-9);
+        await Assert.That(month.CostUsd).IsEqualTo(2.50).Within(1e-9);
+    }
+
+    [Test]
+    public async Task The_month_changes_at_local_midnight_not_at_UTC_midnight()
+    {
+        // Arrange: UTC+2, so both reports are on 30 November in UTC but on either side of local midnight
+        var offset = TimeSpan.FromHours(2);
+        var at = new DateTimeOffset(2026, 11, 30, 23, 30, 0, offset);
+        var book = new AgentUsageBook(null) { Clock = () => at };
+        book.Report(new UsageInfo { SessionId = "s1", CostUsd = 1.00 }, 1);
+        at = new DateTimeOffset(2026, 12, 1, 0, 30, 0, offset);
+        book.Report(new UsageInfo { SessionId = "s1", CostUsd = 3.00 }, 2);
+        var today = DateOnly.FromDateTime(book.Clock().DateTime);
+
+        // Act
+        var month = book.Ledger.MonthToDate(today);
+        var last = book.Ledger.LastMonth(today);
+
+        // Assert
+        await Assert.That(today).IsEqualTo(new DateOnly(2026, 12, 1));
+        await Assert.That(month.CostUsd).IsEqualTo(2.00).Within(1e-9);
+        await Assert.That(last.CostUsd).IsEqualTo(1.00).Within(1e-9);
+    }
+
+    [Test]
+    public async Task Pruning_keeps_400_days_and_sessions_for_35()
+    {
+        // Arrange
+        var ledger = new AgentCostLedger();
+        var kept = Day2.AddDays(-399);
+        var dropped = Day2.AddDays(-400);
+        ledger.Record("dropped", 5.00, null, null, dropped, T0 - 1, 0);
+        ledger.Record("kept", 2.00, null, null, kept, T0 - 1, 0);
+        ledger.Record("stale", 1.00, null, null, Day2.AddDays(-36), T0 - AgentCostLedger.SessionKeepDays * 86_400_000L - 1, 0);
+
+        // Act
+        ledger.Prune(Day2, T0);
+
+        // Assert
+        await Assert.That(ledger.Day(dropped).CostUsd).IsEqualTo(0.0);
+        await Assert.That(ledger.Day(kept).CostUsd).IsEqualTo(2.00).Within(1e-9);
+        await Assert.That(ledger.Day(Day2.AddDays(-36)).CostUsd).IsEqualTo(1.00).Within(1e-9);
+        await Assert.That(ledger.SessionCount).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task An_old_35_day_file_loads_and_keeps_its_days_from_now_on()
+    {
+        // Arrange: a file as the 35-day ledger wrote it
+        string path = TempFile();
+        try
+        {
+            var days = Enumerable.Range(0, 35).Select(i => Day2.AddDays(-i))
+                .Select(d => $$"""{"day":"{{AgentCostLedger.DayKey(d)}}","cost_usd":1,"duration_ms":0,"api_duration_ms":0,"sessions":1}""");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, $$"""{"version":1,"days":[{{string.Join(",", days)}}],"sessions":[]}""");
+            var later = Day2.AddDays(60);
+
+            // Act
+            var loaded = AgentCostLedger.Load(path);
+            var before = loaded.LastDays(Day2, 35);
+            loaded.Record("s1", 2.00, null, null, later, T0 + 60 * 86_400_000L, 1);
+            loaded.Save(path, later, T0 + 60 * 86_400_000L);
+            var after = AgentCostLedger.Load(path);
+
+            // Assert
+            await Assert.That((before.CostUsd, before.Sessions)).IsEqualTo((35.0, 35));
+            await Assert.That(after.LastDays(Day2, 35).CostUsd).IsEqualTo(35.0);
+            await Assert.That(after.Day(later).CostUsd).IsEqualTo(2.00).Within(1e-9);
+        }
+        finally { Remove(path); }
+    }
+
+    [Test]
+    public async Task A_full_ledger_of_400_days_and_sessions_fits_in_the_file()
+    {
+        // Arrange
+        string path = TempFile();
+        try
+        {
+            var ledger = new AgentCostLedger();
+            for (int i = 0; i < AgentCostLedger.KeepDays; i++)
+                ledger.Record($"session-{Guid.NewGuid():N}", 1234.56, 3_600_000, 1_800_000, Day2.AddDays(-i), T0 - i, 0, premiumRequests: 99.5);
+
+            // Act
+            ledger.Save(path, Day2, T0);
+            var loaded = AgentCostLedger.Load(path);
+
+            // Assert
+            await Assert.That(loaded.Day(Day2.AddDays(1 - AgentCostLedger.KeepDays)).CostUsd).IsEqualTo(1234.56).Within(1e-9);
+            await Assert.That(loaded.LastDays(Day2, AgentCostLedger.KeepDays).Sessions).IsEqualTo(AgentCostLedger.KeepDays);
+        }
+        finally { Remove(path); }
+    }
+
+    [Test]
+    public async Task The_panel_shows_this_month_and_last_month_only_when_there_was_any()
+    {
+        // Arrange
+        var some = new AgentCostTotals(9.5, 0, 0, 2);
+        var quiet = View(month: some, lastMonth: default);
+        var busy = View(month: some, lastMonth: new AgentCostTotals(1234, 0, 0, 9, 7));
+
+        // Act
+        var quietLines = AgentUsageOverlay.CostLines(quiet);
+        var busyLines = AgentUsageOverlay.CostLines(busy);
+
+        // Assert
+        await Assert.That(quietLines.Select(l => l.Label)).IsEquivalentTo(["Today", "Last 7 days", "This month"]);
+        await Assert.That(quietLines[2]).IsEqualTo(new AgentCostLine("This month", "$9.50"));
+        await Assert.That(busyLines.Select(l => l.Label)).IsEquivalentTo(["Today", "Last 7 days", "This month", "Last month"]);
+        await Assert.That(busyLines[3]).IsEqualTo(new AgentCostLine("Last month", "$1,234 · 7 premium requests", Dim: true));
+    }
+
+    [Test]
+    public async Task The_premium_request_line_counts_this_month_too()
+    {
+        // Arrange: none in the last 7 days, but earlier this month
+        var none = new AgentCostTotals(0, 0, 0, 0);
+        var view = View(month: new AgentCostTotals(0, 0, 0, 0, 21), lastMonth: default);
+
+        // Act
+        var lines = AgentUsageOverlay.CostLines(view);
+        string? text = AgentUsageOverlay.PremiumRequestsText(none, none, new AgentCostTotals(0, 0, 0, 0, 21));
+
+        // Assert
+        await Assert.That(text).IsEqualTo("0 today · 0 in the last 7 days · 21 this month");
+        await Assert.That(lines[^1]).IsEqualTo(new AgentCostLine("Premium requests", "0 today · 0 in the last 7 days · 21 this month"));
+    }
+
+    private static AgentUsageView View(AgentCostTotals month, AgentCostTotals lastMonth) =>
+        new([], default, default, new double[7], Day2, [], new DateTimeOffset(2026, 12, 5, 10, 0, 0, TimeSpan.Zero), month, lastMonth);
+
     // ---- statusLine rate_limits -----------------------------------------------------------------
 
     [Test]
