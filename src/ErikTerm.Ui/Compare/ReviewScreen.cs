@@ -79,6 +79,8 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
     public string Status => _status;
     public ComparePane Pane => _pane;
     public IReadOnlyList<ReviewComment> Comments => _comments.All;
+    /// <summary>The branch's pull request threads.</summary>
+    public GitHubThreadSet GitHubThreads => _comments.GitHub;
     public bool CommentEditorOpen => _comments.EditorOpen;
     public bool SendConfirmOpen => _comments.SendOpen;
     public bool WantsPaste => true;
@@ -360,9 +362,11 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
 
     private bool OnCommandKey(char letter)
     {
-        if (TurnMode && letter is 'u' or 'c' or 'b' or 'F' or 'f')
+        if (TurnMode && letter is 'u' or 'c' or 'b' or 'F' or 'f' or 'R' or 'H')
         {
-            Say("This review shows one agent turn: branch, commits and finish are in Compare with main");
+            Say(letter is 'R' or 'H'
+                ? "This review shows one agent turn: pull request comments are in Compare with main"
+                : "This review shows one agent turn: branch, commits and finish are in Compare with main");
             return true;
         }
         switch (letter)
@@ -616,6 +620,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
             parts.Add($"{behind}  (F fetch{(s.RemoteBase is { } r ? $", b compare with {r}" : "")})");
         if (s.Operation is { } operation) parts.Add(operation);
         if (s.OnBase && _list.Count > 0) parts.Add($"On {s.Base}: showing only uncommitted changes (b compares with another branch)");
+        if (_comments.GitHub.Note() is { } github) parts.Add(github);
         return parts.Count == 0 ? null : string.Join("   ·   ", parts);
     }
 
@@ -742,7 +747,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
         f.Fill(0, y, f.Width, 1, _theme.Subtext, _theme.Crust);
         string[] items = TurnMode
             ? ["] [ change", "J K file", "Tab list", "a comment", "v range", "x delete", "s send", "d view", "i ignore", "r refresh", "q close"]
-            : ["] [ change", "J K file", "Tab list", "a comment", "v range", "x delete", "s send", "u uncommitted", "c commits", "b base", "F fetch", "f finish", "d view", "i ignore", "r refresh", "q close"];
+            : ["] [ change", "J K file", "Tab list", "a comment", "v range", "x delete", "s send", "R GitHub", "H resolved", "u uncommitted", "c commits", "b base", "F fetch", "f finish", "d view", "i ignore", "r refresh", "q close"];
         int limit = _status.Length > 0 ? Math.Max(1, f.Width - _status.Length - 3) : f.Width;
         int x = 1;
         foreach (string item in items)
