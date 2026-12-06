@@ -645,11 +645,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
 
         if (s.Turn is { } turn)
         {
-            if (_comments.Count > 0) right = RightPill(f, right, $"s send {Counted.Of(_comments.Count, "comment")}", _theme.CustomBg, _theme.Mauve, ActSend);
-            int tx = f.Text(1, 0, right - 1, turn, _theme.Blue, _theme.Mantle, CellAttrs.Bold);
-            tx = f.Text(tx, 0, right - tx, " ← ", _theme.Overlay, _theme.Mantle);
-            tx = f.Text(tx, 0, right - tx, "working tree", _theme.Peach, _theme.Mantle, CellAttrs.Bold);
-            DrawCounts(f, tx + 2, right);
+            DrawTurnHeader(f, right, turn);
             return;
         }
 
@@ -669,6 +665,22 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
         }
 
         x = DrawCounts(f, x + 2, right);
+        DrawViewPills(f, s, x, right);
+    }
+
+    /// <summary>A turn's review: "the turn's start ← working tree" and the counts.</summary>
+    private void DrawTurnHeader(Frame f, int right, string turn)
+    {
+        if (_comments.Count > 0) right = RightPill(f, right, $"s send {Counted.Of(_comments.Count, "comment")}", _theme.CustomBg, _theme.Mauve, ActSend);
+        int tx = f.Text(1, 0, right - 1, turn, _theme.Blue, _theme.Mantle, CellAttrs.Bold);
+        tx = f.Text(tx, 0, right - tx, " ← ", _theme.Overlay, _theme.Mantle);
+        tx = f.Text(tx, 0, right - tx, "working tree", _theme.Peach, _theme.Mantle, CellAttrs.Bold);
+        DrawCounts(f, tx + 2, right);
+    }
+
+    /// <summary>The u (uncommitted, not while a commit is shown) and c (commits) pills after the counts.</summary>
+    private void DrawViewPills(Frame f, ReviewSnapshot s, int x, int right)
+    {
         if (_commit is null) x = Pill(f, x, right, _uncommitted ? $"u uncommitted on ({s.UncommittedCount})" : "u uncommitted off", _uncommitted ? _theme.Peach : _theme.Surface0, _uncommitted ? _theme.OnAccent : _theme.Text, ActUncommitted);
         Pill(f, x, right, $"c {Counted.Of(s.Commits.Count, "commit")}", _commitsOpen || _commit is not null ? _theme.Mauve : _theme.Surface0, _commitsOpen || _commit is not null ? _theme.OnAccent : _theme.Text, ActCommits);
     }

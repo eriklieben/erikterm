@@ -160,7 +160,7 @@ internal static class RepoBadge
                 {
                     var m = dl.MetricsFor(px);
                     float cy = p.Baseline - m.Ascender + m.Height / 2;
-                    Spinner.DrawEm(dl, th, x + size / 2, cy, px, th.Warning, p.Alpha, p.Spin);
+                    Spinner.DrawEm(dl, th, x + size / 2, cy, px, new SpinnerInk(th.Warning, p.Alpha, p.Spin));
                 }
                 return size + th.S(1);
             default: return 0;

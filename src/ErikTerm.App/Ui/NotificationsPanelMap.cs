@@ -53,11 +53,18 @@ internal static class NotificationsPanelMap
         float px = UniformPx(dl, map, plan.Layout, th.S(5));
         if (plan.Layout.W > 0)
             foreach (var p in map.Panes)
-                DrawPane(dl, th, p, PaneRect(p, plan.Layout, th.S(5)), px, p.PaneId == marked ? (plan.Zoomed ? mark : $"{p.Label} · {mark}") : null, v);
+                DrawPane(dl, th, p, PaneRect(p, plan.Layout, th.S(5)), px, LabelOf(p, marked, mark, plan.Zoomed), v);
         if (!plan.Zoomed) return;
         var shot = map.Hidden ?? map.Panes.FirstOrDefault(p => p.PaneId == marked).Shot;
         string title = map.Hidden is not null ? $"{it.Sender} · parked as a pill" : $"{map.Panes.First(p => p.PaneId == marked).Label} · here";
-        if (shot is not null) Zoom(dl, th, shot, title, plan.Zoom, v);
+        if (shot is not null) DrawZoomed(dl, th, shot, title, plan.Zoom, v);
+    }
+
+    /// <summary>The marked pane's label in the layout (just the mark when the pane is also shown zoomed); null for the others.</summary>
+    private static string? LabelOf(MapPane p, int marked, string mark, bool zoomed)
+    {
+        if (p.PaneId != marked) return null;
+        return zoomed ? mark : $"{p.Label} · {mark}";
     }
 
     /// <summary>A pane's rectangle in <paramref name="area"/>, minus the gap between panes.</summary>
@@ -98,7 +105,7 @@ internal static class NotificationsPanelMap
     }
 
     /// <summary>The pane again at a readable size: a title, then its last rows that fit, with the same border.</summary>
-    private static void Zoom(DrawList dl, Theme th, PaneShot shot, string title, RectF zone, float v)
+    private static void DrawZoomed(DrawList dl, Theme th, PaneShot shot, string title, RectF zone, float v)
     {
         float px = Math.Clamp(PaneShotPainter.FitPx(dl, shot.Cols, 1, zone.W - th.S(16), float.MaxValue), ZoomMinPx(th), th.UiPx * 0.85f);
         float sp = th.UiPx * 0.78f, titleH = MathF.Round(sp * 1.9f);

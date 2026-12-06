@@ -145,7 +145,8 @@ public sealed class DigitalRain(int seed, RainGlyphs style = RainGlyphs.Katakana
     public int Glyph(int col, int row)
     {
         int i = row * Columns + col;
-        return _pinned[i] != 0 ? _pinned[i] : _blanksDark ? 0 : _glyphs[i];
+        if (_pinned[i] != 0) return _pinned[i];
+        return _blanksDark ? 0 : _glyphs[i];
     }
 
     /// <summary>The rows a column's drop covers on screen now (first, last inclusive); empty when it is above or below.</summary>

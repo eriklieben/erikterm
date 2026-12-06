@@ -45,11 +45,17 @@ public sealed class CastFile
         if (first == lines.Length) throw new CastFormatException("the file is empty");
 
         var header = ReadHeader(lines[first].TrimEnd('\r'), text);
+        var events = ReadEvents(lines, first + 1, text.EndsWith('\n'), out bool truncated);
+        return new CastFile { Header = header, Events = events, Truncated = truncated };
+    }
+
+    /// <summary>The event lines from <paramref name="start"/> on; <paramref name="truncated"/> when the last one was cut off.</summary>
+    private static List<CastEvent> ReadEvents(string[] lines, int start, bool endsWithNewline, out bool truncated)
+    {
         var events = new List<CastEvent>();
-        bool truncated = false;
+        truncated = false;
         double last = 0;
-        bool endsWithNewline = text.EndsWith('\n');
-        for (int i = first + 1; i < lines.Length; i++)
+        for (int i = start; i < lines.Length; i++)
         {
             string line = lines[i].TrimEnd('\r');
             if (line.Trim().Length == 0) continue;
@@ -66,7 +72,7 @@ public sealed class CastFile
             last = e.Time;
             events.Add(e);
         }
-        return new CastFile { Header = header, Events = events, Truncated = truncated };
+        return events;
     }
 
     private static CastHeader ReadHeader(string line, string whole)
@@ -89,16 +95,28 @@ public sealed class CastFile
             if (!root.TryGetProperty("version", out var version) || !version.TryGetInt32(out int v))
                 throw new CastFormatException("not an asciicast recording: the header has no version");
             if (v != 2) throw Unsupported(v);
-            int width = PositiveInt(root, "width"), height = PositiveInt(root, "height");
-            long? timestamp = root.TryGetProperty("timestamp", out var ts) && ts.TryGetInt64(out long t) ? t : null;
-            double? idle = root.TryGetProperty("idle_time_limit", out var il) && il.ValueKind == JsonValueKind.Number && il.GetDouble() > 0 ? il.GetDouble() : null;
-            string? title = root.TryGetProperty("title", out var ti) && ti.ValueKind == JsonValueKind.String ? ti.GetString() : null;
-            var env = new Dictionary<string, string>(StringComparer.Ordinal);
-            if (root.TryGetProperty("env", out var e) && e.ValueKind == JsonValueKind.Object)
-                foreach (var p in e.EnumerateObject())
-                    if (p.Value.ValueKind == JsonValueKind.String) env[p.Name] = p.Value.GetString()!;
-            return new CastHeader { Width = width, Height = height, Timestamp = timestamp, IdleTimeLimit = idle, Title = title, Env = env };
+            return HeaderOf(root);
         }
+    }
+
+    /// <summary>A v2 header's fields: the size it must have, and what else it says.</summary>
+    private static CastHeader HeaderOf(JsonElement root)
+    {
+        int width = PositiveInt(root, "width"), height = PositiveInt(root, "height");
+        long? timestamp = root.TryGetProperty("timestamp", out var ts) && ts.TryGetInt64(out long t) ? t : null;
+        double? idle = root.TryGetProperty("idle_time_limit", out var il) && il.ValueKind == JsonValueKind.Number && il.GetDouble() > 0 ? il.GetDouble() : null;
+        string? title = root.TryGetProperty("title", out var ti) && ti.ValueKind == JsonValueKind.String ? ti.GetString() : null;
+        return new CastHeader { Width = width, Height = height, Timestamp = timestamp, IdleTimeLimit = idle, Title = title, Env = EnvOf(root) };
+    }
+
+    /// <summary>The header's env: its string values (others are skipped).</summary>
+    private static Dictionary<string, string> EnvOf(JsonElement root)
+    {
+        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (root.TryGetProperty("env", out var e) && e.ValueKind == JsonValueKind.Object)
+            foreach (var p in e.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.String))
+                env[p.Name] = p.Value.GetString()!;
+        return env;
     }
 
     private static int PositiveInt(JsonElement root, string name)

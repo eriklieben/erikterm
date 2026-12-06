@@ -23,12 +23,18 @@ internal static class HandoffArguments
     public static List<string> ExecArgv(string binary, IReadOnlyList<string> original, string file, IReadOnlyList<(int Fd, int Pid)> panes)
     {
         var argv = new List<string> { binary, FileArgument, file, PanesArgument, FormatPanes(panes) };
-        for (int i = 0; i < original.Count; i++)
+        int i = 0;
+        while (i < original.Count)
         {
             string a = original[i];
             if (a == "-e") break;
-            if (a is FileArgument or PanesArgument) { i++; continue; }
+            if (a is FileArgument or PanesArgument)
+            {
+                i += 2; // the argument and its value
+                continue;
+            }
             argv.Add(a);
+            i++;
         }
         return argv;
     }

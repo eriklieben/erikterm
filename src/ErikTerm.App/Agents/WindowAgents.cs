@@ -107,24 +107,40 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             return;
         }
         _wereEnabled = true;
-        if (_overlay.Jump is null)
-        {
-            _overlay.Source = process.AgentRows; // every window's agents (Host/ProcessPanes.cs)
-            _overlay.Jump = process.JumpToAgentPane;
-            _overlay.Answer = Answer;
-            _overlay.Automations = process.AutomationLines; // [[automation]]s (Automations/AutomationRunner.cs)
-        }
-        if (window.IsFocused != _windowFocused)
-        {
-            _windowFocused = window.IsFocused;
-            window.Focused.Agent.LastInputAt = now; // focus reports (CSI I / O) make programs redraw
-            if (_windowFocused) window.FlashTaskbar(untilFocused: false);
-            _tickAt = 0; // seen / unseen right away
-        }
+        if (_overlay.Jump is null) WireOverlay();
+        if (window.IsFocused != _windowFocused) FocusChanged(now);
         process.DrainAgentFocusRequests(); // clicked notifications (Host/ProcessPanes.cs)
 
         if (now >= _tickAt) PollAll(now);
         if (_anyAgents) UpdateBadgeTargets(now);
+        Animate(now);
+        if (OverlayOpen && now >= _overlayRefreshAt)
+        {
+            _overlayRefreshAt = now + 500;
+            if (_overlay.IsOpen) _overlay.Refresh();
+            if (_usage.IsOpen) _usage.Show(UsageView());
+        }
+    }
+
+    private void WireOverlay()
+    {
+        _overlay.Source = process.AgentRows; // every window's agents (Host/ProcessPanes.cs)
+        _overlay.Jump = process.JumpToAgentPane;
+        _overlay.Answer = Answer;
+        _overlay.Automations = process.AutomationLines; // [[automation]]s (Automations/AutomationRunner.cs)
+    }
+
+    private void FocusChanged(long now)
+    {
+        _windowFocused = window.IsFocused;
+        window.Focused.Agent.LastInputAt = now; // focus reports (CSI I / O) make programs redraw
+        if (_windowFocused) window.FlashTaskbar(untilFocused: false);
+        _tickAt = 0; // seen / unseen right away
+    }
+
+    /// <summary>The working pulse's and the waiting glow's next frames.</summary>
+    private void Animate(long now)
+    {
         if (_pulse && now >= _pulseAt)
         {
             _pulseAt = now + PulseFrameMs;
@@ -134,12 +150,6 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         {
             _glowAt = now + AgentGlow.FrameMs; // the glow breathes at about 30 fps, only while one shows
             window.Redraw();
-        }
-        if (OverlayOpen && now >= _overlayRefreshAt)
-        {
-            _overlayRefreshAt = now + 500;
-            if (_overlay.IsOpen) _overlay.Refresh();
-            if (_usage.IsOpen) _usage.Show(UsageView());
         }
     }
 
@@ -163,8 +173,9 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
                 var s = pane.AgentState;
                 if (AgentStateText.Urgency(s) > AgentStateText.Urgency(tabState)) tabState = s;
                 any |= pane.AgentActive;
-                if (s == AgentState.Working && (active && (window.Zoomed is null || pane == window.Zoomed) || window.TabBarShown)) pulse = true;
-                if (breathes && s == AgentState.Waiting && active && (window.Zoomed is null || pane == window.Zoomed)) glow = true;
+                bool inView = active && (window.Zoomed is null || pane == window.Zoomed);
+                pulse |= s == AgentState.Working && (inView || window.TabBarShown);
+                glow |= breathes && s == AgentState.Waiting && inView;
             }
             window.ShowTabAgentState(t, tabState);
         }
@@ -490,6 +501,13 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         }
     }
 
+    /// <summary>The row above <paramref name="row"/>, wrapping to the last; -1 when there are none.</summary>
+    internal static int PreviousRow(int row, int rows)
+    {
+        if (rows == 0) return -1;
+        return row <= 0 ? rows - 1 : row - 1;
+    }
+
     /// <summary>Tabs and rows: ←/→ h/l, 1/2, ↑/↓ k/j.</summary>
     private bool NavigateKey(AgentPane a, CiTrack t, uint key)
     {
@@ -499,7 +517,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             case Sdl.K_LEFT or 'h': SetCiTab(a, t, 0); return true;
             case Sdl.K_RIGHT or 'l': SetCiTab(a, t, 1); return true;
             case '1' or '2': SetCiTab(a, t, (int)(key - '1')); return true;
-            case Sdl.K_UP or 'k': a.CiRow = rows == 0 ? -1 : a.CiRow <= 0 ? rows - 1 : a.CiRow - 1; return true;
+            case Sdl.K_UP or 'k': a.CiRow = PreviousRow(a.CiRow, rows); return true;
             case Sdl.K_DOWN or 'j': a.CiRow = rows == 0 ? -1 : (a.CiRow + 1) % rows; return true;
             default: return false;
         }
@@ -718,7 +736,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         foreach (var pane in window.Layout.LeafList) UpdateBadgeTarget(pane, ms, now);
     }
 
-    private void UpdateBadgeTarget(TPane pane, float ms, long now)
+    private static void UpdateBadgeTarget(TPane pane, float ms, long now)
     {
         var a = pane.Agent;
         var s = a.State;
@@ -999,12 +1017,13 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     /// <summary>Palette entries (hook from BuildCommands).</summary>
     public void AddCommands(Action<string, string, int, string, Func<bool>?> add)
     {
-        add("Agents", "Agents…", Icons.Sparkle, "AgentsOverview", () => process.Settings.AgentStatus);
-        add("Agents", "Agent Usage", Icons.Graph, "AgentUsage", null);
-        if (history is not null) add("Agents", "Agent Sessions…", Icons.History, "AgentSessions", null);
-        add("Agents", "Agent Status: Expand or Collapse", Icons.ChevronDown, "ToggleAgentStatus",
+        const string Agents = "Agents";
+        add(Agents, "Agents…", Icons.Sparkle, "AgentsOverview", () => process.Settings.AgentStatus);
+        add(Agents, "Agent Usage", Icons.Graph, "AgentUsage", null);
+        if (history is not null) add(Agents, "Agent Sessions…", Icons.History, "AgentSessions", null);
+        add(Agents, "Agent Status: Expand or Collapse", Icons.ChevronDown, "ToggleAgentStatus",
             () => (process.Settings.AgentStatus && window.Focused.Agent.Active) || window.Focused.Agent.Ci is { Shows: true });
-        add("Agents", "Agent Status: Show or Hide", Icons.Eye, "ToggleAgentStatusShown", () => process.Settings.AgentStatus);
+        add(Agents, "Agent Status: Show or Hide", Icons.Eye, "ToggleAgentStatusShown", () => process.Settings.AgentStatus);
     }
 
     // ---- IPC ------------------------------------------------------------------------------------
@@ -1076,6 +1095,9 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         return pane.Agent.Definition is { } known && pane.ForegroundProcessGroup() == pane.Agent.Pgid ? known : null; // recognized by its OSC 7501 status
     }
 
+    /// <summary>True for an estimated cost, else null so the field is left out.</summary>
+    private static bool? EstimatedFlag(bool estimated) => estimated ? true : null;
+
     /// <summary>One `cli agents` entry for a row (Host/ProcessPanes.cs lists every window).</summary>
     public static AgentInfo ToAgentInfo(AgentRow<TPane> row, long now)
     {
@@ -1092,7 +1114,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             {
                 Model = u.Model, CostUsd = u.CostUsd, ContextPercent = u.ContextPercent, ContextTokens = u.ContextTokens,
                 ContextSize = u.ContextSize, SessionId = u.SessionId,
-                PremiumRequests = u.PremiumRequests, AiCredits = u.AiCredits, CostEstimated = u.CostEstimated ? true : null,
+                PremiumRequests = u.PremiumRequests, AiCredits = u.AiCredits, CostEstimated = EstimatedFlag(u.CostEstimated),
             } : null,
         };
     }

@@ -21,6 +21,28 @@ internal static class ReviewTool
     public static int Start(string[] args)
     {
         if (args is ["-h" or "--help"]) { Console.WriteLine(Usage); return 0; }
+        if (Parse(args, out string? unknown) is not { } parsed)
+        {
+            Console.Error.WriteLine($"erikterm review: unknown argument '{unknown}'\n{Usage}");
+            return 2;
+        }
+        string cwd = Directory.GetCurrentDirectory();
+        if (GitTool.TopLevel(cwd) is null)
+        {
+            Console.Error.WriteLine($"erikterm review: not in a git repository: {cwd}");
+            return 2;
+        }
+        var turn = TurnOf(parsed.TurnTree, parsed.TurnLabel);
+        return TuiHost.Run(console => Run(console, parsed.Base, cwd, console, parsed.PickBase, turn), "review");
+    }
+
+    /// <summary>What <c>erikterm review</c> was asked for.</summary>
+    internal sealed record ReviewArgs(string? Base, bool PickBase, string? TurnTree, string? TurnLabel);
+
+    /// <summary>The arguments; null, with <paramref name="unknown"/> set, at the first one it doesn't know.</summary>
+    internal static ReviewArgs? Parse(string[] args, out string? unknown)
+    {
+        unknown = null;
         string? @base = null;
         bool pickBase = false;
         string? turnTree = null, turnLabel = null;
@@ -35,18 +57,18 @@ internal static class ReviewTool
             else if (arg == "--turn-label" && i < args.Length) turnLabel = args[i++];
             else
             {
-                Console.Error.WriteLine($"erikterm review: unknown argument '{arg}'\n{Usage}");
-                return 2;
+                unknown = arg;
+                return null;
             }
         }
-        string cwd = Directory.GetCurrentDirectory();
-        if (GitTool.TopLevel(cwd) is null)
-        {
-            Console.Error.WriteLine($"erikterm review: not in a git repository: {cwd}");
-            return 2;
-        }
-        var turn = turnTree is null ? null : new ReviewTurn(turnTree, string.IsNullOrWhiteSpace(turnLabel) ? "the turn's start" : turnLabel.Trim());
-        return TuiHost.Run(console => Run(console, @base, cwd, console, pickBase, turn), "review");
+        return new ReviewArgs(@base, pickBase, turnTree, turnLabel);
+    }
+
+    /// <summary>The turn to review (--turn), labelled "the turn's start" unless --turn-label says otherwise; null without --turn.</summary>
+    internal static ReviewTurn? TurnOf(string? tree, string? label)
+    {
+        if (tree is null) return null;
+        return new ReviewTurn(tree, string.IsNullOrWhiteSpace(label) ? "the turn's start" : label.Trim());
     }
 
     /// <summary>The program behind a terminal, testable with a fake one.</summary>

@@ -126,8 +126,11 @@ internal sealed class ReviewCommentController(IBackground background, IReviewSou
         pane.SetNotes(notes);
     }
 
-    private TextDocument? DocumentOf(ReviewComment comment) =>
-        (comment.Side == ReviewCommentSide.New ? pane.Right : pane.Left)?.Document is { Problem: DocumentProblem.None, RawLines.Length: > 0 } document ? document : null;
+    private TextDocument? DocumentOf(ReviewComment comment)
+    {
+        var side = comment.Side == ReviewCommentSide.New ? pane.Right : pane.Left;
+        return side?.Document is { Problem: DocumentProblem.None, RawLines.Length: > 0 } document ? document : null;
+    }
 
     /// <summary>A GitHub thread under its line, or, when GitHub calls it outdated or its lines aren't in the file, on no line.</summary>
     private static CompareNote GitHubNoteFor(ReviewComment comment, GitHubReviewThread thread, TextDocument? document)

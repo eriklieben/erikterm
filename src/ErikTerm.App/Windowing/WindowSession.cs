@@ -121,20 +121,9 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
         var settings = window.Settings;
         var profile = saved.Profile is { Length: > 0 } name ? ProfileCatalog.Shared.Find(settings, name) : null; // gone from the config: the default
         if (saved.Live is { } live && window.AdoptPane(live, rect) is { } adopted) // the running pane itself (Upgrade/)
-        {
-            if (saved.Agent is { } agent) adopted.Agent.SavedAgent = agent; // still recorded with the session until it reports again
-            if (profile is not null)
-            {
-                adopted.Profile = profile;
-                lock (gate) window.ApplySchemeTo(adopted);
-            }
-            return adopted;
-        }
+            return Adopted(adopted, saved, profile);
         string? cwd = saved.Cwd is { Length: > 0 } c && Directory.Exists(c) ? c : settings.DefaultCwd;
-        int keep = settings.RestoreScrollbackLines;
-        Action<Terminal>? replay = keep > 0 && saved.Scrollback is { Count: > 0 } lines
-            ? t => t.Feed(SessionScrollback.Replay(lines.Skip(Math.Max(0, lines.Count - keep)).ToList()))
-            : null;
+        var replay = ScrollbackReplay(saved.Scrollback, settings.RestoreScrollbackLines);
         // A restored program is the pane's process (its saved argv, then the shell), never typed in (Session/RestoreLaunch.cs).
         string[] shell = profile?.Argv ?? ProfileCatalog.Shared.DefaultShell(settings);
         // A shell in a container opens there again (WindowFeatures/WindowContainers.cs); else a restored program, else the shell.
@@ -155,6 +144,25 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
         }
         window.ConsiderAgentResume(pane, saved); // only a plain shell: a restored program already runs (Agents/WindowAgentResume.cs)
         return pane;
+    }
+
+    /// <summary>A pane handed over by the previous erikterm, with what the session knows about it.</summary>
+    private Pane Adopted(Pane adopted, SessionPane saved, ShellProfile? profile)
+    {
+        if (saved.Agent is { } agent) adopted.Agent.SavedAgent = agent; // still recorded with the session until it reports again
+        if (profile is not null)
+        {
+            adopted.Profile = profile;
+            lock (gate) window.ApplySchemeTo(adopted);
+        }
+        return adopted;
+    }
+
+    /// <summary>Feeds a new pane the last <paramref name="keep"/> lines of its saved scrollback; null when there's none to keep.</summary>
+    private static Action<Terminal>? ScrollbackReplay(List<string>? scrollback, int keep)
+    {
+        if (keep <= 0 || scrollback is not { Count: > 0 } lines) return null;
+        return t => t.Feed(SessionScrollback.Replay(lines.Skip(Math.Max(0, lines.Count - keep)).ToList()));
     }
 
     // ---- Running ---------------------------------------------------------------------------------

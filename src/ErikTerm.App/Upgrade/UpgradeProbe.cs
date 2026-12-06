@@ -53,7 +53,7 @@ internal static class UpgradeProbe
             if (p is null) return (-1, "", $"{binary} didn't start");
             p.StandardInput.Close();
             var stdout = p.StandardOutput.ReadToEndAsync();
-            var stderr = p.StandardError.ReadToEndAsync();
+            _ = p.StandardError.ReadToEndAsync(); // drained so a chatty child can't block on a full pipe
             if (!p.WaitForExit(timeoutMs))
             {
                 try { p.Kill(entireProcessTree: true); }

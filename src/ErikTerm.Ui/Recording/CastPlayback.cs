@@ -133,13 +133,9 @@ public static class PlayerKeys
             }
             if (b == 0x1B && i + 1 < input.Length && (input[i + 1] == (byte)'[' || input[i + 1] == (byte)'O'))
             {
-                int end = i + 2;
-                while (end < input.Length && (input[end] < 0x40 || input[end] > 0x7E)) end++; // parameters up to the final byte
-                if (end >= input.Length) break;
-                // X10 mouse (the recording turned mouse reporting on): CSI M and three raw bytes.
-                if (input[end] == (byte)'M' && end == i + 2 && input[i + 1] == (byte)'[') { i = Math.Min(input.Length, end + 4); continue; }
-                keys.Add(Sequence(input[(i + 2)..end], input[end]));
-                i = end + 1;
+                int next = ReadSequence(input, i, keys);
+                if (next < 0) break;
+                i = next;
                 continue;
             }
             keys.Add(Plain(b));
@@ -147,6 +143,21 @@ public static class PlayerKeys
         }
         keys.RemoveAll(k => k == PlayerKey.None);
         return keys;
+    }
+
+    /// <summary>
+    /// Reads the CSI or SS3 sequence at <paramref name="i"/> into <paramref name="keys"/>; returns the index after it, or
+    /// -1 when it is cut off at the end of the input.
+    /// </summary>
+    private static int ReadSequence(ReadOnlySpan<byte> input, int i, List<PlayerKey> keys)
+    {
+        int end = i + 2;
+        while (end < input.Length && (input[end] < 0x40 || input[end] > 0x7E)) end++; // parameters up to the final byte
+        if (end >= input.Length) return -1;
+        // X10 mouse (the recording turned mouse reporting on): CSI M and three raw bytes.
+        if (input[end] == (byte)'M' && end == i + 2 && input[i + 1] == (byte)'[') return Math.Min(input.Length, end + 4);
+        keys.Add(Sequence(input[(i + 2)..end], input[end]));
+        return end + 1;
     }
 
     /// <summary>The index after a string sequence's BEL or string terminator (ESC backslash), or the end.</summary>
@@ -166,21 +177,25 @@ public static class PlayerKeys
         {
             case (byte)'C': return PlayerKey.Forward;
             case (byte)'D': return PlayerKey.Back;
-            case (byte)'u':
-                // kitty: CSI code[:alternates][;modifiers[:event]] u. Only presses without Ctrl/Alt count.
-                string text = Encoding.ASCII.GetString(parameters);
-                string[] parts = text.Split(';');
-                if (!int.TryParse(parts[0].Split(':')[0], NumberStyles.None, CultureInfo.InvariantCulture, out int code)) return PlayerKey.None;
-                if (parts.Length > 1)
-                {
-                    string[] mod = parts[1].Split(':');
-                    if (mod.Length > 1 && mod[1] == "3") return PlayerKey.None; // a release
-                    if (int.TryParse(mod[0], NumberStyles.None, CultureInfo.InvariantCulture, out int m) && ((m - 1) & ~1) != 0)
-                        return code == 'c' && ((m - 1) & 4) != 0 ? PlayerKey.Quit : PlayerKey.None; // Ctrl+C quits; other chords don't count
-                }
-                return code is >= 0 and < 128 ? Plain((byte)code) : PlayerKey.None;
+            case (byte)'u': return KittyKey(parameters);
             default: return PlayerKey.None;
         }
+    }
+
+    /// <summary>kitty: CSI code[:alternates][;modifiers[:event]] u. Only presses without Ctrl/Alt count.</summary>
+    private static PlayerKey KittyKey(ReadOnlySpan<byte> parameters)
+    {
+        string text = Encoding.ASCII.GetString(parameters);
+        string[] parts = text.Split(';');
+        if (!int.TryParse(parts[0].Split(':')[0], NumberStyles.None, CultureInfo.InvariantCulture, out int code)) return PlayerKey.None;
+        if (parts.Length > 1)
+        {
+            string[] mod = parts[1].Split(':');
+            if (mod.Length > 1 && mod[1] == "3") return PlayerKey.None; // a release
+            if (int.TryParse(mod[0], NumberStyles.None, CultureInfo.InvariantCulture, out int m) && ((m - 1) & ~1) != 0)
+                return code == 'c' && ((m - 1) & 4) != 0 ? PlayerKey.Quit : PlayerKey.None; // Ctrl+C quits; other chords don't count
+        }
+        return code is >= 0 and < 128 ? Plain((byte)code) : PlayerKey.None;
     }
 
     private static PlayerKey Plain(byte b) => b switch
@@ -199,11 +214,17 @@ public static class PlayerTitle
     public static string Format(string name, CastPlayback playback, string? sizeNote)
     {
         var sb = new StringBuilder();
-        sb.Append(playback.Ended ? "■ " : playback.Paused ? "⏸ " : "▶ ");
+        sb.Append(StateMark(playback));
         sb.Append(name).Append(" · ").Append(Clock(playback.Position)).Append(" / ").Append(Clock(playback.Duration));
         if (Math.Abs(playback.Speed - 1) > 1e-9) sb.Append(" · ").Append(playback.Speed.ToString("0.##", CultureInfo.InvariantCulture)).Append('×');
         if (sizeNote is not null) sb.Append(" · ").Append(sizeNote);
         return sb.ToString();
+    }
+
+    private static string StateMark(CastPlayback playback)
+    {
+        if (playback.Ended) return "■ ";
+        return playback.Paused ? "⏸ " : "▶ ";
     }
 
     /// <summary>"0:42", "12:05", "1:02:03".</summary>

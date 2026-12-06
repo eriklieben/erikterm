@@ -73,7 +73,7 @@ internal sealed unsafe class TermWindow
     private Theme _overlayTheme = new(); // _theme at the window's font zoom: what pop-ups draw with (SyncOverlayTheme)
     private Theme? _overlayBase;
     private float _overlayZoom = -1;
-    private WheelNotches _wheelNotches; // a trackpad's small deltas add up to whole notches (programs, arrows, lists)
+    private WheelNotches _wheelNotches = new(); // a trackpad's small deltas add up to whole notches (programs, arrows, lists)
 
     private nint _window, _renderer;
     private FontSet _fonts = null!;
@@ -170,7 +170,7 @@ internal sealed unsafe class TermWindow
     public bool SuppressText { get; set; }
     private bool _redraw = true;
     private string _title = "";
-    private string _compositorTitle = "erikterm"; // what SDL last told the compositor; the name passed to CreateWindow
+    private string _compositorTitle = AboutInfo.Product; // what SDL last told the compositor; the name passed to CreateWindow
     private bool _vsync = true;
 
     // Mouse state. The cursors are process-wide: SDL has one current cursor.
@@ -351,12 +351,11 @@ internal sealed unsafe class TermWindow
     {
         _session.PrepareRestore(o.Restore, o.Handoff); // saved tabs + font zoom (Windowing/WindowSession.cs)
         if (o.Command is not null) SavesSession = false;
-        bool restored = false;
         try
         {
             ulong flags = Sdl.WINDOW_RESIZABLE | Sdl.WINDOW_HIGH_PIXEL_DENSITY | Sdl.WINDOW_TRANSPARENT | Sdl.WINDOW_HIDDEN;
             if (!_settings.WindowDecorations) flags |= Sdl.WINDOW_BORDERLESS;
-            _window = Sdl.CreateWindow("erikterm", 1000, 640, flags);
+            _window = Sdl.CreateWindow(AboutInfo.Product, 1000, 640, flags);
             if (_window == 0) throw new InvalidOperationException("SDL_CreateWindow: " + Sdl.GetError());
             WindowIcon.Apply(_window); // Native/WindowIcon.cs
             _renderer = Sdl.CreateRenderer(_window, null);
@@ -375,13 +374,7 @@ internal sealed unsafe class TermWindow
             _backdrop.Apply(); // blur behind a see-through window (Chrome/WindowBackdrop.cs)
             if (!o.Quiet) Console.Error.WriteLine($"erikterm: {_fonts.Description}");
 
-            var pad = ScaledPadding();
-            if (o.Size is { } size && size.W >= 100 && size.H >= 60)
-                Sdl.SetWindowSize(_window, Math.Min(size.W, 16384), Math.Min(size.H, 16384));
-            else
-                Sdl.SetWindowSize(_window,
-                    (int)((_settings.InitialCols * _fonts.CellWidth + pad.Left + pad.Right) / _density),
-                    (int)((_settings.InitialRows * _fonts.CellHeight + pad.Top + pad.Bottom) / _density));
+            SetFirstSize(o.Size);
             _session.ApplySessionWindow(); // saved size / position / full screen (Windowing/WindowSession.cs)
             if (o.Position is { } pos) Sdl.SetWindowPosition(_window, pos.X, pos.Y);
             Sdl.ShowWindow(_window);
@@ -390,15 +383,7 @@ internal sealed unsafe class TermWindow
             _palette.PreviewChanged = PreviewScheme;
             _paneSelect.Selected = Focus;
 
-            if (o.Adopt is { } adopted) _tearOff.AdoptFirstTab(adopted); // a tab torn off another window (Windowing/TabTearOff.cs)
-            else if (_session.RestoreSession()) restored = true; // Windowing/WindowSession.cs
-            else if (o.Layout is null || !OpenFirstLayoutTab(o.Layout))
-            {
-                var firstProfile = o.Command is null ? o.Profile ?? DefaultProfile() : null; // --profile, else default_profile
-                var first = SpawnPane(o.Command, firstProfile?.Cwd ?? o.Cwd ?? _settings.DefaultCwd, ContentBounds(), profile: firstProfile);
-                _layout = new LayoutTree<Pane>(first);
-                _focused = first;
-            }
+            bool restored = OpenFirstTab(o);
             _tabCtl.Init(_tearOff); // the first tab, the tab bar's buttons (Windowing/TabBarController.cs)
             _profiles.WarnMissingDefault(); // default_profile that names nothing (WindowFeatures/WindowProfiles.cs)
             ApplyLayout(animate: false);
@@ -411,6 +396,35 @@ internal sealed unsafe class TermWindow
             Destroy(disposePanes: o.Adopt is null);
             throw;
         }
+    }
+
+    /// <summary>The window's size at the start: the asked one, else initial_cols × initial_rows of cells.</summary>
+    private void SetFirstSize((int W, int H)? asked)
+    {
+        if (asked is { } size && size.W >= 100 && size.H >= 60)
+        {
+            Sdl.SetWindowSize(_window, Math.Min(size.W, 16384), Math.Min(size.H, 16384));
+            return;
+        }
+        var pad = ScaledPadding();
+        Sdl.SetWindowSize(_window,
+            (int)((_settings.InitialCols * _fonts.CellWidth + pad.Left + pad.Right) / _density),
+            (int)((_settings.InitialRows * _fonts.CellHeight + pad.Top + pad.Bottom) / _density));
+    }
+
+    /// <summary>The first tab: an adopted one, the saved session's (true), the layout's, or one shell.</summary>
+    private bool OpenFirstTab(OpenOptions o)
+    {
+        if (o.Adopt is { } adopted) _tearOff.AdoptFirstTab(adopted); // a tab torn off another window (Windowing/TabTearOff.cs)
+        else if (_session.RestoreSession()) return true; // Windowing/WindowSession.cs
+        else if (o.Layout is null || !OpenFirstLayoutTab(o.Layout))
+        {
+            var firstProfile = o.Command is null ? o.Profile ?? DefaultProfile() : null; // --profile, else default_profile
+            var first = SpawnPane(o.Command, firstProfile?.Cwd ?? o.Cwd ?? _settings.DefaultCwd, ContentBounds(), profile: firstProfile);
+            _layout = new LayoutTree<Pane>(first);
+            _focused = first;
+        }
+        return false;
     }
 
     /// <summary>Instead of the first shell: the layout's tab as the window's first (and only) tab. False when its panes couldn't start.</summary>
@@ -1538,16 +1552,21 @@ internal sealed unsafe class TermWindow
         if (_teammates.MouseDown(button, x, y)) return true; // pills: open / park a teammate (Teammates/WindowTeammates.cs)
         if (left && _broadcast.MouseDown(x, y)) return true; // the BROADCAST pill's ✕ (Windowing/WindowBroadcast.cs)
         if (left && _recording.MouseDown(x, y)) return true; // a REC pill stops its recording (Recording/WindowRecording.cs)
+        return left && DividerScrollbarOrGutterDown(x, y, now);
+    }
 
-        if (left && DividerAt(x, y) is { } divider)
+    /// <summary>A left press on a divider, the scrollbar, a sticky header or the gutter.</summary>
+    private bool DividerScrollbarOrGutterDown(float x, float y, long now)
+    {
+        if (DividerAt(x, y) is { } divider)
         {
             _dragDivider = divider;
             _dividerGlow.Set(1, now, Anim);
             return true;
         }
-        if (left && _scrollbar.MouseDown(x, y, now)) return true; // a tick, or the thumb (Panes/WindowScrollbar.cs)
-        if (left && _stickyHeaders.MouseDown(x, y, now)) return true; // a sticky command header: go to its prompt (Panes/WindowStickyHeaders.cs)
-        return left && _links.TryGutterClick(x, y); // select a command's output (WindowFeatures/WindowLinks.cs)
+        if (_scrollbar.MouseDown(x, y, now)) return true; // a tick, or the thumb (Panes/WindowScrollbar.cs)
+        if (_stickyHeaders.MouseDown(x, y, now)) return true; // a sticky command header: go to its prompt (Panes/WindowStickyHeaders.cs)
+        return _links.TryGutterClick(x, y); // select a command's output (WindowFeatures/WindowLinks.cs)
     }
 
     private void StartSelection(Pane pane, byte clicks, float x, float y)
@@ -1957,7 +1976,7 @@ internal sealed unsafe class TermWindow
     {
         _tabCtl.SyncActive();
         var list = new List<Pane>();
-        foreach (var tab in _tabs.Items) if (tab.Layout is not null) list.AddRange(tab.Layout.LeafList);
+        foreach (var layout in _tabs.Items.Select(tab => tab.Layout).OfType<LayoutTree<Pane>>()) list.AddRange(layout.LeafList);
         return list;
     }
 
@@ -2231,17 +2250,13 @@ internal sealed unsafe class TermWindow
     (int Working, int Done, int Idle) IScreensaverWindow.AgentCounts()
     {
         int working = 0, done = 0, idle = 0;
-        foreach (var tab in _tabs.Items)
-        {
-            if (tab.Layout is null) continue;
-            foreach (var p in tab.Layout.LeafList)
-                switch (p.Agent.State)
-                {
-                    case AgentState.Working: working++; break;
-                    case AgentState.Done: done++; break;
-                    case AgentState.Idle: idle++; break;
-                }
-        }
+        foreach (var p in _tabs.Items.Select(tab => tab.Layout).OfType<LayoutTree<Pane>>().SelectMany(layout => layout.LeafList))
+            switch (p.Agent.State)
+            {
+                case AgentState.Working: working++; break;
+                case AgentState.Done: done++; break;
+                case AgentState.Idle: idle++; break;
+            }
         return (working, done, idle);
     }
     bool IScreensaverWindow.IsHidden => (Sdl.GetWindowFlags(_window) & (Sdl.WINDOW_MINIMIZED | Sdl.WINDOW_HIDDEN | Sdl.WINDOW_OCCLUDED)) != 0;
@@ -2249,13 +2264,8 @@ internal sealed unsafe class TermWindow
     bool IScreensaverWindow.NeedsAttention(long now)
     {
         if (_notifications.NeedsUser(now)) return true; // a question bar, or a notification that needs the user (not "finished")
-        foreach (var tab in _tabs.Items)
-        {
-            if (tab.Layout is null) continue;
-            foreach (var p in tab.Layout.LeafList)
-                if (p.Agent.State == AgentState.Waiting) return true;
-        }
-        return false;
+        return _tabs.Items.Select(tab => tab.Layout).OfType<LayoutTree<Pane>>()
+            .Any(layout => layout.LeafList.Any(p => p.Agent.State == AgentState.Waiting));
     }
 
     void IWindowIntegrations.AddTmuxAndProcessCommands(List<Command> list)
@@ -2716,8 +2726,9 @@ internal sealed unsafe class TermWindow
             var p = ScaledPadding();
             // A bar above the panes ends its gap (as wide as the top padding) above them, before the floating chrome's lift;
             // without one, the tab bar's hairline (Ui/TabBar.cs) is the top edge the corner box hangs from.
-            float? bar = _notifications.ReserveTop > 0 ? c.Y - _floating.Lift - InfoBar.Gap(_theme, p.Top)
-                : _tabCtl.Shown ? c.Y - _floating.Lift - TabBar.BelowLine(_theme) : null;
+            float? bar = null;
+            if (_notifications.ReserveTop > 0) bar = c.Y - _floating.Lift - InfoBar.Gap(_theme, p.Top);
+            else if (_tabCtl.Shown) bar = c.Y - _floating.Lift - TabBar.BelowLine(_theme);
             return PaneArea.Around(c, (p.Left, p.Top, p.Right, p.Bottom), bar, Gap, (_notifications.ReserveTop, _notifications.ReserveBottom));
         }
     }
@@ -2901,7 +2912,7 @@ internal sealed unsafe class TermWindow
         if (PaneById(paneId) is not { } pane) return;
         bool seen = ReferenceEquals(_tabs.Items[tabIndex], _tabs.Active) && pane == _focused && _windowFocused;
         // From erikterm itself (the ask bar says "erikterm wants to send desktop notifications"); Jump goes to the pane.
-        _agents.Deliver(tabIndex, pane, new PaneNotification(NotificationSource.Program, NotificationPriority.Normal, "erikterm", title, body), seen, now); // Agents/WindowAgents.cs
+        _agents.Deliver(tabIndex, pane, new PaneNotification(NotificationSource.Program, NotificationPriority.Normal, AboutInfo.Product, title, body), seen, now); // Agents/WindowAgents.cs
     }
 
     // ---- IOutputAlertWindow (Notifications/WindowOutputAlerts.cs) ----
@@ -2924,7 +2935,7 @@ internal sealed unsafe class TermWindow
     bool IOutputAlertWindow.IsPaneSeen(Tab tab, Pane pane) => _windowFocused && pane == _focused && ReferenceEquals(tab, _tabs.Active);
 
     void IOutputAlertWindow.DeliverAlert(int tabIndex, Pane pane, string title, string body, bool seen, long now) =>
-        _agents.Deliver(tabIndex, pane, new PaneNotification(NotificationSource.Program, NotificationPriority.Normal, "erikterm", title, body), seen, now); // Agents/WindowAgents.cs
+        _agents.Deliver(tabIndex, pane, new PaneNotification(NotificationSource.Program, NotificationPriority.Normal, AboutInfo.Product, title, body), seen, now); // Agents/WindowAgents.cs
 
     void IOutputAlertWindow.RingAlertBell(Pane pane, long now)
     {

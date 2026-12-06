@@ -29,9 +29,9 @@ public class AgentUsageTests
         var ledger = new AgentCostLedger();
 
         // Act
-        ledger.Record("s1", 0.40, 60_000, 10_000, Day1, T0, 0);
-        ledger.Record("s1", 0.40, 60_000, 10_000, Day1, T0 + 1000, 1); // the same totals again
-        ledger.Record("s1", 1.00, 120_000, 25_000, Day1, T0 + 2000, 2);
+        ledger.Record("s1", new AgentCostReport(0.40, 60_000, 10_000), Day1, T0, 0);
+        ledger.Record("s1", new AgentCostReport(0.40, 60_000, 10_000), Day1, T0 + 1000, 1); // the same totals again
+        ledger.Record("s1", new AgentCostReport(1.00, 120_000, 25_000), Day1, T0 + 2000, 2);
 
         // Assert
         var day = ledger.Day(Day1);
@@ -46,9 +46,9 @@ public class AgentUsageTests
         var ledger = new AgentCostLedger();
 
         // Act
-        ledger.Record("a", 0.50, null, null, Day1, T0, 0);
-        ledger.Record("b", 0.25, null, null, Day1, T0, 0);
-        bool recorded = ledger.Record(null, 9.99, null, null, Day1, T0, 0);
+        ledger.Record("a", new AgentCostReport(0.50, null, null), Day1, T0, 0);
+        ledger.Record("b", new AgentCostReport(0.25, null, null), Day1, T0, 0);
+        bool recorded = ledger.Record(null, new AgentCostReport(9.99, null, null), Day1, T0, 0);
 
         // Assert
         await Assert.That(recorded).IsFalse();
@@ -61,11 +61,11 @@ public class AgentUsageTests
     {
         // Arrange: /clear sets the session's cost back to 0
         var ledger = new AgentCostLedger();
-        ledger.Record("s1", 2.00, null, null, Day1, T0, 0);
+        ledger.Record("s1", new AgentCostReport(2.00, null, null), Day1, T0, 0);
 
         // Act
-        ledger.Record("s1", 0.10, null, null, Day1, T0 + 1000, 1);
-        ledger.Record("s1", 0.30, null, null, Day1, T0 + 2000, 2);
+        ledger.Record("s1", new AgentCostReport(0.10, null, null), Day1, T0 + 1000, 1);
+        ledger.Record("s1", new AgentCostReport(0.30, null, null), Day1, T0 + 2000, 2);
 
         // Assert
         await Assert.That(ledger.Day(Day1).CostUsd).IsEqualTo(2.30).Within(1e-9);
@@ -76,10 +76,10 @@ public class AgentUsageTests
     {
         // Arrange
         var ledger = new AgentCostLedger();
-        ledger.Record("s1", 1.00, null, null, Day1, T0, 0);
+        ledger.Record("s1", new AgentCostReport(1.00, null, null), Day1, T0, 0);
 
         // Act
-        ledger.Record("s1", 1.60, null, null, Day2, T0 + 3_600_000, 1);
+        ledger.Record("s1", new AgentCostReport(1.60, null, null), Day2, T0 + 3_600_000, 1);
 
         // Assert
         await Assert.That(ledger.Day(Day1).CostUsd).IsEqualTo(1.00).Within(1e-9);
@@ -97,13 +97,13 @@ public class AgentUsageTests
         try
         {
             var first = new AgentCostLedger();
-            first.Record("s1", 1.00, null, null, Day1, T0, 0);
+            first.Record("s1", new AgentCostReport(1.00, null, null), Day1, T0, 0);
             first.Save(path, Day1, T0);
 
             // Act: erikterm restarts; the same session reports its running total again, then more
             var second = AgentCostLedger.Load(path);
-            second.Record("s1", 1.00, null, null, Day1, T0 + 1000, 1);
-            second.Record("s1", 1.50, null, null, Day1, T0 + 2000, 2);
+            second.Record("s1", new AgentCostReport(1.00, null, null), Day1, T0 + 1000, 1);
+            second.Record("s1", new AgentCostReport(1.50, null, null), Day1, T0 + 2000, 2);
             second.Save(path, Day1, T0 + 2000);
             var reloaded = AgentCostLedger.Load(path);
 
@@ -123,13 +123,13 @@ public class AgentUsageTests
         {
             var a = AgentCostLedger.Load(path);
             var b = AgentCostLedger.Load(path);
-            a.Record("sa", 1.00, null, null, Day1, T0, 0);
-            b.Record("sb", 2.00, null, null, Day1, T0, 0);
+            a.Record("sa", new AgentCostReport(1.00, null, null), Day1, T0, 0);
+            b.Record("sb", new AgentCostReport(2.00, null, null), Day1, T0, 0);
 
             // Act
             a.Save(path, Day1, T0);
             b.Save(path, Day1, T0);
-            a.Record("sa", 1.25, null, null, Day1, T0 + 1000, 1);
+            a.Record("sa", new AgentCostReport(1.25, null, null), Day1, T0 + 1000, 1);
             a.Save(path, Day1, T0 + 1000);
 
             // Assert
@@ -146,8 +146,8 @@ public class AgentUsageTests
         // Arrange
         var ledger = new AgentCostLedger();
         var old = Day2.AddDays(-AgentCostLedger.KeepDays);
-        ledger.Record("old", 5.00, null, null, old, T0 - AgentCostLedger.KeepDays * 86_400_000L - 1, 0);
-        ledger.Record("new", 1.00, null, null, Day2, T0, 0);
+        ledger.Record("old", new AgentCostReport(5.00, null, null), old, T0 - AgentCostLedger.KeepDays * 86_400_000L - 1, 0);
+        ledger.Record("new", new AgentCostReport(1.00, null, null), Day2, T0, 0);
 
         // Act
         ledger.Prune(Day2, T0);
@@ -163,7 +163,7 @@ public class AgentUsageTests
     {
         // Arrange
         var ledger = new AgentCostLedger();
-        for (int i = 0; i < AgentCostLedger.MaxSessions + 10; i++) ledger.Record($"s{i}", 0.01, null, null, Day2, T0 + i, 0);
+        for (int i = 0; i < AgentCostLedger.MaxSessions + 10; i++) ledger.Record($"s{i}", new AgentCostReport(0.01, null, null), Day2, T0 + i, 0);
 
         // Act
         ledger.Prune(Day2, T0 + 10_000);
@@ -184,7 +184,7 @@ public class AgentUsageTests
 
             // Act
             var ledger = AgentCostLedger.Load(path);
-            ledger.Record("s1", 0.50, null, null, Day1, T0, 0);
+            ledger.Record("s1", new AgentCostReport(0.50, null, null), Day1, T0, 0);
             ledger.Save(path, Day1, T0);
 
             // Assert
@@ -200,11 +200,11 @@ public class AgentUsageTests
     {
         // Arrange
         var ledger = new AgentCostLedger();
-        ledger.Record("a", 1.00, null, null, new DateOnly(2026, 10, 31), T0, 0);
-        ledger.Record("b", 2.00, null, null, new DateOnly(2026, 11, 1), T0 + 1, 0);
-        ledger.Record("c", 4.00, null, null, new DateOnly(2026, 11, 30), T0 + 2, 0, premiumRequests: 3);
-        ledger.Record("d", 8.00, null, null, new DateOnly(2026, 12, 1), T0 + 3, 0);
-        ledger.Record("e", 16.00, null, null, new DateOnly(2026, 12, 6), T0 + 4, 0, premiumRequests: 5);
+        ledger.Record("a", new AgentCostReport(1.00, null, null), new DateOnly(2026, 10, 31), T0, 0);
+        ledger.Record("b", new AgentCostReport(2.00, null, null), new DateOnly(2026, 11, 1), T0 + 1, 0);
+        ledger.Record("c", new AgentCostReport(4.00, null, null, 3), new DateOnly(2026, 11, 30), T0 + 2, 0);
+        ledger.Record("d", new AgentCostReport(8.00, null, null), new DateOnly(2026, 12, 1), T0 + 3, 0);
+        ledger.Record("e", new AgentCostReport(16.00, null, null, 5), new DateOnly(2026, 12, 6), T0 + 4, 0);
         var today = new DateOnly(2026, 12, 6);
 
         // Act
@@ -223,8 +223,8 @@ public class AgentUsageTests
     {
         // Arrange
         var ledger = new AgentCostLedger();
-        ledger.Record("a", 1.50, null, null, new DateOnly(2026, 12, 31), T0, 0);
-        ledger.Record("b", 2.50, null, null, new DateOnly(2027, 1, 1), T0 + 1, 0);
+        ledger.Record("a", new AgentCostReport(1.50, null, null), new DateOnly(2026, 12, 31), T0, 0);
+        ledger.Record("b", new AgentCostReport(2.50, null, null), new DateOnly(2027, 1, 1), T0 + 1, 0);
 
         // Act
         var last = ledger.LastMonth(new DateOnly(2027, 1, 15));
@@ -264,9 +264,9 @@ public class AgentUsageTests
         var ledger = new AgentCostLedger();
         var kept = Day2.AddDays(-399);
         var dropped = Day2.AddDays(-400);
-        ledger.Record("dropped", 5.00, null, null, dropped, T0 - 1, 0);
-        ledger.Record("kept", 2.00, null, null, kept, T0 - 1, 0);
-        ledger.Record("stale", 1.00, null, null, Day2.AddDays(-36), T0 - AgentCostLedger.SessionKeepDays * 86_400_000L - 1, 0);
+        ledger.Record("dropped", new AgentCostReport(5.00, null, null), dropped, T0 - 1, 0);
+        ledger.Record("kept", new AgentCostReport(2.00, null, null), kept, T0 - 1, 0);
+        ledger.Record("stale", new AgentCostReport(1.00, null, null), Day2.AddDays(-36), T0 - AgentCostLedger.SessionKeepDays * 86_400_000L - 1, 0);
 
         // Act
         ledger.Prune(Day2, T0);
@@ -294,7 +294,7 @@ public class AgentUsageTests
             // Act
             var loaded = AgentCostLedger.Load(path);
             var before = loaded.LastDays(Day2, 35);
-            loaded.Record("s1", 2.00, null, null, later, T0 + 60 * 86_400_000L, 1);
+            loaded.Record("s1", new AgentCostReport(2.00, null, null), later, T0 + 60 * 86_400_000L, 1);
             loaded.Save(path, later, T0 + 60 * 86_400_000L);
             var after = AgentCostLedger.Load(path);
 
@@ -315,7 +315,7 @@ public class AgentUsageTests
         {
             var ledger = new AgentCostLedger();
             for (int i = 0; i < AgentCostLedger.KeepDays; i++)
-                ledger.Record($"session-{Guid.NewGuid():N}", 1234.56, 3_600_000, 1_800_000, Day2.AddDays(-i), T0 - i, 0, premiumRequests: 99.5);
+                ledger.Record($"session-{Guid.NewGuid():N}", new AgentCostReport(1234.56, 3_600_000, 1_800_000, 99.5), Day2.AddDays(-i), T0 - i, 0);
 
             // Act
             ledger.Save(path, Day2, T0);
@@ -753,10 +753,10 @@ public class AgentUsageTests
         var ledger = new AgentCostLedger();
 
         // Act
-        ledger.Record("c1", null, 1000, 500, Day1, T0, 0, premiumRequests: 3);
-        bool again = ledger.Record("c1", null, 1000, 500, Day1, T0 + 1000, 1, premiumRequests: 3);
-        ledger.Record("c1", null, 2000, 900, Day1, T0 + 2000, 2, premiumRequests: 7.5);
-        ledger.Record("c2", null, null, null, Day1, T0 + 3000, 3, premiumRequests: 2);
+        ledger.Record("c1", new AgentCostReport(null, 1000, 500, 3), Day1, T0, 0);
+        bool again = ledger.Record("c1", new AgentCostReport(null, 1000, 500, 3), Day1, T0 + 1000, 1);
+        ledger.Record("c1", new AgentCostReport(null, 2000, 900, 7.5), Day1, T0 + 2000, 2);
+        ledger.Record("c2", new AgentCostReport(null, null, null, 2), Day1, T0 + 3000, 3);
 
         // Assert
         var day = ledger.Day(Day1);
@@ -770,11 +770,11 @@ public class AgentUsageTests
     {
         // Arrange: a reset (/clear) sets the running count back
         var ledger = new AgentCostLedger();
-        ledger.Record("c1", null, null, null, Day1, T0, 0, premiumRequests: 10);
+        ledger.Record("c1", new AgentCostReport(null, null, null, 10), Day1, T0, 0);
 
         // Act
-        ledger.Record("c1", null, null, null, Day1, T0 + 1000, 1, premiumRequests: 1);
-        ledger.Record("c1", null, null, null, Day2, T0 + 2000, 2, premiumRequests: 4);
+        ledger.Record("c1", new AgentCostReport(null, null, null, 1), Day1, T0 + 1000, 1);
+        ledger.Record("c1", new AgentCostReport(null, null, null, 4), Day2, T0 + 2000, 2);
 
         // Assert
         await Assert.That(ledger.Day(Day1).PremiumRequests).IsEqualTo(11.0);
@@ -787,11 +787,11 @@ public class AgentUsageTests
     {
         // Arrange
         var ledger = new AgentCostLedger();
-        ledger.Record("c1", null, null, null, Day1, T0, 0, premiumRequests: 5);
+        ledger.Record("c1", new AgentCostReport(null, null, null, 5), Day1, T0, 0);
 
         // Act: a report that leaves the field out, then the count goes on
-        ledger.Record("c1", null, 1000, null, Day1, T0 + 1000, 1);
-        ledger.Record("c1", null, null, null, Day1, T0 + 2000, 2, premiumRequests: 6);
+        ledger.Record("c1", new AgentCostReport(null, 1000, null), Day1, T0 + 1000, 1);
+        ledger.Record("c1", new AgentCostReport(null, null, null, 6), Day1, T0 + 2000, 2);
 
         // Assert
         await Assert.That(ledger.Day(Day1).PremiumRequests).IsEqualTo(6.0);
@@ -805,13 +805,13 @@ public class AgentUsageTests
         try
         {
             var first = new AgentCostLedger();
-            first.Record("c1", 0.20, null, null, Day1, T0, 0, premiumRequests: 4);
+            first.Record("c1", new AgentCostReport(0.20, null, null, 4), Day1, T0, 0);
             first.Save(path, Day1, T0);
 
             // Act
             var second = AgentCostLedger.Load(path);
-            second.Record("c1", 0.20, null, null, Day1, T0 + 1000, 1, premiumRequests: 4);
-            second.Record("c1", 0.30, null, null, Day1, T0 + 2000, 2, premiumRequests: 6);
+            second.Record("c1", new AgentCostReport(0.20, null, null, 4), Day1, T0 + 1000, 1);
+            second.Record("c1", new AgentCostReport(0.30, null, null, 6), Day1, T0 + 2000, 2);
             second.Save(path, Day1, T0 + 2000);
             var day = AgentCostLedger.Load(path).Day(Day1);
 
@@ -838,8 +838,8 @@ public class AgentUsageTests
             // Act
             var ledger = AgentCostLedger.Load(path);
             var before = ledger.Day(Day1);
-            ledger.Record("s1", 1.5, 60000, 20000, Day1, T0 + 1000, 1); // the Claude session again: nothing new
-            ledger.Record("c1", null, null, null, Day1, T0 + 2000, 2, premiumRequests: 2);
+            ledger.Record("s1", new AgentCostReport(1.5, 60000, 20000), Day1, T0 + 1000, 1); // the Claude session again: nothing new
+            ledger.Record("c1", new AgentCostReport(null, null, null, 2), Day1, T0 + 2000, 2);
             ledger.Save(path, Day1, T0 + 2000);
             var after = AgentCostLedger.Load(path).Day(Day1);
 
@@ -858,12 +858,12 @@ public class AgentUsageTests
         try
         {
             var ledger = new AgentCostLedger();
-            ledger.Record("s1", 0.5, null, null, Day1, T0, 0);
+            ledger.Record("s1", new AgentCostReport(0.5, null, null), Day1, T0, 0);
 
             // Act
             ledger.Save(path, Day1, T0);
             string claudeOnly = await File.ReadAllTextAsync(path);
-            ledger.Record("c1", null, null, null, Day1, T0 + 1000, 1, premiumRequests: 3);
+            ledger.Record("c1", new AgentCostReport(null, null, null, 3), Day1, T0 + 1000, 1);
             ledger.Save(path, Day1, T0 + 1000);
             string withCopilot = await File.ReadAllTextAsync(path);
 
@@ -889,7 +889,7 @@ public class AgentUsageTests
 
             // Act
             var ledger = AgentCostLedger.Load(path);
-            ledger.Record("c1", null, null, null, Day1, T0 + 1000, 1, premiumRequests: 2);
+            ledger.Record("c1", new AgentCostReport(null, null, null, 2), Day1, T0 + 1000, 1);
 
             // Assert
             await Assert.That(ledger.Day(Day1).CostUsd).IsEqualTo(1.0);

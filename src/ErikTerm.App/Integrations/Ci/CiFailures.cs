@@ -205,6 +205,9 @@ internal static partial class CiFailures
     public static string What(int tab, int rows) => Counted.Of(rows, tab == 1 ? "failed job" : "failed check");
 
     /// <summary>The first line of a tool's error output, trimmed, for a note (null when there is none).</summary>
-    public static string? FirstLine(string stderr) =>
-        stderr.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) is { } l ? (l.Length > 160 ? l[..160] + "…" : l) : null;
+    public static string? FirstLine(string stderr)
+    {
+        if (stderr.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) is not { } l) return null;
+        return l.Length > 160 ? l[..160] + "…" : l;
+    }
 }

@@ -79,7 +79,8 @@ internal static class ProfileSwitch
             string? inside = InsideWsl(current, fromDistro, toDistro, folderExists);
             return inside is null ? (to.Cwd, argv) : (null, [.. WithoutStartFolder(argv), "--cd", inside]);
         }
-        string? folder = current.StartsWith('/') ? (fromDistro is { } from ? WslToWindows(current, from) : null) : current;
+        string? folder = current;
+        if (current.StartsWith('/')) folder = fromDistro is { } from ? WslToWindows(current, from) : null;
         return (folder is not null && folderExists(folder) ? folder : to.Cwd, argv);
     }
 
@@ -87,11 +88,16 @@ internal static class ProfileSwitch
     private static List<string> WithoutStartFolder(string[] argv)
     {
         var result = new List<string> { argv[0] };
-        for (int i = 1; i < argv.Length; i++)
+        int i = 1;
+        while (i < argv.Length)
         {
-            if (argv[i] == "--cd" && i + 1 < argv.Length) { i++; continue; }
-            if (argv[i] == "~" && i == 1) continue;
-            result.Add(argv[i]);
+            if (argv[i] == "--cd" && i + 1 < argv.Length)
+            {
+                i += 2; // --cd and its folder
+                continue;
+            }
+            if (argv[i] != "~" || i != 1) result.Add(argv[i]);
+            i++;
         }
         return result;
     }

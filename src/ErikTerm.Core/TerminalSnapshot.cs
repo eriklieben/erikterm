@@ -117,16 +117,31 @@ internal static class SnapshotRows
                 skipped++;
                 continue;
             }
-            if (skipped > 0) { sb.Append("\e[").Append(skipped).Append('C'); skipped = 0; }
+            FlushSkipped(sb, ref skipped);
             SetLink(sb, ref linkId, row.LinkIdAt(x), link);
-            var attr = c.Flags & CellAttributes.SgrMask;
-            var s = new Style(c.Fg, c.Bg, attr, (attr & CellAttributes.Underline) != 0 ? row.UnderlineColorAt(x) : 0);
+            var s = StyleOf(row, x, in c);
             if (s != style) { AppendSgr(sb, s); style = s; }
             AppendCellText(sb, row, x, in c);
         }
         if (linkId != 0) sb.Append("\e]8;;\e\\");
         if (style != default) sb.Append("\e[0m");
         return sb.ToString();
+    }
+
+    /// <summary>Moves over the erased cells skipped so far with one CUF, if there are any.</summary>
+    private static void FlushSkipped(StringBuilder sb, ref int skipped)
+    {
+        if (skipped == 0) return;
+        sb.Append("\e[").Append(skipped).Append('C');
+        skipped = 0;
+    }
+
+    /// <summary>The SGR style of the cell at <paramref name="x"/>: its colors, attributes and underline color.</summary>
+    private static Style StyleOf(Row row, int x, in Cell c)
+    {
+        var attr = c.Flags & CellAttributes.SgrMask;
+        uint underline = (attr & CellAttributes.Underline) != 0 ? row.UnderlineColorAt(x) : 0;
+        return new Style(c.Fg, c.Bg, attr, underline);
     }
 
     /// <summary>A cell nothing was printed in, with nothing to show: skipped with CUF.</summary>
@@ -210,19 +225,25 @@ internal static class SnapshotRows
     private static int SequenceEnd(string s, int i)
     {
         if (i + 1 >= s.Length) return i;
-        if (s[i + 1] == '[')
-        {
-            int j = i + 2;
-            while (j < s.Length && (char.IsAsciiDigit(s[j]) || s[j] is ';' or ':')) j++;
-            return j < s.Length && s[j] is 'm' or 'C' ? j + 1 : i;
-        }
-        if (s[i + 1] == ']' && s.AsSpan(i).StartsWith("\e]8;"))
-        {
-            int st = s.IndexOf("\e\\", i + 2, StringComparison.Ordinal);
-            if (st < 0) return i;
-            for (int k = i + 4; k < st; k++) if (s[k] < ' ') return i;
-            return st + 2;
-        }
+        if (s[i + 1] == '[') return CsiEnd(s, i);
+        if (s[i + 1] == ']' && s.AsSpan(i).StartsWith("\e]8;")) return HyperlinkEnd(s, i);
         return i;
+    }
+
+    /// <summary>The end of an SGR or CUF sequence at <paramref name="i"/>, or <paramref name="i"/> for any other CSI.</summary>
+    private static int CsiEnd(string s, int i)
+    {
+        int j = i + 2;
+        while (j < s.Length && (char.IsAsciiDigit(s[j]) || s[j] is ';' or ':')) j++;
+        return j < s.Length && s[j] is 'm' or 'C' ? j + 1 : i;
+    }
+
+    /// <summary>The end of the OSC 8 at <paramref name="i"/>, or <paramref name="i"/> when it is unterminated or holds a control.</summary>
+    private static int HyperlinkEnd(string s, int i)
+    {
+        int st = s.IndexOf("\e\\", i + 2, StringComparison.Ordinal);
+        if (st < 0) return i;
+        for (int k = i + 4; k < st; k++) if (s[k] < ' ') return i;
+        return st + 2;
     }
 }

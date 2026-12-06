@@ -126,7 +126,7 @@ internal sealed class AgentSessionsOverlay
         float cw = dl.Measure(count, px * 0.85f);
         float right = panel.Right - pad;
         dl.Text(count, right - cw, hb, px * 0.85f, th.Muted, v);
-        if (Loading && b.Loaded) Spinner.DrawEm(dl, th, right - cw - th.S(14), panel.Y + headerH / 2, px, th.Muted, v, now);
+        if (Loading && b.Loaded) Spinner.DrawEm(dl, th, right - cw - th.S(14), panel.Y + headerH / 2, px, new SpinnerInk(th.Muted, v, now));
         dl.Rect(new RectF(panel.X + th.S(1), panel.Y + headerH - 1, panel.W - th.S(2), MathF.Max(1, th.S(1))), th.Border, v);
     }
 
@@ -154,7 +154,7 @@ internal sealed class AgentSessionsOverlay
         float mw = dl.Measure(msg, px);
         float mx = list.X + (list.W - mw) / 2;
         float baseline = Widgets.Baseline(dl, px, list.Y, rowH);
-        if (!b.Loaded) Spinner.DrawEm(dl, th, mx - th.S(14), list.Y + rowH / 2, px, th.Accent, v, now);
+        if (!b.Loaded) Spinner.DrawEm(dl, th, mx - th.S(14), list.Y + rowH / 2, px, new SpinnerInk(th.Accent, v, now));
         dl.Text(msg, mx, baseline, px, th.Muted, v);
     }
 

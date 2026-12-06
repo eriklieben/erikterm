@@ -40,21 +40,32 @@ internal sealed record CiBoxModel(IReadOnlyList<CiLine> Lines, string PrTab, CiM
         string number = t.Provider.PrPrefix + pr.Number;
         string baseName = pr.Base.Length > 0 ? pr.Base : "main";
         string host = t.Provider.Host == CiHost.GitHub ? "GitHub" : "Azure DevOps";
-        var checks = CiSummary.Of(pr.Checks);
-        CiMark? prMark = pr.State == CiPrState.Merged ? CiMark.Pass : checks.Any ? checks.Mark : null;
+        CiMark? prMark = MarkOf(pr);
         List<CiLine> lines;
         if (send is not null && ReferenceEquals(send.Track, t)) lines = SendLines(send, agentName ?? "the agent", focused);
         else
         {
             lines = tab == 1 ? BaseLines(t, pr, number, baseName, host, now) : PrLines(t, pr, number, host, agent, now);
-            if (focused)
-            {
-                string open = t.Provider.Host == CiHost.GitHub ? "log in a split" : "open in browser";
-                string sendKey = agentName is not null && CiFailures.Rows(t, tab, null).Count > 0 ? "|s|send to " + agentName : "";
-                lines.Add(new CiLine(CiLineKind.Hint, "←→|tab|Enter|" + open + "|o|browser" + sendKey + (t.Following ? "|x|stop following" : "") + "|Esc|collapse"));
-            }
+            if (focused) lines.Add(HintLine(t, tab, agentName));
         }
         return new CiBoxModel(lines, "PR " + number, prMark, baseName, t.Base?.Mark);
+    }
+
+    /// <summary>The PR tab's mark: a pass once merged, else its checks' (none without checks).</summary>
+    internal static CiMark? MarkOf(CiPr pr)
+    {
+        if (pr.State == CiPrState.Merged) return CiMark.Pass;
+        var checks = CiSummary.Of(pr.Checks);
+        return checks.Any ? checks.Mark : null;
+    }
+
+    /// <summary>The keys line of a focused box: s only with an agent to send failures to, x only while following.</summary>
+    private static CiLine HintLine(CiTrack t, int tab, string? agentName)
+    {
+        string open = t.Provider.Host == CiHost.GitHub ? "log in a split" : "open in browser";
+        string sendKey = agentName is not null && CiFailures.Rows(t, tab, null).Count > 0 ? "|s|send to " + agentName : "";
+        string stop = t.Following ? "|x|stop following" : "";
+        return new CiLine(CiLineKind.Hint, "←→|tab|Enter|" + open + "|o|browser" + sendKey + stop + "|Esc|collapse");
     }
 
     /// <summary>
@@ -99,7 +110,9 @@ internal sealed record CiBoxModel(IReadOnlyList<CiLine> Lines, string PrTab, CiM
         bool ado = t.Provider.Host == CiHost.AzureDevOps;
         var s = CiSummary.Of(pr.Checks);
         string head = ado ? "PIPELINES" : "CHECKS";
-        lines.Add(new CiLine(CiLineKind.Header, s.Any ? $"{head} · {s.Counts(ado ? "succeeded" : "passed").ToUpperInvariant()}" : head));
+        string header = head;
+        if (s.Any) header = $"{head} · {s.Counts(ado ? "succeeded" : "passed").ToUpperInvariant()}";
+        lines.Add(new CiLine(CiLineKind.Header, header));
         if (!s.Any) lines.Add(new CiLine(CiLineKind.Sub, ado ? "no pipeline has run on it" : "no checks"));
         AddRows(lines, pr.Checks, now);
         if (pr.Reviews is { } review)
@@ -200,7 +213,11 @@ internal sealed class CiBoxHits
     }
 
     /// <summary>The tab at (x, y): 0, 1, or -1.</summary>
-    public int TabAt(float x, float y) => PrTab.Contains(x, y) ? 0 : BaseTab.Contains(x, y) ? 1 : -1;
+    public int TabAt(float x, float y)
+    {
+        if (PrTab.Contains(x, y)) return 0;
+        return BaseTab.Contains(x, y) ? 1 : -1;
+    }
 
     /// <summary>The selectable row at (x, y), or -1.</summary>
     public int RowAt(float x, float y)
@@ -244,8 +261,9 @@ internal static class CiBox
     }
 
     /// <summary>Draws the collapsed CI part from <paramref name="x"/> on the box's text row (baseline <paramref name="b"/>).</summary>
-    public static void DrawCollapsed(DrawList dl, Theme th, in CiCollapsed c, float x, float b, uint text, uint dim, float alpha, long spin)
+    public static void DrawCollapsed(DrawList dl, Theme th, in CiCollapsed c, float x, float b, CollapsedInk ink)
     {
+        var (text, dim, alpha, spin) = ink;
         float px = Px(th);
         var m = dl.MetricsFor(px);
         if (c.Mark is { } mark)
@@ -256,6 +274,9 @@ internal static class CiBox
         x += dl.Text(c.Text, x, b, px, text, alpha);
         if (c.Dim.Length > 0) dl.Text(c.Dim, x + th.S(6), b, px, dim, alpha);
     }
+
+    /// <summary>The collapsed part's colours (its text and dimmer tail), its opacity and the spinner's clock.</summary>
+    public readonly record struct CollapsedInk(uint Text, uint Dim, float Alpha, long Spin);
 
     /// <summary>The thin line between the agent's part and the CI part, centred in <see cref="SeparatorWidth"/>.</summary>
     public static void Separator(DrawList dl, Theme th, float x, float cy, float rowH, uint color, float alpha)
@@ -273,7 +294,7 @@ internal static class CiBox
         {
             case CiMark.Running:
                 float stroke = MathF.Max(1, th.S(2));
-                Spinner.Draw(dl, cx, cy, size / 2 - stroke / 2, stroke, th.Accent, alpha, spin);
+                Spinner.Draw(dl, cx, cy, size / 2 - stroke / 2, stroke, new SpinnerInk(th.Accent, alpha, spin));
                 break;
             case CiMark.Pass or CiMark.Fail:
                 float px = size * 1.05f;
@@ -382,13 +403,36 @@ internal static class CiBox
         var hits = a.CiHits;
         hits.Clear();
         var p = Padding(th);
-        float px = Px(th), alpha = ink.Alpha;
+        float px = Px(th);
         float x = box.X + p.L, right = box.Right - p.R, y = box.Y + p.T;
+        y += DrawTabs(dl, th, m, new LineSpot(x, right, y, 0, 0), in ink, hits);
 
-        // The tab strip: dim labels, the shown one brighter with a soft underline, a faint line under the strip.
+        var rm = dl.MetricsFor(px);
+        int rowIndex = 0;
+        foreach (var l in m.Lines)
+        {
+            float lh = LineHeight(dl, th, a, l);
+            if (lh <= 0) continue;
+            var at = new LineSpot(x, right, y, MathF.Round(y + rm.Ascender), lh);
+            if (l.Kind == CiLineKind.Row) rowIndex = DrawRow(dl, th, l, at, in ink, hits, rowIndex);
+            else DrawLine(dl, th, a, l, at, in ink, now);
+            y += lh;
+        }
+    }
+
+    /// <summary>One line of the expanded box: its left edge and right end, its top, its baseline and its height.</summary>
+    private readonly record struct LineSpot(float X, float Right, float Y, float B, float H);
+
+    /// <summary>
+    /// The tab strip at the top of <paramref name="at"/>: dim labels, the shown one brighter with a soft underline, a
+    /// faint line under the strip. Returns the strip's height.
+    /// </summary>
+    private static float DrawTabs(DrawList dl, Theme th, CiBoxModel m, LineSpot at, in ExpandedInk ink, CiBoxHits hits)
+    {
+        float alpha = ink.Alpha, y = at.Y;
         float tabPx = HeaderPx(th) * 1.1f, stripH = TabStripHeight(dl, th);
         var tm = dl.MetricsFor(tabPx);
-        float tx = x;
+        float tx = at.X;
         for (int i = 0; i < 2; i++)
         {
             string label = i == 0 ? m.PrTab : m.BaseTab;
@@ -404,54 +448,56 @@ internal static class CiBox
             if (i == 0) hits.PrTab = hit; else hits.BaseTab = hit;
             tx += w + th.S(16);
         }
-        dl.Rect(box.X + p.L, MathF.Round(y + stripH - th.S(3)), right, MathF.Round(y + stripH - th.S(3)) + 1, ink.Text, alpha * 0.08f);
-        y += stripH;
+        dl.Rect(at.X, MathF.Round(y + stripH - th.S(3)), at.Right, MathF.Round(y + stripH - th.S(3)) + 1, ink.Text, alpha * 0.08f);
+        return stripH;
+    }
 
-        var rm = dl.MetricsFor(px);
-        int rowIndex = 0;
-        foreach (var l in m.Lines)
+    /// <summary>A selectable row: its highlight when selected, its place for clicks, its mark and texts. Returns the next row's index.</summary>
+    private static int DrawRow(DrawList dl, Theme th, CiLine l, LineSpot at, in ExpandedInk ink, CiBoxHits hits, int rowIndex)
+    {
+        float px = Px(th), alpha = ink.Alpha, x = at.X, y = at.Y;
+        var rect = new RectF(x - th.S(5), y - th.S(1), at.Right - x + th.S(10), at.H);
+        if (rowIndex == ink.Selected) dl.RoundRect(rect, th.S(3), ink.Text, alpha * 0.08f);
+        if (rowIndex < CiBoxHits.MaxRows) { hits.RowRects[rowIndex] = rect; hits.RowValues[rowIndex] = l.Row; hits.Count = rowIndex + 1; }
+        if (l.Mark is { } mark) Mark(dl, th, mark, x, y + dl.MetricsFor(px).Height / 2, alpha, ink.Spin);
+        TextWithRight(dl, l.Text, l.Right, new TextRow(x + MarkWidth(th) + th.S(8), at.Right, at.B, px), (ink.Text, ink.Dim), alpha);
+        return rowIndex + 1;
+    }
+
+    /// <summary>Any line but a row.</summary>
+    private static void DrawLine(DrawList dl, Theme th, AgentPane a, CiLine l, LineSpot at, in ExpandedInk ink, long now)
+    {
+        float px = Px(th), alpha = ink.Alpha;
+        float x = at.X, right = at.Right, y = at.Y, b = at.B;
+        switch (l.Kind)
         {
-            float lh = LineHeight(dl, th, a, l);
-            if (lh <= 0) continue;
-            float b = MathF.Round(y + rm.Ascender);
-            switch (l.Kind)
-            {
-                case CiLineKind.Title:
-                    TextWithRight(dl, l.Text, l.Right, x, right, b, px, (ink.Text, ink.Dim), alpha, FontStyle.Bold);
-                    break;
-                case CiLineKind.Sub or CiLineKind.More:
-                    dl.Text(dl.Ellipsize(l.Text, px, right - x), x, b, px, ink.Dim, alpha);
-                    break;
-                case CiLineKind.Header:
-                    float hb = MathF.Round(y + th.S(8) + dl.MetricsFor(HeaderPx(th)).Ascender);
-                    dl.Text(dl.Ellipsize(l.Text, HeaderPx(th), right - x), x, hb, HeaderPx(th), ink.Dim, alpha * 0.85f);
-                    break;
-                case CiLineKind.Agent:
-                    AgentLine(dl, th, a, x, right, y, b, ink, now);
-                    break;
-                case CiLineKind.Doing:
-                    dl.Text(dl.Ellipsize(a.DoingText, px, right - x - MarkWidth(th) - th.S(8)), x + MarkWidth(th) + th.S(8), b, px, ink.Dim, alpha);
-                    break;
-                case CiLineKind.Row:
-                    var rect = new RectF(box.X + p.L - th.S(5), y - th.S(1), right - x + th.S(10), lh);
-                    if (rowIndex == ink.Selected) dl.RoundRect(rect, th.S(3), ink.Text, alpha * 0.08f);
-                    if (rowIndex < CiBoxHits.MaxRows) { hits.RowRects[rowIndex] = rect; hits.RowValues[rowIndex] = l.Row; hits.Count = rowIndex + 1; }
-                    rowIndex++;
-                    if (l.Mark is { } mark) Mark(dl, th, mark, x, y + rm.Height / 2, alpha, ink.Spin);
-                    TextWithRight(dl, l.Text, l.Right, x + MarkWidth(th) + th.S(8), right, b, px, (ink.Text, ink.Dim), alpha);
-                    break;
-                case CiLineKind.Hint:
-                    float hy = y + th.S(5);
-                    dl.Rect(x, MathF.Round(hy), right, MathF.Round(hy) + 1, ink.Text, alpha * 0.08f);
-                    Hint(dl, th, l.Text, x, MathF.Round(hy + th.S(5) + rm.Ascender), (ink.Text, ink.Dim), alpha);
-                    break;
-            }
-            y += lh;
+            case CiLineKind.Title:
+                TextWithRight(dl, l.Text, l.Right, new TextRow(x, right, b, px), (ink.Text, ink.Dim), alpha, FontStyle.Bold);
+                break;
+            case CiLineKind.Sub or CiLineKind.More:
+                dl.Text(dl.Ellipsize(l.Text, px, right - x), x, b, px, ink.Dim, alpha);
+                break;
+            case CiLineKind.Header:
+                float hb = MathF.Round(y + th.S(8) + dl.MetricsFor(HeaderPx(th)).Ascender);
+                dl.Text(dl.Ellipsize(l.Text, HeaderPx(th), right - x), x, hb, HeaderPx(th), ink.Dim, alpha * 0.85f);
+                break;
+            case CiLineKind.Agent:
+                AgentLine(dl, th, a, at, ink, now);
+                break;
+            case CiLineKind.Doing:
+                dl.Text(dl.Ellipsize(a.DoingText, px, right - x - MarkWidth(th) - th.S(8)), x + MarkWidth(th) + th.S(8), b, px, ink.Dim, alpha);
+                break;
+            case CiLineKind.Hint:
+                float hy = y + th.S(5);
+                dl.Rect(x, MathF.Round(hy), right, MathF.Round(hy) + 1, ink.Text, alpha * 0.08f);
+                Hint(dl, th, l.Text, x, MathF.Round(hy + th.S(5) + dl.MetricsFor(px).Ascender), (ink.Text, ink.Dim), alpha);
+                break;
         }
     }
 
-    private static void AgentLine(DrawList dl, Theme th, AgentPane a, float x, float right, float y, float b, in ExpandedInk ink, long now)
+    private static void AgentLine(DrawList dl, Theme th, AgentPane a, LineSpot at, in ExpandedInk ink, long now)
     {
+        var (x, right, y, b, _) = at;
         float px = Px(th);
         var s = a.State == AgentState.None ? a.PillState : a.State;
         float dot = AgentCornerBox.DotSize(th);
@@ -463,10 +509,14 @@ internal static class CiBox
         if (amount > 0) dl.Text(a.AmountText, right - amount, b, px, ink.Dim, ink.Alpha);
     }
 
+    /// <summary>Where a text line goes: its left edge, its right end, its baseline and its size.</summary>
+    private readonly record struct TextRow(float X, float Right, float B, float Px);
+
     /// <summary>A text on the left, ellipsized to leave room for the one on the right.</summary>
-    private static void TextWithRight(DrawList dl, string left, string rightText, float x, float right, float b, float px, (uint Text, uint Dim) c, float alpha,
+    private static void TextWithRight(DrawList dl, string left, string rightText, TextRow row, (uint Text, uint Dim) c, float alpha,
         FontStyle style = FontStyle.Regular)
     {
+        var (x, right, b, px) = row;
         float rw = rightText.Length > 0 ? dl.Measure(rightText, px) : 0;
         if (rw > 0) dl.Text(rightText, right - rw, b, px, c.Dim, alpha);
         float room = right - x - (rw > 0 ? rw + dl.Measure("  ", px) : 0);

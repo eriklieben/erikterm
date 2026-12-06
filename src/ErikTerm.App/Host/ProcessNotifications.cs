@@ -135,16 +135,16 @@ internal sealed class ProcessNotifications(IWindowOwner owner, ProcessConfig con
         const int Size = 1000;
         tab!.Layout.Layout(new ErikTerm.Ui.RectI(0, 0, Size, Size), 0, rects);
         var leaves = tab.Layout.LeafList;
-        var panes = new List<MapPane>(rects.Count);
+        var mapPanes = new List<MapPane>(rects.Count);
         PaneShot? hidden = null;
         lock (terminals) // the screens, as they are now
         {
             foreach (var (p, r) in rects)
-                panes.Add(new MapPane(p.Id, r.X / (float)Size, r.Y / (float)Size, r.W / (float)Size, r.H / (float)Size,
+                mapPanes.Add(new MapPane(p.Id, r.X / (float)Size, r.Y / (float)Size, r.W / (float)Size, r.H / (float)Size,
                     NotificationText.Join($"pane {leaves.IndexOf(p) + 1}", PaneName(p)), PaneShot.Take(p.Term)));
             if (!rects.Exists(x => ReferenceEquals(x.Pane, own))) hidden = PaneShot.Take(own.Term);
         }
-        return new PaneMap(w.Id, tabs, IndexOf(items, tab), panes, hidden);
+        return new PaneMap(w.Id, tabs, IndexOf(items, tab), mapPanes, hidden);
     }
 
     private static int IndexOf(IReadOnlyList<Tab> tabs, Tab tab)
@@ -154,8 +154,12 @@ internal sealed class ProcessNotifications(IWindowOwner owner, ProcessConfig con
     }
 
     /// <summary>What runs in a pane, for its map label: the agent (a teammate by its name), else the foreground program.</summary>
-    private static string PaneName(Pane p) =>
-        p.Teammate is { } tm ? tm.Name : p.Agent.Definition is not null ? p.Agent.Name : ((ErikTerm.App.Agents.IAgentPane)p).ForegroundName ?? "";
+    private static string PaneName(Pane p)
+    {
+        if (p.Teammate is { } tm) return tm.Name;
+        if (p.Agent.Definition is not null) return p.Agent.Name;
+        return ((ErikTerm.App.Agents.IAgentPane)p).ForegroundName ?? "";
+    }
 
     /// <summary>"Workspace 3" or "On DELL U2720Q" when the pane's tab is in another window, away from where you are looking; else null.</summary>
     public string? Elsewhere(int paneId, uint viewer) =>

@@ -27,6 +27,9 @@ internal sealed class WindowRecording(IWindowHost window, Lock gate, Toasts toas
     /// <summary>The privacy note was answered with Start this session (process-wide: one per session, not per window).</summary>
     private static bool _privacyAcknowledged;
 
+    /// <summary>The warning was answered with Start: it isn't shown again in this process.</summary>
+    private static void AcknowledgePrivacy() => _privacyAcknowledged = true;
+
     private readonly List<(RectF Rect, Pane Pane)> _pills = [];
     private bool _overPill;
     private long _shownSecond = -1;
@@ -65,7 +68,7 @@ internal sealed class WindowRecording(IWindowHost window, Lock gate, Toasts toas
             Detail = "including anything secret that shows up on screen" + (window.Settings.RecordingInput ? ", and what you type (recording_input)" : ""),
             Buttons =
             [
-                new InfoBarButton("Start Recording", () => { _privacyAcknowledged = true; ClosePrivacyBar(); if (!pane.Exited) Start(pane); }, primary: true),
+                new InfoBarButton("Start Recording", () => { AcknowledgePrivacy(); ClosePrivacyBar(); if (!pane.Exited) Start(pane); }, primary: true),
                 new InfoBarButton("Cancel", ClosePrivacyBar),
             ],
             Dismissed = ClosePrivacyBar,
@@ -262,8 +265,10 @@ internal sealed class WindowRecording(IWindowHost window, Lock gate, Toasts toas
     public int WakeMs(long now)
     {
         int wake = int.MaxValue;
+#pragma warning disable S3267 // asked on every wake-up of the window's loop: no LINQ iterator or closure here
         foreach (var pane in window.Layout.LeafList)
             if (pane.Recorder is not null) wake = Math.Min(wake, (int)(1000 - (now - pane.RecordingSince) % 1000));
+#pragma warning restore S3267
         return wake;
     }
 

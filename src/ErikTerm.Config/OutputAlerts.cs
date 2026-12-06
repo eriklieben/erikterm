@@ -88,21 +88,31 @@ public static class OutputAlerts
         AlertWhen? parsedWhen = when switch { "unfocused" => AlertWhen.Unfocused, "always" => AlertWhen.Always, _ => null };
         if (parsedWhen is not { } w) { warn($"{where}: when \"{when}\": expected \"unfocused\" or \"always\""); return; }
 
-        entry.TryGet("name", out var n, out _);
-        if (n is not (null or string)) { warn($"{where}: name must be a string"); return; }
-        string name = ((string?)n ?? "").Trim();
-        if (name.Length > MaxNameLength || name.Any(char.IsControl)) { warn($"{where}: name must be at most {MaxNameLength} characters without control characters"); return; }
-
-        entry.TryGet("color", out var c, out _);
-        string? color = null;
-        if (c is not null && (c is not string colorText || !TabColors.TryNormalize(colorText, out color)))
-        {
-            warn($"{where}: color: expected a color name (\"red\", \"bright-yellow\") or \"#rrggbb\"");
-            return;
-        }
+        if (!TryGetName(entry, out string name, where, warn)) return;
+        if (!TryGetColor(entry, out string? color, where, warn)) return;
 
         if (!TryCompile(pattern, out var regex, out string? error)) { warn($"{where}: match isn't a valid regular expression: {error}"); return; }
         rules.Add(new OutputAlertRule(name.Length > 0 ? name : pattern, regex, act, w, color));
+    }
+
+    private static bool TryGetName(TomlTable entry, out string name, string where, Action<string> warn)
+    {
+        entry.TryGet("name", out var n, out _);
+        name = "";
+        if (n is not (null or string)) { warn($"{where}: name must be a string"); return false; }
+        name = ((string?)n ?? "").Trim();
+        if (name.Length <= MaxNameLength && !name.Any(char.IsControl)) return true;
+        warn($"{where}: name must be at most {MaxNameLength} characters without control characters");
+        return false;
+    }
+
+    private static bool TryGetColor(TomlTable entry, out string? color, string where, Action<string> warn)
+    {
+        entry.TryGet("color", out var c, out _);
+        color = null;
+        if (c is null || (c is string colorText && TabColors.TryNormalize(colorText, out color))) return true;
+        warn($"{where}: color: expected a color name (\"red\", \"bright-yellow\") or \"#rrggbb\"");
+        return false;
     }
 
     private static bool TryGetWord(TomlTable entry, string key, string fallback, out string word, string where, Action<string> warn)

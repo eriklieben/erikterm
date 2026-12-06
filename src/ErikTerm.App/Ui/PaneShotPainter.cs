@@ -45,6 +45,17 @@ internal static class PaneShotPainter
         foreach (var f in shot.Fills)
             if (f.Row >= firstRow && f.Row <= lastRow)
                 dl.Rect(new RectF(r.X + f.Col * cw, r.Y + (f.Row - firstRow) * lh, f.Length * cw, lh), f.Rgb, a);
+        DrawGlyphs(dl, shot, new ShotView(r, px, m, firstRow, lastRow, a));
+        dl.PopClip();
+    }
+
+    /// <summary>What <see cref="Draw"/> shows of a shot: where, at what size, which rows and at what opacity.</summary>
+    private readonly record struct ShotView(RectF R, float Px, FontSet.Metrics M, int FirstRow, int LastRow, float Alpha);
+
+    private static void DrawGlyphs(DrawList dl, PaneShot shot, in ShotView v)
+    {
+        var (r, px, m, firstRow, lastRow, a) = v;
+        float cw = m.Advance, lh = m.Height;
         bool ink = px < InkPx;
         foreach (var g in shot.Glyphs)
         {
@@ -57,7 +68,6 @@ internal static class PaneShotPainter
             if (ink || dl.Atlas.Get(g.Rune, style, px).Height > lh * 1.5f) Ink(dl, cell, g.Rgb, a);
             else dl.Glyph(g.Rune, x, top + m.Ascender, px, g.Rgb, a, style);
         }
-        dl.PopClip();
     }
 
     /// <summary>A character too small to read, or one whose fallback font won't scale down: a short bar in its color.</summary>

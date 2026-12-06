@@ -24,7 +24,9 @@ internal sealed class CiNameOnly(CiHost host) : ICiProvider
 internal static class CiFakes
 {
     public static readonly string[] States =
-        ["running", "passed", "failed", "nochecks", "merged", "main-running", "main-passed", "main-failed", "noci", "ado", "ado-running", "ado-batched"];
+        ["running", "passed", "failed", "nochecks", "merged", "main-running", "main-passed", "main-failed", "noci", "ado", AdoRunning, "ado-batched"];
+
+    private const string AdoRunning = "ado-running";
 
     public static CiTrack? Make(string state, DateTimeOffset now)
     {
@@ -32,14 +34,15 @@ internal static class CiFakes
         var host = ado ? CiHost.AzureDevOps : CiHost.GitHub;
         var t = new CiTrack
         {
-            Root = "/tmp/erikterm-fake",
+            Root = Path.Combine("fake", "erikterm"), // a label only: nothing is run or read there (CiNameOnly is never asked)
             Branch = ado ? "feature/invoice-export" : "fix/sonar-reliability",
             Remote = ado ? new CiRemote(CiHost.AzureDevOps, null, "contoso", "web", "shop") : CiRemote.GitHub("you/erikterm"),
             Provider = new CiNameOnly(host),
             FetchedAt = now.AddSeconds(-12),
         };
         var f = new Clock(now);
-        return (ado ? AzureDevOps(t, state, f) : GitHub(t, state, f)) ? t : null;
+        bool made = ado ? AzureDevOps(t, state, f) : GitHub(t, state, f);
+        return made ? t : null;
     }
 
     /// <summary>Times so many seconds ago, and rows that started and ran so long.</summary>
@@ -66,6 +69,7 @@ internal static class CiFakes
         "##[error]Process completed with exit code 1.",
     ];
 
+#pragma warning disable S1075 // made-up pull request and run links for screenshots: they are data, not endpoints anyone calls
     private static bool GitHub(CiTrack t, string state, Clock f)
     {
         var pr = new CiPr { Number = 44, Title = "Resolve SonarCloud issues", Head = "fix/sonar-reliability", Base = "main", Url = "https://github.com/you/erikterm/pull/44" };
@@ -102,7 +106,7 @@ internal static class CiFakes
         Branch = "main", Title = "CI", Commit = "790bbba1c2d3e4f5", Mark = Outcome(failed, done),
         Rows =
         [
-            done ? f.Done("test (windows)", failed ? CiMark.Fail : CiMark.Pass, 260, 200, 990) : f.Running("test (windows)", 200, 990),
+            WindowsTest(f, failed, done),
             f.Done("test (linux)", CiMark.Pass, 260, 224, 990),
             f.Done("code quality", CiMark.Pass, 200, 125, 990),
             Release(f, failed, done),
@@ -110,7 +114,17 @@ internal static class CiFakes
         Url = "https://github.com/you/erikterm/actions/runs/990", RunId = 990,
     };
 
-    private static CiMark Outcome(bool failed, bool done) => !done ? CiMark.Running : failed ? CiMark.Fail : CiMark.Pass;
+    private static CiRow WindowsTest(Clock f, bool failed, bool done)
+    {
+        if (!done) return f.Running("test (windows)", 200, 990);
+        return f.Done("test (windows)", failed ? CiMark.Fail : CiMark.Pass, 260, 200, 990);
+    }
+
+    private static CiMark Outcome(bool failed, bool done)
+    {
+        if (!done) return CiMark.Running;
+        return failed ? CiMark.Fail : CiMark.Pass;
+    }
 
     private static CiRow Release(Clock f, bool failed, bool done)
     {
@@ -123,8 +137,8 @@ internal static class CiFakes
         var pr = new CiPr { Number = 128, Title = "Add invoice export", Head = "feature/invoice-export", Base = "main", Url = "https://dev.azure.com/contoso/web/_git/shop/pullrequest/128" };
         switch (state)
         {
-            case "ado" or "ado-running":
-                t.Pr = pr with { Checks = Pipelines(f, state == "ado-running"), Policies = Policies(state == "ado-running") };
+            case "ado" or AdoRunning:
+                t.Pr = pr with { Checks = Pipelines(f, state == AdoRunning), Policies = Policies(state == AdoRunning) };
                 t.Phase = CiPhase.Open;
                 return true;
             case "ado-batched":
@@ -163,4 +177,5 @@ internal static class CiFakes
             new CiRow("Deploy to production", CiMark.Queued, RunId: 20940),
         ],
     };
+#pragma warning restore S1075
 }

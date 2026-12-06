@@ -41,7 +41,7 @@ internal static class StickyHeaderRenderer
         float px = MathF.Round(MathF.Min(th.UiPx * 0.82f, ch * 0.72f));
         float baseline = Widgets.Baseline(dl, px, r.Y, r.H);
         float x = r.X + th.S(6);
-        x = DrawStatus(dl, header, th, x, baseline, px, r, appear);
+        x = DrawStatus(dl, header, th, x, r, new StatusText(baseline, px, appear));
 
         // From the right: the jump arrow, then the duration.
         float right = r.Right - th.S(ScrollbarRoom);
@@ -63,8 +63,12 @@ internal static class StickyHeaderRenderer
     }
 
     /// <summary>✓, ✗ and the exit status, a still spinner while it runs, a dot when unknown. Returns the pen after it.</summary>
-    private static float DrawStatus(DrawList dl, StickyHeader header, Theme th, float x, float baseline, float px, RectF r, float a)
+    /// <summary>Where the status's text sits and how: its baseline, size and opacity.</summary>
+    private readonly record struct StatusText(float Baseline, float Px, float Alpha);
+
+    private static float DrawStatus(DrawList dl, StickyHeader header, Theme th, float x, RectF r, StatusText text)
     {
+        var (baseline, px, a) = text;
         switch (header.Status)
         {
             case StickyCommandStatus.Succeeded:
@@ -76,7 +80,7 @@ internal static class StickyHeaderRenderer
                 break;
             case StickyCommandStatus.Running:
                 float size = MathF.Round(px * 0.9f);
-                Spinner.DrawEm(dl, th, x + size / 2, r.Y + r.H / 2, px, th.Warning, a, 0); // a still ring
+                Spinner.DrawEm(dl, th, x + size / 2, r.Y + r.H / 2, px, new SpinnerInk(th.Warning, a, 0)); // a still ring
                 x += size;
                 break;
             default:

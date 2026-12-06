@@ -85,12 +85,14 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
     public int FrameMs => Style switch
     {
         "dim" => DimFrameMs,
-        "starfield" => window.OnBattery ? 100 : StarFrameMs,
-        "aquarium" => window.OnBattery ? 200 : FishFrameMs,
+        StarfieldStyle => window.OnBattery ? 100 : StarFrameMs,
+        AquariumStyle => window.OnBattery ? 200 : FishFrameMs,
         _ => window.OnBattery ? DigitalRain.BatteryFrameMs : DigitalRain.FrameMs,
     };
 
     private string Style => window.Settings.ScreensaverStyle;
+
+    private const string StyleKey = "screensaver_style", StarfieldStyle = "starfield", AquariumStyle = "aquarium";
 
     /// <summary>Starfield's and the aquarium's frames: the stars need it smooth, the fish move a cell at a time.</summary>
     public const int StarFrameMs = 33, FishFrameMs = 100;
@@ -124,18 +126,18 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
 
     public static readonly Kind[] Kinds =
     [
-        new("Digital Rain", "katakana falling down the window", [("screensaver_style", "\"rain\""), ("screensaver_glyphs", "\"katakana\"")],
+        new("Digital Rain", "katakana falling down the window", [(StyleKey, "\"rain\""), ("screensaver_glyphs", "\"katakana\"")],
             s => s.ScreensaverStyle == "rain" && GlyphStyle(s.ScreensaverGlyphs) == RainGlyphs.Katakana),
-        new("Binary Rain", "zeros and ones", [("screensaver_style", "\"rain\""), ("screensaver_glyphs", "\"binary\"")],
+        new("Binary Rain", "zeros and ones", [(StyleKey, "\"rain\""), ("screensaver_glyphs", "\"binary\"")],
             s => s.ScreensaverStyle == "rain" && GlyphStyle(s.ScreensaverGlyphs) == RainGlyphs.Binary),
-        new("Rain of Your Own Text", "the drops reveal what the window shows", [("screensaver_style", "\"rain\""), ("screensaver_glyphs", "\"screen\"")],
+        new("Rain of Your Own Text", "the drops reveal what the window shows", [(StyleKey, "\"rain\""), ("screensaver_glyphs", "\"screen\"")],
             s => s.ScreensaverStyle == "rain" && GlyphStyle(s.ScreensaverGlyphs) == RainGlyphs.Screen),
-        new("Dim", "no motion: black, only the clock and the agents' line", [("screensaver_style", "\"dim\"")],
+        new("Dim", "no motion: black, only the clock and the agents' line", [(StyleKey, "\"dim\"")],
             s => s.ScreensaverStyle == "dim"),
-        new("Starfield", "stars flying toward you; your agents' ones in their colors", [("screensaver_style", "\"starfield\"")],
-            s => s.ScreensaverStyle == "starfield"),
-        new("Aquarium", "a fish for each agent: working ones dart, finished ones float up", [("screensaver_style", "\"aquarium\"")],
-            s => s.ScreensaverStyle == "aquarium"),
+        new("Starfield", "stars flying toward you; your agents' ones in their colors", [(StyleKey, "\"starfield\"")],
+            s => s.ScreensaverStyle == StarfieldStyle),
+        new("Aquarium", "a fish for each agent: working ones dart, finished ones float up", [(StyleKey, "\"aquarium\"")],
+            s => s.ScreensaverStyle == AquariumStyle),
     ];
 
     private Func<Settings, bool>? _previewWhen;
@@ -245,8 +247,8 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
             var (working, done, idle) = window.AgentCounts();
             switch (Style)
             {
-                case "starfield": _stars.Agents(working, done, idle); _stars.Step(now - _steppedAt, _aspect); break;
-                case "aquarium": _tank.Agents(working, done, idle); _tank.Step(now - _steppedAt); break;
+                case StarfieldStyle: _stars.Agents(working, done, idle); _stars.Step(now - _steppedAt, _aspect); break;
+                case AquariumStyle: _tank.Agents(working, done, idle); _tank.Step(now - _steppedAt); break;
                 case "dim": break;
                 default: _rain.Step(now - _steppedAt); break;
             }
@@ -278,16 +280,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
         switch (kind)
         {
             case ScreensaverInput.KeyDown:
-                _clock.LastInputAt = now;
-                if (_active)
-                {
-                    Stop(now);
-                    _swallowScancode = scancode;
-                    return true;
-                }
-                if (_swallowScancode == scancode) return true; // the key that ended it, repeating while held
-                _swallowScancode = null; // its release never came (focus moved): this is a new key
-                return false;
+                return KeyDown(now, scancode);
 
             case ScreensaverInput.KeyUp:
                 if (_swallowScancode != scancode) return false;
@@ -316,17 +309,36 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
                 return true;
 
             case ScreensaverInput.Motion:
-                if (!_active)
-                {
-                    _clock.LastInputAt = now;
-                    return false;
-                }
-                if (now - _startedAt < MoveGraceMs) return true;
-                if (float.IsNaN(_anchorX)) (_anchorX, _anchorY) = (x, y);
-                else if (MathF.Abs(x - _anchorX) + MathF.Abs(y - _anchorY) > MoveSlop * window.Theme.Scale) Stop(now);
-                return true;
+                return Motion(now, x, y);
         }
         return false;
+    }
+
+    private bool KeyDown(long now, int scancode)
+    {
+        _clock.LastInputAt = now;
+        if (_active)
+        {
+            Stop(now);
+            _swallowScancode = scancode;
+            return true;
+        }
+        if (_swallowScancode == scancode) return true; // the key that ended it, repeating while held
+        _swallowScancode = null; // its release never came (focus moved): this is a new key
+        return false;
+    }
+
+    private bool Motion(long now, float x, float y)
+    {
+        if (!_active)
+        {
+            _clock.LastInputAt = now;
+            return false;
+        }
+        if (now - _startedAt < MoveGraceMs) return true;
+        if (float.IsNaN(_anchorX)) (_anchorX, _anchorY) = (x, y);
+        else if (MathF.Abs(x - _anchorX) + MathF.Abs(y - _anchorY) > MoveSlop * window.Theme.Scale) Stop(now);
+        return true;
     }
 
     /// <summary>Hook from DrawOverlays, above everything: the rain over the whole window.</summary>
@@ -341,20 +353,36 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
         uint doneColor = AgentBadge.Color(th, ErikTerm.Ui.AgentStatus.AgentState.Done), doneHead = Colors.Mix(doneColor, scheme.Foreground, 0.75f);
         if (IsDim)
         {
-            float dimFade = Math.Clamp((now - _startedAt) / (float)DimFadeMs, 0, 1);
-            // Opaque and nearly black (the theme's background darkened): nothing of the window (borders, tab bar, text)
-            // stays lit underneath, and on an OLED screen the pixels are all but off. Nothing is drawn in a fixed place either: which agent finished is said in the
-            // agents' line, which moves with the clock (Drift).
-            uint night = Colors.Mix(scheme.Background, 0x000000, 0.75f); // the theme's background, most of the way to black
-            dl.Rect(area, night, dimFade);
-            DrawCaptions(dl, area, night, doneColor, dimFade * DimTextAlpha, DoneNames(_done));
+            DrawDim(dl, area, doneColor, now);
             return;
         }
         float fade = Math.Clamp((now - _startedAt) / (float)FadeInMs, 0, 1);
-        if (Style == "starfield") { DrawStars(dl, area, fade); return; }
-        if (Style == "aquarium") { DrawTank(dl, area, rainColor, fade, now); return; }
+        if (Style == StarfieldStyle) { DrawStars(dl, area, fade); return; }
+        if (Style == AquariumStyle) { DrawTank(dl, area, rainColor, fade, now); return; }
         dl.Rect(area, bg, 0.97f * fade);
+        DrawRain(dl, area, new RainInk(rainColor, head, doneColor, doneHead), fade, now);
+        DrawCaptions(dl, area, bg, rainColor, fade);
+    }
 
+    /// <summary>screensaver_style = "dim": the window all but black, with only the captions on it.</summary>
+    private void DrawDim(DrawList dl, RectF area, uint doneColor, long now)
+    {
+        float dimFade = Math.Clamp((now - _startedAt) / (float)DimFadeMs, 0, 1);
+        // Opaque and nearly black (the theme's background darkened): nothing of the window (borders, tab bar, text)
+        // stays lit underneath, and on an OLED screen the pixels are all but off. Nothing is drawn in a fixed place either: which agent finished is said in the
+        // agents' line, which moves with the clock (Drift).
+        uint night = Colors.Mix(window.Scheme.Background, 0x000000, 0.75f); // the theme's background, most of the way to black
+        dl.Rect(area, night, dimFade);
+        DrawCaptions(dl, area, night, doneColor, dimFade * DimTextAlpha, DoneNames(_done));
+    }
+
+    /// <summary>The rain's colors: its drops and their heads, and both over a pane whose agent is done.</summary>
+    private readonly record struct RainInk(uint Rain, uint Head, uint Done, uint DoneHead);
+
+    /// <summary>The digital rain itself, over the background <see cref="Draw"/> laid down.</summary>
+    private void DrawRain(DrawList dl, RectF area, RainInk ink, float fade, long now)
+    {
+        var th = window.Theme;
         float px = MathF.Round(th.UiPx * 1.15f);
         var m = dl.MetricsFor(px);
         float cellW = MathF.Ceiling(MathF.Max(1, m.Advance) * 1.25f), cellH = MathF.Ceiling(MathF.Max(1, m.Height) * 1.05f);
@@ -365,7 +393,7 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
 
         float left = area.X + (area.W - _rain.Columns * cellW) / 2;
         // The screen's text under each cell's middle: read at the start, after a resize and every PinEveryMs.
-        if (style == RainGlyphs.Screen && (cols != _rain.Columns || rows != _rain.Rows || _pinnedAt < _startedAt || now - _pinnedAt >= PinEveryMs))
+        if (PinDue(style, cols, rows, now))
         {
             _pinnedAt = now;
             _rain.Pin((c, r) => window.ScreenGlyphAt(left + (c + 0.5f) * cellW, area.Y + (r + 0.5f) * cellH));
@@ -380,11 +408,20 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
                 if (b <= 0) continue;
                 float baseline = area.Y + r * cellH + m.Ascender;
                 bool overDone = _done.Count > 0 && InAny(_done, x + cellW / 2, area.Y + (r + 0.5f) * cellH);
-                uint color = _rain.IsHead(c, r) ? (overDone ? doneHead : head) : (overDone ? doneColor : rainColor);
+                uint color = RainCellColor(_rain.IsHead(c, r), overDone, in ink);
                 if (_rain.Glyph(c, r) is var glyph and not 0) dl.Glyph(glyph, x, baseline, px, color, b * fade);
             }
         }
-        DrawCaptions(dl, area, bg, rainColor, fade);
+    }
+
+    /// <summary>Whether the rain of the screen's own text should read it again: at the start, after a resize and every PinEveryMs.</summary>
+    private bool PinDue(RainGlyphs style, int cols, int rows, long now) =>
+        style == RainGlyphs.Screen && (cols != _rain.Columns || rows != _rain.Rows || _pinnedAt < _startedAt || now - _pinnedAt >= PinEveryMs);
+
+    private static uint RainCellColor(bool isHead, bool overDone, in RainInk ink)
+    {
+        if (isHead) return overDone ? ink.DoneHead : ink.Head;
+        return overDone ? ink.Done : ink.Rain;
     }
 
     private float _aspect = 1;
@@ -456,10 +493,27 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
         var m = dl.MetricsFor(px);
         float cellW = MathF.Max(1, m.Advance), cellH = MathF.Ceiling(MathF.Max(1, m.Height) * 1.1f);
         _tank.Resize((int)(area.W / cellW), (int)(area.H / cellH));
-        float Base(float row) => area.Y + row * cellH + m.Ascender;
-
-        // Sand: a lighter strip along the bottom with a few pebbles.
         float sandTop = area.Y + area.H - cellH * 1.2f;
+        var g = new TankGrid(area, cellW, cellH, sandTop, m.Ascender, deep, t, fade);
+        DrawSand(dl, g);
+        DrawWeed(dl, g);
+        DrawBubbles(dl, g);
+        DrawFish(dl, g, px);
+        DrawCaptions(dl, area, deep, accent, fade);
+    }
+
+    /// <summary>
+    /// The tank's cells as one draw lays them out: the area, a cell's size, where the sand starts and the font's ascender;
+    /// and what every part shares: the deep water's color, the seconds since it started and the fade.
+    /// </summary>
+    private readonly record struct TankGrid(RectF Area, float CellW, float CellH, float SandTop, float Ascender, uint Deep, float T, float Fade);
+
+    /// <summary>Sand: a lighter strip along the bottom with a few pebbles.</summary>
+    private void DrawSand(DrawList dl, in TankGrid g)
+    {
+        var th = window.Theme;
+        var scheme = window.Scheme;
+        var (area, cellW, cellH, sandTop, _, deep, _, fade) = g;
         uint sand = Colors.Mix(scheme.Ansi[3], deep, 0.6f);
         dl.Rect(area.X, sandTop, area.X + area.W, area.Y + area.H, sand, fade);
         dl.Rect(area.X, sandTop, area.X + area.W, sandTop + th.S(2), Colors.Mix(sand, scheme.Foreground, 0.15f), 0.6f * fade);
@@ -469,8 +523,14 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
             float x = area.X + c * cellW + (c * 37 % 11), y = sandTop + cellH * (0.3f + (c * 17 % 7) / 10f);
             dl.RoundRect(new RectF(x, y, r * 2.2f, r * 1.6f), r, Colors.Mix(sand, c % 2 == 0 ? deep : scheme.Foreground, 0.25f), 0.8f * fade);
         }
+    }
 
-        // Weed: strands of short segments that sway, more at the tip than at the root.
+    /// <summary>Weed: strands of short segments that sway, more at the tip than at the root.</summary>
+    private void DrawWeed(DrawList dl, in TankGrid g)
+    {
+        var th = window.Theme;
+        var scheme = window.Scheme;
+        var (area, cellW, cellH, sandTop, _, deep, t, fade) = g;
         uint weedDark = Colors.Mix(scheme.Ansi[2], deep, 0.4f), weedLight = Colors.Mix(scheme.Brights[2], deep, 0.1f);
         for (int c = 0; c < _tank.Columns; c++)
         {
@@ -488,9 +548,14 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
                 (px0, py0) = (x, y);
             }
         }
+    }
 
-        // Bubbles: small rings that wobble as they rise and grow toward the surface.
-        uint bubble = Colors.Mix(scheme.Foreground, deep, 0.3f);
+    /// <summary>Bubbles: small rings that wobble as they rise and grow toward the surface.</summary>
+    private void DrawBubbles(DrawList dl, in TankGrid g)
+    {
+        var th = window.Theme;
+        var (area, cellW, cellH, _, _, deep, t, fade) = g;
+        uint bubble = Colors.Mix(window.Scheme.Foreground, deep, 0.3f);
         foreach (var b in _tank.Bubbles)
         {
             float r = th.S(2.5f + 3f * (1 - b.Y / MathF.Max(1, _tank.Rows)));
@@ -498,8 +563,15 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
             float y = area.Y + (b.Y + 0.5f) * cellH;
             dl.RoundedOutline(new RectF(x - r, y - r, r * 2, r * 2), r, MathF.Max(1, th.S(1.2f)), bubble, 0.55f * fade);
         }
+    }
 
-        // Fish: the plain ones in the scheme's colors, a little dimmer; the agents' bold in their state's color.
+    /// <summary>Fish: the plain ones in the scheme's colors, a little dimmer; the agents' bold in their state's color.</summary>
+    private void DrawFish(DrawList dl, in TankGrid g, float px)
+    {
+        var th = window.Theme;
+        var scheme = window.Scheme;
+        var (area, cellW, cellH, _, ascender, _, t, fade) = g;
+        float Base(float row) => area.Y + row * cellH + ascender;
         uint[] plain = [scheme.Brights[3], scheme.Brights[1], scheme.Brights[5], scheme.Brights[6], scheme.Brights[2]];
         for (int i = 0; i < _tank.AllFish.Count; i++)
         {
@@ -508,19 +580,20 @@ internal sealed class WindowScreensaver(IScreensaverWindow window, ScreensaverCl
             uint color = TintColor((int)f.Kind, plain[i % plain.Length]);
             float y = Base(f.Y) + MathF.Sin(t * 2 + i) * th.S(2);
             float x = area.X + f.X * cellW;
-            if (agent) dl.Shadow(new RectF(x - th.S(4), y - m.Ascender, f.Text.Length * cellW + th.S(8), cellH), cellH / 2, th.S(10), 0.35f * fade, color);
+            if (agent) dl.Shadow(new RectF(x - th.S(4), y - ascender, f.Text.Length * cellW + th.S(8), cellH), cellH / 2, th.S(10), 0.35f * fade, color);
             foreach (char ch in f.Text)
             {
                 dl.Glyph(ch, x, y, px, color, (agent ? 1f : 0.8f) * fade, agent ? FontStyle.Bold : FontStyle.Regular);
                 x += cellW;
             }
         }
-        DrawCaptions(dl, area, deep, accent, fade);
     }
 
     private static bool InAny(List<(RectF Rect, string Who)> panes, float x, float y)
     {
+#pragma warning disable S3267 // asked for every lit cell of the rain, every frame: no LINQ iterator or closure here
         foreach (var p in panes) if (p.Rect.Contains(x, y)) return true;
+#pragma warning restore S3267
         return false;
     }
 

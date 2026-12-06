@@ -13,16 +13,20 @@ public sealed class Aquarium(int seed)
 
     public sealed class Fish
     {
+#pragma warning disable S1104 // simulation state moved in place every frame by Step and read per cell by the painter
         public float X, Y;        // the fish's left end, in cells
         public float Speed;       // cells a second
         public int Dir;           // +1 swims right, -1 left
         public Kind Kind;
         public int Shape;         // which of the shapes
         public float TargetY;     // the row it is heading for
+#pragma warning restore S1104
         public string Text => Dir > 0 ? ShapesRight[Shape] : ShapesLeft[Shape];
     }
 
+#pragma warning disable S1104 // a plain value moved every frame by Step and read per cell by the painter
     public struct Bubble { public float X, Y, Speed; }
+#pragma warning restore S1104
 
     private static readonly string[] ShapesRight = ["><>", "><((°>", ">=>", "><)))°>"];
     private static readonly string[] ShapesLeft = ["<><", "<°))><", "<=<", "<°(((><"];
@@ -81,15 +85,24 @@ public sealed class Aquarium(int seed)
         if (Columns == 0 || Rows == 0 || ms <= 0) return;
         float t = MathF.Min(ms, 1000) / 1000f;
         _sway += t;
-        foreach (var f in _fish)
-        {
-            f.X += f.Dir * f.Speed * t;
-            // Toward its row, gently; a finished agent's fish keeps to the surface.
-            float dy = f.TargetY - f.Y;
-            f.Y += Math.Sign(dy) * MathF.Min(MathF.Abs(dy), 1.5f * t);
-            if (f.Dir > 0 && f.X > Columns || f.Dir < 0 && f.X < -f.Text.Length) Turn(f);
-            else if (f.Kind != Kind.Done && _rng.NextDouble() < 0.15 * t) f.TargetY = TargetRow(f.Kind);
-        }
+        foreach (var f in _fish) Swim(f, t);
+        StepBubbles(t);
+    }
+
+    /// <summary>Moves one fish on by <paramref name="t"/> seconds, turning it when it has left the window.</summary>
+    private void Swim(Fish f, float t)
+    {
+        f.X += f.Dir * f.Speed * t;
+        // Toward its row, gently; a finished agent's fish keeps to the surface.
+        float dy = f.TargetY - f.Y;
+        f.Y += Math.Sign(dy) * MathF.Min(MathF.Abs(dy), 1.5f * t);
+        if (f.Dir > 0 && f.X > Columns || f.Dir < 0 && f.X < -f.Text.Length) Turn(f);
+        else if (f.Kind != Kind.Done && _rng.NextDouble() < 0.15 * t) f.TargetY = TargetRow(f.Kind);
+    }
+
+    /// <summary>Raises the bubbles by <paramref name="t"/> seconds, drops the ones at the top and maybe adds one.</summary>
+    private void StepBubbles(float t)
+    {
         for (int i = _bubbles.Count - 1; i >= 0; i--)
         {
             var b = _bubbles[i];

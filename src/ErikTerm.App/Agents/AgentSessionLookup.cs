@@ -84,24 +84,29 @@ internal sealed class AgentSessionLookup(string claudeDir, string copilotDir, IA
         string state = Path.Combine(copilotDir, "session-state");
         if (!Directory.Exists(state)) return null;
         // Still in the same session: one stat.
-        if (previous is not null && AgentResume.IsSessionId(previous))
-        {
-            var same = new FileInfo(Path.Combine(state, previous, AgentSessionFiles.CopilotLockName(foreground)));
-            if (same.Exists && processes.IsRunning(foreground) && AgentSessionFiles.LockedBy(same.LastWriteTimeUtc, processes.Describe(foreground))) return previous;
-        }
+        if (previous is not null && AgentResume.IsSessionId(previous) && StillHeld(state, previous, foreground)) return previous;
         var held = new List<(string Id, DateTime LockedUtc)>();
         var owners = new Dictionary<int, bool>();
         foreach (var dir in new DirectoryInfo(state).EnumerateDirectories())
-        {
             foreach (var lockFile in dir.EnumerateFiles("inuse.*.lock"))
-            {
-                int pid = AgentSessionFiles.CopilotLockPid(lockFile.Name);
-                if (pid <= 0) continue;
-                if (!owners.TryGetValue(pid, out bool ours)) owners[pid] = ours = IsPanesAgent(pid, foreground);
-                if (ours && AgentSessionFiles.LockedBy(lockFile.LastWriteTimeUtc, processes.Describe(pid))) held.Add((dir.Name, lockFile.LastWriteTimeUtc));
-            }
-        }
+                if (HeldByPane(lockFile, foreground, owners)) held.Add((dir.Name, lockFile.LastWriteTimeUtc));
         return AgentSessionFiles.PickCopilotSession(held);
+    }
+
+    /// <summary>The pane's agent still holds the lock on <paramref name="previous"/>'s session.</summary>
+    private bool StillHeld(string state, string previous, int foreground)
+    {
+        var same = new FileInfo(Path.Combine(state, previous, AgentSessionFiles.CopilotLockName(foreground)));
+        return same.Exists && processes.IsRunning(foreground) && AgentSessionFiles.LockedBy(same.LastWriteTimeUtc, processes.Describe(foreground));
+    }
+
+    /// <summary>A session lock written by the pane's agent (whether each pid is, remembered in <paramref name="owners"/>).</summary>
+    private bool HeldByPane(FileInfo lockFile, int foreground, Dictionary<int, bool> owners)
+    {
+        int pid = AgentSessionFiles.CopilotLockPid(lockFile.Name);
+        if (pid <= 0) return false;
+        if (!owners.TryGetValue(pid, out bool ours)) owners[pid] = ours = IsPanesAgent(pid, foreground);
+        return ours && AgentSessionFiles.LockedBy(lockFile.LastWriteTimeUtc, processes.Describe(pid));
     }
 
     // ---- Processes --------------------------------------------------------------------------------

@@ -249,7 +249,9 @@ internal sealed class NotificationsPanel
         {
             case < 3: SetRange((NotificationRange)control, now); break;
             case 3: SwitchView(now); break;
-            default: if (_groups.Listed > 0) ClearAll(now); break;
+            default:
+                if (_groups.Listed > 0) ClearAll(now);
+                break;
         }
     }
 
@@ -282,7 +284,8 @@ internal sealed class NotificationsPanel
     {
         int n = _lines.Count;
         if (n == 0) return;
-        int i = _selected < 0 ? (delta > 0 ? -1 : 0) : _selected;
+        int i = _selected;
+        if (i < 0) i = delta > 0 ? -1 : 0;
         for (int k = 0; k < n; k++)
         {
             i = ((i + delta) % n + n) % n;
@@ -453,15 +456,20 @@ internal sealed class NotificationsPanel
         // On the right: Clear all, the view button, the All windows / This window / This tab control.
         float sp = px * 0.85f;
         float ch = MathF.Round(dl.MetricsFor(sp).Height * 1.5f), cy = MathF.Round(panel.Y + (headerH - ch) / 2);
-        float right = DrawClearButton(dl, th, panel.Right - pad, cy, ch, sp, v);
-        right = DrawViewButton(dl, th, x, right, cy, ch, sp, v);
+        var row = new ControlRow(cy, ch, sp, v);
+        float right = DrawClearButton(dl, th, panel.Right - pad, row);
+        right = DrawViewButton(dl, th, x, right, row);
         DrawScopeControl(dl, th, x, right, cy, ch, v);
         dl.Rect(new RectF(panel.X + th.S(1), panel.Y + headerH - 1, panel.W - th.S(2), MathF.Max(1, th.S(1))), th.Border, v);
     }
 
+    /// <summary>Where the header's buttons sit: their top and height, their text size and the panel's opacity.</summary>
+    private readonly record struct ControlRow(float Cy, float Ch, float Sp, float Alpha);
+
     /// <summary>Returns where the header's right side continues.</summary>
-    private float DrawClearButton(DrawList dl, Theme th, float right, float cy, float ch, float sp, float v)
+    private float DrawClearButton(DrawList dl, Theme th, float right, ControlRow row)
     {
+        var (cy, ch, sp, v) = row;
         if (_groups.Listed == 0)
         {
             _clearRect = default;
@@ -475,8 +483,9 @@ internal sealed class NotificationsPanel
     }
 
     /// <summary>The switch to the other view; left out when the header is too narrow (V still switches).</summary>
-    private float DrawViewButton(DrawList dl, Theme th, float left, float right, float cy, float ch, float sp, float v)
+    private float DrawViewButton(DrawList dl, Theme th, float left, float right, ControlRow row)
     {
+        var (cy, ch, sp, v) = row;
         string label = View == NotificationView.Grouped ? "Detail view" : "List view";
         float w = MathF.Round(dl.Measure(label, sp) + th.S(20) + sp * 1.3f);
         if (right - w <= left) { _viewRect = default; return right; }
@@ -501,7 +510,11 @@ internal sealed class NotificationsPanel
     {
         float sp = th.UiPx * 0.85f, total = 0;
         Span<float> widths = stackalloc float[3];
-        for (int i = 0; i < 3; i++) total += widths[i] = MathF.Round(dl.Measure(ScopeLabels[i], sp) + th.S(20));
+        for (int i = 0; i < 3; i++)
+        {
+            widths[i] = MathF.Round(dl.Measure(ScopeLabels[i], sp) + th.S(20));
+            total += widths[i];
+        }
         if (right - total <= left)
         {
             Array.Clear(_scopeRects); // a narrow window: W and T still narrow it

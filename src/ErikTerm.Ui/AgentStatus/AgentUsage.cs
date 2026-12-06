@@ -42,8 +42,11 @@ public sealed record AgentUsage(string? Model, double? CostUsd, double? ContextP
     /// What the session cost: "$0.42", "~$0.42" when estimated from AI credits, else "12 req" (Copilot's premium
     /// requests); null when none is known.
     /// </summary>
-    public static string? Amount(double? usd, bool estimated, double? premiumRequests) =>
-        Cost(usd) is { } c ? (estimated ? "~" + c : c) : Requests(premiumRequests);
+    public static string? Amount(double? usd, bool estimated, double? premiumRequests)
+    {
+        if (Cost(usd) is not { } c) return Requests(premiumRequests);
+        return estimated ? "~" + c : c;
+    }
 
     /// <inheritdoc cref="Amount(double?, bool, double?)"/>
     public string? Amount() => Amount(CostUsd, CostEstimated, PremiumRequests);

@@ -1066,6 +1066,100 @@ public class WindowAgentsTests
     }
 
     [Test]
+    public async Task One_and_two_jump_to_a_tab_and_up_wraps_from_the_first_row_to_the_last()
+    {
+        // Arrange
+        GiveCi("failed");
+        _sut.ToggleBox(_pane);
+        var a = _pane.Agent;
+        var t = a.Ci!;
+
+        // Act
+        _sut.BoxKey('2', 0);
+        int second = AgentCornerBox.CiTab(a, t);
+        _sut.BoxKey('1', 0);
+        int first = AgentCornerBox.CiTab(a, t);
+        _sut.BoxKey('k', 0);
+        int fromNone = a.CiRow;
+        _sut.BoxKey(Sdl.K_UP, 0);
+        int up = a.CiRow;
+        _sut.BoxKey('k', 0);
+        int wrapped = a.CiRow;
+
+        // Assert
+        await Assert.That(second).IsEqualTo(1);
+        await Assert.That(first).IsEqualTo(0);
+        await Assert.That(fromNone).IsEqualTo(1);
+        await Assert.That(up).IsEqualTo(0);
+        await Assert.That(wrapped).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(-1, 0, -1)]
+    [Arguments(0, 0, -1)]
+    [Arguments(-1, 3, 2)]
+    [Arguments(0, 3, 2)]
+    [Arguments(2, 3, 1)]
+    public async Task The_row_above_wraps_to_the_last_and_there_is_none_without_rows(int row, int rows, int expected)
+    {
+        // Act
+        int above = WindowAgents<FakePane>.PreviousRow(row, rows);
+
+        // Assert
+        await Assert.That(above).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task Enter_without_a_selected_row_on_the_PR_tab_opens_the_PR_in_the_browser()
+    {
+        // Arrange
+        var actions = GiveCi("failed");
+        _sut.ToggleBox(_pane);
+        string? url = _pane.Agent.Ci!.Pr!.Url;
+
+        // Act
+        bool taken = _sut.BoxKey(Sdl.K_RETURN, 0);
+
+        // Assert
+        await Assert.That(taken).IsTrue();
+        await Assert.That(url).IsNotNull();
+        await Assert.That(actions.Calls).IsEquivalentTo(["seen", "browser " + url], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_shortcut_with_Ctrl_gives_the_keyboard_back_to_the_pane()
+    {
+        // Arrange
+        var actions = GiveCi("failed");
+        _sut.ToggleBox(_pane);
+
+        // Act
+        bool taken = _sut.BoxKey('j', Sdl.KMOD_CTRL);
+
+        // Assert
+        await Assert.That(taken).IsFalse();
+        await Assert.That(_pane.Agent.BoxFocused).IsFalse();
+        await Assert.That(_pane.Agent.BoxExpanded).IsTrue();
+        await Assert.That(actions.Calls).IsEquivalentTo(["seen"], CollectionOrdering.Matching); // from opening the box, not the key
+    }
+
+    [Test]
+    public async Task A_box_with_only_its_CI_part_sliding_in_keeps_the_window_animating()
+    {
+        // Arrange
+        GiveCi("running");
+        _pane.Agent.CiAppear.Set(1, T0, 200);
+
+        // Act
+        bool sliding = _sut.IsAnimating(T0 + 50);
+        bool settled = _sut.IsAnimating(T0 + 1_000);
+
+        // Assert
+        await Assert.That(sliding).IsTrue();
+        await Assert.That(settled).IsFalse();
+    }
+
+    [Test]
     public async Task S_on_a_failed_row_sends_that_check_and_without_a_selection_every_failed_one()
     {
         // Arrange

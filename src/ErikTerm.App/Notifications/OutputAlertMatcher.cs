@@ -120,34 +120,40 @@ internal sealed class OutputAlertMatcher(OutputAlertSet set)
         for (int i = 0; i < data.Length; i++)
         {
             byte b = data[i];
-            switch (_state)
-            {
-                case State.Ground: Ground(b, now, rules, alternateScreen); break;
-                case State.Escape: AfterEscape(b); break;
-                case State.EscapeIntermediate:
-                    if (b >= 0x30 && b <= 0x7E) _state = State.Ground;
-                    else if (b == 0x1B) _state = State.Escape;
-                    break;
-                case State.Csi:
-                    if (b >= 0x40 && b <= 0x7E) _state = State.Ground;
-                    else if (b == 0x1B) _state = State.Escape;
-                    break;
-                case State.Osc:
-                    if (b is 0x07 or 0x18 or 0x1A) _state = State.Ground; // BEL ends it; CAN / SUB cancel it
-                    else if (b == 0x1B) _state = State.TextEscape;
-                    break;
-                case State.Text:
-                    if (b is 0x18 or 0x1A) _state = State.Ground;
-                    else if (b == 0x1B) _state = State.TextEscape;
-                    break;
-                case State.TextEscape: // ESC \ ends the string; any other escape starts over
-                    if (b == '\\') _state = State.Ground;
-                    else AfterEscape(b);
-                    break;
-            }
+            if (_state == State.Ground) Ground(b, now, rules, alternateScreen);
+            else InSequence(b);
             if (_lines >= MaxLinesPerSecond) return i + 1; // the rest of this read waits for the next second
         }
         return data.Length;
+    }
+
+    /// <summary>A byte inside an escape sequence or string: where it ends, and an escape inside it.</summary>
+    private void InSequence(byte b)
+    {
+        switch (_state)
+        {
+            case State.Escape: AfterEscape(b); break;
+            case State.EscapeIntermediate:
+                if (b >= 0x30 && b <= 0x7E) _state = State.Ground;
+                else if (b == 0x1B) _state = State.Escape;
+                break;
+            case State.Csi:
+                if (b >= 0x40 && b <= 0x7E) _state = State.Ground;
+                else if (b == 0x1B) _state = State.Escape;
+                break;
+            case State.Osc:
+                if (b is 0x07 or 0x18 or 0x1A) _state = State.Ground; // BEL ends it; CAN / SUB cancel it
+                else if (b == 0x1B) _state = State.TextEscape;
+                break;
+            case State.Text:
+                if (b is 0x18 or 0x1A) _state = State.Ground;
+                else if (b == 0x1B) _state = State.TextEscape;
+                break;
+            case State.TextEscape: // ESC \ ends the string; any other escape starts over
+                if (b == '\\') _state = State.Ground;
+                else AfterEscape(b);
+                break;
+        }
     }
 
     private void AfterEscape(byte b)

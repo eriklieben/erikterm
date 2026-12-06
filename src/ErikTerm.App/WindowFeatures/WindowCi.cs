@@ -75,7 +75,7 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
         var visible = window.VisiblePanes();
         var tabs = window.Tabs;
         var items = tabs.Items;
-        foreach (var id in _byPane.Keys) if (window.FindPane(id) is null) _dead.Add(id);
+        _dead.AddRange(_byPane.Keys.Where(id => window.FindPane(id) is null));
         foreach (int id in _dead) { _byPane.Remove(id); _lastCommand.Remove(id); }
         _dead.Clear();
         for (int i = 0; i < items.Count; i++)
@@ -95,23 +95,35 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
         var a = pane.Agent;
         var want = Wanted(pane);
         // A pane that follows a merge's build keeps it after a checkout (of the base branch, say) until it ends.
-        if (_byPane.TryGetValue(pane.Id, out var had) && !ReferenceEquals(had, want) && (had.Fake || (had.Following && Enabled(had.Remote.Host)))) want = had;
+        if (_byPane.TryGetValue(pane.Id, out var had) && !ReferenceEquals(had, want) && Keeps(had)) want = had;
         if (want is null) _byPane.Remove(pane.Id);
         else _byPane[pane.Id] = want;
-        if (!ReferenceEquals(a.Ci, want))
-        {
-            a.Ci = want;
-            a.CiTab = null;
-            a.CiRow = -1;
-            if (a.CiSending is not null) a.SetCiSending(null);
-            if (visible) window.Redraw();
-        }
+        if (!ReferenceEquals(a.Ci, want)) Show(a, want, visible);
+        Appear(a, want, now, visible);
+        if (want is not null) NoticePush(pane, want, now);
+    }
+
+    /// <summary>A track a pane keeps when its branch changes: a made-up one, or a merge's build it follows.</summary>
+    private bool Keeps(CiTrack had) => had.Fake || (had.Following && Enabled(had.Remote.Host));
+
+    /// <summary>The pane shows <paramref name="want"/> now: its box starts over on the first tab, and a pending send is dropped.</summary>
+    private void Show(AgentPane a, CiTrack? want, bool visible)
+    {
+        a.Ci = want;
+        a.CiTab = null;
+        a.CiRow = -1;
+        if (a.CiSending is not null) a.SetCiSending(null);
+        if (visible) window.Redraw();
+    }
+
+    /// <summary>Fades the CI part in or out with the track's showing.</summary>
+    private void Appear(AgentPane a, CiTrack? want, long now, bool visible)
+    {
         bool shows = want is { Shows: true } && (want.Fake || window.Settings.GitStatus);
         float target = shows ? 1 : 0;
 #pragma warning disable S1244 // Target only ever holds a value set here.
         if (a.CiAppear.Target != target) { a.CiAppear.Set(target, now, window.Anim * (shows ? 1.2f : 2f)); if (visible) window.Redraw(); }
 #pragma warning restore S1244
-        if (want is not null) NoticePush(pane, want, now);
     }
 
     /// <summary>The track for the pane's repository and branch, created when there is something to look at; else null.</summary>
@@ -164,11 +176,10 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
     {
         if (!t.Following) return;
         bool shown = false, open = false;
-        foreach (var p in visible)
+        foreach (var a in visible.Select(p => p.Agent).Where(a => ReferenceEquals(a.Ci, t)))
         {
-            if (!ReferenceEquals(p.Agent.Ci, t)) continue;
             shown = true;
-            open |= p.Agent.BoxExpanded == true;
+            open |= a.BoxExpanded == true;
         }
         int version = t.Version;
         CiFollow.Tick(t, now, elapsed, shown && window.IsFocused, open);
@@ -212,7 +223,7 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
     private void Done(CiTrack t, Fetch? r)
     {
         long now = Now;
-        var outcome = r is null ? CiOutcome.Failed : r.Pr.Outcome is CiOutcome.Ok or CiOutcome.NotFound ? r.Build?.Outcome ?? CiOutcome.Ok : r.Pr.Outcome;
+        var outcome = OutcomeOf(r);
         RefreshPolicy.Completed(ref t.State, now, outcome switch
         {
             CiOutcome.Ok or CiOutcome.NotFound => RefreshOutcome.Ok,
@@ -227,6 +238,14 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
         var ev = CiFollow.Apply(t, r.Pr, r.Build, now, DateTimeOffset.UtcNow);
         if (ev != CiEvent.None) Announce(t, ev);
         if (t.Version != version) window.Redraw();
+    }
+
+    /// <summary>How a fetch went: the PR's answer, or when that was fine, the build's.</summary>
+    private static CiOutcome OutcomeOf(Fetch? r)
+    {
+        if (r is null) return CiOutcome.Failed;
+        if (r.Pr.Outcome is not (CiOutcome.Ok or CiOutcome.NotFound)) return r.Pr.Outcome;
+        return r.Build?.Outcome ?? CiOutcome.Ok;
     }
 
     /// <summary>WindowGitHub.FedElsewhere: a GitHub track a pane shows, still polling, fetches the PR for the badge.</summary>
@@ -258,22 +277,28 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
         string number = t.Provider.PrPrefix + pr.Number;
         string baseName = pr.Base.Length > 0 ? pr.Base : "main";
         bool pass = ev is CiEvent.MainPassed or CiEvent.ChecksPassed;
-        string title = ev switch
-        {
-            CiEvent.MainPassed => $"{baseName} passed",
-            CiEvent.MainFailed => $"{baseName} failed",
-            CiEvent.ChecksPassed => "CI passed",
-            _ => "CI failed",
-        };
+        string title = AnnounceTitle(ev, baseName);
         string? url = ev is CiEvent.MainPassed or CiEvent.MainFailed ? t.Base?.Url : pr.Url;
         Action? open = url is null ? null : () => OpenUrl(url);
-        if (!pass && SendAction(t) is { } send)
-        {
-            if (open is null) window.ToastWithAction(ToastKind.Error, title, $"{number} {pr.Title}", SendLabel, send);
-            else window.ToastWithActions(ToastKind.Error, title, $"{number} {pr.Title}", ("Open", open), (SendLabel, send));
-        }
-        else window.ToastWithAction(pass ? ToastKind.Success : ToastKind.Error, title, $"{number} {pr.Title}", "Open", open);
+        string detail = $"{number} {pr.Title}";
+        if (!pass && SendAction(t) is { } send) ToastWithSend(title, detail, open, send);
+        else window.ToastWithAction(pass ? ToastKind.Success : ToastKind.Error, title, detail, "Open", open);
         window.Redraw();
+    }
+
+    internal static string AnnounceTitle(CiEvent ev, string baseName) => ev switch
+    {
+        CiEvent.MainPassed => $"{baseName} passed",
+        CiEvent.MainFailed => $"{baseName} failed",
+        CiEvent.ChecksPassed => "CI passed",
+        _ => "CI failed",
+    };
+
+    /// <summary>A failure's toast with the send button, and Open when there's a link.</summary>
+    private void ToastWithSend(string title, string detail, Action? open, Action send)
+    {
+        if (open is null) window.ToastWithAction(ToastKind.Error, title, detail, SendLabel, send);
+        else window.ToastWithActions(ToastKind.Error, title, detail, ("Open", open), (SendLabel, send));
     }
 
     /// <summary>The window is in the background, or the focused pane doesn't show this track.</summary>
@@ -303,28 +328,28 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
 
     // ==== Actions (the box's keys and clicks) =====================================================
 
-    public void OpenLog(CiTrack t, CiRow row)
+    public void OpenLog(CiTrack track, CiRow row)
     {
-        Seen(t);
-        if (t.Provider.LogCommand(row) is { } argv) launches.SplitRun(t.Root, Held(argv));
-        else OpenBrowser(t, row.Url ?? t.Base?.Url ?? t.Pr?.Url);
+        Seen(track);
+        if (track.Provider.LogCommand(row) is { } argv) launches.SplitRun(track.Root, Held(argv));
+        else OpenBrowser(track, row.Url ?? track.Base?.Url ?? track.Pr?.Url);
     }
 
-    public void OpenBrowser(CiTrack t, string? url)
+    public void OpenBrowser(CiTrack track, string? url)
     {
-        Seen(t);
+        Seen(track);
         if (url is not null) OpenUrl(url);
     }
 
-    public void StopFollowing(CiTrack t)
+    public void StopFollowing(CiTrack track)
     {
-        CiFollow.Stop(t, Now);
+        CiFollow.Stop(track, Now);
         window.Redraw();
     }
 
-    public void Seen(CiTrack t)
+    public void Seen(CiTrack track)
     {
-        if (t.Phase == CiPhase.MainFailed) t.Seen = true;
+        if (track.Phase == CiPhase.MainFailed) track.Seen = true;
     }
 
     // ==== Failures to the agent ===================================================================
@@ -338,15 +363,15 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
     /// <summary>Shows the pane, switching tabs if needed (WindowAgents.JumpToPane): set by the window.</summary>
     public Func<Pane, bool> JumpTo { get; set; } = static _ => false;
 
-    public void SendFailures(CiTrack t, AgentPane a, IReadOnlyList<CiRow> rows, int tab)
+    public void SendFailures(CiTrack track, AgentPane agent, IReadOnlyList<CiRow> rows, int tab)
     {
         if (rows.Count == 0) return;
-        Seen(t);
-        var send = new CiSend { Track = t, Rows = rows, Tab = tab };
-        a.SetCiSending(send);
-        var provider = t.Provider;
-        var q = new CiQuery(t.Root, t.Branch, t.Remote, t.Pr?.Number ?? 0);
-        jobs.Run(() => provider.FailureLogs(in q, rows), logs => Ready(a, send, logs), wakeLoop: true); // the user waits for the question
+        Seen(track);
+        var send = new CiSend { Track = track, Rows = rows, Tab = tab };
+        agent.SetCiSending(send);
+        var provider = track.Provider;
+        var q = new CiQuery(track.Root, track.Branch, track.Remote, track.Pr?.Number ?? 0);
+        jobs.Run(() => provider.FailureLogs(in q, rows), logs => Ready(agent, send, logs), wakeLoop: true); // the user waits for the question
         window.Redraw();
     }
 
@@ -363,29 +388,29 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
         window.Redraw();
     }
 
-    public void ConfirmSend(CiTrack t, AgentPane a)
+    public void ConfirmSend(CiTrack track, AgentPane agent)
     {
-        if (a.CiSending is not { Stage: CiSendStage.Confirm } send) return;
-        if (PaneOf(a) is not { } pane || pane.Exited || a.Definition is not { } agent)
+        if (agent.CiSending is not { Stage: CiSendStage.Confirm } send) return;
+        if (PaneOf(agent) is not { } pane || pane.Exited || agent.Definition is not { } definition)
         {
-            a.SetCiSending(null);
+            agent.SetCiSending(null);
             window.Toast(ToastKind.Info, "No coding agent to send to", "The pane no longer runs one");
             return;
         }
-        if (AgentSend.AwaitsAnswer(a.Tracker.State, a.Tracker.Source, a.Heuristic.State))
+        if (AgentSend.AwaitsAnswer(agent.Tracker.State, agent.Tracker.Source, agent.Heuristic.State))
         {
-            window.Toast(ToastKind.Info, $"{agent.Name} is waiting for an answer", "Answer it there first, then send again");
+            window.Toast(ToastKind.Info, $"{definition.Name} is waiting for an answer", "Answer it there first, then send again");
             return;
         }
         bool bracketed;
         lock (gate) bracketed = pane.Term.BracketedPaste;
         var (payload, _) = AgentSend.Payload(send.Message, bracketed, window.Settings.PasteSanitize, submit: true);
         if (payload.Length > 0) input.SendInput(pane, payload);
-        a.SetCiSending(null);
-        a.BoxExpanded = false;
-        a.BoxFocused = false;
-        t.AwaitPushUntil = Now + CiFailures.AwaitPushMs;
-        window.Toast(ToastKind.Success, $"Sent CI failures to {agent.Name}", Counted.Of(send.Lines, "line"));
+        agent.SetCiSending(null);
+        agent.BoxExpanded = false;
+        agent.BoxFocused = false;
+        track.AwaitPushUntil = Now + CiFailures.AwaitPushMs;
+        window.Toast(ToastKind.Success, $"Sent CI failures to {definition.Name}", Counted.Of(send.Lines, "line"));
         window.Redraw();
     }
 
@@ -394,8 +419,7 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
     {
         if (ReferenceEquals(window.Focused.Agent, a)) return window.Focused;
         for (int i = 0; i < window.TabCount; i++)
-            foreach (var p in window.TabLayout(i).LeafList)
-                if (ReferenceEquals(p.Agent, a)) return p;
+            if (window.TabLayout(i).LeafList.FirstOrDefault(p => ReferenceEquals(p.Agent, a)) is { } found) return found;
         return null;
     }
 

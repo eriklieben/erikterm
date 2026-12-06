@@ -150,14 +150,17 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     private void OpenFirstWindows(HandoffFile? handoff, bool handedOver, List<SessionWindow> restore, LayoutPlan? layout, ShellProfile? profile)
     {
         if (handoff is not null) OpenHandedOver(handoff);
-        else if (restore.Count > 0)
-        {
-            for (int i = 0; i < restore.Count; i++)
-                CreateWindow(new TermWindow.OpenOptions { Restore = restore[i], Quiet = i > 0, Layout = i == 0 ? layout : null, Profile = i == 0 ? profile : null });
-            restore.Clear();
-        }
+        else if (restore.Count > 0) OpenRestored(restore, layout, profile);
         else CreateWindow(new TermWindow.OpenOptions { Command = handedOver ? null : _command, Layout = layout, Profile = profile });
         if (handedOver) UpgradeRestart.FinishIncoming(handoff, Windows.Count > 0 ? Windows[0] : null); // hangs up what wasn't adopted
+    }
+
+    /// <summary>The saved windows, with --layout's or --profile's tab in the first; the list is emptied after.</summary>
+    private void OpenRestored(List<SessionWindow> restore, LayoutPlan? layout, ShellProfile? profile)
+    {
+        CreateWindow(new TermWindow.OpenOptions { Restore = restore[0], Quiet = false, Layout = layout, Profile = profile });
+        for (int i = 1; i < restore.Count; i++) CreateWindow(new TermWindow.OpenOptions { Restore = restore[i], Quiet = true });
+        restore.Clear();
     }
 
     public int Run()

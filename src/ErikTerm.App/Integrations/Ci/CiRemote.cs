@@ -31,15 +31,26 @@ internal sealed record CiRemote(CiHost Host, string? Slug, string Org = "", stri
     private static CiRemote? AzureDevOps(string url)
     {
         if (url.Length > 2048) return null;
+        if (SshPath(url) is { } parts) return parts is [var org, var project, var repo] ? Make(org, project, repo) : null;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http")) return null;
+        return FromHttps(uri);
+    }
+
+    /// <summary>The path after an Azure DevOps SSH host (ORG/PROJECT/REPO, split); null when it isn't one.</summary>
+    private static string[]? SshPath(string url)
+    {
         string lower = url.ToLowerInvariant();
         foreach (var ssh in (ReadOnlySpan<string>)["ssh.dev.azure.com:v3/", "vs-ssh.visualstudio.com:v3/"])
         {
             int at = lower.IndexOf(ssh, StringComparison.Ordinal);
-            if (at < 0) continue;
-            var parts = Split(url[(at + ssh.Length)..]);
-            return parts is [var org, var project, var repo] ? Make(org, project, repo) : null;
+            if (at >= 0) return Split(url[(at + ssh.Length)..]);
         }
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http")) return null;
+        return null;
+    }
+
+    /// <summary>An https remote on dev.azure.com or ORG.visualstudio.com.</summary>
+    private static CiRemote? FromHttps(Uri uri)
+    {
         var path = Split(uri.AbsolutePath);
         string host = uri.Host.ToLowerInvariant();
         if (host == "dev.azure.com")

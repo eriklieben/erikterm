@@ -41,7 +41,6 @@ public sealed class CastRecorder : IDisposable
     private readonly long _startTicks;
     private readonly ConcurrentQueue<Chunk> _queue = new();
     private readonly AutoResetEvent _ready = new(false);
-    private readonly Thread _writer;
     private readonly TaskCompletionSource<CastRecordingResult> _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private long _queuedBytes;
     private long _droppedBytes;
@@ -86,8 +85,8 @@ public sealed class CastRecorder : IDisposable
         _stream.Write("\n"u8);
         _stream.Flush();
         _startTicks = _rawLast = _lastTicks = _clock();
-        _writer = new Thread(WriteLoop) { IsBackground = true, Name = "cast-writer" };
-        _writer.Start();
+        var writer = new Thread(WriteLoop) { IsBackground = true, Name = "cast-writer" };
+        writer.Start();
     }
 
     /// <summary>Creates <paramref name="path"/> (never over an existing file) and starts recording to it.</summary>
@@ -160,27 +159,9 @@ public sealed class CastRecorder : IDisposable
     private void WriteLoop()
     {
         string? error = null;
-        long lastFlush = Environment.TickCount64;
-        bool unflushed = false;
         try
         {
-            while (true)
-            {
-                bool stopping = _stopping; // read before draining: what came before the stop is all written
-                while (_queue.TryDequeue(out var chunk))
-                {
-                    Write(chunk);
-                    unflushed = true;
-                }
-                if (stopping) break;
-                if (unflushed && Environment.TickCount64 - lastFlush >= 250)
-                {
-                    _stream.Flush(); // a crash loses at most a moment of the recording
-                    lastFlush = Environment.TickCount64;
-                    unflushed = false;
-                }
-                _ready.WaitOne(unflushed ? 250 : Timeout.Infinite);
-            }
+            WriteUntilStopped();
             FlushDecoder(_outputDecoder, "o", _lastTicks);
             if (_options.RecordInput) FlushDecoder(_inputDecoder, "i", _lastTicks);
             _stream.Flush();
@@ -192,12 +173,42 @@ public sealed class CastRecorder : IDisposable
         }
         finally
         {
-            while (_queue.TryDequeue(out var left)) Return(left);
-            try { _stream.Dispose(); } catch (IOException ex) { error ??= ex.Message; }
-            long end = Interlocked.Read(ref _stopTicks) is > 0 and var stop ? stop : _lastTicks;
-            var duration = TimeSpan.FromSeconds((double)(Math.Max(end, _lastTicks) - _startTicks) / _ticksPerSecond);
-            _done.TrySetResult(new CastRecordingResult(Path, duration, Interlocked.Read(ref _events), DroppedBytes, error));
+            Finish(error);
         }
+    }
+
+    /// <summary>Writes what is queued as it comes, flushing a moment after each burst, until the recording stops.</summary>
+    private void WriteUntilStopped()
+    {
+        long lastFlush = Environment.TickCount64;
+        bool unflushed = false;
+        while (true)
+        {
+            bool stopping = _stopping; // read before draining: what came before the stop is all written
+            while (_queue.TryDequeue(out var chunk))
+            {
+                Write(chunk);
+                unflushed = true;
+            }
+            if (stopping) break;
+            if (unflushed && Environment.TickCount64 - lastFlush >= 250)
+            {
+                _stream.Flush(); // a crash loses at most a moment of the recording
+                lastFlush = Environment.TickCount64;
+                unflushed = false;
+            }
+            _ready.WaitOne(unflushed ? 250 : Timeout.Infinite);
+        }
+    }
+
+    /// <summary>Drops what is left, closes the file and reports how it went.</summary>
+    private void Finish(string? error)
+    {
+        while (_queue.TryDequeue(out var left)) Return(left);
+        try { _stream.Dispose(); } catch (IOException ex) { error ??= ex.Message; }
+        long end = Interlocked.Read(ref _stopTicks) is > 0 and var stop ? stop : _lastTicks;
+        var duration = TimeSpan.FromSeconds((double)(Math.Max(end, _lastTicks) - _startTicks) / _ticksPerSecond);
+        _done.TrySetResult(new CastRecordingResult(Path, duration, Interlocked.Read(ref _events), DroppedBytes, error));
     }
 
     private static void Return(Chunk chunk)
