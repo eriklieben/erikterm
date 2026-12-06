@@ -133,27 +133,22 @@ internal sealed class OutputAlertMatcher(OutputAlertSet set)
         switch (_state)
         {
             case State.Escape: AfterEscape(b); break;
-            case State.EscapeIntermediate:
-                if (b >= 0x30 && b <= 0x7E) _state = State.Ground;
-                else if (b == 0x1B) _state = State.Escape;
-                break;
-            case State.Csi:
-                if (b >= 0x40 && b <= 0x7E) _state = State.Ground;
-                else if (b == 0x1B) _state = State.Escape;
-                break;
-            case State.Osc:
-                if (b is 0x07 or 0x18 or 0x1A) _state = State.Ground; // BEL ends it; CAN / SUB cancel it
-                else if (b == 0x1B) _state = State.TextEscape;
-                break;
-            case State.Text:
-                if (b is 0x18 or 0x1A) _state = State.Ground;
-                else if (b == 0x1B) _state = State.TextEscape;
-                break;
+            case State.EscapeIntermediate: EndsOrEscapes(b, b is >= 0x30 and <= 0x7E, State.Escape); break;
+            case State.Csi: EndsOrEscapes(b, b is >= 0x40 and <= 0x7E, State.Escape); break;
+            case State.Osc: EndsOrEscapes(b, b is 0x07 or 0x18 or 0x1A, State.TextEscape); break; // BEL ends it; CAN / SUB cancel it
+            case State.Text: EndsOrEscapes(b, b is 0x18 or 0x1A, State.TextEscape); break;
             case State.TextEscape: // ESC \ ends the string; any other escape starts over
                 if (b == '\\') _state = State.Ground;
                 else AfterEscape(b);
                 break;
         }
+    }
+
+    /// <summary>Back to ground when <paramref name="ends"/>; an ESC moves to <paramref name="onEscape"/>; any other byte stays.</summary>
+    private void EndsOrEscapes(byte b, bool ends, State onEscape)
+    {
+        if (ends) _state = State.Ground;
+        else if (b == 0x1B) _state = onEscape;
     }
 
     private void AfterEscape(byte b)

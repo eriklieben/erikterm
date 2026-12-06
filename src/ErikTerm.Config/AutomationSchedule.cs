@@ -138,11 +138,12 @@ public sealed class AutomationSchedule
         {
             string[] ends = part.Split('-');
             if (ends.Length > 2 || ends.Any(e => DayIndex(e) < 0)) return $"\"{part}\" isn't a day (daily, weekdays, weekends, or mon, tue, … with commas or a range like mon-fri)";
-            int from = DayIndex(ends[0]), to = DayIndex(ends[^1]);
-            for (int d = from; ; d = (d + 1) % 7)
+            int d = DayIndex(ends[0]), to = DayIndex(ends[^1]);
+            weekDays[d] = true;
+            while (d != to)
             {
+                d = (d + 1) % 7;
                 weekDays[d] = true;
-                if (d == to) break;
             }
         }
         return null;
@@ -193,39 +194,60 @@ public sealed class AutomationSchedule
     /// <summary>One cron field: <c>*</c>, <c>*/n</c>, <c>a</c>, <c>a-b</c>, <c>a-b/n</c>, <c>a/n</c>, comma-separated.</summary>
     private static string? CronField(string field, string what, bool[] set, int min, int max, string[]? names)
     {
+        var spec = new CronSpec(what, min, max, names);
         foreach (string item in field.Split(','))
         {
-            int slash = item.IndexOf('/');
-            string range = slash >= 0 ? item[..slash] : item;
-            int step = 1;
-            if (slash >= 0 && (!int.TryParse(item.AsSpan(slash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out step) || step <= 0))
-                return $"the {what} field has a bad step in \"{item}\"";
-            int from, to;
-            if (range.Length == 0) return $"the {what} field \"{item}\" is out of range ({min}-{max})";
-            if (range == "*") (from, to) = (min, max);
-            else
-            {
-                int dash = range.IndexOf('-', 1);
-                if (!TryCronValue(dash >= 0 ? range[..dash] : range, min, max, names, out from)) return $"the {what} field \"{item}\" is out of range ({min}-{max})";
-                to = from;
-                if (dash >= 0 && !TryCronValue(range[(dash + 1)..], min, max, names, out to)) return $"the {what} field \"{item}\" is out of range ({min}-{max})";
-                if (dash < 0 && slash >= 0) to = max; // a/n: from a to the end
-                if (to < from) return $"the {what} field's range \"{item}\" runs backwards";
-            }
+            if (CronItem(item, spec, out int from, out int to, out int step) is { } error) return error;
             for (int v = from; v <= to; v += step) set[v] = true;
         }
         return null;
     }
 
-    private static bool TryCronValue(string text, int min, int max, string[]? names, out int value)
+    /// <summary>What a cron field is called, the values it takes and the names it knows (months, days of the week).</summary>
+    private readonly record struct CronSpec(string What, int Min, int Max, string[]? Names);
+
+    /// <summary>One comma-separated item of a cron field: the values it sets, from, to and step; an error when it is bad.</summary>
+    private static string? CronItem(string item, in CronSpec spec, out int from, out int to, out int step)
     {
-        int named = names is null ? -1 : Array.IndexOf(names, text);
+        (from, to) = (0, -1);
+        int slash = item.IndexOf('/');
+        string range = slash >= 0 ? item[..slash] : item;
+        step = 1;
+        if (slash >= 0 && (!int.TryParse(item.AsSpan(slash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out step) || step <= 0))
+            return $"the {spec.What} field has a bad step in \"{item}\"";
+        if (range.Length == 0) return OutOfRange(item, spec);
+        if (range == "*")
+        {
+            (from, to) = (spec.Min, spec.Max);
+            return null;
+        }
+        return CronRange(item, range, spec, stepped: slash >= 0, out from, out to);
+    }
+
+    /// <summary>a, a-b, or a with a step (a/n: from a to the end of the field).</summary>
+    private static string? CronRange(string item, string range, in CronSpec spec, bool stepped, out int from, out int to)
+    {
+        to = -1;
+        int dash = range.IndexOf('-', 1);
+        if (!TryCronValue(dash >= 0 ? range[..dash] : range, spec, out from)) return OutOfRange(item, spec);
+        to = from;
+        if (dash >= 0 && !TryCronValue(range[(dash + 1)..], spec, out to)) return OutOfRange(item, spec);
+        if (dash < 0 && stepped) to = spec.Max;
+        if (to < from) return $"the {spec.What} field's range \"{item}\" runs backwards";
+        return null;
+    }
+
+    private static string OutOfRange(string item, in CronSpec spec) => $"the {spec.What} field \"{item}\" is out of range ({spec.Min}-{spec.Max})";
+
+    private static bool TryCronValue(string text, in CronSpec spec, out int value)
+    {
+        int named = spec.Names is null ? -1 : Array.IndexOf(spec.Names, text);
         if (named >= 0)
         {
-            value = named + (names == MonthNames ? 1 : 0);
+            value = named + (spec.Names == MonthNames ? 1 : 0);
             return true;
         }
-        return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value) && value >= min && value <= max;
+        return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value) && value >= spec.Min && value <= spec.Max;
     }
 
     private static bool[] All(int length, int from)

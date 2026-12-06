@@ -75,6 +75,8 @@ internal static class PastSessionFiles
                 case "assistant": facts.Model = UsableModel(Model) ?? UsableModel(MessageModel) ?? facts.Model; break;
             }
         }
+
+        private static string? UsableModel(string? model) => model is { Length: > 0 and <= 100 } && model != SyntheticModel ? model : null;
     }
 
     /// <summary>
@@ -124,12 +126,12 @@ internal static class PastSessionFiles
         else if (reader.ValueTextEquals("customTitle"u8)) record.CustomTitle = NextString(ref reader);
         else if (reader.ValueTextEquals("summary"u8)) record.Summary = NextString(ref reader);
         else if (reader.ValueTextEquals("requestedModel"u8)) record.Model = NextString(ref reader);
-        else if (reader.ValueTextEquals("message"u8)) record.MessageModel = MessageModel(ref reader);
+        else if (reader.ValueTextEquals("message"u8)) record.MessageModel = ReadMessageModel(ref reader);
         else SkipValue(ref reader);
     }
 
     /// <summary>The <c>model</c> of an assistant record's message; its content is skipped unread.</summary>
-    private static string? MessageModel(ref Utf8JsonReader reader)
+    private static string? ReadMessageModel(ref Utf8JsonReader reader)
     {
         reader.Read();
         if (reader.TokenType != JsonTokenType.StartObject)
@@ -159,8 +161,6 @@ internal static class PastSessionFiles
         reader.Read();
         reader.Skip();
     }
-
-    private static string? UsableModel(string? model) => model is { Length: > 0 and <= 100 } && model != SyntheticModel ? model : null;
 
     private static DateTime? ParseTime(string? text) =>
         text is { Length: > 0 } && DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t)
@@ -249,9 +249,10 @@ internal static class PastSessionFiles
     {
         var fields = new Dictionary<string, string>(StringComparer.Ordinal);
         string[] lines = text.Split('\n');
-        for (int i = 0; i < lines.Length; i++)
+        int i = 0;
+        while (i < lines.Length)
         {
-            string line = lines[i].TrimEnd('\r');
+            string line = lines[i++].TrimEnd('\r');
             int colon = line.IndexOf(':');
             if (line.Length == 0 || char.IsWhiteSpace(line[0]) || line[0] is '#' or '-' || colon <= 0) continue;
             string key = line[..colon].Trim();
@@ -259,7 +260,7 @@ internal static class PastSessionFiles
             if (value.StartsWith('|') || value.StartsWith('>'))
             {
                 var block = new List<string>();
-                while (i + 1 < lines.Length && (lines[i + 1].Length == 0 || char.IsWhiteSpace(lines[i + 1][0]))) block.Add(lines[++i].Trim());
+                while (i < lines.Length && (lines[i].Length == 0 || char.IsWhiteSpace(lines[i][0]))) block.Add(lines[i++].Trim());
                 fields[key] = string.Join(' ', block.Where(b => b.Length > 0));
             }
             else fields[key] = Scalar(value);

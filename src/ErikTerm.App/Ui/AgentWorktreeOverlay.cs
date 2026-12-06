@@ -298,11 +298,7 @@ internal sealed class AgentWorktreeOverlay
 
         // What will happen, in full.
         var pen = new InfoPen { Dl = dl, Left = panel.X + pad, TextW = textW, Small = small, LineH = lineH, Alpha = v, Y = y };
-        pen.Line(form.Directory.Length > 0 ? "in " + form.Directory : "", th.Muted);
-        if (form.Setup is { } setup) pen.Line("setup: " + setup, th.Muted);
-        for (int i = 0; i < previewLines.Count; i++)
-            pen.Line((i == 0 ? "$ " : "  ") + previewLines[i], th.PanelFg, mono: true);
-        if (statusLines is not null) DrawStatus(ref pen, th, form, statusLines);
+        DrawInfo(ref pen, th, form, previewLines, statusLines);
 
         DrawFooter(dl, th, form, panel, pad, footerH, v);
     }
@@ -338,6 +334,16 @@ internal sealed class AgentWorktreeOverlay
     }
 
     /// <summary>The busy, error or warning text; its first line has the icon.</summary>
+    /// <summary>Under the fields: the directory, the setup command, the command line and the status.</summary>
+    private static void DrawInfo(ref InfoPen pen, Theme th, WorktreeForm form, List<string> previewLines, List<string>? statusLines)
+    {
+        pen.Line(form.Directory.Length > 0 ? "in " + form.Directory : "", th.Muted);
+        if (form.Setup is { } setup) pen.Line("setup: " + setup, th.Muted);
+        for (int i = 0; i < previewLines.Count; i++)
+            pen.Line((i == 0 ? "$ " : "  ") + previewLines[i], th.PanelFg, mono: true);
+        if (statusLines is not null) DrawStatus(ref pen, th, form, statusLines);
+    }
+
     private static void DrawStatus(ref InfoPen pen, Theme th, WorktreeForm form, List<string> statusLines)
     {
         bool error = !form.Busy && form.Error is not null;

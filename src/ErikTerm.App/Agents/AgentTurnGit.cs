@@ -114,7 +114,7 @@ internal static class AgentTurnGit
         int deleted = 0;
         var errors = new List<string>();
         foreach (string path in files.Where(f => f.Change == ReviewChange.Added).Select(f => f.Path))
-            if (DeleteAdded(root, path, errors)) deleted++;
+            deleted += DeleteAdded(root, path, errors) ? 1 : 0;
 
         var restore = files.Where(f => f.Change != ReviewChange.Added).Select(f => f.Path).ToList();
         int restored = restore.Count > 0 ? Restore(root, tree, restore, errors) : 0;

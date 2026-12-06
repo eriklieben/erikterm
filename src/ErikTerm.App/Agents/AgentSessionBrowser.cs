@@ -159,8 +159,7 @@ internal sealed class AgentSessionBrowser
         string? keep = keepSelection ? Current?.File : null;
         _shown.Clear();
         string[] words = Filter.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        foreach (var s in _all)
-            if (InScope(s) && Matches(s, words)) _shown.Add(s);
+        _shown.AddRange(_all.Where(s => InScope(s) && Matches(s, words)));
         int index = keep is null ? -1 : _shown.FindIndex(s => s.File == keep);
         Selected = index >= 0 ? index : 0;
         if (_shown.Count == 0) Details = false;
@@ -292,8 +291,8 @@ internal static class SessionPaths
     /// <summary>The separator the path uses (the first one in it), else the platform's.</summary>
     public static char SeparatorIn(string path, bool windows)
     {
-        foreach (char c in path)
-            if (IsSeparator(c, windows)) return c;
+        int at = path.AsSpan().IndexOfAny(windows ? "/\\" : "/");
+        if (at >= 0) return path[at];
         return windows ? '\\' : '/';
     }
 }

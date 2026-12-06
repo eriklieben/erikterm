@@ -1113,4 +1113,20 @@ public class AgentsOverlayTests
         await Assert.That(overlay.IsOpen).IsFalse();
         await Assert.That(overlay.IsAnimating(0)).IsTrue();
     }
+
+    [Test]
+    [Arguments(true, "07:30", "running now")]
+    [Arguments(false, "disabled", "disabled")]
+    [Arguments(false, "07:30", "next 07:30")]
+    public async Task AnAutomationLineSaysWhenItRunsNext(bool running, string next, string expected)
+    {
+        // Arrange
+        var line = new ErikTerm.App.Automations.AutomationLine("deps", "daily 07:30", next, "", "", Enabled: true, running);
+
+        // Act
+        string text = AgentsOverlay<P>.NextText(line);
+
+        // Assert
+        await Assert.That(text).IsEqualTo(expected);
+    }
 }

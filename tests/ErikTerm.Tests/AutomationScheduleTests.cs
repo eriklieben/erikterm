@@ -205,6 +205,8 @@ public class AutomationScheduleTests
     [Arguments("*/0 * * * *", "bad step")]
     [Arguments("5-1 * * * *", "runs backwards")]
     [Arguments(",5 * * * *", "out of range")]
+    [Arguments("1-60 * * * *", "out of range")]
+    [Arguments("* * * xyz-dec *", "out of range")]
     [Arguments("1 2 3 4", "isn't a schedule")]
     [Arguments("a b c d e f", "isn't a schedule")]
     public async Task BadSchedulesAreRefusedWithAReason(string? text, string reason)

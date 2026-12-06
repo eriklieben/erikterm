@@ -37,8 +37,9 @@ public static class AutomationConfig
 {
     public const int MaxNameLength = 48;
     public const string DefaultBranch = "auto/{name}-{date}";
+    private const string PromptField = "prompt";
 
-    private static readonly string[] Fields = ["name", "schedule", "repo", "agent", "prompt", "branch_prefix", "enabled", "model", "effort"];
+    private static readonly string[] Fields = ["name", "schedule", "repo", "agent", PromptField, "branch_prefix", "enabled", "model", "effort"];
 
     /// <summary>Reads the setting's value; a bad entry is reported through <paramref name="warn"/> and skipped.</summary>
     public static List<AutomationSettings> Read(object? value, Action<string> warn)
@@ -95,7 +96,7 @@ public static class AutomationConfig
         }
         where = $"{where} \"{name}\"";
         var schedule = Schedule(t, where, warn);
-        string? repo = Required(t, "repo", where, warn), agent = Required(t, "agent", where, warn), prompt = Required(t, "prompt", where, warn);
+        string? repo = Required(t, "repo", where, warn), agent = Required(t, "agent", where, warn), prompt = Required(t, PromptField, where, warn);
         if (schedule is null || repo is null || agent is null || prompt is null) return null;
         repo = SettingsLoader.ExpandHome(repo);
         if (!Path.IsPathRooted(repo))
@@ -143,8 +144,8 @@ public static class AutomationConfig
     private static string? Text(TomlTable t, string key, string where, Action<string> warn)
     {
         if (!t.TryGet(key, out var v, out _)) return null;
-        if (v is string s && (key == "prompt" ? !s.Contains('\0') : !s.Any(char.IsControl))) return s.Trim();
-        warn($"{where}: {key} must be a string{(key == "prompt" ? "" : " without control characters")}");
+        if (v is string s && (key == PromptField ? !s.Contains('\0') : !s.Any(char.IsControl))) return s.Trim();
+        warn($"{where}: {key} must be a string{(key == PromptField ? "" : " without control characters")}");
         return null;
     }
 

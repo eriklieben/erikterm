@@ -665,7 +665,7 @@ public class AutomationRunnerTests
 
         // Act
         h.Host.Automations = [h.Automation("other", "every 2h")];
-        var names = h.Runner.Names;
+        var names = h.Runner.Names();
 
         // Assert
         await Assert.That(names).IsEquivalentTo(["other"]);

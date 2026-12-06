@@ -112,7 +112,7 @@ internal sealed class AutomationStore(string path)
         {
             Directory.CreateDirectory(dir);
             PruneClaims(dir, now);
-            using (new FileStream(System.IO.Path.Combine(dir, $"{name}-{slot}"), FileMode.CreateNew, FileAccess.Write)) { }
+            new FileStream(System.IO.Path.Combine(dir, $"{name}-{slot}"), FileMode.CreateNew, FileAccess.Write).Dispose(); // created empty: the file is the claim
             return true;
         }
         catch (IOException) when (File.Exists(System.IO.Path.Combine(dir, $"{name}-{slot}")))
@@ -128,9 +128,7 @@ internal sealed class AutomationStore(string path)
 
     private static void PruneClaims(string dir, long now)
     {
-        foreach (var file in new DirectoryInfo(dir).EnumerateFiles())
-        {
-            if (now - new DateTimeOffset(file.LastWriteTimeUtc).ToUnixTimeMilliseconds() > ClaimsKeptMs) file.Delete();
-        }
+        foreach (var file in new DirectoryInfo(dir).EnumerateFiles().Where(f => now - new DateTimeOffset(f.LastWriteTimeUtc).ToUnixTimeMilliseconds() > ClaimsKeptMs))
+            file.Delete();
     }
 }

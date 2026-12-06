@@ -269,7 +269,7 @@ internal sealed class AgentsOverlay<TPane> where TPane : class
         {
             float l1 = MathF.Round(y + lineH * 0.42f), l2 = MathF.Round(y + lineH * 0.84f);
             float alpha = line.Enabled ? v : v * 0.55f;
-            string next = line.Running ? "running now" : line.Next == "disabled" ? "disabled" : "next " + line.Next;
+            string next = NextText(line);
             float nextW = dl.Measure(next, small);
             dl.Text(next, area.Right - nextW, l1, small, line.Running ? th.Accent : th.Muted, alpha);
             float x = area.X + dl.Text(line.Name, area.X, l1, px, th.PanelFg, alpha, FontStyle.Bold) + th.S(10);
@@ -279,6 +279,13 @@ internal sealed class AgentsOverlay<TPane> where TPane : class
             dl.Text(dl.Ellipsize("last " + line.Last, small, area.Right - mx), mx, l2, small, Colors.Mix(th.PanelFg, th.Muted, 0.35f), alpha);
             y += lineH;
         }
+    }
+
+    /// <summary>When an automation runs next: "running now", "disabled", or "next" and the time.</summary>
+    internal static string NextText(AutomationLine line)
+    {
+        if (line.Running) return "running now";
+        return line.Next == "disabled" ? "disabled" : "next " + line.Next;
     }
 
     /// <summary>What the selected row's prompt asks about, so an answer isn't given blind.</summary>

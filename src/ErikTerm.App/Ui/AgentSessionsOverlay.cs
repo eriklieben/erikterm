@@ -102,9 +102,15 @@ internal sealed class AgentSessionsOverlay
         else DrawRows(dl, th, list, shown, pad, v, now);
         dl.PopClip();
 
+        DrawFooter(dl, th, panel, footerH, pad, v);
+    }
+
+    private void DrawFooter(DrawList dl, Theme th, RectF panel, float footerH, float pad, float v)
+    {
+        var b = Browser;
         float fy = panel.Bottom - footerH;
         dl.Rect(new RectF(panel.X + th.S(1), fy, panel.W - th.S(2), MathF.Max(1, th.S(1))), th.Border, v);
-        float fb = Widgets.Baseline(dl, px * 0.82f, fy, footerH);
+        float fb = Widgets.Baseline(dl, th.UiPx * 0.82f, fy, footerH);
         var hints = new FooterHints(dl, th, panel.X + pad, fy + footerH / 2, fb, v, th.S(16));
         hints.Add(AgentSessionsKeys.Enter, "resume");
         hints.Add(AgentSessionsKeys.ShiftEnter, "in a new tab");

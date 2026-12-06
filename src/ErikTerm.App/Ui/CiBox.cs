@@ -429,27 +429,32 @@ internal static class CiBox
     /// </summary>
     private static float DrawTabs(DrawList dl, Theme th, CiBoxModel m, LineSpot at, in ExpandedInk ink, CiBoxHits hits)
     {
-        float alpha = ink.Alpha, y = at.Y;
-        float tabPx = HeaderPx(th) * 1.1f, stripH = TabStripHeight(dl, th);
-        var tm = dl.MetricsFor(tabPx);
+        float y = at.Y, stripH = TabStripHeight(dl, th);
         float tx = at.X;
-        for (int i = 0; i < 2; i++)
-        {
-            string label = i == 0 ? m.PrTab : m.BaseTab;
-            var mark = i == 0 ? m.PrMark : m.BaseMark;
-            float w = TabWidth(dl, th, label, mark);
-            float cy = y + (stripH - th.S(4)) / 2;
-            bool on = i == ink.Tab;
-            float lx = tx;
-            if (mark is { } mk) { Mark(dl, th, mk, lx, cy, alpha * (on ? 1 : 0.7f), ink.Spin); lx += MarkWidth(th) + th.S(5); }
-            dl.Text(label, lx, MathF.Round(cy - tm.Height / 2 + tm.Ascender), tabPx, on ? ink.Text : ink.Dim, alpha);
-            if (on) dl.RoundRect(new RectF(tx, y + stripH - th.S(4) - 1, w, MathF.Max(2, MathF.Round(th.S(2)))), th.S(1), ink.Text, alpha * 0.45f);
-            var hit = new RectF(tx - th.S(4), y, w + th.S(8), stripH);
-            if (i == 0) hits.PrTab = hit; else hits.BaseTab = hit;
-            tx += w + th.S(16);
-        }
-        dl.Rect(at.X, MathF.Round(y + stripH - th.S(3)), at.Right, MathF.Round(y + stripH - th.S(3)) + 1, ink.Text, alpha * 0.08f);
+        hits.PrTab = DrawTab(dl, th, new TabSpot(m.PrTab, m.PrMark, ink.Tab == 0, y, stripH), ref tx, ink);
+        hits.BaseTab = DrawTab(dl, th, new TabSpot(m.BaseTab, m.BaseMark, ink.Tab == 1, y, stripH), ref tx, ink);
+        dl.Rect(at.X, MathF.Round(y + stripH - th.S(3)), at.Right, MathF.Round(y + stripH - th.S(3)) + 1, ink.Text, ink.Alpha * 0.08f);
         return stripH;
+    }
+
+    /// <summary>One tab of the strip: its label and mark, whether it is the one shown, the strip's top and height.</summary>
+    private readonly record struct TabSpot(string Label, CiMark? Badge, bool On, float Y, float StripH);
+
+    /// <summary>Draws one tab at <paramref name="tx"/> and moves it past the tab; returns where a click picks it.</summary>
+    private static RectF DrawTab(DrawList dl, Theme th, in TabSpot tab, ref float tx, in ExpandedInk ink)
+    {
+        var (label, badge, on, y, stripH) = tab;
+        float alpha = ink.Alpha, tabPx = HeaderPx(th) * 1.1f;
+        var tm = dl.MetricsFor(tabPx);
+        float w = TabWidth(dl, th, label, badge);
+        float cy = y + (stripH - th.S(4)) / 2;
+        float lx = tx;
+        if (badge is { } mk) { Mark(dl, th, mk, lx, cy, alpha * (on ? 1 : 0.7f), ink.Spin); lx += MarkWidth(th) + th.S(5); }
+        dl.Text(label, lx, MathF.Round(cy - tm.Height / 2 + tm.Ascender), tabPx, on ? ink.Text : ink.Dim, alpha);
+        if (on) dl.RoundRect(new RectF(tx, y + stripH - th.S(4) - 1, w, MathF.Max(2, MathF.Round(th.S(2)))), th.S(1), ink.Text, alpha * 0.45f);
+        var hit = new RectF(tx - th.S(4), y, w + th.S(8), stripH);
+        tx += w + th.S(16);
+        return hit;
     }
 
     /// <summary>A selectable row: its highlight when selected, its place for clicks, its mark and texts. Returns the next row's index.</summary>
@@ -510,7 +515,7 @@ internal static class CiBox
     }
 
     /// <summary>Where a text line goes: its left edge, its right end, its baseline and its size.</summary>
-    private readonly record struct TextRow(float X, float Right, float B, float Px);
+    private readonly record struct TextRow(float X, float Right, float B, float Size);
 
     /// <summary>A text on the left, ellipsized to leave room for the one on the right.</summary>
     private static void TextWithRight(DrawList dl, string left, string rightText, TextRow row, (uint Text, uint Dim) c, float alpha,
