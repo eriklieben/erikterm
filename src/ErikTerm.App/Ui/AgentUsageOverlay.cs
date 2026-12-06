@@ -15,7 +15,8 @@ internal sealed record AgentUsageView(List<AgentUsageLine> Agents, AgentCostTota
 
 /// <summary>
 /// Agent Usage (palette, <c>AgentUsage</c>): the account's usage windows as bars with their reset times, what agents
-/// spent today and in the last seven days (a small bar per day), and each running agent's model, cost and context use.
+/// spent today and in the last seven days (a small bar per day), GitHub Copilot CLI's premium requests when there were
+/// any, and each running agent's model, cost (or requests) and context use.
 /// Read-only: Esc, Enter, the action's key or a click closes it. Data comes from Agents/AgentUsageBook.cs.
 /// </summary>
 internal sealed class AgentUsageOverlay
@@ -58,6 +59,20 @@ internal sealed class AgentUsageOverlay
         return string.Join(" · ", parts);
     }
 
+    /// <summary>"14 today · 63 in the last 7 days": Copilot's premium requests; null when none were recorded in those days.</summary>
+    public static string? PremiumRequestsText(AgentCostTotals today, AgentCostTotals week) =>
+        week.PremiumRequests > 0 || today.PremiumRequests > 0
+            ? $"{AgentUsage.Count(today.PremiumRequests)} today · {AgentUsage.Count(week.PremiumRequests)} in the last 7 days"
+            : null;
+
+    /// <summary>A running agent's model, with Copilot's AI credits after it: "gpt-5.4 · 42 credits".</summary>
+    public static string ModelText(AgentUsage? u)
+    {
+        string model = u?.Model ?? "";
+        if (AgentUsage.Credits(u?.AiCredits) is not { } credits) return model;
+        return model.Length == 0 ? credits : $"{model} · {credits}";
+    }
+
     /// <summary>The bar color of a usage window: accent, yellow from 80%, red from 95%.</summary>
     public static uint LimitColor(Theme th, double percent) => percent >= 95 ? th.Danger : percent >= 80 ? th.Warning : th.Accent;
 
@@ -71,10 +86,12 @@ internal sealed class AgentUsageOverlay
         float headerH = MathF.Round(px * 3.0f), footerH = MathF.Round(px * 2.3f);
         float lineH = MathF.Round(px * 1.9f), sectionH = MathF.Round(px * 2.0f), agentH = MathF.Round(px * 3.1f), chartH = MathF.Round(px * 5.2f);
         int limitRows = Math.Max(1, view.Limits.Count);
-        int maxAgents = Math.Max(1, (int)((window.H * 0.8f - headerH - footerH - 3 * sectionH - limitRows * lineH - 2 * lineH - chartH) / agentH));
+        string? premium = PremiumRequestsText(view.TodayTotals, view.WeekTotals);
+        int costRows = premium is null ? 2 : 3;
+        int maxAgents = Math.Max(1, (int)((window.H * 0.8f - headerH - footerH - 3 * sectionH - limitRows * lineH - costRows * lineH - chartH) / agentH));
         int agentRows = Math.Clamp(view.Agents.Count, 1, maxAgents);
         float width = MathF.Round(Widgets.FitWidth(px * 46, th.S(420), window.W - th.S(48)));
-        float height = headerH + 3 * sectionH + limitRows * lineH + 2 * lineH + chartH + agentRows * agentH + th.S(10) + footerH;
+        float height = headerH + 3 * sectionH + limitRows * lineH + costRows * lineH + chartH + agentRows * agentH + th.S(10) + footerH;
         float slide = (1 - Ease.OutCubic(v)) * th.S(-14);
         var panel = new RectF(MathF.Round(window.X + (window.W - width) / 2), MathF.Round(window.Y + MathF.Max(th.S(12), window.H * 0.1f) + slide), width, height);
         Widgets.FloatingPanel(dl, th, panel, th.S(14), v);
@@ -94,6 +111,7 @@ internal sealed class AgentUsageOverlay
         y = Section(dl, th, "Cost", left, y, sectionH, v);
         y = Row(dl, th, "Today", TotalsText(view.TodayTotals, sessions: true), new RectF(left, y, right - left, lineH), v);
         y = Row(dl, th, "Last 7 days", TotalsText(view.WeekTotals, sessions: false), new RectF(left, y, right - left, lineH), v);
+        if (premium is not null) y = Row(dl, th, "Premium requests", premium, new RectF(left, y, right - left, lineH), v);
         DrawDays(dl, th, view, new RectF(left, y + th.S(4), right - left, chartH - th.S(8)), v);
         y += chartH;
         y = Section(dl, th, "Running agents", left, y, sectionH, v);
@@ -188,7 +206,7 @@ internal sealed class AgentUsageOverlay
         }
     }
 
-    /// <summary>Each running agent: title and where on the left, model and cost on the right, a context bar under them.</summary>
+    /// <summary>Each running agent: title and where on the left, model and cost (or Copilot's requests) on the right, a context bar under them.</summary>
     private static void DrawAgents(DrawList dl, Theme th, AgentUsageView view, RectF area, float rowH, float v)
     {
         float px = th.UiPx, small = px * 0.85f;
@@ -205,10 +223,10 @@ internal sealed class AgentUsageOverlay
             float top = area.Y + i * rowH;
             float l1 = MathF.Round(top + rowH * 0.40f), l2 = MathF.Round(top + rowH * 0.78f);
             var u = a.Usage;
-            string cost = AgentUsage.Cost(u?.CostUsd) ?? "";
+            string cost = u?.Amount() ?? "";
             float costW = dl.Measure(cost, px, FontStyle.Bold);
             dl.Text(cost, area.Right - costW, l1, px, th.PanelFg, v, FontStyle.Bold);
-            string model = u?.Model ?? "";
+            string model = ModelText(u);
             float modelW = model.Length == 0 ? 0 : dl.Measure(model, small);
             float modelX = area.Right - costW - (costW > 0 ? th.S(12) : 0) - modelW;
             if (model.Length > 0) dl.Text(model, modelX, l1, small, th.Muted, v);

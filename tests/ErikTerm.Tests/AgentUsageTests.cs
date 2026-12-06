@@ -6,7 +6,7 @@ using ErikTerm.Ui.AgentStatus;
 
 namespace ErikTerm.Tests;
 
-/// <summary>Agent Usage: the per-day cost ledger, the statusLine's rate_limits, and the limit warnings.</summary>
+/// <summary>Agent Usage: the per-day cost ledger, the statusLine's rate_limits, the limit warnings, and GitHub Copilot CLI's billing.</summary>
 public class AgentUsageTests
 {
     private static readonly DateOnly Day1 = new(2026, 12, 4), Day2 = new(2026, 12, 5);
@@ -380,5 +380,420 @@ public class AgentUsageTests
         // Assert
         await Assert.That(day).IsEqualTo("$2.50 · 3 sessions · 42m working");
         await Assert.That(week).IsEqualTo("$2.50 · 42m working");
+    }
+
+    // ---- GitHub Copilot CLI ---------------------------------------------------------------------
+
+    /// <summary>A Copilot CLI status line payload, after the community schema; <paramref name="aiUsed"/> is the ai_used member, or "" for none.</summary>
+    private static string CopilotPayload(string aiUsed, string usedPercentage = "\"used_percentage\": 38,") => $$"""
+        {
+          "cwd": "/home/u/src/erikterm",
+          "session_id": "c0ffee00-1111-2222-3333-444455556666",
+          "session_name": null,
+          "transcript_path": "/home/u/.copilot/session-state/c0ffee00/events.jsonl",
+          "username": "someone",
+          "model": { "id": "gpt-5.4", "display_name": "GPT-5.4", "auto_tier": null, "reasoning_effort": "medium" },
+          "workspace": { "current_dir": "/home/u/src/erikterm" },
+          "version": "1.0.40",
+          "allow_all_enabled": false,
+          "cost": { "total_api_duration_ms": 30000, "total_duration_ms": 61000, "total_lines_added": 12, "total_lines_removed": 3,
+                    "total_premium_requests": 12 },
+          {{aiUsed}}
+          "context_window": { "context_window_size": 200000, "total_input_tokens": 912000, "total_output_tokens": 8100,
+                              "total_tokens": 920100, {{usedPercentage}} "remaining_percentage": 62,
+                              "current_context_tokens": 76000, "current_context_used_percentage": 38, "last_call_input_tokens": 76000 }
+        }
+        """;
+
+    [Test]
+    public async Task A_Copilot_payload_with_ai_credits_estimates_the_cost()
+    {
+        // Arrange: 42 credits, at one cent each
+        string json = CopilotPayload("\"ai_used\": { \"formatted\": \"42 AI credits\", \"total_nano_aiu\": 42000000000 },");
+
+        // Act
+        var u = AgentCli.ParseStatusline(json)!;
+
+        // Assert
+        await Assert.That((u.Model, u.SessionId, u.Cwd)).IsEqualTo(("GPT-5.4", "c0ffee00-1111-2222-3333-444455556666", "/home/u/src/erikterm"));
+        await Assert.That((u.PremiumRequests, u.AiCredits, u.CostEstimated)).IsEqualTo(((double?)12, (double?)42, (bool?)true));
+        await Assert.That(u.CostUsd!.Value).IsEqualTo(0.42).Within(1e-9);
+        await Assert.That((u.ContextPercent, u.ContextTokens, u.ContextSize)).IsEqualTo(((double?)38, (long?)76000, (long?)200000));
+        await Assert.That((u.DurationMs, u.ApiDurationMs)).IsEqualTo(((long?)61000, (long?)30000));
+        await Assert.That(u.Limits).IsNull();
+        await Assert.That(AgentCli.FormatLine(u)).IsEqualTo("GPT-5.4 · ~$0.42 · 38% ctx");
+    }
+
+    [Test]
+    [Arguments("")]
+    [Arguments("\"ai_used\": null,")]
+    [Arguments("\"ai_used\": { \"formatted\": null, \"total_nano_aiu\": null },")]
+    [Arguments("\"ai_used\": { \"formatted\": null, \"total_nano_aiu\": 0 },")]
+    public async Task A_Copilot_payload_without_ai_credits_shows_its_premium_requests(string aiUsed)
+    {
+        // Arrange
+        string json = CopilotPayload(aiUsed);
+
+        // Act
+        var u = AgentCli.ParseStatusline(json)!;
+
+        // Assert
+        await Assert.That((u.CostUsd, u.CostEstimated)).IsEqualTo(((double?)null, (bool?)null));
+        await Assert.That(u.PremiumRequests).IsEqualTo(12.0);
+        await Assert.That(AgentCli.FormatLine(u)).IsEqualTo("GPT-5.4 · 12 req · 38% ctx");
+    }
+
+    [Test]
+    public async Task Zero_credits_without_premium_requests_are_an_estimated_zero()
+    {
+        // Arrange: the start of a session on usage-based billing
+        const string json = """{"model":{"id":"gpt-5.4"},"cost":{"total_premium_requests":0},"ai_used":{"total_nano_aiu":0}}""";
+
+        // Act
+        var u = AgentCli.ParseStatusline(json)!;
+
+        // Assert
+        await Assert.That((u.CostUsd, u.CostEstimated, u.AiCredits)).IsEqualTo(((double?)0, (bool?)true, (double?)0));
+        await Assert.That(AgentCli.FormatLine(u)).IsEqualTo("gpt-5.4 · ~$0.00");
+    }
+
+    [Test]
+    public async Task Copilot_context_comes_from_the_current_tokens_not_the_session_total()
+    {
+        // Arrange: no used_percentage, nor the current one; total_input_tokens (912000) is cumulative
+        string json = CopilotPayload("", usedPercentage: "").Replace("\"current_context_used_percentage\": 38,", "");
+
+        // Act
+        var u = AgentCli.ParseStatusline(json)!;
+
+        // Assert
+        await Assert.That(u.ContextTokens).IsEqualTo(76000L);
+        await Assert.That(u.ContextPercent).IsEqualTo(38.0);
+    }
+
+    [Test]
+    public async Task Copilot_without_used_percentage_takes_the_current_one()
+    {
+        // Arrange
+        string json = CopilotPayload("", usedPercentage: "").Replace("\"current_context_used_percentage\": 38", "\"current_context_used_percentage\": 41.5");
+
+        // Act
+        var u = AgentCli.ParseStatusline(json)!;
+
+        // Assert
+        await Assert.That(u.ContextPercent).IsEqualTo(41.5);
+    }
+
+    [Test]
+    [Arguments("""{"cost":{"total_premium_requests":-3},"ai_used":{"total_nano_aiu":-5}}""")]
+    [Arguments("""{"cost":{"total_premium_requests":"12"},"ai_used":{"total_nano_aiu":"42"}}""")]
+    public async Task Nonsense_Copilot_numbers_are_ignored(string json)
+    {
+        // Act
+        var u = AgentCli.ParseStatusline(json)!;
+
+        // Assert
+        await Assert.That((u.PremiumRequests, u.AiCredits, u.CostUsd)).IsEqualTo(((double?)null, (double?)null, (double?)null));
+    }
+
+    [Test]
+    public async Task A_Claude_Code_payload_has_no_Copilot_fields()
+    {
+        // Arrange
+        const string json = """
+            {"session_id":"s1","model":{"display_name":"Opus 5.5"},"cost":{"total_cost_usd":0.4213},
+             "context_window":{"total_input_tokens":76000,"context_window_size":200000,"used_percentage":38}}
+            """;
+
+        // Act
+        var u = AgentCli.ParseStatusline(json)!;
+        string wire = IpcJson.Encode(new IpcRequest { Command = "report-usage", Usage = u });
+
+        // Assert
+        await Assert.That((u.PremiumRequests, u.AiCredits, u.CostEstimated)).IsEqualTo(((double?)null, (double?)null, (bool?)null));
+        await Assert.That(u.ContextTokens).IsEqualTo(76000L);
+        await Assert.That(AgentCli.FormatLine(u)).IsEqualTo("Opus 5.5 · $0.42 · 38% ctx");
+        await Assert.That(wire).DoesNotContain("premium_requests");
+        await Assert.That(wire).DoesNotContain("ai_credits");
+        await Assert.That(wire).DoesNotContain("cost_estimated");
+    }
+
+    [Test]
+    public async Task Copilot_usage_goes_over_the_wire_and_old_reports_still_decode()
+    {
+        // Arrange
+        var req = new IpcRequest
+        {
+            Command = "report-usage", PaneId = 2,
+            Usage = new UsageInfo { Model = "GPT-5.4", CostUsd = 0.42, PremiumRequests = 12, AiCredits = 42, CostEstimated = true },
+        };
+        const string old = """{"command":"report-usage","pane_id":2,"usage":{"model":"Opus 5.5","cost_usd":0.42}}""";
+        const string newer = """{"command":"report-usage","usage":{"model":"x","cost_usd":1,"some_later_field":{"a":[1,2]},"premium_requests":3}}""";
+
+        // Act
+        string line = IpcJson.Encode(req);
+        var back = IpcJson.DecodeRequest(line)!.Usage!;
+        var fromOld = IpcJson.DecodeRequest(old)!.Usage!;
+        var fromNewer = IpcJson.DecodeRequest(newer)!.Usage!;
+
+        // Assert
+        await Assert.That(line).Contains("\"premium_requests\":12,\"ai_credits\":42,\"cost_estimated\":true");
+        await Assert.That((back.PremiumRequests, back.AiCredits, back.CostEstimated)).IsEqualTo(((double?)12, (double?)42, (bool?)true));
+        await Assert.That((fromOld.CostUsd, fromOld.PremiumRequests, fromOld.CostEstimated)).IsEqualTo(((double?)0.42, (double?)null, (bool?)null));
+        await Assert.That((fromNewer.CostUsd, fromNewer.PremiumRequests)).IsEqualTo(((double?)1, (double?)3)); // unknown fields are skipped
+    }
+
+    [Test]
+    [Arguments(0.42, true, 12.0, "~$0.42")]
+    [Arguments(0.42, false, null, "$0.42")]
+    [Arguments(null, false, 12.0, "12 req")]
+    [Arguments(null, false, 0.33, "0.33 req")]
+    [Arguments(null, false, null, null)]
+    public async Task The_amount_is_the_cost_else_the_premium_requests(double? usd, bool estimated, double? requests, string? expected)
+    {
+        // Act
+        string? amount = AgentUsage.Amount(usd, estimated, requests);
+
+        // Assert
+        await Assert.That(amount).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments(42.0, "42 credits")]
+    [Arguments(1.0, "1 credit")]
+    [Arguments(0.5, "0.5 credits")]
+    [Arguments(null, null)]
+    [Arguments(-1.0, null)]
+    public async Task Credits_read_as_a_count(double? credits, string? expected)
+    {
+        // Act
+        string? text = AgentUsage.Credits(credits);
+
+        // Assert
+        await Assert.That(text).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task Premium_requests_add_only_what_is_new_and_count_as_a_session()
+    {
+        // Arrange
+        var ledger = new AgentCostLedger();
+
+        // Act
+        ledger.Record("c1", null, 1000, 500, Day1, T0, 0, premiumRequests: 3);
+        bool again = ledger.Record("c1", null, 1000, 500, Day1, T0 + 1000, 1, premiumRequests: 3);
+        ledger.Record("c1", null, 2000, 900, Day1, T0 + 2000, 2, premiumRequests: 7.5);
+        ledger.Record("c2", null, null, null, Day1, T0 + 3000, 3, premiumRequests: 2);
+
+        // Assert
+        var day = ledger.Day(Day1);
+        await Assert.That(again).IsFalse();
+        await Assert.That((day.PremiumRequests, day.CostUsd, day.Sessions)).IsEqualTo((9.5, 0.0, 2));
+        await Assert.That((day.DurationMs, day.ApiDurationMs)).IsEqualTo((2000L, 900L));
+    }
+
+    [Test]
+    public async Task Premium_requests_that_went_down_start_again_from_there()
+    {
+        // Arrange: a reset (/clear) sets the running count back
+        var ledger = new AgentCostLedger();
+        ledger.Record("c1", null, null, null, Day1, T0, 0, premiumRequests: 10);
+
+        // Act
+        ledger.Record("c1", null, null, null, Day1, T0 + 1000, 1, premiumRequests: 1);
+        ledger.Record("c1", null, null, null, Day2, T0 + 2000, 2, premiumRequests: 4);
+
+        // Assert
+        await Assert.That(ledger.Day(Day1).PremiumRequests).IsEqualTo(11.0);
+        await Assert.That(ledger.Day(Day2).PremiumRequests).IsEqualTo(3.0);
+        await Assert.That(ledger.LastDays(Day2, 7).PremiumRequests).IsEqualTo(14.0);
+    }
+
+    [Test]
+    public async Task A_report_without_premium_requests_keeps_the_count()
+    {
+        // Arrange
+        var ledger = new AgentCostLedger();
+        ledger.Record("c1", null, null, null, Day1, T0, 0, premiumRequests: 5);
+
+        // Act: a report that leaves the field out, then the count goes on
+        ledger.Record("c1", null, 1000, null, Day1, T0 + 1000, 1);
+        ledger.Record("c1", null, null, null, Day1, T0 + 2000, 2, premiumRequests: 6);
+
+        // Assert
+        await Assert.That(ledger.Day(Day1).PremiumRequests).IsEqualTo(6.0);
+    }
+
+    [Test]
+    public async Task A_resumed_Copilot_session_is_not_counted_twice_after_a_restart()
+    {
+        // Arrange
+        string path = TempFile();
+        try
+        {
+            var first = new AgentCostLedger();
+            first.Record("c1", 0.20, null, null, Day1, T0, 0, premiumRequests: 4);
+            first.Save(path, Day1, T0);
+
+            // Act
+            var second = AgentCostLedger.Load(path);
+            second.Record("c1", 0.20, null, null, Day1, T0 + 1000, 1, premiumRequests: 4);
+            second.Record("c1", 0.30, null, null, Day1, T0 + 2000, 2, premiumRequests: 6);
+            second.Save(path, Day1, T0 + 2000);
+            var day = AgentCostLedger.Load(path).Day(Day1);
+
+            // Assert
+            await Assert.That((day.PremiumRequests, day.Sessions)).IsEqualTo((6.0, 1));
+            await Assert.That(day.CostUsd).IsEqualTo(0.30).Within(1e-9);
+        }
+        finally { Remove(path); }
+    }
+
+    [Test]
+    public async Task A_file_from_before_premium_requests_loads_and_is_added_to()
+    {
+        // Arrange: the format as it was, without premium_requests
+        string path = TempFile();
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, $$"""
+                {"version":1,"days":[{"day":"2026-12-04","cost_usd":1.5,"duration_ms":60000,"api_duration_ms":20000,"sessions":1}],
+                 "sessions":[{"id":"s1","cost_usd":1.5,"duration_ms":60000,"api_duration_ms":20000,"day":"2026-12-04","seen":{{T0}}}]}
+                """);
+
+            // Act
+            var ledger = AgentCostLedger.Load(path);
+            var before = ledger.Day(Day1);
+            ledger.Record("s1", 1.5, 60000, 20000, Day1, T0 + 1000, 1); // the Claude session again: nothing new
+            ledger.Record("c1", null, null, null, Day1, T0 + 2000, 2, premiumRequests: 2);
+            ledger.Save(path, Day1, T0 + 2000);
+            var after = AgentCostLedger.Load(path).Day(Day1);
+
+            // Assert
+            await Assert.That((before.CostUsd, before.PremiumRequests, before.Sessions)).IsEqualTo((1.5, 0.0, 1));
+            await Assert.That((after.CostUsd, after.PremiumRequests, after.Sessions)).IsEqualTo((1.5, 2.0, 2));
+        }
+        finally { Remove(path); }
+    }
+
+    [Test]
+    public async Task Premium_requests_are_left_out_of_the_file_while_there_are_none()
+    {
+        // Arrange
+        string path = TempFile();
+        try
+        {
+            var ledger = new AgentCostLedger();
+            ledger.Record("s1", 0.5, null, null, Day1, T0, 0);
+
+            // Act
+            ledger.Save(path, Day1, T0);
+            string claudeOnly = await File.ReadAllTextAsync(path);
+            ledger.Record("c1", null, null, null, Day1, T0 + 1000, 1, premiumRequests: 3);
+            ledger.Save(path, Day1, T0 + 1000);
+            string withCopilot = await File.ReadAllTextAsync(path);
+
+            // Assert
+            await Assert.That(claudeOnly).DoesNotContain("premium_requests");
+            await Assert.That(withCopilot).Contains("\"premium_requests\":3");
+        }
+        finally { Remove(path); }
+    }
+
+    [Test]
+    public async Task A_bad_premium_request_count_in_the_file_reads_as_zero()
+    {
+        // Arrange
+        string path = TempFile();
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, $$"""
+                {"days":[{"day":"2026-12-04","cost_usd":1,"premium_requests":-4}],
+                 "sessions":[{"id":"c1","cost_usd":0,"premium_requests":-9,"seen":{{T0}}}]}
+                """);
+
+            // Act
+            var ledger = AgentCostLedger.Load(path);
+            ledger.Record("c1", null, null, null, Day1, T0 + 1000, 1, premiumRequests: 2);
+
+            // Assert
+            await Assert.That(ledger.Day(Day1).CostUsd).IsEqualTo(1.0);
+            await Assert.That(ledger.Day(Day1).PremiumRequests).IsEqualTo(2.0);
+        }
+        finally { Remove(path); }
+    }
+
+    [Test]
+    public async Task The_book_records_Copilot_requests_and_estimated_cost()
+    {
+        // Arrange
+        var book = new AgentUsageBook(null) { Clock = () => new DateTimeOffset(2026, 12, 5, 10, 0, 0, TimeSpan.Zero) };
+        var u = AgentCli.ParseStatusline(CopilotPayload("\"ai_used\": { \"total_nano_aiu\": 42000000000 },"))!;
+
+        // Act
+        var warnings = book.Report(u, 0);
+
+        // Assert
+        var day = book.Ledger.Day(Day2);
+        await Assert.That(warnings).IsEmpty();
+        await Assert.That(day.CostUsd).IsEqualTo(0.42).Within(1e-9);
+        await Assert.That(day.PremiumRequests).IsEqualTo(12.0);
+    }
+
+    [Test]
+    public async Task The_panel_shows_premium_requests_only_when_there_were_any()
+    {
+        // Arrange
+        var none = new AgentCostTotals(1.0, 0, 0, 1);
+        var today = new AgentCostTotals(0, 0, 0, 1, 14);
+        var week = new AgentCostTotals(0, 0, 0, 0, 63);
+
+        // Act
+        string? without = AgentUsageOverlay.PremiumRequestsText(none, none);
+        string? with = AgentUsageOverlay.PremiumRequestsText(today, week);
+        string? earlierInTheWeek = AgentUsageOverlay.PremiumRequestsText(none, week);
+
+        // Assert
+        await Assert.That(without).IsNull();
+        await Assert.That(with).IsEqualTo("14 today · 63 in the last 7 days");
+        await Assert.That(earlierInTheWeek).IsEqualTo("0 today · 63 in the last 7 days");
+    }
+
+    [Test]
+    public async Task A_running_Copilot_agent_shows_its_credits_or_requests()
+    {
+        // Arrange
+        var credits = new AgentUsage("GPT-5.4", 0.42, 38, null, null, "c1", PremiumRequests: 12, AiCredits: 42, CostEstimated: true);
+        var requests = new AgentUsage("GPT-5.4", null, 38, null, null, "c2", PremiumRequests: 12);
+        var claude = new AgentUsage("Opus 5.5", 0.42, 38, null, null, "s1");
+
+        // Act
+        var texts = new[] { credits, requests, claude }.Select(u => (AgentUsageOverlay.ModelText(u), u.Amount())).ToList();
+
+        // Assert
+        await Assert.That(texts).IsEquivalentTo([("GPT-5.4 · 42 credits", (string?)"~$0.42"), ("GPT-5.4", "12 req"), ("Opus 5.5", "$0.42")]);
+        await Assert.That(AgentUsageOverlay.ModelText(null)).IsEqualTo("");
+        await Assert.That(AgentUsageOverlay.ModelText(credits with { Model = null })).IsEqualTo("42 credits");
+    }
+
+    [Test]
+    public async Task The_agents_table_shows_Copilot_requests_as_the_cost()
+    {
+        // Arrange
+        var agents = new List<AgentInfo>
+        {
+            new() { PaneId = 1, Name = "Copilot", State = "working", Usage = new UsageInfo { PremiumRequests = 12, ContextPercent = 38 } },
+            new() { PaneId = 2, Name = "Copilot", State = "idle", Usage = new UsageInfo { CostUsd = 0.42, CostEstimated = true } },
+        };
+
+        // Act
+        string table = AgentCli.FormatAgents(agents);
+
+        // Assert
+        await Assert.That(table).Contains("12 req");
+        await Assert.That(table).Contains("~$0.42");
+        await Assert.That(table).Contains("total $0.42");
     }
 }

@@ -47,14 +47,18 @@ internal static class AgentCli
         return 0;
     }
 
-    /// <summary>The compact default line: "Opus 5.5 · $0.42 · 38% ctx".</summary>
-    public static string FormatLine(UsageInfo? u) =>
-        u is null ? "" : new AgentUsage(u.Model, u.CostUsd, u.ContextPercent, u.ContextTokens, u.ContextSize, u.SessionId).Line();
+    /// <summary>The compact default line: "Opus 5.5 · $0.42 · 38% ctx", for Copilot "gpt-5.4 · 12 req · 38% ctx".</summary>
+    public static string FormatLine(UsageInfo? u) => u is null ? "" : ToAgentUsage(u).Line();
+
+    /// <summary>A report as the pane keeps it.</summary>
+    public static AgentUsage ToAgentUsage(UsageInfo u) =>
+        new(u.Model, u.CostUsd, u.ContextPercent, u.ContextTokens, u.ContextSize, u.SessionId, u.PremiumRequests, u.AiCredits, u.CostEstimated == true);
 
     /// <summary>
     /// Claude Code's statusLine JSON → the fields erikterm shows: <c>model.display_name</c>, <c>cost.total_cost_usd</c>,
     /// <c>context_window.used_percentage</c> (else total_input_tokens / context_window_size), <c>session_id</c>,
-    /// <c>workspace.current_dir</c>. Null when it isn't a JSON object.
+    /// <c>workspace.current_dir</c>. GitHub Copilot CLI's status line has the same shape plus its billing (see
+    /// <see cref="CopilotBilling"/>). Null when it isn't a JSON object.
     /// </summary>
     public static UsageInfo? ParseStatusline(string json)
     {
@@ -68,7 +72,7 @@ internal static class AgentCli
             {
                 Model = Str(Get(root, "model", "display_name")) ?? Str(Get(root, "model", "id")) ?? Str(Get(root, "model")),
                 CostUsd = Num(Get(root, "cost", "total_cost_usd")),
-                ContextPercent = Num(Get(root, "context_window", "used_percentage")),
+                ContextPercent = Num(Get(root, "context_window", "used_percentage")) ?? Num(Get(root, "context_window", "current_context_used_percentage")),
                 ContextTokens = (long?)Num(Get(root, "context_window", "total_input_tokens")),
                 ContextSize = (long?)Num(Get(root, "context_window", "context_window_size")),
                 SessionId = Str(Get(root, "session_id")),
@@ -77,12 +81,36 @@ internal static class AgentCli
                 ApiDurationMs = (long?)Num(Get(root, "cost", "total_api_duration_ms")),
                 Limits = Limits(root),
             };
+            CopilotBilling(root, u);
             if (u.ContextPercent is null && u.ContextTokens is { } t && u.ContextSize is > 0)
                 u.ContextPercent = Math.Round(100.0 * t / u.ContextSize.Value, 1);
             if (u.Model is { Length: > 64 }) u.Model = u.Model[..64];
             return u;
         }
         catch (JsonException) { return null; }
+    }
+
+    /// <summary>Nano AIU in one AI credit, and what one credit costs.</summary>
+    private const double NanoAiuPerCredit = 1e9, UsdPerCredit = 0.01;
+
+    /// <summary>
+    /// GitHub Copilot CLI's billing, which it reports instead of <c>cost.total_cost_usd</c> and <c>rate_limits</c>:
+    /// <c>cost.total_premium_requests</c> (legacy billing, still used by annual Pro / Pro+ plans) and
+    /// <c>ai_used.total_nano_aiu</c> (usage-based billing since June 2026; <c>ai_used</c> may be missing or null).
+    /// Premium requests stay a count, never dollars. AI credits give an estimated cost when the payload has none:
+    /// ASSUMPTION (no official schema says so): one AIU is one AI credit, and one AI credit is $0.01. Zero credits next
+    /// to premium requests mean the plan bills requests, so they don't become "$0.00". Leaves a Claude Code payload alone.
+    /// </summary>
+    private static void CopilotBilling(JsonElement root, UsageInfo u)
+    {
+        double? requests = Count(Get(root, "cost", "total_premium_requests"));
+        if (Get(root, "ai_used") is null && requests is null) return; // not Copilot
+        u.PremiumRequests = requests;
+        if (Count(Get(root, "ai_used", "total_nano_aiu")) is { } nano) u.AiCredits = nano / NanoAiuPerCredit;
+        if (u.CostUsd is null && u.AiCredits is { } credits && (credits > 0 || requests is not > 0))
+            (u.CostUsd, u.CostEstimated) = (credits * UsdPerCredit, true);
+        // Copilot's total_input_tokens adds up every call of the session: only current_context_tokens is what the context holds.
+        u.ContextTokens = (long?)Count(Get(root, "context_window", "current_context_tokens"));
     }
 
     /// <summary>
@@ -180,7 +208,7 @@ internal static class AgentCli
         foreach (var a in agents)
             rows.Add([a.PaneId.ToString(CultureInfo.InvariantCulture), (a.TabIndex + 1).ToString(CultureInfo.InvariantCulture), a.Name,
                 AgentStateText.Describe(AgentStateText.Parse(a.State) ?? AgentState.None, a.Kind), Duration(a.SecondsInState),
-                AgentUsage.Cost(a.Usage?.CostUsd) ?? "", a.Usage?.ContextPercent is { } c ? $"{Math.Round(c):0}%" : "", a.Message ?? ""]);
+                a.Usage is { } u ? AgentUsage.Amount(u.CostUsd, u.CostEstimated == true, u.PremiumRequests) ?? "" : "", a.Usage?.ContextPercent is { } c ? $"{Math.Round(c):0}%" : "", a.Message ?? ""]);
         var sb = new StringBuilder();
         CliTable.Append(sb, rows, rightAligned: 2);
         double total = agents.Sum(a => a.Usage?.CostUsd ?? 0);
@@ -207,6 +235,9 @@ internal static class AgentCli
     }
 
     private static string? Str(JsonElement? e) => e is { ValueKind: JsonValueKind.String } s && s.GetString() is { Length: > 0 } v ? v : null;
+
+    /// <summary>A number that can't be negative (a count or a running total), or null.</summary>
+    private static double? Count(JsonElement? e) => Num(e) is { } n && n >= 0 ? n : null;
 
     private static double? Num(JsonElement? e) => e is { ValueKind: JsonValueKind.Number } n && n.TryGetDouble(out double d) && double.IsFinite(d) ? d : null;
 }

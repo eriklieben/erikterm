@@ -133,6 +133,16 @@ internal sealed class UsageInfo
     public long? ApiDurationMs { get; set; }
     /// <summary>The account's usage windows (rate_limits: five_hour, seven_day, spend_limit); null when not reported.</summary>
     public List<LimitInfo>? Limits { get; set; }
+
+    // GitHub Copilot CLI's billing. These fields came later: an older erikterm skips them (System.Text.Json ignores
+    // properties it doesn't know), and an older erikterm cli leaves them out (null), so both directions keep working.
+
+    /// <summary>The session's premium requests so far (Copilot's cost.total_premium_requests). Never converted to dollars.</summary>
+    public double? PremiumRequests { get; set; }
+    /// <summary>The session's AI credits so far (Copilot's ai_used.total_nano_aiu / 1e9).</summary>
+    public double? AiCredits { get; set; }
+    /// <summary>True when <see cref="CostUsd"/> is an estimate from <see cref="AiCredits"/>, not the agent's own figure; null otherwise.</summary>
+    public bool? CostEstimated { get; set; }
 }
 
 /// <summary>One usage window of Claude Code's <c>rate_limits</c>.</summary>

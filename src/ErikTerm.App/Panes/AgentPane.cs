@@ -88,6 +88,6 @@ internal sealed class AgentPane
         PillKind = Tracker.Kind;
         PillUsage = Usage;
         PillText = $"{Name} · {AgentStateText.Describe(s, Tracker.Kind)}";
-        UsageText = Usage is null ? "" : string.Join(" · ", new[] { AgentUsage.Cost(Usage.CostUsd), AgentUsage.Context(Usage.ContextPercent ?? Usage.ContextFraction * 100) }.Where(x => x is not null));
+        UsageText = Usage is null ? "" : string.Join(" · ", new[] { Usage.Amount(), AgentUsage.Context(Usage.ContextPercent ?? Usage.ContextFraction * 100) }.Where(x => x is not null));
     }
 }
