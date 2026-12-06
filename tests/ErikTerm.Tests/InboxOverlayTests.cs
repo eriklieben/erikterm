@@ -54,6 +54,46 @@ public class InboxOverlayTests
     }
 
     [Test]
+    public async Task TheHighlightIsOnTheFirstItemWhenTheListArrives()
+    {
+        // Arrange: the list opens empty (still loading), then the answer comes.
+        var overlay = new InboxOverlay();
+        overlay.Open(new Theme(), 0);
+        float whileLoading = overlay.HighlightRow(0);
+
+        // Act
+        overlay.Show(Report());
+
+        // Assert: on the first item, below its section's heading, not on the heading
+        await Assert.That(whileLoading).IsEqualTo(0f);
+        await Assert.That(overlay.HighlightRow(0)).IsEqualTo(1f);
+        await Assert.That(overlay.Lines[1].Item?.Number).IsEqualTo(9);
+    }
+
+    [Test]
+    public async Task TheHighlightFollowsItsItemWhenTheOtherHostsItemsArriveAbove()
+    {
+        // Arrange: Azure DevOps answers first, with a pull request of mine; GitHub's items sort in above it.
+        var overlay = new InboxOverlay();
+        overlay.Open(new Theme(), 0);
+        var mine = new InboxItem
+        {
+            Provider = InboxProvider.AzureDevOps, Section = InboxSection.MyPullRequest, Organization = "contoso", Project = "web",
+            Repo = "shop", Number = 128, Title = "Checkout", UpdatedAt = "2020-01-01T00:00:00Z",
+        };
+        overlay.Show(new InboxReport { Provider = InboxProvider.AzureDevOps, Items = [mine] });
+
+        // Act
+        overlay.Show(Report());
+        int row = overlay.Lines.ToList().FindIndex(l => l.Item?.Number == 128);
+
+        // Assert
+        await Assert.That(overlay.Selected?.Number).IsEqualTo(128);
+        await Assert.That(overlay.HighlightRow(0)).IsEqualTo((float)row);
+        await Assert.That(row).IsGreaterThan(1);
+    }
+
+    [Test]
     public async Task ArrowsSkipHeadingsAndWrap()
     {
         // Arrange
