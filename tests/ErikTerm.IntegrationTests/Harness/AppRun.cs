@@ -333,7 +333,21 @@ internal sealed class AppRun : IAsyncDisposable
         get
         {
             string log = Path.Combine(Directory, "calls.log");
-            return File.Exists(log) ? File.ReadAllLines(log) : [];
+            if (!File.Exists(log)) return [];
+            // A stand-in may still be appending (Windows refuses a plain open then): share the file, and try again briefly.
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    using var reader = new StreamReader(stream);
+                    return reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).ToArray();
+                }
+                catch (IOException) when (attempt < 20)
+                {
+                    Thread.Sleep(50);
+                }
+            }
         }
     }
 

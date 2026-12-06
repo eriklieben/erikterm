@@ -152,7 +152,7 @@ public class ProfileDetectionMachineTests
     public async Task TheSharedCatalogFindsThisMachinesShells()
     {
         // Act
-        var detected = ProfileCatalog.Shared.Detected;
+        var detected = ProfileCatalog.Shared.DetectedProfiles();
 
         // Assert (every CI runner has at least one shell: bash, zsh or cmd.exe)
         await Assert.That(detected).IsNotEmpty();
@@ -222,7 +222,7 @@ public class ProfileEdgeTests
         // Act
         catalog.Prime();
         var none = catalog.Find(new Settings(), "WSL: Ubuntu"); // waits for the slow part
-        var names = catalog.Detected.Select(p => p.Name).ToList();
+        var names = catalog.DetectedProfiles().Select(p => p.Name).ToList();
 
         // Assert
         await Assert.That(none).IsNull();
@@ -253,7 +253,7 @@ public class ProfileEdgeTests
     {
         // Arrange (every shell this machine has, hidden; the lookup of a name nobody has waits for WSL on Windows)
         ProfileCatalog.Shared.Find(new Settings(), "\u2400 no such profile");
-        var hidden = new Settings { Profiles = [.. ProfileCatalog.Shared.Detected.Select(p => new ProfileSettings { Name = p.Name, Hidden = true })] };
+        var hidden = new Settings { Profiles = [.. ProfileCatalog.Shared.DetectedProfiles().Select(p => new ProfileSettings { Name = p.Name, Hidden = true })] };
         using var window = new FakeFeatureWindow(hidden);
         var profiles = new WindowProfiles(window, window, (_, _, _) => { }, new WindowProfiles.PaneSwitching((_, run) => run(), _ => { }, new Lock()));
 

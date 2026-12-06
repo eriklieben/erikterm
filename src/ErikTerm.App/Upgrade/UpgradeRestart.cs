@@ -238,8 +238,8 @@ internal sealed class UpgradeRestart(IUpgradeOwner owner)
         if (Incoming is not { } incoming) return;
         var leftovers = incoming.Panes.Where(p => !Handled.Contains(p.Fd)).ToList();
         if (file is not null)
-            foreach (var live in HandoffJson.LivePanes(file))
-                if (!Handled.Contains(live.Fd) && !leftovers.Contains((live.Fd, live.Pid))) leftovers.Add((live.Fd, live.Pid));
+            foreach (var live in HandoffJson.LivePanes(file).Where(l => !Handled.Contains(l.Fd) && !leftovers.Contains((l.Fd, l.Pid))))
+                leftovers.Add((live.Fd, live.Pid));
         foreach (var (fd, pid) in leftovers) ErikTerm.Pty.Pty.HangupProcess(pid, fd);
         string version = AboutProbe.VersionText();
         Console.Error.WriteLine($"erikterm: restarted as {version}: {_adopted} panes kept, {leftovers.Count + Failures.Count} not");

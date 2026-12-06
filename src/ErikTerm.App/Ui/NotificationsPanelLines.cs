@@ -45,7 +45,9 @@ internal static class NotificationsPanelLines
     private static void Section(DrawList dl, Theme th, NotificationLine line, RectF r, float pad, float v)
     {
         float px = th.UiPx, sp = px * 0.78f, b = HeaderBaseline(r, px);
-        uint color = line.Attention ? Attention(th) : line.WindowId != 0 ? th.Accent : th.Muted;
+        uint color = th.Muted;
+        if (line.Attention) color = Attention(th);
+        else if (line.WindowId != 0) color = th.Accent;
         float x = r.X + pad;
         x = FoldMark(dl, th, line, x, b, v);
         if (line.WindowId != 0) x += dl.Glyph(Icons.Window, x, b, sp, color, v) + th.S(8);
@@ -82,7 +84,7 @@ internal static class NotificationsPanelLines
     {
         if (!line.Folded) return;
         string text = line.FoldedText;
-        if (x + dl.Measure(text, th.UiPx * 0.8f) < right) Chip(dl, th, text, x, b, th.Muted, Colors.Mix(th.PanelBg, th.PanelFg, 0.08f), v);
+        if (x + dl.Measure(text, th.UiPx * 0.8f) < right) Chip(dl, th, text, x, b, new ChipInk(th.Muted, Colors.Mix(th.PanelBg, th.PanelFg, 0.08f)), v);
     }
 
     /// <summary>"Tab 1 › pane 1 · ~/src", and "pane closed" when it has.</summary>
@@ -98,7 +100,7 @@ internal static class NotificationsPanelLines
             float closedW = line.Closed ? dl.Measure(ClosedMark, px * 0.72f) + th.S(22) : 0;
             x += dl.Text(dl.Ellipsize(line.Detail, sp, MathF.Max(0, right - x - closedW)), x, b, sp, th.Muted, a);
         }
-        if (line.Closed) Chip(dl, th, compact ? "closed" : ClosedMark, x + th.S(10), b, th.Muted, Colors.Mix(th.PanelBg, th.PanelFg, 0.08f), v);
+        if (line.Closed) Chip(dl, th, compact ? "closed" : ClosedMark, x + th.S(10), b, new ChipInk(th.Muted, Colors.Mix(th.PanelBg, th.PanelFg, 0.08f)), v);
     }
 
     private const string ClosedMark = "pane closed · can't jump";
@@ -135,7 +137,7 @@ internal static class NotificationsPanelLines
         uint fg = it.Read ? Colors.Mix(th.PanelFg, th.Muted, 0.45f) : th.PanelFg;
         string who = dl.Ellipsize(it.Sender, px, MathF.Max(th.S(40), (right - x) * (compact ? 0.8f : 0.4f)), style);
         x += dl.Text(who, x, b, px, fg, a, style) + th.S(8);
-        if (it.Count > 1) x += Chip(dl, th, line.CountText, x, b, th.Muted, th.PanelBg, a) + th.S(8);
+        if (it.Count > 1) x += Chip(dl, th, line.CountText, x, b, new ChipInk(th.Muted, th.PanelBg), a) + th.S(8);
         if (compact) return;
         x = Tags(dl, th, line, x, b, a);
         if (line.Location.Length > 0) right = Location(dl, th, line.Location, x, right, b, a);
@@ -154,7 +156,7 @@ internal static class NotificationsPanelLines
     private static float Tags(DrawList dl, Theme th, NotificationLine line, float x, float b, float a)
     {
         var it = line.Item!;
-        if (line.Attention) return x + Chip(dl, th, "waiting", x, b, Attention(th), Colors.Mix(th.PanelBg, Attention(th), 0.22f), a) + th.S(10);
+        if (line.Attention) return x + Chip(dl, th, "waiting", x, b, new ChipInk(Attention(th), Colors.Mix(th.PanelBg, Attention(th), 0.22f)), a) + th.S(10);
         string tag = NotificationGroups.Tag(it);
         return tag.Length > 0 ? x + Tag(dl, th, tag, x, b, a) + th.S(10) : x;
     }
@@ -162,8 +164,8 @@ internal static class NotificationsPanelLines
     /// <summary>"agent" (accent) or "subagent" (quieter).</summary>
     public static float Tag(DrawList dl, Theme th, string tag, float x, float b, float a) =>
         tag == "agent"
-            ? Chip(dl, th, tag, x, b, Colors.Mix(th.Accent, th.PanelFg, 0.35f), Colors.Mix(th.PanelBg, th.Accent, 0.22f), a)
-            : Chip(dl, th, tag, x, b, Colors.Mix(th.PanelFg, th.Muted, 0.3f), Colors.Mix(th.PanelBg, th.PanelFg, 0.1f), a);
+            ? Chip(dl, th, tag, x, b, new ChipInk(Colors.Mix(th.Accent, th.PanelFg, 0.35f), Colors.Mix(th.PanelBg, th.Accent, 0.22f)), a)
+            : Chip(dl, th, tag, x, b, new ChipInk(Colors.Mix(th.PanelFg, th.Muted, 0.3f), Colors.Mix(th.PanelBg, th.PanelFg, 0.1f)), a);
 
     /// <summary>A "Needs you" row's place, right-aligned before the age; returns where the text must end.</summary>
     private static float Location(DrawList dl, Theme th, string location, float x, float right, float b, float a)
@@ -184,10 +186,11 @@ internal static class NotificationsPanelLines
     }
 
     /// <summary>A small rounded label; returns its width.</summary>
-    public static float Chip(DrawList dl, Theme th, string text, float x, float b, uint fg, uint bg, float a, float minW = 0)
+    public static float Chip(DrawList dl, Theme th, string text, float x, float b, ChipInk ink, float a)
     {
+        var (fg, bg) = ink;
         float sp = th.UiPx * 0.72f;
-        float w = MathF.Max(minW, MathF.Round(dl.Measure(text, sp, FontStyle.Bold) + th.S(12)));
+        float w = MathF.Round(dl.Measure(text, sp, FontStyle.Bold) + th.S(12));
         float h = MathF.Round(sp * 1.55f);
         var r = new RectF(x, MathF.Round(b - sp * 1.08f), w, h);
         dl.Panel(r, th.S(4), bg, a, Colors.Mix(bg, th.Border, 0.6f), a * 0.6f);
@@ -195,3 +198,6 @@ internal static class NotificationsPanelLines
         return w;
     }
 }
+
+/// <summary>A chip's text and fill colours.</summary>
+internal readonly record struct ChipInk(uint Fg, uint Bg);

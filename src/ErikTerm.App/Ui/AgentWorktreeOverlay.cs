@@ -329,7 +329,7 @@ internal sealed class AgentWorktreeOverlay
         {
             // About the text's cap height (0.8 em across), centred on the caps.
             float outer = small * 0.4f;
-            Spinner.DrawEm(dl, th, x + outer, b - small * 0.36f, small, th.Accent, v, now);
+            Spinner.DrawEm(dl, th, x + outer, b - small * 0.36f, small, new SpinnerInk(th.Accent, v, now));
             dl.Text("Looking up on GitHub…", x + 2 * outer + th.S(6), b, small, th.Muted, v);
             return;
         }

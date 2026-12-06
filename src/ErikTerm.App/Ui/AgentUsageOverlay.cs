@@ -109,7 +109,11 @@ internal sealed class AgentUsageOverlay
     }
 
     /// <summary>The bar color of a usage window: accent, yellow from 80%, red from 95%.</summary>
-    public static uint LimitColor(Theme th, double percent) => percent >= 95 ? th.Danger : percent >= 80 ? th.Warning : th.Accent;
+    public static uint LimitColor(Theme th, double percent)
+    {
+        if (percent >= 95) return th.Danger;
+        return percent >= 80 ? th.Warning : th.Accent;
+    }
 
     public void Draw(DrawList dl, Theme th, RectF window, long now)
     {
@@ -230,13 +234,19 @@ internal sealed class AgentUsageOverlay
                 float h = MathF.Max(th.S(3), MathF.Round((barArea - th.S(4)) * (float)(view.Days[i] / max)));
                 dl.RoundRect(new RectF(bx, r.Y + barArea - h, w, h), th.S(3), c, (isToday ? 0.95f : 0.8f) * v);
             }
-            var day = view.Today.AddDays(i - n + 1);
-            string label = day.ToString("ddd", CultureInfo.InvariantCulture);
-            string cost = AgentUsage.Cost(view.Days[i]) is { } s && view.Days[i] > 0 ? $"{label} {s}" : label;
-            if (dl.Measure(cost, small) > w) cost = label;
+            string cost = DayLabel(dl, view, i, small, w);
             dl.Text(cost, bx + (w - dl.Measure(cost, small)) / 2, Widgets.Baseline(dl, small, r.Bottom - labelH, labelH), small,
                 isToday ? th.PanelFg : th.Muted, v);
         }
+    }
+
+    /// <summary>A day bar's label: the weekday with what it cost, or the weekday alone when that doesn't fit in <paramref name="w"/>.</summary>
+    private static string DayLabel(DrawList dl, AgentUsageView view, int i, float small, float w)
+    {
+        int n = view.Days.Length;
+        string label = view.Today.AddDays(i - n + 1).ToString("ddd", CultureInfo.InvariantCulture);
+        string cost = AgentUsage.Cost(view.Days[i]) is { } s && view.Days[i] > 0 ? $"{label} {s}" : label;
+        return dl.Measure(cost, small) > w ? label : cost;
     }
 
     /// <summary>Each running agent: title and where on the left, model and cost (or Copilot's requests) on the right, a context bar under them.</summary>

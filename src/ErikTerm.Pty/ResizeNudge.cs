@@ -44,13 +44,20 @@ internal static class ResizeNudge
             if (output[i] != 0x1b) return true;
             if (i + 1 >= output.Length) return false;
             if (output[i + 1] != (byte)'[') return true;
-            int j = i + 2;
-            while (j < output.Length && (output[j] is >= (byte)'0' and <= (byte)'9' || output[j] == (byte)';')) j++;
+            int j = SkipParameters(output, i + 2);
             if (j >= output.Length) return false;
             if (output[j] is not ((byte)'n' or (byte)'H')) return true;
             i = j + 1;
         }
         return false;
+    }
+
+    /// <summary>The index of the first byte at or after <paramref name="start"/> that is not a digit or ';'.</summary>
+    private static int SkipParameters(ReadOnlySpan<byte> output, int start)
+    {
+        int j = start;
+        while (j < output.Length && (output[j] is >= (byte)'0' and <= (byte)'9' || output[j] == (byte)';')) j++;
+        return j;
     }
 
     /// <summary>

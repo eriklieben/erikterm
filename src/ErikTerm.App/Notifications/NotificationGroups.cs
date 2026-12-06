@@ -82,7 +82,13 @@ internal sealed class NotificationLine
     private string? _summary, _count, _folded;
 
     /// <summary>A row's text: "finished · Reading how the release workflow is triggered" (built once, drawn every frame).</summary>
-    public string Summary => _summary ??= Item is not { } it ? "" : it.Body.Length > 0 ? $"{it.What} · {it.Body}" : it.What;
+    public string Summary => _summary ??= SummaryOf(Item);
+
+    private static string SummaryOf(NotificationItem? item)
+    {
+        if (item is not { } it) return "";
+        return it.Body.Length > 0 ? $"{it.What} · {it.Body}" : it.What;
+    }
 
     /// <summary>"×3" for a repeated notification; "" otherwise.</summary>
     public string CountText => _count ??= Item is { Count: > 1 } it ? $"×{it.Count}" : "";
@@ -210,7 +216,11 @@ internal sealed class NotificationGroups(INotificationPlaces places)
         {
             if (e.Item.Sticky) continue; // listed under "Needs you"
             var g = groups.Find(g => g.WindowId == e.WindowId && g.Home == e.Home);
-            if (g is null) groups.Add(g = new Group(e.WindowId, e.Home) { Place = e.HomePlace });
+            if (g is null)
+            {
+                g = new Group(e.WindowId, e.Home) { Place = e.HomePlace };
+                groups.Add(g);
+            }
             g.Entries.Add(e);
         }
         // Live panes where they are (tab, then place in it); closed ones after them, the latest news first.
@@ -293,5 +303,9 @@ internal sealed class NotificationGroups(INotificationPlaces places)
     }
 
     /// <summary>A short tag for a row: "agent", "subagent", or "" for a program's notification.</summary>
-    public static string Tag(NotificationItem it) => !it.IsAgent ? "" : it.Subagent ? "subagent" : "agent";
+    public static string Tag(NotificationItem it)
+    {
+        if (!it.IsAgent) return "";
+        return it.Subagent ? "subagent" : "agent";
+    }
 }

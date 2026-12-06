@@ -169,18 +169,25 @@ internal static class AgentEdgeGlow
             if (at.W <= 0 || at.H <= 0) continue;
             if (p.Kind == EdgeGlowKind.Corner)
                 dl.Image(texture, new QuadCorners(at.X, at.Y, at.Right, at.Bottom), Uv(in p, built), color, alpha, Sdl.SCALEMODE_NEAREST);
-            else if (p.Kind == EdgeGlowKind.AcrossY)
-                for (float x = at.X; x < at.Right; x += Tile)
-                {
-                    float len = MathF.Min(Tile, at.Right - x);
-                    dl.Image(texture, new QuadCorners(x, at.Y, x + len, at.Bottom), Uv(in p, built, len), color, alpha, Sdl.SCALEMODE_NEAREST);
-                }
-            else
-                for (float y = at.Y; y < at.Bottom; y += Tile)
-                {
-                    float len = MathF.Min(Tile, at.Bottom - y);
-                    dl.Image(texture, new QuadCorners(at.X, y, at.Right, y + len), Uv(in p, built, len), color, alpha, Sdl.SCALEMODE_NEAREST);
-                }
+            else DrawStrip(dl, texture, in p, built, color, alpha);
         }
+    }
+
+    /// <summary>A strip piece of <see cref="Draw"/>, in blocks of <see cref="Tile"/> along its length.</summary>
+    private static void DrawStrip(DrawList dl, nint texture, in EdgeGlowPiece p, int built, uint color, float alpha)
+    {
+        var at = p.At;
+        if (p.Kind == EdgeGlowKind.AcrossY)
+            for (float x = at.X; x < at.Right; x += Tile)
+            {
+                float len = MathF.Min(Tile, at.Right - x);
+                dl.Image(texture, new QuadCorners(x, at.Y, x + len, at.Bottom), Uv(in p, built, len), color, alpha, Sdl.SCALEMODE_NEAREST);
+            }
+        else
+            for (float y = at.Y; y < at.Bottom; y += Tile)
+            {
+                float len = MathF.Min(Tile, at.Bottom - y);
+                dl.Image(texture, new QuadCorners(at.X, y, at.Right, y + len), Uv(in p, built, len), color, alpha, Sdl.SCALEMODE_NEAREST);
+            }
     }
 }

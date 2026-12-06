@@ -36,17 +36,14 @@ internal sealed class ProfileCatalog(Func<List<ShellProfile>> fast, Func<List<Sh
         }
     }
 
-    /// <summary>The shells found on this machine so far.</summary>
-    public List<ShellProfile> Detected
+    /// <summary>The shells found on this machine so far, as a new list.</summary>
+    public List<ShellProfile> DetectedProfiles()
     {
-        get
+        Prime();
+        lock (_gate)
         {
-            Prime();
-            lock (_gate)
-            {
-                _fast ??= fast();
-                return _slow is { IsCompletedSuccessfully: true } done ? [.. _fast, .. done.Result] : [.. _fast];
-            }
+            _fast ??= fast();
+            return _slow is { IsCompletedSuccessfully: true } done ? [.. _fast, .. done.Result] : [.. _fast];
         }
     }
 
@@ -64,7 +61,7 @@ internal sealed class ProfileCatalog(Func<List<ShellProfile>> fast, Func<List<Sh
         bool slowDone = SlowDone;
         var cached = _merged;
         if (ReferenceEquals(cached.Settings, settings) && cached.SlowDone == slowDone) return cached.List;
-        var list = Merge(Detected, settings.Profiles, fileExists);
+        var list = Merge(DetectedProfiles(), settings.Profiles, fileExists);
         _merged = (settings, slowDone, list);
         return list;
     }
@@ -104,24 +101,31 @@ internal sealed class ProfileCatalog(Func<List<ShellProfile>> fast, Func<List<Sh
         {
             var found = FindIn(detected, c.Name);
             if (found is not null) taken.Add(found.Name);
-            if (c.Hidden) continue;
-            string[]? argv = c.CommandText is { } text && fileExists(text) ? [text] : c.Command?.ToArray();
-            argv ??= found?.Argv;
-            if (argv is not { Length: > 0 } || argv[0].Length == 0) continue; // nothing to start: no command, and no detected shell by that name
-            result.Add(new ShellProfile
-            {
-                Name = c.Name,
-                Argv = argv,
-                Cwd = c.Cwd ?? found?.Cwd,
-                Environment = c.Environment.Count > 0 ? c.Environment : found?.Environment ?? new Dictionary<string, string>(),
-                Scheme = c.Scheme ?? found?.Scheme,
-                Icon = c.Icon ?? found?.Icon,
-                Color = c.Color ?? found?.Color,
-                Detected = found is not null,
-            });
+            if (!c.Hidden && Configure(c, found, fileExists) is { } profile) result.Add(profile);
         }
-        foreach (var d in detected)
-            if (!taken.Contains(d.Name) && FindIn(result, d.Name) is null) result.Add(d);
+        foreach (var d in detected.Where(d => !taken.Contains(d.Name) && FindIn(result, d.Name) is null)) result.Add(d);
         return result;
+    }
+
+    /// <summary>
+    /// The profile <paramref name="c"/> configures, over the detected one by its name (<paramref name="found"/>, if
+    /// any); null when there is nothing to start: no command, and no detected shell by that name.
+    /// </summary>
+    private static ShellProfile? Configure(ProfileSettings c, ShellProfile? found, Func<string, bool> fileExists)
+    {
+        string[]? argv = c.CommandText is { } text && fileExists(text) ? [text] : c.Command?.ToArray();
+        argv ??= found?.Argv;
+        if (argv is not { Length: > 0 } || argv[0].Length == 0) return null;
+        return new ShellProfile
+        {
+            Name = c.Name,
+            Argv = argv,
+            Cwd = c.Cwd ?? found?.Cwd,
+            Environment = c.Environment.Count > 0 ? c.Environment : found?.Environment ?? new Dictionary<string, string>(),
+            Scheme = c.Scheme ?? found?.Scheme,
+            Icon = c.Icon ?? found?.Icon,
+            Color = c.Color ?? found?.Color,
+            Detected = found is not null,
+        };
     }
 }

@@ -139,8 +139,8 @@ internal static class LayoutToml
 
         var reader = new Reader(problems);
         var layout = new ProjectLayout { Name = name };
-        foreach (string key in doc.Keys)
-            if (!TopKeys.Contains(key)) reader.Warn(doc.LineOf(key), $"unknown key '{key}'");
+        foreach (string key in doc.Keys.Where(k => !TopKeys.Contains(k)))
+            reader.Warn(doc.LineOf(key), $"unknown key '{key}'");
         layout.Relative = reader.Bool(doc, "relative") ?? false;
         layout.Root = reader.String(doc, "root");
         layout.Title = reader.String(doc, "title");
@@ -192,40 +192,47 @@ internal static class LayoutToml
         public SessionNode? Node(TomlTable t, string path, int line, ProjectLayout layout, int depth, ref int panes)
         {
             if (depth > MaxDepth) { Fail(line, $"{path}: splits nested more than {MaxDepth} deep"); return null; }
-            bool hasFirst = t.TryGet(FirstKey, out var first, out int firstLine);
-            bool hasSecond = t.TryGet(SecondKey, out var second, out int secondLine);
-            if (hasFirst || hasSecond || t.TryGet(SplitKey, out _, out _))
-                return Split(t, path, line, layout, depth, ref panes, (hasFirst ? first : null, firstLine), (hasSecond ? second : null, secondLine));
+            if (t.TryGet(FirstKey, out _, out _) || t.TryGet(SecondKey, out _, out _) || t.TryGet(SplitKey, out _, out _))
+                return Split(t, path, line, layout, depth, ref panes);
             return Pane(t, path, line, layout, ref panes);
         }
 
-        private SessionNode? Split(TomlTable t, string path, int line, ProjectLayout layout, int depth, ref int panes,
-            (object? Value, int Line) first, (object? Value, int Line) second)
+        private SessionNode? Split(TomlTable t, string path, int line, ProjectLayout layout, int depth, ref int panes)
         {
-            foreach (string key in t.Keys)
-                if (key is not (SplitKey or RatioKey or FirstKey or SecondKey)) Warn(t.LineOf(key), $"{path}: '{key}' is ignored on a split");
-            string axis = Horizontal;
-            if (t.TryGet(SplitKey, out var s, out int sLine))
-            {
-                if (s is string text && (text.Equals(Horizontal, StringComparison.OrdinalIgnoreCase) || text.Equals(Vertical, StringComparison.OrdinalIgnoreCase)))
-                    axis = text.ToLowerInvariant();
-                else Fail(sLine, $"{path}.split must be \"horizontal\" (side by side) or \"vertical\" (stacked)");
-            }
-            double ratio = 0.5;
-            if (t.TryGet(RatioKey, out var r, out int rLine))
-            {
-                double? number = r switch { double d => d, long l => l, _ => null };
-                if (number is { } n && double.IsFinite(n) && n > 0 && n < 1) ratio = n;
-                else Fail(rLine, $"{path}.ratio must be a number between 0 and 1 (the first part's share)");
-            }
-            if (first.Value is not TomlTable firstTable || second.Value is not TomlTable secondTable)
+            foreach (string key in t.Keys.Where(k => k is not (SplitKey or RatioKey or FirstKey or SecondKey)))
+                Warn(t.LineOf(key), $"{path}: '{key}' is ignored on a split");
+            string axis = Axis(t, path);
+            double ratio = Ratio(t, path);
+            bool hasFirst = t.TryGet(FirstKey, out var first, out int firstLine);
+            bool hasSecond = t.TryGet(SecondKey, out var second, out int secondLine);
+            if (!hasFirst || first is not TomlTable firstTable || !hasSecond || second is not TomlTable secondTable)
             {
                 Fail(line, $"{path}: a split needs both [{path}.{FirstKey}] and [{path}.{SecondKey}]");
                 return null;
             }
-            var a = Node(firstTable, path + "." + FirstKey, first.Line, layout, depth + 1, ref panes);
-            var b = Node(secondTable, path + "." + SecondKey, second.Line, layout, depth + 1, ref panes);
+            var a = Node(firstTable, path + "." + FirstKey, firstLine, layout, depth + 1, ref panes);
+            var b = Node(secondTable, path + "." + SecondKey, secondLine, layout, depth + 1, ref panes);
             return a is null || b is null ? null : new SessionNode { Axis = axis, Ratio = ratio, First = a, Second = b };
+        }
+
+        /// <summary>A split's axis: "horizontal" (the default) or "vertical"; anything else fails.</summary>
+        private string Axis(TomlTable t, string path)
+        {
+            if (!t.TryGet(SplitKey, out var s, out int sLine)) return Horizontal;
+            if (s is string text && (text.Equals(Horizontal, StringComparison.OrdinalIgnoreCase) || text.Equals(Vertical, StringComparison.OrdinalIgnoreCase)))
+                return text.ToLowerInvariant();
+            Fail(sLine, $"{path}.split must be \"horizontal\" (side by side) or \"vertical\" (stacked)");
+            return Horizontal;
+        }
+
+        /// <summary>A split's ratio: the first part's share, between 0 and 1 (0.5 when it isn't given); anything else fails.</summary>
+        private double Ratio(TomlTable t, string path)
+        {
+            if (!t.TryGet(RatioKey, out var r, out int rLine)) return 0.5;
+            double? number = r switch { double d => d, long l => l, _ => null };
+            if (number is { } n && double.IsFinite(n) && n > 0 && n < 1) return n;
+            Fail(rLine, $"{path}.ratio must be a number between 0 and 1 (the first part's share)");
+            return 0.5;
         }
 
         private SessionNode? Pane(TomlTable t, string path, int line, ProjectLayout layout, ref int panes)
@@ -235,8 +242,8 @@ internal static class LayoutToml
                 if (panes == SessionLayout.MaxPanesPerTab + 1) Fail(line, $"more than {SessionLayout.MaxPanesPerTab} panes");
                 return null;
             }
-            foreach (string key in t.Keys)
-                if (key is not (CwdKey or CommandKey or ProfileKey)) Warn(t.LineOf(key), $"{path}: unknown key '{key}' (a pane has cwd, command and profile)");
+            foreach (string key in t.Keys.Where(k => k is not (CwdKey or CommandKey or ProfileKey)))
+                Warn(t.LineOf(key), $"{path}: unknown key '{key}' (a pane has cwd, command and profile)");
             var pane = new SessionPane { Cwd = String(t, CwdKey, path), Profile = String(t, ProfileKey, path) is { } p && p.Trim().Length > 0 ? p.Trim() : null };
             if (t.TryGet(CommandKey, out var c, out int cLine) && Command(c, path, cLine) is { } command) layout.Commands[pane] = command;
             return new SessionNode { Pane = pane };
@@ -457,17 +464,24 @@ internal static class ProjectLayouts
         if (foreground is null || RestorePrograms.IsShell(foreground)) return null;
         if (agent is not null) return LayoutCommand.FromLine(agent.Commands[0]);
         if (typedLine is { } typed && typed.Trim() is { Length: > 0 } line && RestoreLaunch.IsSafeArgument(line)) return LayoutCommand.FromLine(line);
-        if (argv is { Count: > 0 })
-        {
-            var args = argv.ToList();
-            while (args.Count > 1 && args[^1].Length == 0) args.RemoveAt(args.Count - 1);
-            if (args.Count == 1 && args[0].Any(char.IsWhiteSpace) && !File.Exists(args[0]))
-                return RestoreLaunch.IsSafeArgument(args[0].Trim()) ? LayoutCommand.FromLine(args[0].Trim()) : null;
-            if (RestorePrograms.IsShell(RestorePrograms.ProgramName(foreground, args))) return null;
-            if (RestoreLaunch.IsSafe(args)) return LayoutCommand.FromArgv(args);
-        }
+        if (argv is { Count: > 0 } && CommandFromArgv(foreground, argv) is (true, var fromArgv)) return fromArgv;
         string name = RestorePrograms.NameOf(foreground);
         return name.Length > 0 && RestoreLaunch.IsSafeArgument(name) ? LayoutCommand.FromArgv([name]) : null;
+    }
+
+    /// <summary>
+    /// What the foreground program's argv says it runs: Decided false when it says nothing safe, and the program's name
+    /// is the next thing to try; else the command, or null for a shell.
+    /// </summary>
+    private static (bool Decided, LayoutCommand? Command) CommandFromArgv(string foreground, IReadOnlyList<string> argv)
+    {
+        var args = argv.ToList();
+        while (args.Count > 1 && args[^1].Length == 0) args.RemoveAt(args.Count - 1);
+        if (args.Count == 1 && args[0].Any(char.IsWhiteSpace) && !File.Exists(args[0]))
+            return (true, RestoreLaunch.IsSafeArgument(args[0].Trim()) ? LayoutCommand.FromLine(args[0].Trim()) : null);
+        if (RestorePrograms.IsShell(RestorePrograms.ProgramName(foreground, args))) return (true, null);
+        if (RestoreLaunch.IsSafe(args)) return (true, LayoutCommand.FromArgv(args));
+        return (false, null);
     }
 
     /// <summary>
@@ -492,7 +506,8 @@ internal static class ProjectLayouts
         if (n.IsSplit)
             return new SessionNode { Axis = n.Axis, Ratio = n.Ratio, First = Strip(n.First!, layout, commands, root, home), Second = Strip(n.Second!, layout, commands, root, home) };
         var saved = n.Pane ?? new SessionPane();
-        string? cwd = saved.Cwd is { Length: > 0 } c ? (root is not null ? LayoutFolders.Relativize(c, root) : LayoutFolders.Shorten(c, home)) : null;
+        string? cwd = null;
+        if (saved.Cwd is { Length: > 0 } c) cwd = root is not null ? LayoutFolders.Relativize(c, root) : LayoutFolders.Shorten(c, home);
         var pane = new SessionPane { Cwd = cwd, Profile = saved.Profile };
         if (commands.TryGetValue(saved, out var command)) layout.Commands[pane] = command;
         return new SessionNode { Pane = pane };
@@ -519,26 +534,31 @@ internal static class ProjectLayouts
                 if (leaf.Cwd is { Length: > 0 } wanted) warnings.Add($"{wanted} doesn't exist{(fallback is null ? "" : ": opened in " + LayoutFolders.Shorten(fallback, home))}");
                 cwd = fallback;
             }
-            string[]? argv = null;
-            string? display = null;
-            if (layout.CommandOf(leaf) is { } command)
-            {
-                argv = command.ToArgv(windows);
-                display = command.Display;
-                if (argv is not null && command.Argv is not null && !Path.IsPathRooted(argv[0]) && !programFound(argv[0]))
-                {
-                    warnings.Add($"{argv[0]} isn't on PATH: a shell instead");
-                    argv = null;
-                }
-            }
-            string? profile = leaf.Profile;
-            if (profile is not null && profileFound is not null && !profileFound(profile))
-            {
-                warnings.Add($"no profile named {profile}: the default shell instead");
-                profile = null;
-            }
+            var (argv, display) = PlanCommand(layout.CommandOf(leaf), windows, programFound, warnings);
+            string? profile = PlanProfile(leaf.Profile, profileFound, warnings);
             panes.Add(new LayoutPanePlan(cwd, argv, display, profile));
         }
         return new LayoutPlan(layout.Name, layout.Title, layout.Color, root, panes, warnings);
+    }
+
+    /// <summary>A pane's process: none for a shell, and a shell (with a warning) when its program isn't on PATH.</summary>
+    private static (string[]? Argv, string? Display) PlanCommand(LayoutCommand? command, bool windows, Func<string, bool> programFound, List<string> warnings)
+    {
+        if (command is null) return (null, null);
+        string[]? argv = command.ToArgv(windows);
+        if (argv is not null && command.Argv is not null && !Path.IsPathRooted(argv[0]) && !programFound(argv[0]))
+        {
+            warnings.Add($"{argv[0]} isn't on PATH: a shell instead");
+            argv = null;
+        }
+        return (argv, command.Display);
+    }
+
+    /// <summary>A pane's profile, or null (with a warning) when <paramref name="profileFound"/> doesn't know it.</summary>
+    private static string? PlanProfile(string? profile, Func<string, bool>? profileFound, List<string> warnings)
+    {
+        if (profile is null || profileFound is null || profileFound(profile)) return profile;
+        warnings.Add($"no profile named {profile}: the default shell instead");
+        return null;
     }
 }

@@ -76,6 +76,21 @@ public sealed partial class Terminal
     /// <summary>The modes a new terminal doesn't start with, the tab stops, keyboard flags, user variables and agent status.</summary>
     private void CaptureModes(TerminalSnapshot s)
     {
+        CaptureDecModes(s);
+        var defaultTabs = NewTabs(_cols);
+        if (!_tabs.AsSpan().SequenceEqual(defaultTabs))
+            s.TabStops = Enumerable.Range(0, _cols).Where(i => _tabs[i]).ToList();
+        var main = _input.Keyboard(alt: false).Entries();
+        var alt = _input.Keyboard(alt: true).Entries();
+        s.KeyboardMain = main.Count > 0 ? main : null;
+        s.KeyboardAlt = alt.Count > 0 ? alt : null;
+        s.UserVars = _userVars.All.Count > 0 ? new Dictionary<string, string>(_userVars.All) : null;
+        s.ProgramStatus = _signals.Records.Count > 0 ? _signals.Records.ToList() : null;
+    }
+
+    /// <summary>The DEC private modes that differ from a new terminal's.</summary>
+    private void CaptureDecModes(TerminalSnapshot s)
+    {
         foreach (int mode in (ReadOnlySpan<int>)[1, 1004, 1006, 2004])
             if (_input.IsSet(mode)) s.DecModes[mode] = true;
         if (_input.MouseTracking != MouseTracking.None)
@@ -86,16 +101,6 @@ public sealed partial class Terminal
         if (!CursorVisible) s.DecModes[25] = false;
         if (ColorSchemeUpdates) s.DecModes[2031] = true;
         if (InBandResize) s.DecModes[2048] = true;
-
-        var defaultTabs = NewTabs(_cols);
-        if (!_tabs.AsSpan().SequenceEqual(defaultTabs))
-            s.TabStops = Enumerable.Range(0, _cols).Where(i => _tabs[i]).ToList();
-        var main = _input.Keyboard(alt: false).Entries();
-        var alt = _input.Keyboard(alt: true).Entries();
-        s.KeyboardMain = main.Count > 0 ? main : null;
-        s.KeyboardAlt = alt.Count > 0 ? alt : null;
-        s.UserVars = _userVars.All.Count > 0 ? new Dictionary<string, string>(_userVars.All) : null;
-        s.ProgramStatus = _signals.Records.Count > 0 ? _signals.Records.ToList() : null;
     }
 
     private static SnapshotPen PenOf(uint fg, uint bg, uint ul, CellAttributes attr) =>
@@ -175,19 +180,11 @@ public sealed partial class Terminal
 
     private void RestoreModes(TerminalSnapshot s)
     {
-        foreach (var (mode, on) in s.DecModes)
-        {
-            if (mode == 6) _originMode = on; // DECSET 6 would also home the cursor
-            else if (mode is not (47 or 1047 or 1048 or 1049 or 2026)) SetDecMode(mode, on); // the screen is already right
-        }
+        RestoreDecModes(s);
         (_insertMode, _newLineMode) = (s.InsertMode, s.NewLineMode);
         _input.KeypadApplication = s.KeypadApplication;
         (_g0Graphics, _g1Graphics, _useG1) = (s.G0Graphics, s.G1Graphics, s.UseG1);
-        if (s.TabStops is { } stops)
-        {
-            Array.Clear(_tabs);
-            foreach (int col in stops) if (col >= 0 && col < _cols) _tabs[col] = true;
-        }
+        if (s.TabStops is { } stops) RestoreTabStops(stops);
         if (s.CursorShape is int shape) CursorShape = (CursorShape)Math.Clamp(shape, 0, 2);
         _cursorBlink = s.CursorBlink;
         if (s.KeyboardMain is { } km) _input.Keyboard(alt: false).Load(km);
@@ -196,5 +193,20 @@ public sealed partial class Terminal
         WorkingDirectoryUri = s.WorkingDirectoryUri;
         if (s.UserVars is { } vars) _userVars.Load(vars);
         if (s.ProgramStatus is { Count: > 0 } status) _signals.Load(status.Where(r => r is not null));
+    }
+
+    private void RestoreDecModes(TerminalSnapshot s)
+    {
+        foreach (var (mode, on) in s.DecModes)
+        {
+            if (mode == 6) _originMode = on; // DECSET 6 would also home the cursor
+            else if (mode is not (47 or 1047 or 1048 or 1049 or 2026)) SetDecMode(mode, on); // the screen is already right
+        }
+    }
+
+    private void RestoreTabStops(List<int> stops)
+    {
+        Array.Clear(_tabs);
+        foreach (int col in stops.Where(c => c >= 0 && c < _cols)) _tabs[col] = true;
     }
 }

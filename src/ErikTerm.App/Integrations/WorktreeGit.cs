@@ -13,6 +13,7 @@ internal static class WorktreeGit
 {
     private const int ProbeTimeoutMs = 3000;
     private const int CreateTimeoutMs = 300_000; // a large checkout, or a post-checkout hook
+    private const string Heads = "refs/heads/", Quiet = "--quiet";
 
     /// <summary>The repository at <paramref name="cwd"/> (a subdirectory or linked worktree is fine); null with <paramref name="error"/> when there is none.</summary>
     public static WorktreeRepo? Probe(string cwd, out string? error)
@@ -27,9 +28,9 @@ internal static class WorktreeGit
         var refs = Git(cwd, ProbeTimeoutMs, "for-each-ref", "--format=%(refname)", "refs/heads");
         var branches = refs.Ok
             ? refs.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(r => r.StartsWith("refs/heads/", StringComparison.Ordinal)).Select(r => r["refs/heads/".Length..]).ToList()
+                .Where(r => r.StartsWith(Heads, StringComparison.Ordinal)).Select(r => r[Heads.Length..]).ToList()
             : [];
-        var head = Git(cwd, ProbeTimeoutMs, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD");
+        var head = Git(cwd, ProbeTimeoutMs, "symbolic-ref", Quiet, "refs/remotes/origin/HEAD");
         string @base = WorktreeLauncher.ChooseBase(head.Ok ? head.Stdout : null, branches.Contains("main"), branches.Contains("master"));
         return new WorktreeRepo(root, WorktreeLauncher.RepoName(root), @base, branches);
     }
@@ -47,8 +48,8 @@ internal static class WorktreeGit
 
         var format = Git(cwd, ProbeTimeoutMs, "check-ref-format", "--branch", request.Branch);
         if (!format.Ok || format.Stdout.Trim() != request.Branch) return Failure(format, $"\"{request.Branch}\" isn't a valid branch name");
-        if (!Git(cwd, ProbeTimeoutMs, "rev-parse", "--verify", "--quiet", request.Base + "^{commit}").Ok) return $"Unknown base: {request.Base}";
-        if (Git(cwd, ProbeTimeoutMs, "show-ref", "--verify", "--quiet", "refs/heads/" + request.Branch).Ok) return $"Branch {request.Branch} already exists";
+        if (!Git(cwd, ProbeTimeoutMs, "rev-parse", "--verify", Quiet, request.Base + "^{commit}").Ok) return $"Unknown base: {request.Base}";
+        if (BranchExists(cwd, request.Branch)) return $"Branch {request.Branch} already exists";
         if (Directory.Exists(request.Directory) || File.Exists(request.Directory)) return $"{request.Directory} already exists";
         if (CreateParent(request.Directory) is { } parentProblem) return parentProblem;
 
@@ -77,19 +78,29 @@ internal static class WorktreeGit
         var fetch = Git(cwd, CreateTimeoutMs, "fetch", "--no-tags", "--", remote, $"+refs/heads/{branch}:{tracking}");
         if (!fetch.Ok) return Failure(fetch, $"git fetch {remote} {branch} failed");
         if (CreateParent(request.Directory) is { } parentProblem) return parentProblem;
+        return AddPullRequestWorktree(cwd, request.Directory, branch, remote, tracking);
+    }
 
-        if (Git(cwd, ProbeTimeoutMs, "show-ref", "--verify", "--quiet", "refs/heads/" + branch).Ok)
+    /// <summary>
+    /// The pull request's worktree once its branch is fetched to <paramref name="tracking"/>: the local branch as it is
+    /// when there is one, else a new one that tracks <paramref name="remote"/>'s.
+    /// </summary>
+    private static string? AddPullRequestWorktree(string cwd, string directory, string branch, string remote, string tracking)
+    {
+        if (BranchExists(cwd, branch))
         {
-            var existing = Git(cwd, CreateTimeoutMs, "worktree", "add", "--", request.Directory, branch);
+            var existing = Git(cwd, CreateTimeoutMs, "worktree", "add", "--", directory, branch);
             return existing.Ok ? null : Failure(existing, "git worktree add failed");
         }
-        var add = Git(cwd, CreateTimeoutMs, "worktree", "add", "--no-track", "-b", branch, "--", request.Directory, tracking);
+        var add = Git(cwd, CreateTimeoutMs, "worktree", "add", "--no-track", "-b", branch, "--", directory, tracking);
         if (!add.Ok) return Failure(add, "git worktree add failed");
         // The upstream by hand: --track refuses a ref outside the remote's fetch refspec (a --single-branch clone).
         bool tracked = Git(cwd, ProbeTimeoutMs, "config", $"branch.{branch}.remote", remote).Ok
-            && Git(cwd, ProbeTimeoutMs, "config", $"branch.{branch}.merge", "refs/heads/" + branch).Ok;
-        return tracked ? null : $"The worktree is at {request.Directory}, but {branch} doesn't track {remote}/{branch}";
+            && Git(cwd, ProbeTimeoutMs, "config", $"branch.{branch}.merge", Heads + branch).Ok;
+        return tracked ? null : $"The worktree is at {directory}, but {branch} doesn't track {remote}/{branch}";
     }
+
+    private static bool BranchExists(string cwd, string branch) => Git(cwd, ProbeTimeoutMs, "show-ref", "--verify", Quiet, Heads + branch).Ok;
 
     private static string? CreateParent(string directory)
     {

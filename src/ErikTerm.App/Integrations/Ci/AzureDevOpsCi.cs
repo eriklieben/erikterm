@@ -333,9 +333,8 @@ internal sealed partial class AzureDevOpsCi(CiRun run) : ICiProvider
         }
         var exact = newest.Where(b => string.Equals(b.SourceVersion, mergeCommit, StringComparison.OrdinalIgnoreCase)).ToList();
         if (exact.Count > 0) return exact;
-        foreach (var b in newest.AsEnumerable().Reverse())
-            if (CiText.IsCommit(b.SourceVersion) && isAncestor(mergeCommit, b.SourceVersion!)) return [b];
-        return [];
+        var after = newest.AsEnumerable().Reverse().FirstOrDefault(b => CiText.IsCommit(b.SourceVersion) && isAncestor(mergeCommit, b.SourceVersion!));
+        return after is null ? [] : [after];
     }
 
     private bool IsAncestor(string root, string a, string b) =>
@@ -372,18 +371,29 @@ internal sealed partial class AzureDevOpsCi(CiRun run) : ICiProvider
         var stages = records.Where(r => string.Equals(r.Type, "Stage", StringComparison.OrdinalIgnoreCase)).OrderBy(r => r.Order ?? int.MaxValue).ToList();
         if (stages.Count == 0) return null;
         var waiting = new HashSet<string>();
-        foreach (var r in records)
-        {
-            if (!string.Equals(r.Type, "Checkpoint.Approval", StringComparison.OrdinalIgnoreCase) || !string.Equals(r.State, "inProgress", StringComparison.OrdinalIgnoreCase)) continue;
-            for (var p = r; p?.ParentId is { } parent && byId.TryGetValue(parent, out p);)
-                if (string.Equals(p.Type, "Stage", StringComparison.OrdinalIgnoreCase)) { waiting.Add(p.Id!); break; }
-        }
+        foreach (var r in records.Where(IsPendingApproval))
+            if (StageAbove(r, byId) is { } stage) waiting.Add(stage.Id!);
         return [.. stages.Select(s =>
         {
             if (s.Id is not null && waiting.Contains(s.Id)) return new CiRow(s.Name ?? "stage", CiMark.Waiting, CiText.Time(s.StartTime), Detail: "waiting for approval");
             var mark = RecordMark(s.State, s.Result);
             return new CiRow(s.Name ?? "stage", mark, CiText.Time(s.StartTime), mark is CiMark.Running ? null : CiText.Time(s.FinishTime));
         })];
+    }
+
+    private static bool IsPendingApproval(AdoRecord r) =>
+        string.Equals(r.Type, "Checkpoint.Approval", StringComparison.OrdinalIgnoreCase) && string.Equals(r.State, "inProgress", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The nearest stage <paramref name="r"/> sits under, following its parents; null when there is none.</summary>
+    private static AdoRecord? StageAbove(AdoRecord r, Dictionary<string, AdoRecord> byId)
+    {
+        var p = r;
+        while (p.ParentId is { } parent && byId.TryGetValue(parent, out var up))
+        {
+            p = up;
+            if (string.Equals(p.Type, "Stage", StringComparison.OrdinalIgnoreCase)) return p;
+        }
+        return null;
     }
 
     public static CiMark RecordMark(string? state, string? result)

@@ -192,11 +192,18 @@ public static class Profiles
         var words = new List<string>();
         var word = new StringBuilder();
         bool quoted = false, any = false;
-        for (int i = 0; i < line.Length; i++)
+        int i = 0;
+        while (i < line.Length)
         {
             char c = line[i];
-            if (c == '\\' && i + 1 < line.Length && line[i + 1] == '"') { word.Append('"'); i++; any = true; }
-            else if (c == '"') { quoted = !quoted; any = true; }
+            if (c == '\\' && i + 1 < line.Length && line[i + 1] == '"')
+            {
+                word.Append('"');
+                any = true;
+                i += 2;
+                continue;
+            }
+            if (c == '"') { quoted = !quoted; any = true; }
             else if (char.IsWhiteSpace(c) && !quoted)
             {
                 if (any) words.Add(word.ToString());
@@ -204,6 +211,7 @@ public static class Profiles
                 any = false;
             }
             else { word.Append(c); any = true; }
+            i++;
         }
         if (any) words.Add(word.ToString());
         return words;

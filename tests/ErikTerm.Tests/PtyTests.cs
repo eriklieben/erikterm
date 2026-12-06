@@ -231,11 +231,15 @@ public class PtyTests
         // Wait for the first dot too: until the loop runs the child is quiet, and a resize then (a slow runner) would
         // rightly get the NUL.
         bool ready = await ReadUntil(pty, "R.");
+        // Keep reading from here on, as the app's read loop does: the nudge only sees output that was read, so a pause
+        // in reading longer than the settle time (a slow runner) would make the child look quiet.
+        var reading = RunToEndWithin10s(pty);
+        await Task.Delay(100);
 
         // Act
         pty.Resize(100, 30);
         pty.Write("ab"u8);
-        string output = await RunToEndWithin10s(pty);
+        string output = await reading;
 
         // Assert: only the typed keys, after the wait.
         await Assert.That(ready).IsTrue();
@@ -275,7 +279,8 @@ public class PtyTests
         string output = await RunToEndWithin10s(pty);
 
         // Assert: the NUL first (the child was quiet when the resize settled), the typed keys after it, once the prompt was up.
-        await Assert.That(output).IsEqualTo("Nready$ ab");
+        // A NUL that arrives before stty has run is echoed by the still-cooked terminal as "^@" (macOS); that echo isn't input.
+        await Assert.That(output.Replace("^@", "", StringComparison.Ordinal)).IsEqualTo("Nready$ ab");
         await Assert.That(pty.HoldingInput).IsFalse();
     }
 

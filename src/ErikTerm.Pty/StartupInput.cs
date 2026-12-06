@@ -62,35 +62,40 @@ internal sealed class StartupInput(long startedAt, int quietMs = StartupInput.De
     {
         foreach (byte b in data)
         {
-            switch (_scan)
-            {
-                case Scan.Ground:
-                    if (b == 0x1b) _scan = Scan.Escape;
-                    else if (b > 0x20 && b != 0x7f) return true; // ASCII text, or a UTF-8 byte of a non-ASCII character
-                    break;
-                case Scan.Escape:
-                    _scan = b switch
-                    {
-                        (byte)'[' => Scan.Csi,
-                        (byte)']' or (byte)'P' or (byte)'_' or (byte)'^' or (byte)'X' => Scan.String,
-                        0x1b => Scan.Escape,
-                        >= 0x20 and <= 0x2f => Scan.Escape, // intermediate bytes: ESC ( B and the like
-                        _ => Scan.Ground,                   // the final byte of a two-byte escape
-                    };
-                    break;
-                case Scan.Csi:
-                    if (b == 0x1b) _scan = Scan.Escape;
-                    else if (b is >= 0x40 and <= 0x7e) _scan = Scan.Ground;
-                    break;
-                case Scan.String:
-                    if (b == 0x07) _scan = Scan.Ground;
-                    else if (b == 0x1b) _scan = Scan.StringEscape;
-                    break;
-                case Scan.StringEscape:
-                    _scan = b == (byte)'\\' ? Scan.Ground : Scan.String;
-                    break;
-            }
+            // ASCII text, or a UTF-8 byte of a non-ASCII character (ESC is below 0x20, so it never counts).
+            if (_scan == Scan.Ground && b > 0x20 && b != 0x7f) return true;
+            _scan = Next(_scan, b);
         }
         return false;
     }
+
+    /// <summary>The scan state after <paramref name="b"/> in state <paramref name="scan"/>.</summary>
+    private static Scan Next(Scan scan, byte b) => scan switch
+    {
+        Scan.Ground => b == 0x1b ? Scan.Escape : Scan.Ground,
+        Scan.Escape => AfterEscape(b),
+        Scan.Csi => b switch
+        {
+            0x1b => Scan.Escape,
+            >= 0x40 and <= 0x7e => Scan.Ground,
+            _ => Scan.Csi,
+        },
+        Scan.String => b switch
+        {
+            0x07 => Scan.Ground,
+            0x1b => Scan.StringEscape,
+            _ => Scan.String,
+        },
+        Scan.StringEscape => b == (byte)'\\' ? Scan.Ground : Scan.String,
+        _ => scan,
+    };
+
+    private static Scan AfterEscape(byte b) => b switch
+    {
+        (byte)'[' => Scan.Csi,
+        (byte)']' or (byte)'P' or (byte)'_' or (byte)'^' or (byte)'X' => Scan.String,
+        0x1b => Scan.Escape,
+        >= 0x20 and <= 0x2f => Scan.Escape, // intermediate bytes: ESC ( B and the like
+        _ => Scan.Ground,                   // the final byte of a two-byte escape
+    };
 }

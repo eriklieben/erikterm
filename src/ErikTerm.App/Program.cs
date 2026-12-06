@@ -135,7 +135,7 @@ internal static class Program
                 case "--profile" when i < args.Length: App.ProfileName = args[i++]; break;
                 // The control socket is the process's: a launch that sets it gets a process of its own.
                 case "--remote-control" or "--no-remote-control":
-                    overrides.Add(ConfigOverrides.TryParse($"remote_control=\"{(arg == "--remote-control" ? "full" : "off")}\"", out var rc, out _) ? rc! : throw new InvalidOperationException());
+                    overrides.Add(RemoteControlOverride(arg == "--remote-control"));
                     App.NewProcess = true;
                     break;
                 case "-e" when i < args.Length: command = args[i..]; i = args.Length; break;
@@ -144,6 +144,13 @@ internal static class Program
             }
         }
         return CheckWhatToOpen(command);
+    }
+
+    /// <summary>remote_control = "full" for --remote-control, "off" for --no-remote-control.</summary>
+    private static ConfigOverride RemoteControlOverride(bool on)
+    {
+        string mode = on ? "full" : "off";
+        return ConfigOverrides.TryParse($"remote_control=\"{mode}\"", out var rc, out _) ? rc! : throw new InvalidOperationException();
     }
 
     /// <summary>-e, --layout and --profile each say what the window opens: only one of them may be given.</summary>

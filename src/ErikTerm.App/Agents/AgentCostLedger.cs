@@ -5,6 +5,9 @@ using ErikTerm.App.Notifications;
 
 namespace ErikTerm.App.Agents;
 
+/// <summary>One status line report of a session's running totals; a null value leaves the stored one as it was.</summary>
+internal readonly record struct AgentCostReport(double? CostUsd, long? DurationMs, long? ApiDurationMs, double? PremiumRequests = null);
+
 /// <summary>What the agents spent on one local day.</summary>
 internal sealed class AgentCostDay
 {
@@ -96,9 +99,9 @@ internal sealed class AgentCostLedger
     /// A status line report: the session's running cost, durations and (Copilot) premium requests. Null values are left
     /// as they were. False when nothing changed (no session id, or the same totals again).
     /// </summary>
-    public bool Record(string? sessionId, double? costUsd, long? durationMs, long? apiDurationMs, DateOnly today, long unixMs, long now,
-        double? premiumRequests = null)
+    public bool Record(string? sessionId, AgentCostReport report, DateOnly today, long unixMs, long now)
     {
+        var (costUsd, durationMs, apiDurationMs, premiumRequests) = report;
         if (!AcceptableId(sessionId)) return false;
         bool known = _sessions.TryGetValue(sessionId!, out var s);
         s ??= new AgentCostSession { Id = sessionId! };
@@ -177,10 +180,9 @@ internal sealed class AgentCostLedger
     {
         string from = DayKey(first), to = DayKey(last);
         AgentCostTotals sum = default;
-        foreach (var d in _days.Values)
-            if (string.CompareOrdinal(d.Day, from) >= 0 && string.CompareOrdinal(d.Day, to) <= 0)
-                sum = new AgentCostTotals(sum.CostUsd + d.CostUsd, sum.DurationMs + d.DurationMs, sum.ApiDurationMs + d.ApiDurationMs, sum.Sessions + d.Sessions,
-                    sum.PremiumRequests + d.PremiumRequests);
+        foreach (var d in _days.Values.Where(d => string.CompareOrdinal(d.Day, from) >= 0 && string.CompareOrdinal(d.Day, to) <= 0))
+            sum = new AgentCostTotals(sum.CostUsd + d.CostUsd, sum.DurationMs + d.DurationMs, sum.ApiDurationMs + d.ApiDurationMs, sum.Sessions + d.Sessions,
+                sum.PremiumRequests + d.PremiumRequests);
         return sum;
     }
 

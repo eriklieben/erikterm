@@ -10,6 +10,7 @@ namespace ErikTerm.App.Integrations.Ci;
 /// </summary>
 internal sealed class GitHubCi(CiRun run) : ICiProvider
 {
+    private const string Json = "--json";
     public const int TimeoutMs = 15_000;
 
     /// <summary>The fields <c>gh pr view</c> is asked for.</summary>
@@ -28,7 +29,7 @@ internal sealed class GitHubCi(CiRun run) : ICiProvider
 
     /// <summary>The argv for the PR: by number when known, else the branch's.</summary>
     public static string[] PrArgv(in CiQuery q) =>
-        ["gh", "pr", "view", q.Pr > 0 ? q.Pr.ToString(CultureInfo.InvariantCulture) : q.Branch, "--json", PrFields];
+        ["gh", "pr", "view", q.Pr > 0 ? q.Pr.ToString(CultureInfo.InvariantCulture) : q.Branch, Json, PrFields];
 
     public CiResult<CiPr> PullRequest(in CiQuery q)
     {
@@ -109,8 +110,8 @@ internal sealed class GitHubCi(CiRun run) : ICiProvider
 
     /// <summary>The argv for the base branch's runs: those of a commit, or the branch's latest pushes.</summary>
     public static string[] RunsArgv(string baseBranch, string? mergeCommit) => mergeCommit is not null
-        ? ["gh", "run", "list", "--commit", mergeCommit, "--limit", "20", "--json", RunFields]
-        : ["gh", "run", "list", "--branch", baseBranch, "--event", "push", "--limit", "10", "--json", RunFields];
+        ? ["gh", "run", "list", "--commit", mergeCommit, "--limit", "20", Json, RunFields]
+        : ["gh", "run", "list", "--branch", baseBranch, "--event", "push", "--limit", "10", Json, RunFields];
 
     public CiResult<CiBuild> BaseBuild(in CiQuery q, string baseBranch, string? mergeCommit, bool detailed)
     {
@@ -126,7 +127,7 @@ internal sealed class GitHubCi(CiRun run) : ICiProvider
             jobs = [];
             foreach (var one in picked.Take(MaxDetailedRuns))
             {
-                var v = run(["gh", "run", "view", one.DatabaseId.ToString(CultureInfo.InvariantCulture), "--json", "jobs"], q.Root, TimeoutMs);
+                var v = run(["gh", "run", "view", one.DatabaseId.ToString(CultureInfo.InvariantCulture), Json, "jobs"], q.Root, TimeoutMs);
                 if (!v.Ok) return CiResult<CiBuild>.Not(CiText.Classify(in v));
                 if (ParseJobs(v.Stdout) is not { } view) return CiResult<CiBuild>.Not(CiOutcome.Failed);
                 jobs.AddRange(Jobs(view, one));
@@ -155,8 +156,15 @@ internal sealed class GitHubCi(CiRun run) : ICiProvider
         var mark = Mark(j.Status, j.Conclusion);
         return new CiRow(j.Name ?? "job", mark, CiText.Time(j.StartedAt), mark is CiMark.Running ? null : CiText.Time(j.CompletedAt),
             Detail: mark is CiMark.Waiting or CiMark.Queued ? "waiting" : null, RunId: run.DatabaseId,
-            Url: GitHubParser.IsGitHubUrl(j.Url) ? j.Url : GitHubParser.IsGitHubUrl(run.Url) ? run.Url : null);
+            Url: JobUrl(j, run));
     });
+
+    /// <summary>The job's own link, else its run's (only GitHub links).</summary>
+    private static string? JobUrl(GhJob j, GhRun run)
+    {
+        if (GitHubParser.IsGitHubUrl(j.Url)) return j.Url;
+        return GitHubParser.IsGitHubUrl(run.Url) ? run.Url : null;
+    }
 
     /// <summary>The build: its runs, with their jobs as rows when read, else the runs themselves.</summary>
     public static CiBuild Build(string baseBranch, List<GhRun> runs, List<CiRow>? jobs)

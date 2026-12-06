@@ -84,7 +84,14 @@ internal sealed class NotificationItem
     public bool IsAgent => Source == NotificationSource.Agent;
 
     /// <summary>The name the panel shows: the agent's or program's own, else the app, else "erikterm".</summary>
-    public string Sender => Who.Length > 0 ? Who : App.Length > 0 ? App : "erikterm";
+    public string Sender
+    {
+        get
+        {
+            if (Who.Length > 0) return Who;
+            return App.Length > 0 ? App : "erikterm";
+        }
+    }
 
     /// <summary>What happened, without the sender's name: the panel's state word; the title when nothing said it.</summary>
     public string What => Status.Length > 0 ? Status : Title;

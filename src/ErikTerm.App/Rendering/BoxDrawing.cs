@@ -465,20 +465,20 @@ internal static class BoxDrawing
     }
 
     /// <summary>
-    /// A parallelogram from <paramref name="y0"/> (top) to <paramref name="y1"/> (bottom), leaning right: its bottom edge
+    /// A parallelogram from <paramref name="top"/> to <paramref name="bottom"/>, leaning right: its bottom edge
     /// starts at <paramref name="left"/>, its top edge <paramref name="slant"/> further right; both are <paramref name="width"/> wide.
     /// </summary>
-    internal readonly struct Slanted(double left, double y0, double y1, double width, double slant) : IShape
+    internal readonly struct Slanted(double left, double top, double bottom, double width, double slant) : IShape
     {
-        public void Bounds(out double x0, out double by0, out double x1, out double by1)
+        public void Bounds(out double x0, out double y0, out double x1, out double y1)
         {
-            x0 = left; x1 = left + slant + width; by0 = y0; by1 = y1;
+            x0 = left; x1 = left + slant + width; y0 = top; y1 = bottom;
         }
 
         public bool Inside(double x, double y)
         {
-            if (y < y0 || y > y1) return false;
-            double start = left + slant * (y1 - y) / (y1 - y0);
+            if (y < top || y > bottom) return false;
+            double start = left + slant * (bottom - y) / (bottom - top);
             return x >= start && x <= start + width;
         }
     }

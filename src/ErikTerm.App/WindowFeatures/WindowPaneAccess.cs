@@ -7,6 +7,9 @@ using ErikTerm.Ui;
 
 namespace ErikTerm.App.WindowFeatures;
 
+/// <summary>The pane a request wants to read or type into: its id, its agent-team lead (a teammate) and the pane that opened it.</summary>
+internal readonly record struct PaneAccessTarget(int Id, int? Lead, int? OpenedBy);
+
 /// <summary>What a request does to the pane it names.</summary>
 internal enum PaneAccessKind { Read, Type }
 
@@ -22,11 +25,10 @@ internal static class PaneAccessRules
     /// agent-team teammates), erikterm's own review sending comments to an agent, an agent when agents may use other
     /// panes, and a pane the user said "Always" for. Everything else asks.
     /// </summary>
-    public static bool Allowed(string mode, bool agentsAllowed, int? from, bool fromAgent, bool fromReview, bool trusted,
-        int target, int? targetLead, int? targetOpenedBy)
+    public static bool Allowed(string mode, bool agentsAllowed, int? from, bool fromAgent, bool fromReview, bool trusted, PaneAccessTarget target)
     {
         if (mode == "full" || fromReview || trusted) return true;
-        if (from is { } f && (f == target || targetLead == f || targetOpenedBy == f)) return true;
+        if (from is { } f && (f == target.Id || target.Lead == f || target.OpenedBy == f)) return true;
         return fromAgent && agentsAllowed;
     }
 
@@ -118,7 +120,7 @@ internal sealed class WindowPaneAccess(IFeatureWindow window, InfoBar infoBar, P
         var s = window.Settings;
         bool trusted = r.FromPaneId is { } from && policy.IsTrusted(from);
         if (PaneAccessRules.Allowed(s.RemoteControl, policy.AgentsAllowed(s.RemoteControlAgents), r.FromPaneId, r.FromAgent, r.FromReview,
-                trusted, target.Id, target.Teammate?.LeadId, target.OpenedBy))
+                trusted, new PaneAccessTarget(target.Id, target.Teammate?.LeadId, target.OpenedBy)))
             return run();
         return Ask(r, target, kind, run);
     }
@@ -221,9 +223,11 @@ internal sealed class WindowPaneAccess(IFeatureWindow window, InfoBar infoBar, P
     {
         var tabs = window.Tabs;
         for (int t = 0; t < tabs.Count; t++)
-            foreach (var p in (ReferenceEquals(tabs.Items[t], tabs.Active) ? window.Layout : tabs.Items[t].Layout).LeafList)
-                if (ReferenceEquals(p, pane))
-                    return NotificationText.Join(window.TabCount > 1 ? $"Tab {t + 1}" : "", WindowAgents<Pane>.PaneDirName(pane));
+        {
+            var layout = ReferenceEquals(tabs.Items[t], tabs.Active) ? window.Layout : tabs.Items[t].Layout;
+            if (layout.LeafList.Any(p => ReferenceEquals(p, pane)))
+                return NotificationText.Join(window.TabCount > 1 ? $"Tab {t + 1}" : "", WindowAgents<Pane>.PaneDirName(pane));
+        }
         return WindowAgents<Pane>.PaneDirName(pane);
     }
 }

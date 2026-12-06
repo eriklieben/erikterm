@@ -32,8 +32,11 @@ internal static class AgentTurnGit
     /// <summary>The ref folder of one pane of one erikterm process (pane ids are only unique within a process).</summary>
     public static string PaneRefDir(int processId, int paneId) => $"{RefRoot}{processId}-{paneId}";
 
-    private static GitResult Git(string root, params string[] arguments) =>
-        GitTool.Run(root, ["-c", "core.fsmonitor=", .. arguments]);
+    private static GitResult Git(string root, params string[] arguments)
+    {
+        IReadOnlyList<string> all = ["-c", "core.fsmonitor=", .. arguments];
+        return GitTool.Run(root, all);
+    }
 
     private static string Text(GitResult r) => Encoding.UTF8.GetString(r.Stdout);
 
@@ -110,43 +113,55 @@ internal static class AgentTurnGit
     {
         int deleted = 0;
         var errors = new List<string>();
-        foreach (var file in files.Where(f => f.Change == ReviewChange.Added))
-        {
-            string full = Path.GetFullPath(Path.Combine(root, file.Path));
-            string inside = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar;
-            if (!full.StartsWith(inside, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-            {
-                errors.Add($"{file.Path} is outside the repository; left as it is"); // never delete outside the work tree
-                continue;
-            }
-            try
-            {
-                var info = new FileInfo(full);
-                if (info.Exists || info.LinkTarget is not null) { info.Delete(); deleted++; }
-                else if (Directory.Exists(full)) errors.Add($"{file.Path} is a folder now; left as it is");
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                errors.Add($"{file.Path}: {ex.Message}");
-            }
-        }
+        foreach (string path in files.Where(f => f.Change == ReviewChange.Added).Select(f => f.Path))
+            if (DeleteAdded(root, path, errors)) deleted++;
 
         var restore = files.Where(f => f.Change != ReviewChange.Added).Select(f => f.Path).ToList();
-        int restored = 0;
-        if (restore.Count > 0)
-        {
-            string list = Path.Combine(Path.GetTempPath(), $"erikterm-turn-{Guid.NewGuid():N}.paths");
-            try
-            {
-                File.WriteAllText(list, string.Join('\0', restore) + "\0", new UTF8Encoding(false));
-                var r = Git(root, "--literal-pathspecs", "restore", "--source=" + tree, "--worktree", "--pathspec-from-file=" + list, "--pathspec-file-nul");
-                if (r.Ok) restored = restore.Count;
-                else errors.Add(FirstLine(r.Stderr) ?? "git restore failed");
-            }
-            catch (IOException ex) { errors.Add(ex.Message); }
-            finally { TryDelete(list); }
-        }
+        int restored = restore.Count > 0 ? Restore(root, tree, restore, errors) : 0;
         return new TurnUndoResult(restored, deleted, errors.Count == 0 ? null : string.Join("; ", errors));
+    }
+
+    /// <summary>Deletes a file the turn added; false (with the reason in <paramref name="errors"/>) when it stays.</summary>
+    private static bool DeleteAdded(string root, string path, List<string> errors)
+    {
+        string full = Path.GetFullPath(Path.Combine(root, path));
+        string inside = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar;
+        if (!full.StartsWith(inside, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        {
+            errors.Add($"{path} is outside the repository; left as it is"); // never delete outside the work tree
+            return false;
+        }
+        try
+        {
+            var info = new FileInfo(full);
+            if (info.Exists || info.LinkTarget is not null)
+            {
+                info.Delete();
+                return true;
+            }
+            if (Directory.Exists(full)) errors.Add($"{path} is a folder now; left as it is");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            errors.Add($"{path}: {ex.Message}");
+        }
+        return false;
+    }
+
+    /// <summary>Writes <paramref name="paths"/> back from <paramref name="tree"/>; returns how many (all or none).</summary>
+    private static int Restore(string root, string tree, List<string> paths, List<string> errors)
+    {
+        string list = Path.Combine(Path.GetTempPath(), $"erikterm-turn-{Guid.NewGuid():N}.paths");
+        try
+        {
+            File.WriteAllText(list, string.Join('\0', paths) + "\0", new UTF8Encoding(false));
+            var r = Git(root, "--literal-pathspecs", "restore", "--source=" + tree, "--worktree", "--pathspec-from-file=" + list, "--pathspec-file-nul");
+            if (r.Ok) return paths.Count;
+            errors.Add(FirstLine(r.Stderr) ?? "git restore failed");
+        }
+        catch (IOException ex) { errors.Add(ex.Message); }
+        finally { TryDelete(list); }
+        return 0;
     }
 
     /// <summary>The snapshot refs under <paramref name="refDir"/> (or under every pane's folder when it is <see cref="RefRoot"/>).</summary>
@@ -160,8 +175,8 @@ internal static class AgentTurnGit
     /// <summary>Deletes the pane's refs that aren't in <paramref name="keep"/> (all of them when it's empty).</summary>
     public static void Prune(string root, string refDir, IReadOnlyCollection<string> keep)
     {
-        foreach (string name in Refs(root, refDir))
-            if (!keep.Contains(name)) Git(root, "update-ref", "--no-deref", "-d", name);
+        foreach (string name in Refs(root, refDir).Where(n => !keep.Contains(n)))
+            Git(root, "update-ref", "--no-deref", "-d", name);
     }
 
     /// <summary>

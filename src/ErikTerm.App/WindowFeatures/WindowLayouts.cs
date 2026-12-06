@@ -19,6 +19,8 @@ namespace ErikTerm.App.WindowFeatures;
 /// </summary>
 internal sealed class WindowLayouts(IFeatureWindow window, IPaneLauncher launcher, Func<string> configPath, Action<string> editFile, Lock gate)
 {
+    private const string LayoutCategory = "Layout";
+
     private static readonly (string[] Keys, string Label)[] PickHints = [(["↵"], "open")];
 
     private string Directory => LayoutStore.DirectoryFor(configPath());
@@ -48,7 +50,7 @@ internal sealed class WindowLayouts(IFeatureWindow window, IPaneLauncher launche
     private void Add(List<Command> list, string action, string title, int icon)
     {
         if (!ActionSpec.TryParse(action, out var spec, out _)) return;
-        list.Add(new Command { Id = action, Category = "Layout", Title = title, Icon = icon, Action = spec, Shortcut = window.ShortcutFor(spec) });
+        list.Add(new Command { Id = action, Category = LayoutCategory, Title = title, Icon = icon, Action = spec, Shortcut = window.ShortcutFor(spec) });
     }
 
     /// <summary>Where relative folders of a layout opened here start from: the focused pane's folder.</summary>
@@ -105,8 +107,8 @@ internal sealed class WindowLayouts(IFeatureWindow window, IPaneLauncher launche
             string shown = Path.GetFileNameWithoutExtension(existing);
             window.OpenPalette(
             [
-                new Command { Id = "layout-replace", Category = "Layout", Title = $"Replace “{shown}”", Icon = Icons.Check, Detail = SessionKeeper.ShortPath(existing), Run = () => ChooseFolders(shown, state) },
-                new Command { Id = "layout-keep", Category = "Layout", Title = "Cancel", Icon = Icons.Close, Run = () => { } },
+                new Command { Id = "layout-replace", Category = LayoutCategory, Title = $"Replace “{shown}”", Icon = Icons.Check, Detail = SessionKeeper.ShortPath(existing), Run = () => ChooseFolders(shown, state) },
+                new Command { Id = "layout-keep", Category = LayoutCategory, Title = "Cancel", Icon = Icons.Close, Run = () => { } },
             ], new CommandPalette.Options { Placeholder = $"A layout named “{shown}” exists…", Noun = "choices" });
             return;
         }
@@ -168,7 +170,7 @@ internal sealed class WindowLayouts(IFeatureWindow window, IPaneLauncher launche
             string n = name;
             list.Add(new Command
             {
-                Id = "layout:" + name, Category = delete ? "Delete layout" : "Layout", Title = name, Icon = delete ? Icons.Clear : Icons.Layout,
+                Id = "layout:" + name, Category = delete ? "Delete layout" : LayoutCategory, Title = name, Icon = delete ? Icons.Clear : Icons.Layout,
                 Detail = Describe(load),
                 Run = delete ? () => ConfirmDelete(n) : () => Open(n, from),
             });
@@ -193,8 +195,8 @@ internal sealed class WindowLayouts(IFeatureWindow window, IPaneLauncher launche
     {
         window.OpenPalette(
         [
-            new Command { Id = "layout-delete", Category = "Layout", Title = $"Delete “{name}”", Icon = Icons.Clear, Detail = "removes its file", Run = () => Delete(name) },
-            new Command { Id = "layout-keep", Category = "Layout", Title = "Cancel", Icon = Icons.Close, Run = () => { } },
+            new Command { Id = "layout-delete", Category = LayoutCategory, Title = $"Delete “{name}”", Icon = Icons.Clear, Detail = "removes its file", Run = () => Delete(name) },
+            new Command { Id = "layout-keep", Category = LayoutCategory, Title = "Cancel", Icon = Icons.Close, Run = () => { } },
         ], new CommandPalette.Options { Placeholder = $"Delete layout “{name}”?", Noun = "choices" });
     }
 

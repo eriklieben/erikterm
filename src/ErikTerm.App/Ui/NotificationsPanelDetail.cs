@@ -24,7 +24,12 @@ internal sealed class NotificationsPanelDetail
     public bool OverJump(float x, float y) => _item is not null && _map is not null && _jump.Contains(x, y);
     public bool OverDismiss(float x, float y) => _item is not null && _dismiss.Contains(x, y);
 
-    public void Hover(float x, float y) => _hover = OverJump(x, y) ? 1 : OverDismiss(x, y) ? 2 : 0;
+    public void Hover(float x, float y)
+    {
+        if (OverJump(x, y)) _hover = 1;
+        else if (OverDismiss(x, y)) _hover = 2;
+        else _hover = 0;
+    }
 
     /// <summary>Asks again where <paramref name="item"/>'s pane is and what it shows (selection changed, or a second passed).</summary>
     public bool Sync(INotificationPlaces? places, NotificationItem? item, long now)
@@ -57,8 +62,11 @@ internal sealed class NotificationsPanelDetail
         Buttons(dl, th, new RectF(r.X, r.Bottom - bottomH, r.W, bottomH), v);
     }
 
-    private string WhereLabel(uint viewer) => _map is null ? "WHERE · CLOSED"
-        : _map.WindowId == viewer ? $"WHERE · THIS WINDOW (WINDOW {_map.WindowId})" : $"WHERE · WINDOW {_map.WindowId}";
+    private string WhereLabel(uint viewer)
+    {
+        if (_map is null) return "WHERE · CLOSED";
+        return _map.WindowId == viewer ? $"WHERE · THIS WINDOW (WINDOW {_map.WindowId})" : $"WHERE · WINDOW {_map.WindowId}";
+    }
 
     /// <summary>"Claude finished" with its tags; returns the y below it.</summary>
     private static float Title(DrawList dl, Theme th, NotificationLine line, NotificationItem it, RectF r, float v)
@@ -68,12 +76,12 @@ internal sealed class NotificationsPanelDetail
         float x = r.X + dl.Text(title, r.X, b, px, th.PanelFg, v, FontStyle.Bold) + th.S(12);
         string tag = NotificationGroups.Tag(it);
         if (line.Attention)
-            x += NotificationsPanelLines.Chip(dl, th, "waiting", x, b, NotificationsPanelLines.Attention(th),
-                Colors.Mix(th.PanelBg, NotificationsPanelLines.Attention(th), 0.22f), v) + th.S(8);
+            x += NotificationsPanelLines.Chip(dl, th, "waiting", x, b, new ChipInk(NotificationsPanelLines.Attention(th),
+                Colors.Mix(th.PanelBg, NotificationsPanelLines.Attention(th), 0.22f)), v) + th.S(8);
         if (tag.Length > 0) x += NotificationsPanelLines.Tag(dl, th, tag, x, b, v) + th.S(8);
         if (line.Teammates > 0)
             NotificationsPanelLines.Chip(dl, th, line.Teammates == 1 ? "1 subagent below" : $"{line.Teammates} subagents below", x, b,
-                Colors.Mix(th.Success, th.PanelFg, 0.3f), Colors.Mix(th.PanelBg, th.Success, 0.2f), v);
+                new ChipInk(Colors.Mix(th.Success, th.PanelFg, 0.3f), Colors.Mix(th.PanelBg, th.Success, 0.2f)), v);
         return b + px * 0.5f;
     }
 
@@ -140,7 +148,8 @@ internal sealed class NotificationsPanelDetail
         _jump = new RectF(row.X, y, jw, h);
         _dismiss = new RectF(_jump.Right + th.S(10), y, dw, h);
         bool can = _map is not null;
-        uint fill = can ? Colors.Mix(th.Accent, th.PanelFg, _hover == 1 ? 0.15f : 0) : Colors.Mix(th.PanelBg, th.PanelFg, 0.1f);
+        uint fill = Colors.Mix(th.PanelBg, th.PanelFg, 0.1f);
+        if (can) fill = Colors.Mix(th.Accent, th.PanelFg, _hover == 1 ? 0.15f : 0);
         dl.RoundRect(_jump, th.S(6), fill, v);
         dl.Text(Jump, _jump.X + th.S(12), Widgets.Baseline(dl, sp, y, h), sp, can ? th.PanelBg : th.Muted, v, FontStyle.Bold);
         dl.Panel(_dismiss, th.S(6), Colors.Mix(th.PanelBg, th.PanelFg, _hover == 2 ? 0.15f : 0.05f), v, th.Border, v);

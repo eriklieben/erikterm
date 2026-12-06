@@ -129,9 +129,12 @@ internal static class AgentCornerBox
     private static bool HasUsageRow(in AgentBoxWidths w, bool bar) => w.Amount > 0 || w.Context > 0 || bar;
 
     /// <summary>The box's padding (left, top, right, bottom) and the gap after the dot, in pixels.</summary>
-    private static (float L, float T, float R, float B, float Gap) Padding(AgentBoxShape shape, Theme th) => shape == AgentBoxShape.Expanded
-        ? (th.S(14), th.S(8), th.S(10), th.S(9), th.S(8))
-        : (th.S(shape == AgentBoxShape.Dot ? 10 : 12), th.S(6), th.S(10), th.S(7), th.S(7));
+    private static (float L, float T, float R, float B, float Gap) Padding(AgentBoxShape shape, Theme th)
+    {
+        if (shape == AgentBoxShape.Expanded) return (th.S(14), th.S(8), th.S(10), th.S(9), th.S(8));
+        float left = th.S(shape == AgentBoxShape.Dot ? 10 : 12);
+        return (left, th.S(6), th.S(10), th.S(7), th.S(7));
+    }
 
     /// <summary>The status dot's size, in pixels.</summary>
     public static float DotSize(Theme th) => MathF.Round(th.S(7));
@@ -158,7 +161,9 @@ internal static class AgentCornerBox
     /// <summary>The collapsed box's content: the agent's dot and amount, then the CI part after a separator (or alone).</summary>
     private static float CollapsedWidth(in AgentBoxWidths w, float lead, float dot, Theme th)
     {
-        float agent = w.NoAgent ? 0 : w.Amount > 0 ? lead + w.Amount : dot;
+        float agent = dot;
+        if (w.NoAgent) agent = 0;
+        else if (w.Amount > 0) agent = lead + w.Amount;
         if (w.Ci <= 0) return agent;
         return w.NoAgent ? w.Ci : agent + CiBox.SeparatorWidth(th) + w.Ci;
     }
@@ -268,7 +273,7 @@ internal static class AgentCornerBox
     private static AgentState ShownState(AgentPane a) => a.State == AgentState.None ? a.PillState : a.State;
 
     /// <summary>The fill of the context bar: progress (OSC 7501) when known, else the context window's use; null for neither.</summary>
-    private static float? Fill(AgentPane a) => a.Tracker.Progress is { } p ? p / 100f : a.Usage?.ContextFraction;
+    private static float? UsageFill(AgentPane a) => a.Tracker.Progress is { } p ? p / 100f : a.Usage?.ContextFraction;
 
     /// <summary>How far the box has appeared: with its agent, or with its CI part when it has no agent.</summary>
     public static float Appear(AgentPane a, long now) => MathF.Max(a.Pill.Value(now), a.CiAppear.Value(now));
@@ -310,7 +315,7 @@ internal static class AgentCornerBox
         }
         if (!agent && shape == AgentBoxShape.Expanded) shape = AgentBoxShape.Collapsed;
         var w = Widths(dl, th, a, shape, px, agent);
-        var (bw, bh) = Size(shape, in w, agent && Fill(a) is not null, dl.MetricsFor(px).Height, th);
+        var (bw, bh) = Size(shape, in w, agent && UsageFill(a) is not null, dl.MetricsFor(px).Height, th);
         return Place(pane, bw, bh, v, th);
     }
 
@@ -337,14 +342,14 @@ internal static class AgentCornerBox
     {
         var box = f.Box;
         if (box.W <= 0) return;
-        float alpha = Appear(a, now) * f.Opacity;
+        float alpha = Appear(a, now) * f.Alpha;
         if (alpha <= 0.002f) return;
         var s = ShownState(a);
         var ink = Ink(th, s, f.Red);
         float r = Radius(th);
 
-        dl.PushClip(f.Surface.Clip); // it slides in from the window's or the pane's top edge
-        Frame(dl, f.Surface, r, ink.Fill, alpha * FillAlpha); // a waiting agent's glow lies behind it (AgentGlow)
+        dl.PushClip(f.Backing.Clip); // it slides in from the window's or the pane's top edge
+        Frame(dl, f.Backing, r, ink.Fill, alpha * FillAlpha); // a waiting agent's glow lies behind it (AgentGlow)
         dl.PushClip(box);
         bool agent = AgentShown(a, now);
         if (f.Shape == AgentBoxShape.Expanded && CiShown(a) is { } t)
@@ -354,19 +359,19 @@ internal static class AgentCornerBox
             CiBox.DrawExpanded(dl, th, a, model, box, new CiBox.ExpandedInk(tab, a.BoxFocused ? a.CiRow : -1, ink.Text, ink.Secondary, ink.Fill,
                 alpha, f.Spin), now);
         }
-        else if (f.Shape == AgentBoxShape.Expanded && agent) Expanded(dl, th, a, box, s, ink, alpha, now);
-        else Collapsed(dl, th, a, box, f.Shape, s, ink, (alpha, f.Spin, agent), now);
+        else if (f.Shape == AgentBoxShape.Expanded && agent) Expanded(dl, th, a, box, ink, new BoxPass(s, alpha, f.Spin, agent, now));
+        else Collapsed(dl, th, a, box, f.Shape, ink, new BoxPass(s, alpha, f.Spin, agent, now));
         dl.PopClip();
         dl.PopClip();
     }
 
     /// <summary>
     /// What <see cref="Draw"/> needs besides the agent: the box the text goes in (over the pane's cells), the surface
-    /// around it (<see cref="Surface"/>), its shape and its opacity. <see cref="Red"/>: how far a waiting agent turned the
+    /// around it (<see cref="Backing"/>, from <see cref="Surface"/>), its shape and its opacity (<see cref="Alpha"/>). <see cref="Red"/>: how far a waiting agent turned the
     /// box red, 0 to 1, fading with the waiting glow (Ui/AgentGlow.cs).
     /// </summary>
     /// <see cref="Spin"/>: the CI spinner's clock (0 draws it still: the window is in the background, or animations are off; see <see cref="RingSpinner.Clock"/>).
-    public readonly record struct BoxFrame(RectF Box, BoxSurface Surface, AgentBoxShape Shape, float Opacity, float Red = 0, long Spin = 0);
+    public readonly record struct BoxFrame(RectF Box, BoxSurface Backing, AgentBoxShape Shape, float Alpha, float Red = 0, long Spin = 0);
 
     /// <summary>The box's colours: its fill, its main text, the state word, and the rest of the text.</summary>
     public readonly record struct BoxInk(uint Fill, uint Text, uint State, uint Secondary);
@@ -379,7 +384,7 @@ internal static class AgentCornerBox
     public static BoxInk Ink(Theme th, AgentState s, float red)
     {
         uint tab = th.TabBackgrounds().Tab;
-        var plain = new BoxInk(tab, th.Foreground, s == AgentState.Waiting ? th.Danger : th.Foreground, Secondary(th.Foreground, tab));
+        var plain = new BoxInk(tab, th.Foreground, s == AgentState.Waiting ? th.Danger : th.Foreground, SecondaryOf(th.Foreground, tab));
         if (red <= 0.002f) return plain;
         uint fill = Colors.Mix(tab, th.Danger, 0.3f), text = Colors.Mix(th.Foreground, th.Danger, 0.5f);
         var alert = new BoxInk(fill, text, Colors.Mix(th.Foreground, th.Danger, 0.65f), Colors.Mix(text, fill, 0.15f));
@@ -427,9 +432,13 @@ internal static class AgentCornerBox
         }
     }
 
-    private static void Collapsed(DrawList dl, Theme th, AgentPane a, RectF box, AgentBoxShape shape, AgentState s, in BoxInk ink,
-        (float Alpha, long Spin, bool Agent) d, long now)
+    /// <summary>What one draw of the box's text shares: the shown state, the opacity, the CI spinner's clock, whether an agent shows, and the time.</summary>
+    private readonly record struct BoxPass(AgentState State, float Alpha, long Spin, bool Agent, long Now);
+
+    private static void Collapsed(DrawList dl, Theme th, AgentPane a, RectF box, AgentBoxShape shape, in BoxInk ink, BoxPass d)
     {
+        var s = d.State;
+        long now = d.Now;
         var p = Padding(shape, th);
         float dot = DotSize(th), px = Px(th), alpha = d.Alpha;
         var m = dl.MetricsFor(px);
@@ -441,8 +450,12 @@ internal static class AgentCornerBox
         {
             // A box with only the CI part: its mark alone in a narrow pane, else mark, text and tail.
             if (ci is not { } only) return;
-            if (shape == AgentBoxShape.Dot) { if (only.Mark is { } mk) CiBox.Mark(dl, th, mk, x, cy, alpha, d.Spin); return; }
-            CiBox.DrawCollapsed(dl, th, in only, x, b, ink.Text, ink.Secondary, alpha, d.Spin);
+            if (shape == AgentBoxShape.Dot)
+            {
+                if (only.Mark is { } mk) CiBox.Mark(dl, th, mk, x, cy, alpha, d.Spin);
+                return;
+            }
+            CiBox.DrawCollapsed(dl, th, in only, x, b, new CiBox.CollapsedInk(ink.Text, ink.Secondary, alpha, d.Spin));
             return;
         }
         AgentBadge.Dot(dl, th, s, new AgentBadge.DotSpot(x + dot / 2, cy, dot), alpha, now);
@@ -451,11 +464,14 @@ internal static class AgentCornerBox
         if (a.AmountText.Length > 0) x += p.Gap + dl.Text(a.AmountText, x + p.Gap, b, px, ink.Secondary, alpha);
         if (ci is not { } part) return;
         CiBox.Separator(dl, th, x, cy, m.Height, ink.Text, alpha);
-        CiBox.DrawCollapsed(dl, th, in part, x + CiBox.SeparatorWidth(th), b, ink.Text, ink.Secondary, alpha, d.Spin);
+        CiBox.DrawCollapsed(dl, th, in part, x + CiBox.SeparatorWidth(th), b, new CiBox.CollapsedInk(ink.Text, ink.Secondary, alpha, d.Spin));
     }
 
-    private static void Expanded(DrawList dl, Theme th, AgentPane a, RectF box, AgentState s, in BoxInk ink, float alpha, long now)
+    private static void Expanded(DrawList dl, Theme th, AgentPane a, RectF box, in BoxInk ink, BoxPass d)
     {
+        var s = d.State;
+        float alpha = d.Alpha;
+        long now = d.Now;
         var p = Padding(AgentBoxShape.Expanded, th);
         float dot = DotSize(th), px = Px(th), rowGap = th.S(3);
         var m = dl.MetricsFor(px);
@@ -486,7 +502,7 @@ internal static class AgentCornerBox
         var m = dl.MetricsFor(px);
         float b = MathF.Round(row.Y + m.Ascender);
         if (a.AmountText.Length > 0) x += dl.Text(a.AmountText, x, b, px, c.Secondary, alpha) + gap;
-        if (Fill(a) is { } f)
+        if (UsageFill(a) is { } f)
         {
             float bw = th.S(BarWidth), bh = MathF.Max(2, MathF.Round(th.S(3)));
             var track = new RectF(MathF.Round(x), MathF.Round(row.Y + (row.H - bh) / 2), bw, bh);
@@ -499,5 +515,5 @@ internal static class AgentCornerBox
     }
 
     /// <summary>Text that isn't the state: the foreground toward the box's colour.</summary>
-    private static uint Secondary(uint text, uint fill) => Colors.Mix(text, fill, 0.35f);
+    private static uint SecondaryOf(uint text, uint fill) => Colors.Mix(text, fill, 0.35f);
 }

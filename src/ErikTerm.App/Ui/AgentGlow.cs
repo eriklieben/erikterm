@@ -313,8 +313,12 @@ internal struct GlowState
     /// Still coming in (the wave and its settling) or going out at <paramref name="now"/>: the window draws every frame
     /// till it rests.
     /// </summary>
-    public readonly bool FadingAt(long now) =>
-        On ? now - At < (Wave ? AgentGlow.WaveMs + AgentGlow.SettleMs : AgentGlow.FadeMs) : now - At < AgentGlow.FadeMs && From.Red > 0;
+    public readonly bool FadingAt(long now)
+    {
+        if (!On) return now - At < AgentGlow.FadeMs && From.Red > 0;
+        long coming = Wave ? AgentGlow.WaveMs + AgentGlow.SettleMs : AgentGlow.FadeMs;
+        return now - At < coming;
+    }
 }
 
 /// <summary>Writes a glow texture's alpha, <paramref name="w"/> × <paramref name="h"/>.</summary>

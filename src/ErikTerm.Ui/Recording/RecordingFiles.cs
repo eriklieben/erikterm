@@ -57,7 +57,12 @@ public static class RecordingFiles
     {
         string path = Path.Combine(folder, fileName);
         string stem = Path.GetFileNameWithoutExtension(fileName), ext = Path.GetExtension(fileName);
-        for (int i = 2; exists(path); i++) path = Path.Combine(folder, $"{stem}-{i.ToString(CultureInfo.InvariantCulture)}{ext}");
+        int i = 2;
+        while (exists(path))
+        {
+            path = Path.Combine(folder, $"{stem}-{i.ToString(CultureInfo.InvariantCulture)}{ext}");
+            i++;
+        }
         return path;
     }
 }

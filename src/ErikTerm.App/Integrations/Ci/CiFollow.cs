@@ -115,9 +115,26 @@ internal static class CiFollow
     {
         var before = (t.Phase, Summary: t.Pr is { } p0 ? CiSummary.Of(p0.Checks) : default);
         bool changed = false;
-        var error = pr.Outcome is CiOutcome.Ok or CiOutcome.NotFound ? build?.Outcome is { } b and not (CiOutcome.Ok or CiOutcome.NotFound) ? b : CiOutcome.Ok : pr.Outcome;
+        var error = ErrorOf(pr, build);
         if (error != t.Error) { t.Error = error; changed = true; }
+        changed |= ApplyPr(t, pr, now, wall);
+        if (build is { } br) changed |= ApplyBuild(t, br, now, wall);
+        if (t.Phase == CiPhase.Merged && now - t.PhaseAt >= NoCiAfterMs && t.Base is null) { SetPhase(t, CiPhase.NoCi, now); changed = true; }
+        if (changed) t.Version++;
+        return EventFor(before.Phase, before.Summary, t);
+    }
 
+    /// <summary>The error to show: the PR's answer when it failed, else the build's (none when both were fine).</summary>
+    internal static CiOutcome ErrorOf(CiResult<CiPr> pr, CiResult<CiBuild>? build)
+    {
+        if (pr.Outcome is not (CiOutcome.Ok or CiOutcome.NotFound)) return pr.Outcome;
+        return build?.Outcome is { } b and not (CiOutcome.Ok or CiOutcome.NotFound) ? b : CiOutcome.Ok;
+    }
+
+    /// <summary>Takes the PR's answer: the PR and its phase, or none when it's gone or signed out. True when that changed anything.</summary>
+    private static bool ApplyPr(CiTrack t, CiResult<CiPr> pr, long now, DateTimeOffset wall)
+    {
+        bool changed = false;
         switch (pr.Outcome)
         {
             case CiOutcome.Ok:
@@ -140,11 +157,7 @@ internal static class CiFollow
                 SetPhase(t, CiPhase.None, now);
                 break;
         }
-
-        if (build is { } br) changed |= ApplyBuild(t, br, now, wall);
-        if (t.Phase == CiPhase.Merged && now - t.PhaseAt >= NoCiAfterMs && t.Base is null) { SetPhase(t, CiPhase.NoCi, now); changed = true; }
-        if (changed) t.Version++;
-        return EventFor(before.Phase, before.Summary, t);
+        return changed;
     }
 
     private static bool PhaseFromPr(CiTrack t, CiPr pr, long now, DateTimeOffset wall)
@@ -176,14 +189,18 @@ internal static class CiFollow
             var b = br.Value!;
             if (!b.Equivalent(t.Base)) t.Base = b;
             t.FetchedAt = wall;
-            if (t.Phase is CiPhase.Merged or CiPhase.MainRunning or CiPhase.MainPassed or CiPhase.MainFailed or CiPhase.NoCi)
-            {
-                var next = b.Mark switch { CiMark.Fail => CiPhase.MainFailed, CiMark.Pass or CiMark.Skipped => CiPhase.MainPassed, _ => CiPhase.MainRunning };
-                if (next != t.Phase) SetPhase(t, next, now);
-            }
+            FollowBuild(t, b, now);
         }
         else if (br.Outcome == CiOutcome.NotFound && t.Phase is CiPhase.Open) t.Base = null;
         return old.Phase != t.Phase || !ReferenceEquals(old.Base, t.Base);
+    }
+
+    /// <summary>After a merge, the phase follows the base build's mark.</summary>
+    private static void FollowBuild(CiTrack t, CiBuild b, long now)
+    {
+        if (t.Phase is not (CiPhase.Merged or CiPhase.MainRunning or CiPhase.MainPassed or CiPhase.MainFailed or CiPhase.NoCi)) return;
+        var next = b.Mark switch { CiMark.Fail => CiPhase.MainFailed, CiMark.Pass or CiMark.Skipped => CiPhase.MainPassed, _ => CiPhase.MainRunning };
+        if (next != t.Phase) SetPhase(t, next, now);
     }
 
     private static CiEvent EventFor(CiPhase was, CiSummary checksWere, CiTrack t)

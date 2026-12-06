@@ -66,17 +66,17 @@ internal static class TeamRoster
     public static void OverflowOrder<T>(List<T> teammates, Func<T, bool> open, Func<T, bool> waiting, List<T> into)
     {
         into.Clear();
+#pragma warning disable S3267 // runs every frame the strip overflows and refills the caller's list: no LINQ iterator or closure here
         foreach (var p in teammates) if (open(p)) into.Add(p);
         foreach (var p in teammates) if (!open(p) && waiting(p)) into.Add(p);
         foreach (var p in teammates) if (!open(p) && !waiting(p)) into.Add(p);
+#pragma warning restore S3267
     }
 
     /// <summary>The teammates the strip had no room for (behind "+N"), in roster order, so the list matches ToggleAgentPane(n).</summary>
     public static List<T> WithoutPill<T>(List<T> teammates, Func<T, bool> hasPill)
     {
-        var list = new List<T>();
-        foreach (var p in teammates) if (!hasPill(p)) list.Add(p);
-        return list;
+        return teammates.Where(p => !hasPill(p)).ToList();
     }
 
     /// <param name="leaves">The tab's panes (layout order).</param>

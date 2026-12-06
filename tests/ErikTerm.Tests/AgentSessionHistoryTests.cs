@@ -547,8 +547,8 @@ public class AgentSessionHistoryTests : IDisposable
     {
         // Arrange
         var ledger = new AgentCostLedger();
-        ledger.Record(IdA, 1.25, 1000, 500, new DateOnly(2026, 12, 1), 1, 1);
-        ledger.Record(IdB, null, null, null, new DateOnly(2026, 12, 1), 1, 1, premiumRequests: 3);
+        ledger.Record(IdA, new AgentCostReport(1.25, 1000, 500), new DateOnly(2026, 12, 1), 1, 1);
+        ledger.Record(IdB, new AgentCostReport(null, null, null, PremiumRequests: 3), new DateOnly(2026, 12, 1), 1, 1);
 
         // Act
         var a = ledger.Session(IdA);

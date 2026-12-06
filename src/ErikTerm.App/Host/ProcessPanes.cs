@@ -72,8 +72,7 @@ internal sealed class ProcessPanes(WindowSet<TermWindow, Tab> windows)
         {
             if (windows[i].CloseRequested) continue;
             foreach (var tab in windows[i].Tabs.Items)
-                foreach (var p in tab.Layout.LeafList)
-                    if (match(p)) return p;
+                if (tab.Layout.LeafList.FirstOrDefault(match) is { } found) return found;
         }
         return null;
     }

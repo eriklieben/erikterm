@@ -17,6 +17,7 @@ internal static class AgentCli
     /// <summary>How long statusline waits for erikterm: Claude Code runs it on every update, so it must be quick.</summary>
     public static readonly TimeSpan StatuslineTimeout = TimeSpan.FromMilliseconds(400);
     public static readonly TimeSpan PassthroughTimeout = TimeSpan.FromSeconds(5);
+    private const string ContextWindow = "context_window";
 
     /// <summary>
     /// <c>erikterm cli statusline</c>. Never fails loudly: whatever happens with erikterm, it prints a line and
@@ -72,9 +73,9 @@ internal static class AgentCli
             {
                 Model = Str(Get(root, "model", "display_name")) ?? Str(Get(root, "model", "id")) ?? Str(Get(root, "model")),
                 CostUsd = Num(Get(root, "cost", "total_cost_usd")),
-                ContextPercent = Num(Get(root, "context_window", "used_percentage")) ?? Num(Get(root, "context_window", "current_context_used_percentage")),
-                ContextTokens = (long?)Num(Get(root, "context_window", "total_input_tokens")),
-                ContextSize = (long?)Num(Get(root, "context_window", "context_window_size")),
+                ContextPercent = Num(Get(root, ContextWindow, "used_percentage")) ?? Num(Get(root, ContextWindow, "current_context_used_percentage")),
+                ContextTokens = (long?)Num(Get(root, ContextWindow, "total_input_tokens")),
+                ContextSize = (long?)Num(Get(root, ContextWindow, "context_window_size")),
                 SessionId = Str(Get(root, "session_id")),
                 Cwd = Str(Get(root, "workspace", "current_dir")) ?? Str(Get(root, "cwd")),
                 DurationMs = (long?)Num(Get(root, "cost", "total_duration_ms")),
@@ -110,7 +111,7 @@ internal static class AgentCli
         if (u.CostUsd is null && u.AiCredits is { } credits && (credits > 0 || requests is not > 0))
             (u.CostUsd, u.CostEstimated) = (credits * UsdPerCredit, true);
         // Copilot's total_input_tokens adds up every call of the session: only current_context_tokens is what the context holds.
-        u.ContextTokens = (long?)Count(Get(root, "context_window", "current_context_tokens"));
+        u.ContextTokens = (long?)Count(Get(root, ContextWindow, "current_context_tokens"));
     }
 
     /// <summary>

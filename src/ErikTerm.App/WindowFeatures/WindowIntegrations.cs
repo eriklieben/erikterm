@@ -78,8 +78,11 @@ internal sealed class WindowIntegrations(
     }
 
     /// <summary>How far apart spinner frames are: the CI box's ring, else the badge's ring while it turns, else 0 (none).</summary>
-    private int SpinStep(bool tabBarShown, bool gitStatus, Pane focused) =>
-        ci.Spins() ? WindowCi.SpinFrameMs : _spinnerTurns && SpinnerVisible(tabBarShown, gitStatus, focused) ? SpinFrameMs : 0;
+    private int SpinStep(bool tabBarShown, bool gitStatus, Pane focused)
+    {
+        if (ci.Spins()) return WindowCi.SpinFrameMs;
+        return _spinnerTurns && SpinnerVisible(tabBarShown, gitStatus, focused) ? SpinFrameMs : 0;
+    }
 
     /// <summary>IsAnimating hook.</summary>
     public bool IsAnimating(long now)

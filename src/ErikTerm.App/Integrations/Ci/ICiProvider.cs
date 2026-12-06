@@ -90,7 +90,11 @@ internal static class CiText
     public static bool IsCommit(string? s) => s is { Length: >= 7 and <= 64 } && s.All(char.IsAsciiHexDigit);
 
     /// <summary>"refs/heads/main" → "main"; anything else as it is.</summary>
-    public static string ShortRef(string? r) => r is null ? "" : r.StartsWith("refs/heads/", StringComparison.Ordinal) ? r["refs/heads/".Length..] : r;
+    public static string ShortRef(string? r)
+    {
+        if (r is null) return "";
+        return r.StartsWith("refs/heads/", StringComparison.Ordinal) ? r["refs/heads/".Length..] : r;
+    }
 
     /// <summary>A branch name that is safe to hand to a tool as an argument's value.</summary>
     public static bool IsBranch(string? b) => b is { Length: > 0 and <= 255 } && !b.StartsWith('-') && !b.AsSpan().ContainsAny("\0\n\r\t ~^:?*[\\");

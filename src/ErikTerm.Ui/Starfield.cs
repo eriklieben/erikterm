@@ -17,10 +17,12 @@ public sealed class Starfield(int seed, int count = 220)
 
     public struct Star
     {
+#pragma warning disable S1104 // held in an array and moved in place every frame, then read per star by the painter
         public float X, Y;   // -1..1, the direction from the middle
         public float Z;      // depth: 1 far … Near close
         public float PrevZ;  // last frame's depth: the streak runs from there
         public Tint Tint;
+#pragma warning restore S1104
     }
 
     private readonly Random _rng = new(seed);
@@ -71,7 +73,9 @@ public sealed class Starfield(int seed, int count = 220)
         if (agents > 0 && _rng.Next(8) == 0)
         {
             int pick = _rng.Next(agents);
-            tint = pick < _done ? Tint.Done : pick < _done + _working ? Tint.Working : Tint.Idle;
+            if (pick < _done) tint = Tint.Done;
+            else if (pick < _done + _working) tint = Tint.Working;
+            else tint = Tint.Idle;
         }
         float x = (float)(_rng.NextDouble() * 2 - 1), y = (float)(_rng.NextDouble() * 2 - 1);
         return new Star { X = x, Y = y, Z = 1, PrevZ = 1, Tint = tint };

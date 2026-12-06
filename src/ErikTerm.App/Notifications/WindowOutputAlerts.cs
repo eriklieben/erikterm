@@ -45,21 +45,28 @@ internal sealed class WindowOutputAlerts(IOutputAlertWindow window)
         {
             var tab = tabs[t];
             if (tab.Layout is null) continue;
-            var panes = tab.Layout.LeafList;
-            string? mark = null;
-            for (int p = 0; p < panes.Count; p++)
-            {
-                var pane = panes[p];
-                bool seen = window.IsPaneSeen(tab, pane);
-                if (seen) pane.AlertMark = null; // looked at
-                if (pane.Alerts is { } alerts)
-                    while (alerts.Hits.TryDequeue(out var hit)) Fire(t, pane, hit, seen, now);
-                mark ??= pane.AlertMark;
-            }
+            string? mark = TickPanes(t, tab, now);
             if (mark == tab.AlertMark) continue; // the tab's dot: its first marked pane's color (panes move between tabs)
             tab.AlertMark = mark;
             window.Redraw();
         }
+    }
+
+    /// <summary>Fires the tab's panes' matched lines; returns the tab's mark, its first marked pane's color.</summary>
+    private string? TickPanes(int t, Tab tab, long now)
+    {
+        var panes = tab.Layout!.LeafList;
+        string? mark = null;
+        for (int p = 0; p < panes.Count; p++)
+        {
+            var pane = panes[p];
+            bool seen = window.IsPaneSeen(tab, pane);
+            if (seen) pane.AlertMark = null; // looked at
+            if (pane.Alerts is { } alerts)
+                while (alerts.Hits.TryDequeue(out var hit)) Fire(t, pane, hit, seen, now);
+            mark ??= pane.AlertMark;
+        }
+        return mark;
     }
 
     /// <summary>One matched line.</summary>

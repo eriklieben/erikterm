@@ -26,7 +26,7 @@ public class PaneAccessRulesTests
         int? targetLead, int? targetOpenedBy, bool expected)
     {
         // Act
-        bool allowed = PaneAccessRules.Allowed(mode, agentsAllowed, from, fromAgent, fromReview, trusted, target: 3, targetLead, targetOpenedBy);
+        bool allowed = PaneAccessRules.Allowed(mode, agentsAllowed, from, fromAgent, fromReview, trusted, new PaneAccessTarget(3, targetLead, targetOpenedBy));
 
         // Assert
         await Assert.That(allowed).IsEqualTo(expected);

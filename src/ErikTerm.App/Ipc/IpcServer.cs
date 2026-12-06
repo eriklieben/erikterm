@@ -106,7 +106,7 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
             if (OperatingSystem.IsWindows())
             {
                 byte[] pid = new byte[4];
-                client.IOControl(unchecked((int)0x58000100), null, pid);
+                client.IOControl(0x58000100, null, pid);
                 return BitConverter.ToInt32(pid);
             }
             if (OperatingSystem.IsMacOS())

@@ -260,6 +260,8 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         return null;
     }
 
+    private const string ToggleAgentPaneAction = "ToggleAgentPane";
+
     /// <summary>ToggleAgentPane(n): opens or parks the lead's n-th teammate (1-based); without n, parks the focused teammate or opens the first.</summary>
     /// <summary>The argument ActionDispatcher passes for ShowTeammates (the list instead of one teammate).</summary>
     public const string ListArg = "list";
@@ -302,7 +304,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
                 Id = $"teammate:{p.Id}", Category = "Agents",
                 Title = (t.Parked ? "Open teammate: " : "Park teammate: ") + t.Name + state,
                 Icon = t.Parked ? Icons.SplitRight : Icons.Close,
-                Shortcut = window.ShortcutFor(new ActionSpec("ToggleAgentPane", (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture))),
+                Shortcut = ToggleKeys(i),
                 Run = () => { if (window.Layout.Contains(p)) Toggle(p); },
             });
         }
@@ -356,7 +358,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
             }
             else _stripFirst.Remove(pane.Id);
             float x = strip.X + th.S(6) + MathF.Max(0, room - width); // right-aligned
-            DrawPills(dl, pane, pills, first, x, strip, fit.Compact, a, now);
+            DrawPills(dl, pane, pills, first, x, new PillRow(strip, fit.Compact, a, now));
             _pillOrder.Clear();
             dl.PopClip();
             if (_hoverPane is { } hp && pane.Teammates.Contains(hp)) _hoverLead = pane;
@@ -374,7 +376,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         var th = window.Theme;
         float a = Math.Clamp((now - _hoverAt - TooltipDelayMs) / (float)TooltipFadeMs, 0, 1);
         int index = lead.Teammates.IndexOf(pane);
-        string[] keys = index < 0 ? [] : window.ShortcutFor(new ActionSpec("ToggleAgentPane", (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        string[] keys = index < 0 ? [] : ToggleKeys(index);
         var state = pane.Agent.State;
         var tip = TeammateTooltip.For(t.Name, state == AgentState.None ? null : AgentStateText.Describe(state, pane.Agent.Tracker.Kind),
             pane.Agent.UsageText, t.Parked, keys.Length > 0 ? string.Join("+", keys) : null, now - pane.Agent.Tracker.Since);
@@ -402,10 +404,11 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     }
 
     /// <param name="first">The first pill shown (the strip scrolled with the wheel); the ones before it are hidden as well.</param>
-    private void DrawPills(DrawList dl, TPane lead, List<TPane> list, int first, float x, RectF strip, bool compact, float alpha, long now)
+    private void DrawPills(DrawList dl, TPane lead, List<TPane> list, int first, float x, PillRow row)
     {
         int shown = first;
-        while (shown < list.Count && DrawPill(dl, list[shown], list[shown].Teammate!, ref x, strip, compact, alpha, now)) shown++;
+        while (shown < list.Count && DrawPill(dl, list[shown], list[shown].Teammate!, ref x, row)) shown++;
+        var (strip, _, alpha, _) = row;
         // Hidden: the ones scrolled past (before first) and the ones that didn't fit (from shown on).
         int hidden = first + list.Count - shown;
         bool waiting = false;
@@ -444,7 +447,8 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         var r = new RectF(MathF.Round(x), MathF.Round(strip.Y + MathF.Min(th.S(8), MathF.Max(0, strip.H - h))), w, h);
         _moreButtons.Add((lead, r));
         bool hover = ReferenceEquals(_hoverMore, lead);
-        uint fg = waiting ? th.Danger : hover ? th.PanelFg : th.Muted;
+        uint fg = hover ? th.PanelFg : th.Muted;
+        if (waiting) fg = th.Danger;
         if (hover || waiting) dl.Panel(r, h / 2, Colors.Mix(th.PanelBg, fg, hover ? 0.18f : 0.10f), 0.96f * alpha, Colors.Mix(th.PanelBg, fg, 0.6f), alpha);
         dl.Text(label, r.X + th.S(7), Widgets.Baseline(dl, px, r.Y, h), px, fg, alpha);
     }
@@ -470,7 +474,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
             var t = p.Teammate!;
             string state = p.Agent.State == AgentState.None ? "" : " · " + AgentStateText.Describe(p.Agent.State, p.Agent.Tracker.Kind);
             int index = lead.Teammates.IndexOf(p);
-            string[] keys = window.ShortcutFor(new ActionSpec("ToggleAgentPane", (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            string[] keys = ToggleKeys(index);
             items.Add(new ContextMenu.Item((t.Parked ? "" : "Park ") + t.Name + state, t.Parked ? Icons.SplitRight : Icons.Close,
                 keys.Length > 0 ? string.Join("+", keys) : null, () => { if (window.Layout.Contains(p)) Toggle(p); }));
         }
@@ -481,24 +485,43 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     private void OpenPillMenu(TPane pane, float x, float y)
     {
         if (pane.Teammate is not { } t) return;
-        string? shortcut = null;
-        if (window.FindPane(t.LeadId) is { } lead && lead.Teammates.IndexOf(pane) is >= 0 and var i)
-        {
-            string[] keys = window.ShortcutFor(new ActionSpec("ToggleAgentPane", (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)));
-            if (keys.Length > 0) shortcut = string.Join("+", keys);
-        }
+        string? shortcut = PillShortcut(t, pane);
         var items = new List<ContextMenu.Item>();
-        if (t.Parked) items.Add(new("Open beside the lead", Icons.SplitRight, shortcut, () => { if (window.Layout.Contains(pane)) Open(pane); }));
+        if (t.Parked) items.Add(new("Open beside the lead", Icons.SplitRight, shortcut, () => IfInLayout(pane, Open)));
         else
         {
-            items.Add(new("Focus", Icons.Eye, null, () => { if (window.Layout.Contains(pane) && !pane.LayoutHidden) window.Focus(pane); }));
-            items.Add(new("Park", Icons.Close, shortcut, () => { if (window.Layout.Contains(pane)) Park(pane); }));
+            items.Add(new("Focus", Icons.Eye, null, () => FocusIfShown(pane)));
+            items.Add(new("Park", Icons.Close, shortcut, () => IfInLayout(pane, Park)));
         }
         string name = t.Name;
         items.Add(new("Copy name", Icons.Copy, null, () => window.CopyText(name, "Teammate name")));
         items.Add(ContextMenu.Item.Separator);
-        items.Add(new("End teammate…", Icons.Error, null, () => { if (window.Layout.Contains(pane)) window.RequestClose(pane); }));
+        items.Add(new("End teammate…", Icons.Error, null, () => IfInLayout(pane, window.RequestClose)));
         window.OpenMenu(items, x, y);
+    }
+
+    /// <summary>The ToggleAgentPane shortcut for a pill's teammate ("Ctrl+Shift+2"), or null when it has none.</summary>
+    private string? PillShortcut(Teammate t, TPane pane)
+    {
+        if (window.FindPane(t.LeadId) is not { } lead) return null;
+        int i = lead.Teammates.IndexOf(pane);
+        if (i < 0) return null;
+        string[] keys = ToggleKeys(i);
+        return keys.Length > 0 ? string.Join("+", keys) : null;
+    }
+
+    /// <summary>The keys bound to ToggleAgentPane for the lead's teammate at <paramref name="index"/>.</summary>
+    private string[] ToggleKeys(int index) => window.ShortcutFor(new ActionSpec(ToggleAgentPaneAction, (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+
+    /// <summary>A menu action on <paramref name="pane"/>, done only while it is still in the window (the menu may outlive it).</summary>
+    private void IfInLayout(TPane pane, Action<TPane> action)
+    {
+        if (window.Layout.Contains(pane)) action(pane);
+    }
+
+    private void FocusIfShown(TPane pane)
+    {
+        if (window.Layout.Contains(pane) && !pane.LayoutHidden) window.Focus(pane);
     }
 
     private static readonly Func<TPane, bool> PaneHasPill = p => p.Teammate!.PillRect.W > 0;
@@ -538,8 +561,12 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     }
 
     /// <summary>One pill: status dot, name in the teammate's color, state, and ⊞ (open) / ✕ (park). False when it doesn't fit.</summary>
-    private bool DrawPill(DrawList dl, TPane pane, Teammate t, ref float x, RectF strip, bool compact, float alpha, long now)
+    /// <summary>A lead's pill strip as one draw sees it: its rectangle, whether pills show just names, the opacity and the time.</summary>
+    private readonly record struct PillRow(RectF Strip, bool Compact, float Alpha, long Now);
+
+    private bool DrawPill(DrawList dl, TPane pane, Teammate t, ref float x, PillRow row)
     {
+        var (strip, compact, alpha, now) = row;
         var th = window.Theme;
         float px = PillPx;
         var state = pane.Agent.State;
