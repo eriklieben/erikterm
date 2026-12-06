@@ -262,8 +262,10 @@ public class PtyTests
     [Test]
     public async Task AResizeWhileTheChildStartsSendsTheNulAndKeepsTheInputForThePrompt()
     {
-        // Arrange: input typed into a starting child, then a resize (a split right after the pane opened).
-        using var pty = NudgedShell("stty raw -echo; sleep 0.4; printf 'ready$ '; head -c 3 | tr '\\000' N", holdStartupInput: true);
+        // Arrange: input typed into a starting child, then a resize (a split right after the pane opened). The child
+        // prints nothing until the first byte reaches it, so it is quiet when the resize settles however late the
+        // settle timer runs (a prompt printed before it counts as a redraw, and then rightly gets no NUL).
+        using var pty = NudgedShell("stty raw -echo; head -c 1 | tr '\\000' N; printf 'ready$ '; head -c 2", holdStartupInput: true);
 
         // Act
         pty.Write("ab"u8);
@@ -271,7 +273,7 @@ public class PtyTests
         string output = await RunToEndWithin10s(pty);
 
         // Assert: the NUL first (the child was quiet when the resize settled), the typed keys after it, once the prompt was up.
-        await Assert.That(output).IsEqualTo("ready$ Nab");
+        await Assert.That(output).IsEqualTo("Nready$ ab");
         await Assert.That(pty.HoldingInput).IsFalse();
     }
 

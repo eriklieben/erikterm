@@ -12,6 +12,12 @@ namespace ErikTerm.Tests;
 /// <summary>[[alert]] in the config: parsing and validation (OutputAlerts.cs).</summary>
 public class OutputAlertConfigTests
 {
+    /// <summary>
+    /// Whether the compiled pattern matches <paramref name="line"/>, without its time limit: the limit is wall-clock time
+    /// and a pattern's first match also compiles the engine's code, which can take longer on a busy machine.
+    /// </summary>
+    private static bool Matches(Regex pattern, string line) => new Regex(pattern.ToString(), pattern.Options).IsMatch(line);
+
     [Test]
     public async Task ReadsEveryField()
     {
@@ -35,7 +41,7 @@ public class OutputAlertConfigTests
         await Assert.That(rule.Action).IsEqualTo(AlertAction.Tab);
         await Assert.That(rule.When).IsEqualTo(AlertWhen.Always);
         await Assert.That(rule.Color).IsEqualTo("yellow");
-        await Assert.That(rule.Pattern.IsMatch("3 tests FAILED")).IsTrue();
+        await Assert.That(Matches(rule.Pattern, "3 tests FAILED")).IsTrue();
     }
 
     [Test]
@@ -128,6 +134,22 @@ public class OutputAlertConfigTests
     }
 
     [Test]
+    public async Task TheTemporaryRuleIsLiteralInAnyCaseWithTheTimeLimit()
+    {
+        // Arrange
+        const string text = "a.b";
+
+        // Act
+        var rule = OutputAlerts.Literal(text);
+
+        // Assert
+        await Assert.That(rule.Pattern.MatchTimeout).IsEqualTo(OutputAlerts.MatchTimeout);
+        await Assert.That(new OutputAlertSet().MatchTimeout).IsEqualTo(OutputAlerts.MatchTimeout);
+        await Assert.That(Matches(rule.Pattern, "see A.B here")).IsTrue();
+        await Assert.That(Matches(rule.Pattern, "see axb here")).IsFalse();
+    }
+
+    [Test]
     public async Task PatternsTheNonBacktrackingEngineCantRunStillWork()
     {
         // Arrange
@@ -140,7 +162,7 @@ public class OutputAlertConfigTests
         await Assert.That(ok).IsTrue();
         await Assert.That(regex.Options.HasFlag(RegexOptions.NonBacktracking)).IsFalse();
         await Assert.That(regex.MatchTimeout).IsEqualTo(OutputAlerts.MatchTimeout);
-        await Assert.That(regex.IsMatch("error error")).IsTrue();
+        await Assert.That(Matches(regex, "error error")).IsTrue();
     }
 }
 
@@ -149,8 +171,14 @@ public class OutputAlertMatcherTests
 {
     private const long T0 = 1_000_000;
 
+    /// <summary>
+    /// No time limit: these tests are about which lines match, and a pattern's first match, which compiles the engine's
+    /// code, can run past <see cref="OutputAlerts.MatchTimeout"/> on a busy machine and lose the line.
+    /// </summary>
+    private static readonly TimeSpan NoTimeout = Regex.InfiniteMatchTimeout;
+
     private static OutputAlertRule Rule(string pattern, string name = "Alert") =>
-        OutputAlerts.TryCompile(pattern, out var regex, out _) ? new OutputAlertRule(name, regex, AlertAction.Notify, AlertWhen.Unfocused) : throw new ArgumentException(pattern);
+        OutputAlerts.TryCompile(pattern, NoTimeout, out var regex, out _) ? new OutputAlertRule(name, regex, AlertAction.Notify, AlertWhen.Unfocused) : throw new ArgumentException(pattern);
 
     private static (OutputAlertMatcher Matcher, OutputAlertSet Set) New(params OutputAlertRule[] rules)
     {
@@ -336,7 +364,7 @@ public class OutputAlertMatcherTests
     {
         // Arrange
         var (m, _) = New();
-        m.Once = OutputAlerts.Literal("Listening on");
+        m.Once = OutputAlerts.Literal("Listening on", NoTimeout);
 
         // Act
         Feed(m, "server: listening on :8080\nserver: listening on :8081\n");
@@ -370,7 +398,8 @@ public class WindowOutputAlertsTests : IDisposable
 
     private sealed class FakeWindow : IOutputAlertWindow
     {
-        public OutputAlertSet OutputAlerts { get; } = new();
+        // No time limit for the temporary rule: a cold first match can run past the real one on a busy machine.
+        public OutputAlertSet OutputAlerts { get; } = new() { MatchTimeout = Regex.InfiniteMatchTimeout };
         public List<Tab> Tabs { get; } = [];
         IReadOnlyList<Tab> IOutputAlertWindow.AlertTabs => Tabs;
         public Pane FocusedPane { get; set; } = null!;

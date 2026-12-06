@@ -95,14 +95,22 @@ internal static class ToolRunner
     public static string? ProgramPath(string name) =>
         Path.GetFileName(name) != name ? name : Find(name) ?? Search(name, Environment.GetEnvironmentVariable("PATH"));
 
-    private static async Task<string> ReadCapped(StreamReader reader, int max)
+    /// <summary>
+    /// Reads the stream to its end on a thread of its own. Not async reads on the thread pool: when the pool is busy
+    /// (background work, or Run itself called from pool threads) their completions queue behind other work, so a tool
+    /// that exited at once came back as success with empty output once the second Run waits for it had passed.
+    /// </summary>
+    private static Task<string> ReadCapped(StreamReader reader, int max) =>
+        Task.Factory.StartNew(() => Drain(reader, max), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    private static string Drain(StreamReader reader, int max)
     {
         var sb = new StringBuilder();
         var buffer = new char[8192];
         try
         {
             int n;
-            while ((n = await reader.ReadAsync(buffer.AsMemory()).ConfigureAwait(false)) > 0)
+            while ((n = reader.Read(buffer, 0, buffer.Length)) > 0)
                 if (sb.Length < max) sb.Append(buffer, 0, Math.Min(n, max - sb.Length)); // keep draining past the cap
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException) { /* the stream broke or was closed: keep what was read */ }

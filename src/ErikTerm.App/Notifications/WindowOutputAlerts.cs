@@ -131,7 +131,7 @@ internal sealed class WindowOutputAlerts(IOutputAlertWindow window)
             return false;
         }
         if (pane.Alerts is not { } alerts) return false;
-        alerts.Once = OutputAlerts.Literal(text);
+        alerts.Once = OutputAlerts.Literal(text, window.OutputAlerts.MatchTimeout);
         window.Toast(ToastKind.Success, $"Watching this pane for \"{text}\"",
             window.OutputAlerts.Paused ? "Output alerts are paused: resume them to be told" : "You'll be notified once");
         return true;

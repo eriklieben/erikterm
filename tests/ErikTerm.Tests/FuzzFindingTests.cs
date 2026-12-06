@@ -181,15 +181,17 @@ public class FuzzFindingTests
     [Test]
     public async Task Jpeg_scans_without_data_are_not_decoded_restart_interval_by_restart_interval()
     {
-        // Arrange
+        // Arrange: 1000 scans of a 256 × 256 MCU image, each with one byte of data
         byte[] jpg = JpegOfEmptyScans(2048, 1000);
-        DecodedImage? image = null;
+        const long mcusPerScan = 256 * 256;
 
         // Act
-        var cpu = ThreadCpuTime.Measure(() => image = Jpeg.Decode(jpg));
+        var image = Jpeg.Decode(jpg, out long mcusScanned);
 
-        // Assert
-        await Assert.That(image!.Width).IsEqualTo(2048);
-        await Assert.That(cpu).IsLessThan(TimeSpan.FromSeconds(2)).Because("16 KB of scan headers decoded 65 million MCUs of padding");
+        // Assert: the work done, not the time it took, so a slow or busy machine can't fail it. Going through the
+        // padding of every scan was 1000 × 65,536 MCUs; a scan whose data has run out stops at once, so all of them
+        // together go through fewer than a single scan's worth.
+        await Assert.That(image.Width).IsEqualTo(2048);
+        await Assert.That(mcusScanned).IsLessThan(mcusPerScan).Because("16 KB of scan headers decoded 65 million MCUs of padding");
     }
 }

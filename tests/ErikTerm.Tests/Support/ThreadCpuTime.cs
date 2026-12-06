@@ -18,6 +18,16 @@ internal static partial class ThreadCpuTime
             if (clock_gettime(ClockThreadCpuTimeId, out var ts) == 0)
                 return TimeSpan.FromTicks(ts.Seconds * TimeSpan.TicksPerSecond + ts.Nanoseconds / 100);
         }
+        else if (OperatingSystem.IsMacOS())
+        {
+            const int ClockThreadCpuTimeId = 16; // Darwin's CLOCK_THREAD_CPUTIME_ID
+            try
+            {
+                if (mac_clock_gettime(ClockThreadCpuTimeId, out var ts) == 0)
+                    return TimeSpan.FromTicks(ts.Seconds * TimeSpan.TicksPerSecond + ts.Nanoseconds / 100);
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { /* wall-clock time below */ }
+        }
         else if (OperatingSystem.IsWindows())
         {
             if (GetThreadTimes(GetCurrentThread(), out _, out _, out long kernel, out long user))
@@ -43,6 +53,9 @@ internal static partial class ThreadCpuTime
 
     [LibraryImport("libc.so.6", EntryPoint = "clock_gettime")]
     private static partial int clock_gettime(int clockId, out TimeSpec ts);
+
+    [LibraryImport("/usr/lib/libSystem.dylib", EntryPoint = "clock_gettime")]
+    private static partial int mac_clock_gettime(int clockId, out TimeSpec ts);
 
     [LibraryImport("kernel32")]
     private static partial nint GetCurrentThread();

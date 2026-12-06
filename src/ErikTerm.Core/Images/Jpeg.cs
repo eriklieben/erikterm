@@ -102,11 +102,26 @@ public static class Jpeg
     public static DecodedImage Decode(ReadOnlySpan<byte> data) => Decode(data, applyExifOrientation: true);
 
     /// <summary>Decodes to RGBA; with <paramref name="applyExifOrientation"/> the EXIF orientation is applied.</summary>
-    public static DecodedImage Decode(ReadOnlySpan<byte> data, bool applyExifOrientation)
+    public static DecodedImage Decode(ReadOnlySpan<byte> data, bool applyExifOrientation) => NewDecoder(data).Run(applyExifOrientation);
+
+    /// <summary>
+    /// <see cref="Decode(ReadOnlySpan{byte})"/>, also counting the MCUs its scans went through, decoded or skipped: the
+    /// decoder's work, which tests check instead of the time it took (a damaged file must not make it go through
+    /// padding as if it were data).
+    /// </summary>
+    internal static DecodedImage Decode(ReadOnlySpan<byte> data, out long mcusScanned)
+    {
+        var decoder = NewDecoder(data);
+        var image = decoder.Run(applyOrientation: true);
+        mcusScanned = decoder.McusScanned;
+        return image;
+    }
+
+    private static Decoder NewDecoder(ReadOnlySpan<byte> data)
     {
         if (!IsJpeg(data)) throw new ImageDecodeException("not a JPEG");
         if (data.Length > ImageLimits.MaxEncodedBytes) throw new ImageDecodeException("JPEG too large");
-        return new Decoder(data.ToArray()).Run(applyExifOrientation);
+        return new Decoder(data.ToArray());
     }
 
     private static bool IsFrameMarker(int m) => m is >= 0xC0 and <= 0xCF and not (0xC4 or 0xC8 or 0xCC);
@@ -232,6 +247,9 @@ public static class Jpeg
         private int adobeTransform;
         private int orientation = 1;
         private int ss, se, ah, al, eobrun;
+
+        /// <summary>MCUs the scans went through, decoded or skipped (see <see cref="Jpeg.Decode(ReadOnlySpan{byte}, out long)"/>).</summary>
+        public long McusScanned { get; private set; }
 
         public DecodedImage Run(bool applyOrientation)
         {
@@ -487,6 +505,7 @@ public static class Jpeg
             int mx = -1, my = 0;
             for (long mcu = 0; mcu < total; mcu++)
             {
+                McusScanned++;
                 if (++mx == cols) { mx = 0; my++; }
                 if (restartInterval > 0) todo = CountRestartInterval(sc, todo);
                 if (overrun > 64)
