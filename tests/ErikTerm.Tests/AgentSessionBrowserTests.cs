@@ -388,6 +388,24 @@ public class AgentSessionBrowserTests : IDisposable
     }
 
     [Test]
+    [Arguments("/w/app", false, '/')]
+    [Arguments(@"C:\w\app", false, '/')]
+    [Arguments(@"C:\w/app", true, '\\')]
+    [Arguments("C:/w\\app", true, '/')]
+    [Arguments("app", true, '\\')]
+    [Arguments("app", false, '/')]
+    public async Task A_path_uses_its_first_separator_else_the_platforms(string path, bool windows, char expected)
+    {
+        // Arrange
+
+        // Act
+        char sep = SessionPaths.SeparatorIn(path, windows);
+
+        // Assert
+        await Assert.That(sep).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task When_is_written_relative_to_today()
     {
         // Arrange

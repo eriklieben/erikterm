@@ -560,10 +560,10 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         return MathF.Round(th.S(9) + MathF.Round(th.S(7)) + th.S(6) + text + th.S(7) + MathF.Round(px * 1.1f) + th.S(7));
     }
 
-    /// <summary>One pill: status dot, name in the teammate's color, state, and ⊞ (open) / ✕ (park). False when it doesn't fit.</summary>
     /// <summary>A lead's pill strip as one draw sees it: its rectangle, whether pills show just names, the opacity and the time.</summary>
-    private readonly record struct PillRow(RectF Strip, bool Compact, float Alpha, long Now);
+    private readonly record struct PillRow(RectF Strip, bool Compact, float Alpha, long Time);
 
+    /// <summary>One pill: status dot, name in the teammate's color, state, and ⊞ (open) / ✕ (park). False when it doesn't fit.</summary>
     private bool DrawPill(DrawList dl, TPane pane, Teammate t, ref float x, PillRow row)
     {
         var (strip, compact, alpha, now) = row;

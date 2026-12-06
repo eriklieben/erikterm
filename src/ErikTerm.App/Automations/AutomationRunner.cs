@@ -276,7 +276,8 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
     {
         string name = live.Settings.Name, agent = live.Settings.Agent;
         string cost = live.Record.LastRun?.CostUsd is { } usd and > 0 ? AgentUsage.Cost(usd) ?? "" : "";
-        string body = string.IsNullOrEmpty(message) ? cost : cost.Length == 0 ? message : $"{message} · {cost}";
+        string body = cost;
+        if (!string.IsNullOrEmpty(message)) body = cost.Length == 0 ? message : $"{message} · {cost}";
         switch (state)
         {
             case AutomationRunState.Waiting: host.Notify(paneId, $"Automation {name}: {agent} is waiting", body, urgent: true); break;
@@ -298,13 +299,10 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
     // ---- The palette and the Agents list ----------------------------------------------------------
 
     /// <summary>The automations by name, as configured.</summary>
-    public IReadOnlyList<string> Names
+    public IReadOnlyList<string> Names()
     {
-        get
-        {
-            Sync();
-            return _live.Keys.ToList();
-        }
+        Sync();
+        return _live.Keys.ToList();
     }
 
     public bool IsEnabled(string name)

@@ -75,11 +75,11 @@ public static class ConfigOverrides
     public static void ApplyTo(TomlTable root, IReadOnlyList<ConfigOverride>? overrides, List<string>? diagnostics = null)
     {
         if (overrides is null) return;
-        foreach (var o in overrides)
+        foreach (var table in overrides.Select(o => o.Table))
         {
-            foreach (string key in FileOnly.Where(k => o.Table.TryGet(k, out _, out _)))
+            foreach (string key in FileOnly.Where(k => table.TryGet(k, out _, out _)))
                 diagnostics?.Add($"--set: {key} can only be set in the config file (ignored)");
-            Merge(root, o.Table, top: true);
+            Merge(root, table, top: true);
         }
     }
 

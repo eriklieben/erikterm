@@ -55,7 +55,7 @@ internal sealed class WindowOutputAlerts(IOutputAlertWindow window)
     /// <summary>Fires the tab's panes' matched lines; returns the tab's mark, its first marked pane's color.</summary>
     private string? TickPanes(int t, Tab tab, long now)
     {
-        var panes = tab.Layout!.LeafList;
+        var panes = tab.Layout.LeafList;
         string? mark = null;
         for (int p = 0; p < panes.Count; p++)
         {

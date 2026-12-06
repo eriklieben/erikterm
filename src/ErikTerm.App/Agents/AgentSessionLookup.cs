@@ -88,8 +88,8 @@ internal sealed class AgentSessionLookup(string claudeDir, string copilotDir, IA
         var held = new List<(string Id, DateTime LockedUtc)>();
         var owners = new Dictionary<int, bool>();
         foreach (var dir in new DirectoryInfo(state).EnumerateDirectories())
-            foreach (var lockFile in dir.EnumerateFiles("inuse.*.lock"))
-                if (HeldByPane(lockFile, foreground, owners)) held.Add((dir.Name, lockFile.LastWriteTimeUtc));
+            foreach (var lockFile in dir.EnumerateFiles("inuse.*.lock").Where(f => HeldByPane(f, foreground, owners)))
+                held.Add((dir.Name, lockFile.LastWriteTimeUtc));
         return AgentSessionFiles.PickCopilotSession(held);
     }
 
