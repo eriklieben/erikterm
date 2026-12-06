@@ -597,10 +597,13 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
 
     // ---- New Agent Worktree -----------------------------------------------------------------------
 
-    /// <summary>NewAgentWorktree: looks at the focused pane's repository in the background, then opens the form.</summary>
-    public void OpenAgentForm()
+    /// <summary>
+    /// NewAgentWorktree: looks at the focused pane's repository (or the one at <paramref name="at"/>) in the background,
+    /// then opens the form, with <paramref name="prompt"/> typed in when given: a <c>#123</c> there is looked up at once.
+    /// </summary>
+    public void OpenAgentForm(string? at = null, string? prompt = null)
     {
-        if (window.Focused.StartDirectory(process.Settings.DefaultCwd) is not { Length: > 0 } cwd || !Directory.Exists(cwd))
+        if ((at ?? window.Focused.StartDirectory(process.Settings.DefaultCwd)) is not { Length: > 0 } cwd || !Directory.Exists(cwd))
         {
             window.Toast(ToastKind.Error, "No directory to look for a repository in", "The focused pane doesn't report one");
             return;
@@ -612,10 +615,10 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
             var repo = WorktreeGit.Probe(cwd, out string? error);
             var available = WorktreeLauncher.Available(agents, c => ToolRunner.Search(c, path), OperatingSystem.IsWindows());
             return new WorktreeProbe(repo, error, available, PreferencesStore.Load(PreferencesStore.DefaultPath()));
-        }, probe => ShowAgentWorktree(probe, cwd), wake: true);
+        }, probe => ShowAgentWorktree(probe, cwd, prompt), wake: true);
     }
 
-    private void ShowAgentWorktree(WorktreeProbe? probe, string cwd)
+    private void ShowAgentWorktree(WorktreeProbe? probe, string cwd, string? prompt)
     {
         if (probe?.Repo is not { } repo)
         {
@@ -626,7 +629,7 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
         window.CloseMenus(now);
         _launchOverlay.Launch = StartAgentWorktree;
         _launchOverlay.Resolve = LookUpReference;
-        _launchOverlay.Open(new WorktreeForm(new WorktreeFormOptions
+        var form = new WorktreeForm(new WorktreeFormOptions
         {
             Cwd = cwd,
             RepoName = repo.Name,
@@ -644,8 +647,20 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
             RememberedEfforts = probe.Preferences.WorktreeAgentEfforts,
             NameSeed = Environment.TickCount,
             Placement = WorktreeLauncher.ParsePlacement(process.Settings.WorktreeOpenIn),
-        }), window.Theme, now);
+        });
+        _launchOverlay.Open(form, window.Theme, now);
+        if (prompt is not null) Prefill(form, prompt);
         window.Redraw();
+    }
+
+    /// <summary>Types <paramref name="prompt"/> into the form's prompt and looks up its <c>#123</c> without waiting for a pause in typing.</summary>
+    private void Prefill(WorktreeForm form, string prompt)
+    {
+        form.Prompt.Set(prompt);
+        form.Changed(WorktreeField.Prompt);
+        if (form.ReferenceToResolve() is not { } number) return;
+        form.BeginLookup(number);
+        LookUpReference(form, number);
     }
 
     /// <summary>The prompt's #123, looked up with gh off the main thread; the form takes the answer if the prompt still starts with it.</summary>

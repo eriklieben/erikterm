@@ -43,7 +43,7 @@ namespace ErikTerm.App;
 internal sealed unsafe class TermWindow
     : IWindowHost, ITabSwitcherWindow<Tab>, ITabColorWindow<Tab>, IPaneSearchWindow<Pane>, IVimWindow<Pane>, IAccessibleWindow,
       IAgentWindow<Pane>, IAgentResumeWindow<Pane>, IAgentSessionsWindow, ITeammateWindow<Pane>, IWorktreeWindow<Pane>, INotificationWindow, IOutputAlertWindow, // the feature classes' side: end of this file
-      ILinkWindow, IReviewWindow, IRecentWindow, ITmuxWindow, IIpcWindow, IPaneLauncher, IPaneInput, IScreensaverWindow
+      ILinkWindow, IReviewWindow, IRecentWindow, ITmuxWindow, IIpcWindow, IPaneLauncher, IPaneInput, IScreensaverWindow, IInboxWindow
 #pragma warning restore S6640
 {
     private readonly App _app;
@@ -153,6 +153,7 @@ internal sealed unsafe class TermWindow
     private readonly WindowContainers _containers;
     private readonly WindowIntegrations _integrations;
     private readonly WindowReview _review;
+    private readonly WindowInbox _inbox; // Issues & PRs
     private readonly WindowAgentTurns _agentTurns;
     private readonly WindowLinks _links;
     private readonly WindowDrop _drop;
@@ -306,6 +307,7 @@ internal sealed unsafe class TermWindow
         _github.SendFailures = _ci.SendAction;
         _integrations = new WindowIntegrations(this, scan, _github, _ci, gitOps, _containers, _editor);
         _review = new WindowReview(this, _jobs, _tracks, gitOps, _launches, _lock);
+        _inbox = new WindowInbox(this, app.Inbox, app.InboxScope);
         _agentTurns = new WindowAgentTurns(this, _jobs, _tracks, _launches, _infoBar, (items, x, y) => _menu.Open(items, x, y, _theme, Now));
         _agents.TurnStarted = _agentTurns.TurnStarted; // snapshot of the files at each turn's start (Agents/WindowAgentTurns.cs)
         _links = new WindowLinks(this, this, _quickSelect, _editor, new WindowPrompts(this, this, _lock), _lock);
@@ -836,7 +838,7 @@ internal sealed unsafe class TermWindow
     }
 
     private bool OverlaysAnimating(long now) =>
-        _tabSwitcher.IsAnimating(now) || _worktrees.IsAnimating(now) || _palette.IsAnimating(now) || _menu.IsAnimating(now) || _paneSelect.IsAnimating(now)
+        _tabSwitcher.IsAnimating(now) || _worktrees.IsAnimating(now) || _inbox.IsAnimating(now) || _palette.IsAnimating(now) || _menu.IsAnimating(now) || _paneSelect.IsAnimating(now)
         || _toasts.IsAnimating() || _about.IsAnimating(now) || _zoomBadge.IsAnimating(now) || _dividerGlow.IsAnimating(now);
 
     /// <summary>Whether <see cref="Render"/> would draw (a cheap pre-check, so App can pick the window that waits for vsync).</summary>
@@ -928,6 +930,7 @@ internal sealed unsafe class TermWindow
         _agents.DrawOverlay(_dl, _overlayTheme, window, now);
         _notifications.DrawPanel(_dl, _overlayTheme, window, now);
         _paneSearch.Draw(_dl, _overlayTheme, window, now); // Search/WindowPaneSearch.cs
+        _inbox.Draw(_dl, _overlayTheme, window, now); // Issues & PRs (WindowFeatures/WindowInbox.cs)
         _worktrees.DrawOverlays(_dl, window, now); // launcher, switcher, finish, cleanup (Worktrees/WindowWorktrees.cs)
         _tabSwitcher.Draw(_dl, _overlayTheme, window, now); // Ctrl+Tab and the bar's "⌄ N more" (Tabs/WindowTabSwitcher.cs)
         _palette.Draw(_dl, _overlayTheme, window, now);
@@ -1236,7 +1239,7 @@ internal sealed unsafe class TermWindow
     {
         if (_closeConfirm.PromptKey(key)) { SuppressText = true; return true; } // "Close this pane?" is up (Windowing/CloseConfirmFlow.cs)
         if (_tabSwitcher.KeyDown(key, mod, now)) return true; // the Ctrl+Tab list takes everything (Tabs/WindowTabSwitcher.cs)
-        if (_worktrees.KeyDown(key, mod, now) || _paneSearch.KeyDown(key, mod, now)) return true; // Worktrees/WindowWorktrees.cs, Search/WindowPaneSearch.cs
+        if (PopupKeyDown(key, mod, now)) return true; // Worktrees/WindowWorktrees.cs, WindowFeatures/WindowInbox.cs, Search/WindowPaneSearch.cs
         if (_quickSelect.IsOpen) { _links.QuickSelectKey(key, mod, now); SuppressText = true; return true; }
         if (_paneSelect.IsOpen) { _paneSelect.HandleKey(key, now); SuppressText = true; return true; }
         if (_agents.OverlayKey(key, mod, now)) return true; // Agents/WindowAgents.cs
@@ -1257,7 +1260,7 @@ internal sealed unsafe class TermWindow
         if (SuppressText) { SuppressText = false; return; }
         if (text.Length == 0) return;
         if (_tabSwitcher.IsOpen) { _tabSwitcher.HandleText(text, now); _redraw = true; return; } // Tabs/WindowTabSwitcher.cs
-        if (_worktrees.TextInput(text, now) || _paneSearch.TextInput(text, now) || _agents.OverlayText(text, now)) return; // Worktrees/WindowWorktrees.cs, Search/WindowPaneSearch.cs, the Agent Sessions filter
+        if (PopupTextInput(text, now)) return; // Worktrees/WindowWorktrees.cs, WindowFeatures/WindowInbox.cs, Search/WindowPaneSearch.cs, the Agent Sessions filter
         if (_palette.IsOpen) { _palette.HandleText(text, now); return; }
         if (_paneSelect.IsOpen || _menu.IsOpen || _quickSelect.IsOpen || _about.IsOpen || _agents.OverlayOpen || _notifications.IsPanelOpen) return;
         if (_vim.TextInput(text)) return; // Vim/WindowVim.cs
@@ -1898,16 +1901,20 @@ internal sealed unsafe class TermWindow
 
     // ==== Pop-ups over the panes (input routing) ==================================================
 
+    private bool PopupKeyDown(uint key, ushort mod, long now) => _worktrees.KeyDown(key, mod, now) || _inbox.KeyDown(key, mod, now) || _paneSearch.KeyDown(key, mod, now);
+    private bool PopupTextInput(string text, long now) =>
+        _worktrees.TextInput(text, now) || _inbox.TextInput(text) || _paneSearch.TextInput(text, now) || _agents.OverlayText(text, now);
+
     private bool PopupMouseMove(float x, float y, long now)
     {
         if (_worktrees.MouseMove(x, y, now)) return true;
-        if (!_paneSearch.MouseMove(x, y)) return false;
+        if (!_inbox.MouseMove(x, y, now) && !_paneSearch.MouseMove(x, y)) return false;
         SetCursor(_cursorDefault);
         return true;
     }
 
-    private bool PopupMouseDown(float x, float y, long now) => _worktrees.MouseDown(x, y, now) || _paneSearch.MouseDown(x, y, now);
-    private bool PopupWheel(int lines) => _worktrees.AnyOpen || _paneSearch.Wheel(lines);
+    private bool PopupMouseDown(float x, float y, long now) => _worktrees.MouseDown(x, y, now) || _inbox.MouseDown(x, y, now) || _paneSearch.MouseDown(x, y, now);
+    private bool PopupWheel(int lines) => _worktrees.AnyOpen || _inbox.Wheel(lines, Now) || _paneSearch.Wheel(lines);
 
     /// <summary>Errors keep coming (Windowing/WindowErrors.cs): the overlays and popups close, the likeliest culprits.</summary>
     private void CloseOverlaysAfterError(long now)
@@ -1918,6 +1925,7 @@ internal sealed unsafe class TermWindow
         _about.Close(now);
         _agents.CloseOverlay(now);
         _worktrees.CloseOverlays(now);
+        _inbox.Close(now);
         _notifications.ClosePanel(now);
         _quickSelect.Close(now);
         _vim.CloseHelp(now);
@@ -2147,6 +2155,7 @@ internal sealed unsafe class TermWindow
     void IWindowIntegrations.RunWorktreeAction(string name)
     {
         if (name == "NewAgentWorktree") _worktrees.OpenAgentForm(); // Worktrees/WindowWorktrees.cs
+        else if (WindowInbox.IsInboxAction(name)) _inbox.Open(Now); // WindowFeatures/WindowInbox.cs
         else _worktrees.Execute(name);
     }
 
@@ -2176,6 +2185,7 @@ internal sealed unsafe class TermWindow
         _integrations.AddCommands(list); // Git: …, GitHub: … for the focused pane
         _worktrees.AddCommands(list); // New Agent Worktree…, Git: Worktrees…, Finish, Clean Up (Worktrees/WindowWorktrees.cs)
         _review.AddCommands(list); // Git: Compare with main
+        _inbox.AddCommands(list); // Issues & PRs… (WindowFeatures/WindowInbox.cs)
         _agentTurns.AddCommands(list); // Show What This Agent Changed, Undo This Turn… (Agents/WindowAgentTurns.cs)
         _containers.AddCommands(list); // Dev Container: Open, Rebuild
         list.Add(new Command
@@ -2299,8 +2309,9 @@ internal sealed unsafe class TermWindow
     int IWindowIntegrations.TeammateStripHeight(Pane pane, RectI r) => _teammates.StripHeightFor(pane, r);
     void IWindowIntegrations.SizeParkedTeammates(LayoutTree<Pane> layout, RectI bounds, bool background) => _teammates.SizeParked(layout, bounds, background);
     bool IWindowIntegrations.SizeTerminal(Pane pane, RectI r, int strip) => SizeTerminal(pane, r, strip);
-    // ghfake (made-up CI states) rides along with the drag-and-drop steps, as before.
-    bool IWindowIntegrations.RunDropScriptStep(string kind, string arg, long now) => _drop.RunScriptStep(kind, arg, now) || _github.RunScriptStep(kind, arg) || _ci.RunScriptStep(kind, arg);
+    // ghfake (made-up CI states) and inboxfake (a made-up inbox) ride along with the drag-and-drop steps, as before.
+    bool IWindowIntegrations.RunDropScriptStep(string kind, string arg, long now) =>
+        _drop.RunScriptStep(kind, arg, now) || _github.RunScriptStep(kind, arg) || _ci.RunScriptStep(kind, arg) || _inbox.RunScriptStep(kind, now);
     bool IWindowIntegrations.RunTeammateScriptStep(string kind, string arg, long now) => _teammates.RunScriptStep(kind, arg, now, this);
     void IWindowIntegrations.RunShellScriptStep(string kind, string arg, long now) => _links.RunScriptStep(kind, arg, now);
 
@@ -2456,7 +2467,7 @@ internal sealed unsafe class TermWindow
     private bool IsActive(Tab tab) => ReferenceEquals(tab, _tabs.Active);
 
     /// <summary>Some overlay takes the keys and the pointer.</summary>
-    private bool OverlayOpen => _tabSwitcher.IsOpen || _worktrees.AnyOpen || _paneSearch.IsOpen || _quickSelect.IsOpen || _palette.IsOpen || _menu.IsOpen || _paneSelect.IsOpen;
+    private bool OverlayOpen => _tabSwitcher.IsOpen || _worktrees.AnyOpen || _inbox.IsOpen || _paneSearch.IsOpen || _quickSelect.IsOpen || _palette.IsOpen || _menu.IsOpen || _paneSelect.IsOpen;
 
     /// <summary>
     /// Sizes a pane's terminal and PTY for <paramref name="r"/>, leaving its teammate strip and a held pane's exit bar
@@ -2541,6 +2552,17 @@ internal sealed unsafe class TermWindow
     internal void CollectReviewPanes(List<ReviewPaneRef> into) => _review.CollectPanes(into);
 
     internal GitHubStatus? GitHubStatusFor(string root, string branch) => _github.StatusFor(root, branch);
+
+    /// <summary>Hook from App.InboxScope: each pane's GitHub repository ("owner/name") or Azure DevOps repository, and its work tree root.</summary>
+    internal void CollectInboxRepos(List<(string Slug, string Root)> gitHub, List<(string Org, string Project, string Repo, string Root)> azureDevOps)
+    {
+        foreach (var tr in _tracks.All.Values)
+        {
+            if (tr.Repo is not { Root: { } root } repo) continue;
+            if (repo.Slug is { } slug) gitHub.Add((slug, root));
+            else if (repo.Ci is { Host: Integrations.Ci.CiHost.AzureDevOps } ado) azureDevOps.Add((ado.Org, ado.Project, ado.Repo, root));
+        }
+    }
 
     /// <summary>Hook from App.PanesByWorktree: panes in this window, by the worktree they're in.</summary>
     internal void CollectWorktreePanes(Dictionary<string, List<WorktreePaneRef<Pane>>> into, List<string> roots)
@@ -2861,6 +2883,24 @@ internal sealed unsafe class TermWindow
     {
         _menu.Close(now);
         _palette.Close(now);
+    }
+
+    // ---- IInboxWindow (WindowFeatures/WindowInbox.cs) ----
+
+    Dictionary<KeyChord, ActionSpec> IInboxWindow.InboxKeys => _keys;
+    string[] IInboxWindow.ShortcutFor(ActionSpec action) => _commands.ShortcutFor(action);
+    void IInboxWindow.RunInBackground<T>(Func<T?> work, Action<T?> then, bool wake) where T : class => _jobs.Run(work, then, wake);
+    void IInboxWindow.OpenLink(string url) => Clipboard.OpenLink(this, url);
+    void IInboxWindow.OpenAgentWorktree(string cwd, string prompt) => _worktrees.OpenAgentForm(cwd, prompt);
+    void IInboxWindow.OpenReviewAt(string root) => _review.OpenAt(root);
+
+    void IInboxWindow.CloseOverlaysForInbox(long now)
+    {
+        _menu.Close(now);
+        _palette.Close(now);
+        _agents.CloseOverlay(now);
+        _notifications.ClosePanel(now);
+        _paneSearch.Close(now);
     }
 
     // ---- INotificationWindow (Notifications/WindowNotifications.cs) ----

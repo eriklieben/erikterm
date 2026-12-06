@@ -63,7 +63,12 @@ internal sealed class WindowReview(IReviewWindow window, BackgroundJobs jobs, Pa
     /// <summary>The review of the focused pane's worktree: its tab if one is open, else a new one.</summary>
     public void Open(bool pickBase)
     {
-        if (window.FocusedWorktreeCwd() is not { } cwd) return;
+        if (window.FocusedWorktreeCwd() is { } cwd) OpenAt(cwd, pickBase);
+    }
+
+    /// <summary>The review of the worktree at <paramref name="cwd"/> (Issues &amp; PRs opens a pull request's this way).</summary>
+    public void OpenAt(string cwd, bool pickBase = false)
+    {
         window.CloseMenus(Now);
         jobs.Run(() =>
         {

@@ -27,6 +27,7 @@ erikterm cli set-tab-title logs                   # also set-window-title TITLE
 erikterm cli set-tab-color --tab-id 2 red         # red, yellow, green, cyan, blue, magenta, #rrggbb, none
 erikterm cli reload-config
 erikterm cli agents [--format json]               # coding agents: state, time in state, cost, context, last message
+erikterm cli inbox [--format json]                # GitHub: review requests, your pull requests, assigned issues
 erikterm cli set-agent-status --state waiting --message "needs a decision"   # for hooks (see Coding agents)
 erikterm cli statusline                           # Claude Code's status line (see Coding agents)
 erikterm cli new-worktree --agent claude --prompt "fix the parser"   # prints the new pane id
@@ -75,6 +76,25 @@ error.
 ```sh
 erikterm cli new-worktree --issue 123 --agent claude --prompt "add a regression test"
 erikterm cli new-worktree --pr 45 --agent claude
+```
+
+### inbox
+
+Prints what [Issues & PRs](developer-tools.md#issues--prs) shows: open pull requests that ask for your review, your
+open pull requests with their checks, and open issues and work items assigned to you, in the GitHub repositories and
+Azure DevOps projects of the open panes, `inbox_repos` and `[[inbox_azure_devops]]`. `--format text` (the default) is
+a table, with a line per host that failed after it; `--format json` gives `repos`, `projects` (Azure DevOps,
+`organization/project`), `items` and, when a host failed, `errors` (each with `provider` and `message`). Each item has
+`provider` (`github` or `azure_devops`), `section` (`review_requested`, `my_pull_request` or `assigned_issue`), `repo`,
+`number`, `title`, `url`, `author`, `updated_at`, `is_draft`, `checks` (`pass`, `fail` or `pending`),
+`review_decision` (Azure DevOps votes give `APPROVED`, `WAITING_FOR_AUTHOR` or `REJECTED`), `head_branch`,
+`cross_repository` and `team` (listed through the configured team); Azure DevOps items also have `organization`,
+`project`, and for a work item `work_item_type`, `state` and `assigned_to`. GitHub needs `gh`, Azure DevOps `az`; an
+answer less than a minute old is reused. When every host failed, it exits 1 with the reasons on stderr.
+
+```sh
+erikterm cli inbox --format json | jq -r '.items[] | select(.checks == "fail") | .url'
+erikterm cli inbox --format json | jq -r '.items[] | select(.provider == "azure_devops" and .team) | .title'
 ```
 
 ### wait-for-state

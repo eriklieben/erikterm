@@ -1,4 +1,5 @@
 using ErikTerm.App.Agents;
+using ErikTerm.App.Integrations;
 using ErikTerm.App.Ipc;
 using ErikTerm.App.Panes;
 using ErikTerm.App.Profiles;
@@ -8,10 +9,10 @@ namespace ErikTerm.App.Host;
 
 /// <summary>
 /// Runs <c>erikterm cli</c> requests on the main thread (<see cref="ControlSocket"/> brings them). Requests about a
-/// pane, tab or window go to the window holding it (WindowFeatures/WindowIpc.cs); <c>list</c>, <c>agents</c>, window commands,
+/// pane, tab or window go to the window holding it (WindowFeatures/WindowIpc.cs); <c>list</c>, <c>agents</c>, <c>inbox</c>, window commands,
 /// <c>wait-for-state</c> and <c>new-window</c> (a second <c>erikterm</c> launch with single_instance) are handled here.
 /// </summary>
-internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, ProcessPanes panes)
+internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, ProcessPanes panes, InboxProviders inbox)
 {
     private readonly PaneWaitList _paneWaits = new();
 
@@ -35,6 +36,7 @@ internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, Proc
                 case "new-window": return NewWindow(r);
                 case "activate-window": return ActivateWindow(r);
                 case "agents": return Agents(); // every window's
+                case "inbox": return Inbox(); // Issues & PRs (Integrations/Inbox.cs)
                 case "wait-for-state": return WaitForState(r);
                 case "spawn" when r.NewWindow: return SpawnWindow(r);
                 case "send-text" or "get-text" or "send-to-agent" or "split-pane" or "spawn": IdentifyCaller(r); break; // WindowFeatures/WindowPaneAccess.cs
@@ -82,6 +84,34 @@ internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, Proc
         var list = new List<AgentInfo>();
         foreach (var row in panes.AgentRows()) list.Add(WindowAgents<Pane>.ToAgentInfo(row, now));
         return new IpcResponse { Ok = true, Agents = list };
+    }
+
+    /// <summary>
+    /// The inbox of the open panes' repositories, inbox_repos and [[inbox_azure_devops]]: gh and az run on the thread
+    /// pool side by side (or the minute-old reports answer), and the reply follows. When every provider failed, their
+    /// reasons are the command's error; else the failures ride along in the report.
+    /// </summary>
+    private IpcResponse Inbox()
+    {
+        var scope = panes.InboxScope(config.Settings);
+        var later = new TaskCompletionSource<IpcResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = Task.Run(() => later.TrySetResult(InboxResponse(inbox, scope)));
+        return new IpcResponse { Ok = true, Later = later };
+    }
+
+    internal static IpcResponse InboxResponse(InboxProviders inbox, InboxScope scope)
+    {
+        try
+        {
+            var report = inbox.LoadAll(scope, force: false);
+            return InboxProviders.AllFailed(report, scope)
+                ? IpcResponse.Failure(string.Join("; ", report.Errors!.Select(e => e.Message)))
+                : new IpcResponse { Ok = true, Inbox = report };
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            return IpcResponse.Failure(ex.Message);
+        }
     }
 
     // ---- wait-for-state ----------------------------------------------------------------------------------------

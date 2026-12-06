@@ -515,7 +515,7 @@ internal static class CiBox
     }
 
     /// <summary>Where a text line goes: its left edge, its right end, its baseline and its size.</summary>
-    private readonly record struct TextRow(float X, float Right, float B, float Size);
+    private readonly record struct TextRow(float X, float Right, float B, float FontPx);
 
     /// <summary>A text on the left, ellipsized to leave room for the one on the right.</summary>
     private static void TextWithRight(DrawList dl, string left, string rightText, TextRow row, (uint Text, uint Dim) c, float alpha,

@@ -3,6 +3,7 @@ using ErikTerm.App.Ipc;
 using ErikTerm.App.Native;
 using ErikTerm.App.Panes;
 using ErikTerm.App.Ui;
+using ErikTerm.App.WindowFeatures;
 using ErikTerm.App.Worktrees;
 using ErikTerm.Config;
 using ErikTerm.Core;
@@ -977,6 +978,51 @@ public class WindowWorktreesTests
         await Assert.That(move).IsTrue();
         await Assert.That(after).IsFalse();
         await Assert.That(_sut.AnyOpen).IsFalse();
+    }
+
+    [Test]
+    [NotInParallel(Isolation.Processes)]
+    [ExcludeOn(OS.Windows)]
+    public async Task TheFormCanOpenInAnotherRepositoryWithANumberToLookUp()
+    {
+        // Arrange: Issues & PRs opens it this way, for a checkout that isn't the focused pane's.
+        var repo = SharedRepo.Value;
+        _pane.Cwd = null;
+        var asked = new List<(string Cwd, int Number)>();
+        var sut = new WindowWorktrees<FakePane>(_window, _process, new Lock(), _ => [], (cwd, number) =>
+        {
+            asked.Add((cwd, number));
+            return new GitHubLookup(null, "gh isn't installed");
+        });
+
+        // Act
+        sut.OpenAgentForm(repo.Root, "#12");
+        _window.Drain();
+
+        // Assert
+        await Assert.That(sut.AnyOpen).IsTrue();
+        await Assert.That(asked).IsEquivalentTo([(repo.Root, 12)]);
+    }
+
+    [Test]
+    [NotInParallel(Isolation.Processes)]
+    [ExcludeOn(OS.Windows)]
+    public async Task APullRequestsBranchIsFoundInItsWorktree()
+    {
+        // Arrange
+        var repo = SharedRepo.Value;
+
+        // Act
+        string? feat = WindowInbox.WorktreeWithBranch(repo.Root, "feat");
+        string? main = WindowInbox.WorktreeWithBranch(repo.Worktree, "main");
+        string? none = WindowInbox.WorktreeWithBranch(repo.Root, "nope");
+        string? notARepo = WindowInbox.WorktreeWithBranch(Path.GetTempPath(), "feat");
+
+        // Assert
+        await Assert.That(feat).IsEqualTo(repo.Worktree);
+        await Assert.That(main).IsEqualTo(repo.Root);
+        await Assert.That(none).IsNull();
+        await Assert.That(notARepo).IsNull();
     }
 
     [Test]

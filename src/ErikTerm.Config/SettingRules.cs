@@ -187,6 +187,32 @@ internal static class SettingRules
         return s with { Automations = Config.AutomationConfig.Read(value, message => c.Diagnostics.Add($"{ConfigOverrides.Where(c.Path, line)}: {message}")) };
     }
 
+    private static Settings ReadInboxAzureDevOps(ParseContext c, string key, Settings s)
+    {
+        c.Root.TryGet(key, out var value, out int line);
+        return s with { InboxAzureDevOps = InboxAzureDevOpsConfig.Read(value, message => c.Diagnostics.Add($"{ConfigOverrides.Where(c.Path, line)}: {message}")) };
+    }
+
+    /// <summary>inbox_repos: "owner/name" entries; one that can't be a GitHub repository is reported and left out.</summary>
+    private static Settings ReadInboxRepos(ParseContext c, string key, Settings s)
+    {
+        if (c.Reader.StringList(key) is not { } list) return s;
+        var repos = new List<string>();
+        foreach (string entry in list.Select(e => e.Trim()))
+        {
+            if (IsRepoSlug(entry)) repos.Add(entry);
+            else c.Reader.Warn(key, $"\"{entry}\" isn't a GitHub repository like \"owner/name\" (left out)");
+        }
+        return s with { InboxRepos = repos };
+    }
+
+    private static bool IsRepoSlug(string text)
+    {
+        int slash = text.IndexOf('/');
+        if (slash <= 0 || slash == text.Length - 1 || text.IndexOf('/', slash + 1) >= 0) return false;
+        return text.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' or '.' or '/');
+    }
+
     private static Settings ApplyWorktreeSetup(ParseContext c, string key, Settings s) =>
         ReadWorktreeSetup(c.Root, c.Reader) is { } setup ? s with { GitWorktreeSetup = setup } : s;
 
@@ -290,6 +316,8 @@ internal static class SettingRules
         ("git_status", Flag((s, v) => s with { GitStatus = v })),
         ("github_status", Flag((s, v) => s with { GithubStatus = v })),
         ("azure_devops_status", Flag((s, v) => s with { AzureDevopsStatus = v })),
+        ("inbox_repos", ReadInboxRepos),
+        (InboxAzureDevOpsConfig.Key, ReadInboxAzureDevOps),
         ("git_worktree_dir", Checked(
             dir => dir.Contains("{name}", StringComparison.Ordinal) && !dir.Any(char.IsControl),
             _ => "must contain {name}, so every worktree gets its own directory",

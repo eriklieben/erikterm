@@ -245,7 +245,7 @@ internal sealed class CommandPalette
         }
         // Match against "Category: Title" so "pane split" works, but highlight within the title.
         if (!Fuzzy.Match(_query, cmd.SearchText, out int score, positions)) return;
-        int offset = cmd.Category.Length + 2;
+        int offset = cmd.Category.Length > 0 ? cmd.Category.Length + 2 : 0;
         positions.RemoveAll(p => p < offset);
         for (int i = 0; i < positions.Count; i++) positions[i] -= offset;
         _results.Add(new Result(cmd, score, positions));
@@ -396,8 +396,11 @@ internal sealed class CommandPalette
         float cx = list.X + pad + th.S(4);
         dl.Glyph(cmd.Icon, cx, rb, px * 1.05f, cmd.IconColor ?? (selected ? th.Accent : th.Muted), alpha);
         cx += px * 1.9f;
-        cx += dl.Text(cmd.Category, cx, rb, px * 0.92f, th.Muted, alpha);
-        cx += dl.Text(" › ", cx, rb, px * 0.92f, th.Muted, alpha * 0.7f);
+        if (cmd.Category.Length > 0)
+        {
+            cx += dl.Text(cmd.Category, cx, rb, px * 0.92f, th.Muted, alpha);
+            cx += dl.Text(" › ", cx, rb, px * 0.92f, th.Muted, alpha * 0.7f);
+        }
         float shortcutW = cmd.Shortcut.Length > 0 ? Widgets.KeycapsWidth(dl, th, cmd.Shortcut) + th.S(12) : 0;
         string title = dl.Ellipsize(cmd.Title, px, list.Right - pad - shortcutW - cx);
         float titleW = dl.Text(title, cx, rb, px, selected ? th.PanelFg : Colors.Mix(th.PanelFg, th.Muted, 0.25f), alpha,

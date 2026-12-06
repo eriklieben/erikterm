@@ -332,6 +332,12 @@ public sealed record Settings
     public bool GithubStatus { get; init; } = true;
     /// <summary>An Azure DevOps branch's pull request, pipelines and policies in the corner box, via az (azure-devops extension) when logged in.</summary>
     public bool AzureDevopsStatus { get; init; } = true;
+
+    /// <summary>Issues &amp; PRs looks in these GitHub repositories ("owner/name") as well as those of the open panes.</summary>
+    public IReadOnlyList<string> InboxRepos { get; init; } = [];
+    /// <summary>[[inbox_azure_devops]]: Azure DevOps projects (and teams) Issues &amp; PRs looks in, as well as those of the open panes.</summary>
+    public IReadOnlyList<InboxAzureDevOpsSettings> InboxAzureDevOps { get; init; } = [];
+
     /// <summary>New Agent Worktree: where worktrees go ({repo}, {name}; relative to the main worktree's root).</summary>
     public string GitWorktreeDir { get; init; } = "../{repo}.worktrees/{name}";
     /// <summary>New Agent Worktree: the command run in a new worktree before the agent, per repository name ("*": any other).</summary>

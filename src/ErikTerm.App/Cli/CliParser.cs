@@ -83,6 +83,10 @@ internal static class CliParser
           set-window-title TITLE
           reload-config
           agents [--format table|json]                coding agents in every tab, waiting first
+          inbox [--format text|json]                  pull requests waiting for your review, your open pull requests
+                                                      with their checks, issues and work items assigned to you; in the
+                                                      open panes' repositories, inbox_repos and [[inbox_azure_devops]]
+                                                      (GitHub through gh, Azure DevOps through az)
           set-agent-status [--pane-id ID] --state waiting|working|done|idle|clear [--message TEXT] [--kind KIND] [--hook-input]
                                                       report an agent's state (for Claude Code hooks; --hook-input
                                                       reads the hook's JSON from stdin for the message)
@@ -165,6 +169,7 @@ internal static class CliParser
         ["set-window-title"] = new([PaneIdOption], 1, 1, false, FillTitle),
         ["reload-config"] = new([], 0, 0, false, null),
         ["agents"] = new([FormatOption], 0, 0, false, FillFormat),
+        ["inbox"] = new([FormatOption], 0, 0, false, FillInboxFormat),
         ["set-agent-status"] = new([PaneIdOption, StateOption, "message", "kind", "hook-input"], 0, 1, false, FillAgentStatus),
         ["statusline"] = new([PaneIdOption, "passthrough"], 0, 0, false, FillStatusline),
         ["swap-pane"] = new([PaneIdOption, "with", PreviousOption], 0, 0, false, FillSwap),
@@ -269,6 +274,18 @@ internal static class CliParser
     {
         line.Format = line.Value(FormatOption) ?? "table";
         if (line.Format is not ("table" or "json")) throw new CliUsageException($"--format: expected table or json, got '{line.Format}'");
+    }
+
+    /// <summary>inbox --format text|json (table is taken for text, like list and agents).</summary>
+    private static void FillInboxFormat(CommandLine line, IpcRequest _)
+    {
+        string format = line.Value(FormatOption) ?? "text";
+        line.Format = format switch
+        {
+            "text" or "table" => "table",
+            "json" => "json",
+            _ => throw new CliUsageException($"--format: expected text or json, got '{format}'"),
+        };
     }
 
     private static void FillAgentStatus(CommandLine line, IpcRequest r)

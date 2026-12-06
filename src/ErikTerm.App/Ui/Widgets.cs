@@ -12,6 +12,7 @@ internal enum RunModifiers { None = 0, Shift = 1, Ctrl = 2, Alt = 4 }
 internal sealed class Command
 {
     public required string Id { get; init; }
+    /// <summary>Shown before the title ("Git › …"); "" for a command that stands on its own.</summary>
     public required string Category { get; init; }
     public required string Title { get; init; }
     public int Icon { get; init; } = Icons.Terminal;
@@ -29,7 +30,8 @@ internal sealed class Command
     /// <summary>Muted text after the title (a snippet's description, a command's directory); searched too.</summary>
     public string? Detail { get; init; }
 
-    public string SearchText => Detail is null ? $"{Category}: {Title}" : $"{Category}: {Title}  {Detail}";
+    /// <summary>"Category: Title" (just the title without a category), and the detail.</summary>
+    public string SearchText => (Category.Length > 0 ? $"{Category}: {Title}" : Title) + (Detail is null ? "" : "  " + Detail);
     public bool Enabled => IsEnabled?.Invoke() ?? true;
 }
 
