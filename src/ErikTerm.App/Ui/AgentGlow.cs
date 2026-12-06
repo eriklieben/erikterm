@@ -324,7 +324,9 @@ internal delegate void GlowFill(Span<byte> alpha, int w, int h);
 /// A glow's texture for one window: white, its alpha from <paramref name="fill"/>, built once per size (the pane's
 /// size bucket, the UI scale) and drawn tinted, pixel for pixel or scaled with nearest sampling, which keeps the dither.
 /// </summary>
+#pragma warning disable S6640 // the texture's pixels are pinned and handed to SDL_UpdateTexture through a pointer
 internal sealed unsafe class GlowTexture(GlowFill fill) : IDisposable
+#pragma warning restore S6640
 {
     private nint _texture;
     private int _w, _h;

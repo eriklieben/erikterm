@@ -37,6 +37,7 @@ public class CiBadgeFeedTests
     }
 
     [Test]
+    [RunOn(OS.Linux | OS.MacOs)] // the window's panes are real ptys running /bin/sh (TestPanes)
     public async Task One_gh_call_feeds_both_the_CI_part_and_the_badge()
     {
         // Arrange
@@ -55,6 +56,7 @@ public class CiBadgeFeedTests
     }
 
     [Test]
+    [RunOn(OS.Linux | OS.MacOs)] // the window's panes are real ptys running /bin/sh (TestPanes)
     public async Task Checks_that_finish_in_a_fed_status_toast_like_the_badges_own_fetch()
     {
         // Arrange
