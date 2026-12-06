@@ -21,9 +21,13 @@ internal sealed class ReviewCommentController(IBackground background, IReviewSou
 
     private sealed record Draft(long? EditingId, string Path, ReviewCommentSide Side, int StartLine, int EndLine, string[] Quoted, string? Commit, string Title);
 
-    private sealed record SendPlan(string Prompt, int Count, IReadOnlyList<ReviewAgentTarget> Targets);
+    private sealed record SendPlan(string Prompt, int Count, IReadOnlyList<ReviewAgentTarget> Targets, IReadOnlyList<long> GitHubIds);
+
+    private const string GitHubHint = " x hide ";
 
     private readonly List<ReviewComment> _comments = [];
+    private readonly GitHubThreadSet _github = new();
+    private int _githubGeneration;
     private long _nextId = 1;
     private (string Root, string Branch)? _key;
 
@@ -36,8 +40,11 @@ internal sealed class ReviewCommentController(IBackground background, IReviewSou
     private int _targetCursor;
     private bool _busy;
 
-    public int Count => _comments.Count;
+    /// <summary>Everything <c>s</c> sends: the comments written here and the GitHub threads on screen.</summary>
+    public int Count => _comments.Count + _github.Visible.Count;
+    /// <summary>The comments written here.</summary>
     public IReadOnlyList<ReviewComment> All => _comments;
+    public GitHubThreadSet GitHub => _github;
     /// <summary>A popup has the keyboard.</summary>
     public bool ModalOpen => _editor is not null || _plan is not null;
     public bool EditorOpen => _editor is not null;
@@ -48,6 +55,7 @@ internal sealed class ReviewCommentController(IBackground background, IReviewSou
     {
         int n = 0;
         foreach (var c in _comments) if (c.Path == path) n++;
+        foreach (var c in _github.Visible) if (c.Path == path) n++;
         return n;
     }
 
@@ -61,7 +69,43 @@ internal sealed class ReviewCommentController(IBackground background, IReviewSou
         _comments.Clear();
         _nextId = 1;
         foreach (var c in host.Load(snapshot.Root, snapshot.Branch)) _comments.Add(c with { Id = _nextId++ });
+        _github.Clear();
+        _githubGeneration++;
         Publish();
+        if (snapshot.Turn is null) LoadGitHub(quiet: true);
+    }
+
+    // ---- GitHub -----------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The pull request's threads, off the input thread. Quiet when the review opens (no gh, no PR, offline: nothing
+    /// shows); with <c>R</c> it says what happened. A failed load keeps the threads already there.
+    /// </summary>
+    private void LoadGitHub(bool quiet)
+    {
+        if (_key is not { } key) return;
+        int generation = ++_githubGeneration;
+        if (!quiet) view.Say("Loading the pull request's comments from GitHub...");
+        background.Run(() => host.LoadGitHub(key.Root, key.Branch), load =>
+        {
+            if (generation != _githubGeneration) return; // another branch, or a newer load
+            if (load.Problem is { } problem)
+            {
+                if (!quiet) view.Say($"GitHub comments: {problem}", error: true);
+                return;
+            }
+            _github.Apply(load);
+            Publish();
+            if (!quiet) view.Say(load.PrNumber > 0 ? $"PR #{load.PrNumber}: {Counted.Of(_github.Visible.Count, "GitHub thread")}" : "This branch has no open pull request on GitHub");
+        });
+    }
+
+    private void ToggleResolved()
+    {
+        if (_github.PrNumber <= 0) { view.Say("No pull request comments: R loads them from GitHub"); return; }
+        _github.ToggleResolved();
+        Publish();
+        view.Say(_github.ShowResolved ? "Showing resolved threads" : "Resolved threads hidden");
     }
 
     /// <summary>Shows the selected file's comments under their lines, wherever those lines are now.</summary>
@@ -73,10 +117,32 @@ internal sealed class ReviewCommentController(IBackground background, IReviewSou
         foreach (var comment in _comments)
         {
             if (comment.Path != file.Path || comment.Commit != commit) continue;
-            if ((comment.Side == ReviewCommentSide.New ? pane.Right : pane.Left)?.Document is not { Problem: DocumentProblem.None, RawLines.Length: > 0 } document) continue;
+            if (DocumentOf(comment) is not { } document) continue;
             notes.Add(NoteFor(comment, document));
         }
+        if (commit is null)
+            foreach (var comment in _github.Visible)
+                if (comment.Path == file.Path) notes.Add(GitHubNoteFor(comment, _github.ThreadOf(comment.Id)!, DocumentOf(comment)));
         pane.SetNotes(notes);
+    }
+
+    private TextDocument? DocumentOf(ReviewComment comment) =>
+        (comment.Side == ReviewCommentSide.New ? pane.Right : pane.Left)?.Document is { Problem: DocumentProblem.None, RawLines.Length: > 0 } document ? document : null;
+
+    /// <summary>A GitHub thread under its line, or, when GitHub calls it outdated or its lines aren't in the file, on no line.</summary>
+    private static CompareNote GitHubNoteFor(ReviewComment comment, GitHubReviewThread thread, TextDocument? document)
+    {
+        string who = $"GitHub · {thread.Author}";
+        int? found = thread.Outdated || thread.StartLine <= 0 || document is null ? null : ReviewCommentRules.Locate(comment, document);
+        if (found is not { } start)
+        {
+            string where = thread.StartLine > 0 ? $"was {ReviewCommentRules.LineLabel(comment.StartLine, comment.EndLine)}" : "file";
+            return new CompareNote(comment.Id, -1, -1, $"{who} {where}", comment.Body, Outdated: true, GitHubHint, Remote: true);
+        }
+        int end = Math.Min(start + comment.EndLine - comment.StartLine, document!.RawLines.Length);
+        bool isNew = comment.Side == ReviewCommentSide.New;
+        string label = $"{who} {(isNew ? "" : "old ")}{ReviewCommentRules.LineLabel(start, end)}";
+        return new CompareNote(comment.Id, isNew ? -1 : end - 1, isNew ? end - 1 : -1, label, comment.Body, Outdated: false, GitHubHint, Remote: true);
     }
 
     private static CompareNote NoteFor(ReviewComment comment, TextDocument document)
@@ -115,6 +181,8 @@ internal sealed class ReviewCommentController(IBackground background, IReviewSou
             case 'v': ToggleRange(); return true;
             case 'x': Delete(); return true;
             case 's': BeginSend(); return true;
+            case 'R': LoadGitHub(quiet: false); return true;
+            case 'H': ToggleResolved(); return true;
         }
         return false;
     }
@@ -137,6 +205,11 @@ internal sealed class ReviewCommentController(IBackground background, IReviewSou
 
     private void OpenEditor()
     {
+        if (pane.CursorNote is { } github && GitHubThreadSet.IsGitHub(github))
+        {
+            view.Say("A GitHub comment is read-only here: reply on GitHub, or move to a line to add your own");
+            return;
+        }
         if (pane.CursorNote is { } id && _comments.Find(c => c.Id == id) is { } existing) { Edit(existing); return; }
         if (view.Selected is not { } file) { view.Say("No file to comment on"); return; }
         if (pane.SelectedRows() is not { } rows) { view.Say("Move to a line first: comments go on lines of a text diff"); return; }
@@ -215,10 +288,17 @@ internal sealed class ReviewCommentController(IBackground background, IReviewSou
         if (_deleteArmed != id)
         {
             _deleteArmed = id;
-            view.Say("Press x again to delete this comment");
+            view.Say(GitHubThreadSet.IsGitHub(id) ? "Press x again to hide this GitHub thread" : "Press x again to delete this comment");
             return;
         }
         _deleteArmed = null;
+        if (GitHubThreadSet.IsGitHub(id))
+        {
+            _github.SetAside([id]);
+            Publish();
+            view.Say("GitHub thread hidden until someone replies (R loads them again)");
+            return;
+        }
         _comments.RemoveAll(c => c.Id == id);
         Persist();
         Publish();
@@ -230,23 +310,25 @@ internal sealed class ReviewCommentController(IBackground background, IReviewSou
     /// <summary>Only opens the confirmation: the line numbers follow the files as they are now, and the agents are looked up now.</summary>
     public void BeginSend()
     {
-        if (_comments.Count == 0) { view.Say("No comments to send: a adds one on the current line"); return; }
+        if (Count == 0) { view.Say("No comments to send: a adds one on the current line"); return; }
         if (_busy || view.Snapshot is not { State: ReviewState.Ok } snapshot) return;
         _busy = true;
         view.Say("Looking for the coding agent in this worktree...");
-        var comments = _comments.ToArray();
+        ReviewComment[] comments = [.. _comments, .. _github.Visible];
+        long[] github = [.. _github.Visible.Select(c => c.Id)];
+        int pullRequest = _github.PrNumber;
         background.Run(() =>
         {
             var placed = Place(snapshot, comments);
-            return (Prompt: ReviewPrompt.Format(snapshot.Branch, snapshot.Base, placed), Search: host.FindAgents(snapshot.Root));
+            return (Prompt: ReviewPrompt.Format(snapshot.Branch, snapshot.Base, placed, pullRequest), Search: host.FindAgents(snapshot.Root));
         }, result =>
         {
             _busy = false;
-            ShowTargets(result.Prompt, comments.Length, result.Search);
+            ShowTargets(result.Prompt, comments.Length, result.Search, github);
         });
     }
 
-    private void ShowTargets(string prompt, int count, ReviewAgentSearch search)
+    private void ShowTargets(string prompt, int count, ReviewAgentSearch search, IReadOnlyList<long> github)
     {
         if (search.Targets.Count == 0)
         {
@@ -256,7 +338,7 @@ internal sealed class ReviewCommentController(IBackground background, IReviewSou
         }
         view.Say("");
         _targetCursor = 0;
-        _plan = new SendPlan(prompt, count, search.Targets);
+        _plan = new SendPlan(prompt, count, search.Targets, github);
     }
 
     /// <summary>Where each comment's lines are in the work tree, which is what the agent will open.</summary>
@@ -316,6 +398,7 @@ internal sealed class ReviewCommentController(IBackground background, IReviewSou
             }
             _comments.Clear();
             Persist();
+            _github.SetAside(plan.GitHubIds);
             Publish();
             view.Say($"Sent {Counted.Of(plan.Count, "comment")} to {target.Agent}, {target.Place}");
         });

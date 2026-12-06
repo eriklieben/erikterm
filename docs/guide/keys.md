@@ -41,6 +41,9 @@ Split a window into panes and tabs, and reach every action from the keyboard. If
 | `Ctrl+Shift+R` | Reload the config |
 | `Shift+Enter` | New line in Claude Code ([see below](#shiftenter-in-claude-code)) |
 
+The branch review (**Git: Compare with main**) has keys of its own, such as `a` to comment, `s` to send the comments
+to the agent and `R` to load the pull request's GitHub comments: see [Reviewing a branch](compare-and-merge.md#reviewing-a-branch).
+
 *Restart erikterm (Keep Shells)* in the palette (action `RestartKeepShells`, unbound) switches to a newly installed
 version without stopping your shells; see [Sessions](sessions.md#updating-without-losing-your-shells). Linux and macOS.
 

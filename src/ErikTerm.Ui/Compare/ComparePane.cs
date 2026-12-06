@@ -3,8 +3,16 @@ namespace ErikTerm.Ui.Compare;
 /// <summary>Where the cursor goes when a compare result arrives.</summary>
 public enum CompareFocus { First, Last, Keep }
 
-/// <summary>A note drawn under a line of the view; exactly one of <see cref="Left"/> and <see cref="Right"/> (0-based lines) is set, the other is -1.</summary>
-public sealed record CompareNote(long Id, int Left, int Right, string Label, string Body, bool Outdated);
+/// <summary>
+/// A note drawn under a line of the view: one of <see cref="Left"/> and <see cref="Right"/> (0-based lines) is set, the other
+/// is -1. With both -1 it is on no line and is listed under "Not on the current diff" at the top.
+/// </summary>
+/// <param name="Hint">What the keys do on it, shown while the cursor is on it; null for editing and deleting.</param>
+/// <param name="Remote">From somewhere else (a GitHub review), drawn in another colour.</param>
+public sealed record CompareNote(long Id, int Left, int Right, string Label, string Body, bool Outdated, string? Hint = null, bool Remote = false)
+{
+    public bool Floating => Left < 0 && Right < 0;
+}
 
 /// <summary>
 /// The side-by-side view itself, placed in any rectangle of a frame: aligned columns with gap rows, word-level
@@ -22,6 +30,8 @@ public sealed class ComparePane
     private const int GutterWidth = 7, DetailRows = 2, ContextLines = 3;
     /// <summary>A visible entry at or below this is a row of a note, not a line or a separator: see <see cref="NoteEntry"/>.</summary>
     private const int NoteBase = int.MinValue / 2, NoteRowSpan = 256;
+    /// <summary>The "Not on the current diff" heading above the notes on no line: negative like a separator, above every note entry.</summary>
+    private const int FloatingHeading = NoteBase + 1;
 
     private readonly IBackground _background;
     private CompareSide? _left, _right, _pendingLeft, _pendingRight;
@@ -163,6 +173,7 @@ public sealed class ComparePane
                 break;
         }
         _visible = anchored.Count == 0 ? [.. visible] : WithNoteRows(visible, anchored);
+        if (FloatingEntries() is { Count: > 0 } floating) _visible = [.. floating, .. _visible];
         _top = Math.Clamp(_top, 0, Math.Max(0, _visible.Length - 1));
         _cursor = Math.Clamp(_cursor, 0, Math.Max(0, _visible.Length - 1));
     }
@@ -243,6 +254,7 @@ public sealed class ComparePane
         for (int n = 0; n < _notes.Count; n++)
         {
             var note = _notes[n];
+            if (note.Floating) continue;
             if (!(note.Right >= 0 ? byRight : byLeft).TryGetValue(note.Right >= 0 ? note.Right : note.Left, out int row)) continue;
             if (!map.TryGetValue(row, out var list)) map[row] = list = [];
             list.Add(n);
@@ -261,6 +273,26 @@ public sealed class ComparePane
             if (r.Rows[i].Right >= 0) byRight[r.Rows[i].Right] = i;
         }
         return (byLeft, byRight);
+    }
+
+    /// <summary>The heading and rows of the notes on no line, or nothing when every note has its line.</summary>
+    private List<int> FloatingEntries()
+    {
+        var entries = new List<int>();
+        for (int n = 0; n < _notes.Count; n++)
+        {
+            if (!_notes[n].Floating) continue;
+            if (entries.Count == 0) entries.Add(FloatingHeading);
+            for (int row = 0; row < Math.Min(NoteRowSpan, NoteLines(_notes[n]).Count); row++) entries.Add(NoteEntry(n, row));
+        }
+        return entries;
+    }
+
+    private int FloatingCount()
+    {
+        int count = 0;
+        foreach (var note in _notes) if (note.Floating) count++;
+        return count;
     }
 
     private int[] WithNoteRows(List<int> visible, Dictionary<int, List<int>> anchored)
@@ -288,7 +320,7 @@ public sealed class ComparePane
         f.Fill(x, y, width, 1, Theme.Text, Theme.Base);
         int left = x + GutterWidth - 1;
         f.Fill(left, y, width - GutterWidth + 1, 1, Theme.Text, bg);
-        f.Put(left, y, "▎", note.Outdated ? Theme.Peach : Theme.Mauve, bg);
+        f.Put(left, y, "▎", NoteColor(note), bg);
         if (row == 0) f.Text(left + 2, y, width - GutterWidth, note.Label, note.Outdated ? Theme.Peach : Theme.Subtext, bg, CellAttrs.Bold);
         var lines = NoteLines(note);
         if (row < lines.Count)
@@ -297,14 +329,27 @@ public sealed class ComparePane
             int textX = left + 2 + note.Label.Length + 2;
             f.Text(textX, y, x + width - textX - 1, note.Body.AsSpan(start, end - start), Theme.Text, bg);
         }
-        if (selected && row == 0 && visibleIndex == _cursor) DrawNoteHint(f, y, x, width, bg);
+        if (selected && row == 0 && visibleIndex == _cursor) DrawNoteHint(f, y, x, width, bg, note.Hint ?? " a edit  x delete ");
     }
 
-    private void DrawNoteHint(Frame f, int y, int x, int width, uint bg)
+    private uint NoteColor(CompareNote note)
     {
-        const string Hint = " a edit  x delete ";
-        int hx = x + width - Hint.Length;
-        if (hx > x + GutterWidth) f.Text(hx, y, Hint.Length, Hint, Theme.Lavender, bg);
+        if (note.Outdated) return Theme.Peach;
+        return note.Remote ? Theme.Blue : Theme.Mauve;
+    }
+
+    private void DrawNoteHint(Frame f, int y, int x, int width, uint bg, string hint)
+    {
+        int hx = x + width - hint.Length;
+        if (hx > x + GutterWidth) f.Text(hx, y, hint.Length, hint, Theme.Lavender, bg);
+    }
+
+    private void DrawFloatingHeading(Frame f, int y, int x, int width)
+    {
+        f.Fill(x, y, width, 1, Theme.Overlay, Theme.Mantle);
+        int count = FloatingCount();
+        string text = $"Not on the current diff  ·  {(count == 1 ? "1 comment" : $"{count} comments")}";
+        f.Text(x + 2, y, width - 3, text, Theme.Peach, Theme.Mantle, CellAttrs.Bold);
     }
 
     private void FocusEdge(bool last)
@@ -529,7 +574,7 @@ public sealed class ComparePane
         if (_computing || IdleMessage.Length > 0) DrawCentered(f, x, y, width, bottom, _computing ? "Comparing..." : IdleMessage);
     }
 
-    private bool NoteAtScreenRow(int r) => r >= 0 && _top + r < _visible.Length && IsNoteEntry(_visible[_top + r]);
+    private bool NoteAtScreenRow(int r) => r >= 0 && _top + r < _visible.Length && _visible[_top + r] is <= NoteBase or FloatingHeading;
 
     /// <summary>The Ignore popup; drawn last by the host so it sits on top.</summary>
     public void RenderPopups(Frame f, int y)
@@ -623,6 +668,7 @@ public sealed class ComparePane
     {
         int rowIndex = _visible[visibleIndex];
         if (IsNoteEntry(rowIndex)) { DrawNoteRow(f, rowIndex, visibleIndex, y, x, leftW + 1 + rightW); return; }
+        if (rowIndex == FloatingHeading) { DrawFloatingHeading(f, y, x, leftW + 1 + rightW); return; }
         if (rowIndex < 0)
         {
             f.Fill(x, y, leftW + 1 + rightW, 1, Theme.Overlay, Theme.Mantle);

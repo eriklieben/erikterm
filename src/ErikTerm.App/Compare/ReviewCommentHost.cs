@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ErikTerm.App.Integrations;
 using ErikTerm.App.Ipc;
 using ErikTerm.Ui.AgentStatus;
 using ErikTerm.Ui.Compare;
@@ -66,10 +67,12 @@ internal sealed partial class ReviewCommentJson : JsonSerializerContext;
 
 /// <summary>
 /// The review's way out: unsent comments in <c>$XDG_STATE_HOME/erikterm/review-comments/</c> (one 0600 file per worktree
-/// and branch, gone once nothing is left to send, nothing in the repository), and the agents through the control sockets.
+/// and branch, gone once nothing is left to send, nothing in the repository), the agents through the control sockets, and
+/// the branch's pull request threads through gh.
 /// </summary>
 internal sealed class ReviewCommentHost(
-    string? stateDirectory = null, Func<string, IpcRequest, IpcResponse>? transport = null, Func<List<string>>? sockets = null, Func<string, string?>? topLevel = null) : IReviewCommentHost
+    string? stateDirectory = null, Func<string, IpcRequest, IpcResponse>? transport = null, Func<List<string>>? sockets = null, Func<string, string?>? topLevel = null,
+    Func<string, string, GitHubReviewLoad>? github = null) : IReviewCommentHost
 {
     private const long MaxFileBytes = 4 << 20;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
@@ -78,6 +81,7 @@ internal sealed class ReviewCommentHost(
     private readonly Func<string, IpcRequest, IpcResponse> _send = transport ?? ((socket, request) => IpcClient.Send(socket, request, Timeout));
     private readonly Func<List<string>> _sockets = sockets ?? DefaultSockets;
     private readonly Func<string, string?> _topLevel = topLevel ?? GitTool.TopLevel;
+    private readonly Func<string, string, GitHubReviewLoad> _github = github ?? GitHubReviewComments.Load;
 
     private static string DefaultDirectory()
     {
@@ -171,6 +175,8 @@ internal sealed class ReviewCommentHost(
         (string, int)? own = int.TryParse(Environment.GetEnvironmentVariable(IpcPaths.PaneVariable), out int id) ? (running[0], id) : null;
         return new ReviewAgentSearch(ReviewAgentFinder.Targets(panes, root, _topLevel, own, OperatingSystem.IsWindows()));
     }
+
+    public GitHubReviewLoad LoadGitHub(string root, string branch) => _github(root, branch);
 
     public string? Send(ReviewAgentTarget target, string prompt)
     {
