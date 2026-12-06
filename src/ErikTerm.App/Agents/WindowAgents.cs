@@ -639,7 +639,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         _overlayRefreshAt = now + 500;
     }
 
-    /// <summary>What the Agent Usage panel shows: every window's agents, the days' totals and the usage windows.</summary>
+    /// <summary>What the Agent Usage panel shows: every window's agents, the days' and months' totals and the usage windows.</summary>
     private AgentUsageView UsageView()
     {
         var book = process.Usage;
@@ -649,7 +649,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         var days = new double[7];
         for (int i = 0; i < days.Length; i++) days[i] = book.Ledger.Day(today.AddDays(i - days.Length + 1)).CostUsd;
         return new AgentUsageView(agents, book.Ledger.Day(today), book.Ledger.LastDays(today, 7), days, today,
-            book.Limits.Current(at.ToUnixTimeSeconds()), at);
+            book.Limits.Current(at.ToUnixTimeSeconds()), at, book.Ledger.MonthToDate(today), book.Ledger.LastMonth(today));
     }
 
     /// <summary>Hook from OnKeyDown. True: the overview or the usage panel is open and took the key.</summary>

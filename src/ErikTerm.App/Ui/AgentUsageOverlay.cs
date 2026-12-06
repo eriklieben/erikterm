@@ -9,14 +9,20 @@ namespace ErikTerm.App.Ui;
 /// <summary>One running agent in the Agent Usage panel (texts as the overview has them).</summary>
 internal sealed record AgentUsageLine(string Title, string Where, AgentUsage? Usage);
 
-/// <summary>What the Agent Usage panel shows; <see cref="Days"/> is the last seven days' cost, oldest first, ending <see cref="Today"/>.</summary>
+/// <summary>
+/// What the Agent Usage panel shows; <see cref="Days"/> is the last seven days' cost, oldest first, ending <see cref="Today"/>.
+/// <see cref="MonthTotals"/> is the calendar month to date, <see cref="LastMonthTotals"/> the whole month before it.
+/// </summary>
 internal sealed record AgentUsageView(List<AgentUsageLine> Agents, AgentCostTotals TodayTotals, AgentCostTotals WeekTotals, double[] Days, DateOnly Today,
-    List<UsageLimit> Limits, DateTimeOffset Now);
+    List<UsageLimit> Limits, DateTimeOffset Now, AgentCostTotals MonthTotals = default, AgentCostTotals LastMonthTotals = default);
+
+/// <summary>One line under Cost: a label and its value; a dim one is shown muted.</summary>
+internal readonly record struct AgentCostLine(string Label, string Value, bool Dim = false);
 
 /// <summary>
 /// Agent Usage (palette, <c>AgentUsage</c>): the account's usage windows as bars with their reset times, what agents
-/// spent today and in the last seven days (a small bar per day), GitHub Copilot CLI's premium requests when there were
-/// any, and each running agent's model, cost (or requests) and context use.
+/// spent today, in the last seven days (a small bar per day), this month and (dim, when there was any) last month,
+/// GitHub Copilot CLI's premium requests when there were any, and each running agent's model, cost (or requests) and context use.
 /// Read-only: Esc, Enter, the action's key or a click closes it. Data comes from Agents/AgentUsageBook.cs.
 /// </summary>
 internal sealed class AgentUsageOverlay
@@ -59,11 +65,40 @@ internal sealed class AgentUsageOverlay
         return string.Join(" · ", parts);
     }
 
-    /// <summary>"14 today · 63 in the last 7 days": Copilot's premium requests; null when none were recorded in those days.</summary>
-    public static string? PremiumRequestsText(AgentCostTotals today, AgentCostTotals week) =>
-        week.PremiumRequests > 0 || today.PremiumRequests > 0
-            ? $"{AgentUsage.Count(today.PremiumRequests)} today · {AgentUsage.Count(week.PremiumRequests)} in the last 7 days"
-            : null;
+    /// <summary>
+    /// "14 today · 63 in the last 7 days · 210 this month": Copilot's premium requests; null when none were recorded in
+    /// those days. The month part only when given.
+    /// </summary>
+    public static string? PremiumRequestsText(AgentCostTotals today, AgentCostTotals week, AgentCostTotals? month = null)
+    {
+        double inMonth = month?.PremiumRequests ?? 0;
+        if (week.PremiumRequests <= 0 && today.PremiumRequests <= 0 && inMonth <= 0) return null;
+        string text = $"{AgentUsage.Count(today.PremiumRequests)} today · {AgentUsage.Count(week.PremiumRequests)} in the last 7 days";
+        return month is null ? text : $"{text} · {AgentUsage.Count(inMonth)} this month";
+    }
+
+    /// <summary>
+    /// The lines under Cost: today, the last 7 days, this month, last month (dim, only when something was spent or
+    /// requested then, with its premium requests) and Copilot's premium requests when there were any.
+    /// </summary>
+    public static List<AgentCostLine> CostLines(AgentUsageView view)
+    {
+        var lines = new List<AgentCostLine>(5)
+        {
+            new("Today", TotalsText(view.TodayTotals, sessions: true)),
+            new("Last 7 days", TotalsText(view.WeekTotals, sessions: false)),
+            new("This month", TotalsText(view.MonthTotals, sessions: false)),
+        };
+        var last = view.LastMonthTotals;
+        if (last.CostUsd > 0 || last.PremiumRequests > 0)
+        {
+            string text = TotalsText(last, sessions: false);
+            if (last.PremiumRequests > 0) text += $" · {AgentUsage.Count(last.PremiumRequests)} premium requests";
+            lines.Add(new("Last month", text, Dim: true));
+        }
+        if (PremiumRequestsText(view.TodayTotals, view.WeekTotals, view.MonthTotals) is { } premium) lines.Add(new("Premium requests", premium));
+        return lines;
+    }
 
     /// <summary>A running agent's model, with Copilot's AI credits after it: "gpt-5.4 · 42 credits".</summary>
     public static string ModelText(AgentUsage? u)
@@ -86,8 +121,8 @@ internal sealed class AgentUsageOverlay
         float headerH = MathF.Round(px * 3.0f), footerH = MathF.Round(px * 2.3f);
         float lineH = MathF.Round(px * 1.9f), sectionH = MathF.Round(px * 2.0f), agentH = MathF.Round(px * 3.1f), chartH = MathF.Round(px * 5.2f);
         int limitRows = Math.Max(1, view.Limits.Count);
-        string? premium = PremiumRequestsText(view.TodayTotals, view.WeekTotals);
-        int costRows = premium is null ? 2 : 3;
+        var costLines = CostLines(view);
+        int costRows = costLines.Count;
         int maxAgents = Math.Max(1, (int)((window.H * 0.8f - headerH - footerH - 3 * sectionH - limitRows * lineH - costRows * lineH - chartH) / agentH));
         int agentRows = Math.Clamp(view.Agents.Count, 1, maxAgents);
         float width = MathF.Round(Widgets.FitWidth(px * 46, th.S(420), window.W - th.S(48)));
@@ -109,9 +144,7 @@ internal sealed class AgentUsageOverlay
         y = Section(dl, th, "Usage limits", left, y, sectionH, v);
         y = DrawLimits(dl, th, view, new RectF(left, y, right - left, lineH), v);
         y = Section(dl, th, "Cost", left, y, sectionH, v);
-        y = Row(dl, th, "Today", TotalsText(view.TodayTotals, sessions: true), new RectF(left, y, right - left, lineH), v);
-        y = Row(dl, th, "Last 7 days", TotalsText(view.WeekTotals, sessions: false), new RectF(left, y, right - left, lineH), v);
-        if (premium is not null) y = Row(dl, th, "Premium requests", premium, new RectF(left, y, right - left, lineH), v);
+        foreach (var line in costLines) y = Row(dl, th, line.Label, line.Value, new RectF(left, y, right - left, lineH), v, line.Dim);
         DrawDays(dl, th, view, new RectF(left, y + th.S(4), right - left, chartH - th.S(8)), v);
         y += chartH;
         y = Section(dl, th, "Running agents", left, y, sectionH, v);
@@ -135,14 +168,14 @@ internal sealed class AgentUsageOverlay
         return y + h;
     }
 
-    /// <summary>"label ........ value" on one line; returns the y under it.</summary>
-    private static float Row(DrawList dl, Theme th, string label, string value, RectF r, float v)
+    /// <summary>"label ........ value" on one line, muted when <paramref name="dim"/>; returns the y under it.</summary>
+    private static float Row(DrawList dl, Theme th, string label, string value, RectF r, float v, bool dim = false)
     {
         float px = th.UiPx;
         float b = Widgets.Baseline(dl, px, r.Y, r.H);
-        dl.Text(label, r.X, b, px, Colors.Mix(th.PanelFg, th.Muted, 0.2f), v);
+        dl.Text(label, r.X, b, px, dim ? th.Muted : Colors.Mix(th.PanelFg, th.Muted, 0.2f), v);
         float lw = r.W * 0.3f;
-        dl.Text(dl.Ellipsize(value, px, r.W - lw), r.X + lw, b, px, th.PanelFg, v);
+        dl.Text(dl.Ellipsize(value, px, r.W - lw), r.X + lw, b, px, dim ? th.Muted : th.PanelFg, v);
         return r.Bottom;
     }
 

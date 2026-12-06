@@ -82,8 +82,9 @@ Claude Code and GitHub Copilot CLI don't need it for that: erikterm finds their 
 
 - **Usage limits**: your 5-hour and 7-day windows (and a gateway's spend limit) as bars, with when each resets.
   Claude Code reports them only on Pro and Max plans, after the first answer of a session; until then the panel says so.
-- **Cost**: what agents spent today and in the last 7 days, with how long they worked (time waiting for the model) and
-  a bar per day.
+- **Cost**: what agents spent today, in the last 7 days and this month (the calendar month so far, in local time), with
+  how long they worked (time waiting for the model) and a bar per day for the last 7. Once anything was spent last
+  month, a dim *Last month* line shows that month's total.
 - **Running agents**: each one's model, session cost and context use.
 
 When a usage window reaches 80% and again at 95%, erikterm tells you once per window: in the
@@ -91,9 +92,10 @@ When a usage window reaches 80% and again at 95%, erikterm tells you once per wi
 that agent's pane.
 
 The daily totals are kept in `~/.local/state/erikterm/agent-usage.json` (on Windows `%LOCALAPPDATA%\erikterm`), readable
-only by you, for 35 days. A session's cost is a running total, so erikterm remembers each session's last total and adds
-only what is new: a session resumed later, even after erikterm restarted, isn't counted twice, and one you `/clear`
-counts on from zero. Claude Code's costs are its own estimate at list price, not your bill. Delete the file to start
+only by you, for 13 months (400 days), so last month is always whole. It holds one record per day, so it stays small.
+A session's cost is a running total, so erikterm remembers each session's last total for 35 days and adds only what is
+new: a session resumed later, even after erikterm restarted, isn't counted twice, and one you `/clear` counts on from
+zero. Claude Code's costs are its own estimate at list price, not your bill. Delete the file to start
 over.
 
 ### GitHub Copilot CLI
@@ -115,7 +117,8 @@ Instead of a cost, Copilot reports:
   It goes into the daily cost totals like Claude Code's.
 - **Premium requests** (premium-request billing, which annual Pro and Pro+ plans still use): shown as a count
   (*gpt-5.4 · 12 req · 38% ctx*), never turned into dollars. Agent Usage adds a *Premium requests* line under Cost
-  (*14 today · 63 in the last 7 days*) once there are any, kept per session like the cost.
+  (*14 today · 63 in the last 7 days · 210 this month*) once there are any, kept per session like the cost, and
+  *Last month* adds last month's count.
 
 The estimate assumes that one AIU in Copilot's status line is one AI credit, at $0.01 a credit. GitHub doesn't document
 these fields, so it is a guide, not your bill. Copilot reports no usage windows, so Usage limits stays empty for it.
