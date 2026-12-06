@@ -28,10 +28,7 @@ internal sealed class AgentSessionLookup(string claudeDir, string copilotDir, IA
     /// <summary>The lookup for this machine: the CLIs' folders under the home folder (or where their variables move them), real processes.</summary>
     public static AgentSessionLookup ForThisMachine()
     {
-        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        string claude = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } c ? c : Path.Combine(home, ".claude");
-        string copilot = Environment.GetEnvironmentVariable("COPILOT_HOME") is { Length: > 0 } h ? h : Path.Combine(home, ".copilot");
-        return new AgentSessionLookup(claude, copilot, new MachineProcesses());
+        return new AgentSessionLookup(AgentSessionFiles.ClaudeHome(), AgentSessionFiles.CopilotHome(), new MachineProcesses());
     }
 
     /// <summary>The session the agent in front of the pane (<paramref name="foreground"/>) has open, or null. <paramref name="previous"/> is the last answer for it.</summary>

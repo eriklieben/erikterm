@@ -77,7 +77,8 @@ To show the model, cost and context use, make `erikterm cli statusline` Claude C
 To keep your own script, use `erikterm cli statusline --passthrough 'bash ~/.claude/statusline-command.sh'`. Outside
 erikterm the command just prints.
 
-The status line also reports the session id that [Resuming coding agents](sessions.md#resuming-coding-agents) uses.
+The status line also reports the session id that [Resuming coding agents](sessions.md#resuming-coding-agents) uses,
+and [Agent Sessions…](sessions.md#browsing-past-sessions) shows each session's recorded cost next to it.
 Claude Code and GitHub Copilot CLI don't need it for that: erikterm finds their session on its own.
 
 ### Agent usage
@@ -94,6 +95,10 @@ Claude Code and GitHub Copilot CLI don't need it for that: erikterm finds their 
 When a usage window reaches 80% and again at 95%, erikterm tells you once per window: in the
 [notification bar](notifications.md) (and on the desktop when you are away), and as a toast when you're looking at
 that agent's pane.
+
+To pick up an earlier session, **Agent Sessions…** (palette, `AgentSessions`) lists past Claude Code and Copilot CLI
+sessions of the focused pane's repository and resumes one in a split or a tab: see
+[Browsing past sessions](sessions.md#browsing-past-sessions).
 
 The daily totals are kept in `~/.local/state/erikterm/agent-usage.json` (on Windows `%LOCALAPPDATA%\erikterm`), readable
 only by you, for 13 months (400 days), so last month is always whole. It holds one record per day, so it stays small.

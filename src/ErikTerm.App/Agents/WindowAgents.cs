@@ -29,7 +29,7 @@ namespace ErikTerm.App.Agents;
 /// </para>
 /// TermWindow forwards its hook points here: tick, drawing, keys and mouse of the overview, actions and the IPC switch.
 /// </summary>
-internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProcess<TPane> process, Lock gate)
+internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProcess<TPane> process, Lock gate, WindowAgentSessions? history = null)
     where TPane : class, IAgentPane
 {
     private const int TickMs = 400;
@@ -56,23 +56,28 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     /// <summary>A pane's agent started a turn (idle, done or unknown to working): Agents/WindowAgentTurns.cs records the files.</summary>
     public Action<TPane>? TurnStarted { get; set; }
 
-    /// <summary>The overview or the Agent Usage panel is open.</summary>
-    public bool OverlayOpen => _overlay.IsOpen || _usage.IsOpen;
+    /// <summary>The overview, the Agent Usage panel or the Agent Sessions browser is open.</summary>
+    public bool OverlayOpen => _overlay.IsOpen || _usage.IsOpen || HistoryOpen;
+
+    private bool HistoryOpen => history?.IsOpen == true;
 
     public void CloseOverlay(long now)
     {
         _overlay.Close(now);
         _usage.Close(now);
+        history?.Close(now);
     }
 
     public void OverlayMouseMove(float x, float y, long now)
     {
-        if (_overlay.IsOpen) _overlay.HandleMouseMove(x, y, now);
+        if (HistoryOpen) history!.MouseMove(x, y, now);
+        else if (_overlay.IsOpen) _overlay.HandleMouseMove(x, y, now);
     }
 
     public void OverlayMouseDown(float x, float y, long now)
     {
-        if (_usage.IsOpen) _usage.Close(now); // read-only: a click anywhere closes it
+        if (HistoryOpen) history!.MouseDown(x, y, now);
+        else if (_usage.IsOpen) _usage.Close(now); // read-only: a click anywhere closes it
         else _overlay.HandleMouseDown(x, y, now);
     }
 
@@ -80,6 +85,15 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     {
         _overlay.Draw(dl, overlayTheme, area, now);
         _usage.Draw(dl, overlayTheme, area, now);
+        history?.Draw(dl, overlayTheme, area, now);
+    }
+
+    /// <summary>Hook from OnTextInput: typed text while the Agent Sessions browser is open goes to its filter.</summary>
+    public bool OverlayText(string text, long now)
+    {
+        if (!HistoryOpen) return false;
+        history!.Text(text, now);
+        return true;
     }
 
     // ---- Hooks ------------------------------------------------------------------------------------
@@ -172,7 +186,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     /// <summary>Hook from IsAnimating: badge fades (the working pulse is a timed wake, not animation).</summary>
     public bool IsAnimating(long now)
     {
-        if (_overlay.IsAnimating(now) || _usage.IsAnimating(now)) return true;
+        if (_overlay.IsAnimating(now) || _usage.IsAnimating(now) || history?.IsAnimating(now) == true) return true;
 #pragma warning disable S3267 // IsAnimating runs every frame: no LINQ iterator or closure here.
         foreach (var p in window.Layout.LeafList)
             if (p.Agent.CiAppear.IsAnimating(now)) return true; // a box with only the CI part slides in
@@ -838,6 +852,27 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         _overlayRefreshAt = now + 500;
     }
 
+    /// <summary>Hook from Execute: AgentSessions. Its own key closes it again.</summary>
+    public void OpenSessions()
+    {
+        if (history is null) return;
+        long now = Now;
+        if (history.IsOpen) { history.Close(now); return; }
+        window.CloseOverlaysForAgents(now);
+        _overlay.Close(now);
+        _usage.Close(now);
+        var rows = process.AgentRows();
+        history.JumpToOpen = id =>
+        {
+            var row = process.AgentRows().FirstOrDefault(r => r.Pane.Agent.SessionId == id);
+            if (row is null) return false;
+            process.JumpToAgentPane(row.Pane);
+            return true;
+        };
+        var ledger = process.Usage.Ledger;
+        history.Open(window.Focused.KnownDirectory, rows.Select(r => r.Pane.Agent.SessionId).OfType<string>(), ledger.Session, now);
+    }
+
     /// <summary>What the Agent Usage panel shows: every window's agents, the days' and months' totals and the usage windows.</summary>
     private AgentUsageView UsageView()
     {
@@ -856,6 +891,12 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     {
         if (!OverlayOpen) return false;
         string? action = KeyNames.Chord(key, mod) is { } chord && process.Keys.TryGetValue(chord, out var a) ? a.Name : null;
+        if (HistoryOpen)
+        {
+            if (action == "AgentSessions") history!.Close(now);
+            else history!.Key(key, mod, now);
+            return true; // the browser decides whether the key's text event is wanted (its filter)
+        }
         if (_usage.IsOpen)
         {
             if (action == "AgentUsage" || key == Sdl.K_ESCAPE || key is Sdl.K_RETURN or Sdl.K_KP_ENTER) _usage.Close(now);
@@ -959,6 +1000,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     {
         add("Agents", "Agents…", Icons.Sparkle, "AgentsOverview", () => process.Settings.AgentStatus);
         add("Agents", "Agent Usage", Icons.Graph, "AgentUsage", null);
+        if (history is not null) add("Agents", "Agent Sessions…", Icons.History, "AgentSessions", null);
         add("Agents", "Agent Status: Expand or Collapse", Icons.ChevronDown, "ToggleAgentStatus",
             () => (process.Settings.AgentStatus && window.Focused.Agent.Active) || window.Focused.Agent.Ci is { Shows: true });
         add("Agents", "Agent Status: Show or Hide", Icons.Eye, "ToggleAgentStatusShown", () => process.Settings.AgentStatus);

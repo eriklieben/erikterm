@@ -42,7 +42,7 @@ namespace ErikTerm.App;
 #pragma warning disable S6640 // Native interop: SDL returns window sizes and event text through pointers.
 internal sealed unsafe class TermWindow
     : IWindowHost, ITabSwitcherWindow<Tab>, ITabColorWindow<Tab>, IPaneSearchWindow<Pane>, IVimWindow<Pane>, IAccessibleWindow,
-      IAgentWindow<Pane>, IAgentResumeWindow<Pane>, ITeammateWindow<Pane>, IWorktreeWindow<Pane>, INotificationWindow, IOutputAlertWindow, // the feature classes' side: end of this file
+      IAgentWindow<Pane>, IAgentResumeWindow<Pane>, IAgentSessionsWindow, ITeammateWindow<Pane>, IWorktreeWindow<Pane>, INotificationWindow, IOutputAlertWindow, // the feature classes' side: end of this file
       ILinkWindow, IReviewWindow, IRecentWindow, ITmuxWindow, IIpcWindow, IPaneLauncher, IPaneInput, IScreensaverWindow
 #pragma warning restore S6640
 {
@@ -248,7 +248,7 @@ internal sealed unsafe class TermWindow
         _outputAlerts = new WindowOutputAlerts(this);
         _vim = new WindowVim<Pane>(this, app, _search, _lock);
         _worktrees = new WindowWorktrees<Pane>(this, app, _lock);
-        _agents = new WindowAgents<Pane>(this, app, _lock);
+        _agents = new WindowAgents<Pane>(this, app, _lock, new WindowAgentSessions(this, AgentSessionCatalog.Process, ResumedSessions.Process));
         _agentResume = new WindowAgentResume<Pane>(this, ResumedSessions.Process);
         _paneSearch = new WindowPaneSearch<Pane>(this, _lock);
         _teammates = new WindowTeammates<Pane>(this);
@@ -1243,7 +1243,7 @@ internal sealed unsafe class TermWindow
         if (SuppressText) { SuppressText = false; return; }
         if (text.Length == 0) return;
         if (_tabSwitcher.IsOpen) { _tabSwitcher.HandleText(text, now); _redraw = true; return; } // Tabs/WindowTabSwitcher.cs
-        if (_worktrees.TextInput(text, now) || _paneSearch.TextInput(text, now)) return; // Worktrees/WindowWorktrees.cs, Search/WindowPaneSearch.cs
+        if (_worktrees.TextInput(text, now) || _paneSearch.TextInput(text, now) || _agents.OverlayText(text, now)) return; // Worktrees/WindowWorktrees.cs, Search/WindowPaneSearch.cs, the Agent Sessions filter
         if (_palette.IsOpen) { _palette.HandleText(text, now); return; }
         if (_paneSelect.IsOpen || _menu.IsOpen || _quickSelect.IsOpen || _about.IsOpen || _agents.OverlayOpen || _notifications.IsPanelOpen) return;
         if (_vim.TextInput(text)) return; // Vim/WindowVim.cs
@@ -2118,6 +2118,7 @@ internal sealed unsafe class TermWindow
         {
             case "AgentsOverview": _agents.OpenOverview(); break;
             case "AgentUsage": _agents.OpenUsage(); break;
+            case "AgentSessions": _agents.OpenSessions(); break; // Agents/WindowAgentSessions.cs
             case "ToggleAgentStatus": _agents.ToggleBox(_focused); break; // the corner box (Ui/AgentCornerBox.cs)
             case "ToggleAgentStatusShown": _agents.ToggleBoxesShown(); break;
             default: _agents.OpenSend(); break;
@@ -2770,6 +2771,28 @@ internal sealed unsafe class TermWindow
         pane.LaunchedAgent = argv; // one launch: Restart Pane gives a shell, and restore_programs won't re-run it
         pane.WorktreeLaunch = plan;
         return true;
+    }
+
+    // ---- IAgentSessionsWindow (Agents/WindowAgentSessions.cs) ----
+
+    bool IAgentSessionsWindow.AgentProgramFound(string program) => ((IAgentResumeWindow<Pane>)this).AgentProgramFound(program);
+
+    /// <summary>The resumed agent as the pane's own program, then a shell: like a worktree launch, Restart Pane gives the shell.</summary>
+    string? IAgentSessionsWindow.ResumeSession(string[] argv, string directory, string title, bool newTab)
+    {
+        string[] shell = DefaultShellArgv();
+        var plan = new WorktreeLaunchPlan(null, argv, shell, place: "this directory");
+        void Adopt(Pane pane)
+        {
+            pane.LaunchArgv = shell;
+            pane.LaunchCwd = directory;
+            pane.LaunchedAgent = argv; // one launch: restore_programs won't run it again
+            pane.WorktreeLaunch = plan;
+        }
+        if (newTab) return _launches.OpenLaunchTab(new WorktreeTabLaunch(title, plan.First, directory, null, Background: false), Adopt);
+        if (_launches.OpenLaunchSplit(plan.First, directory, focus: true, null) is not { } split) return "the split couldn't open";
+        Adopt(split);
+        return null;
     }
 
     // ---- ITeammateWindow (Teammates/WindowTeammates.cs) ----

@@ -85,3 +85,27 @@ the click starts it in one of them and says which it skipped.
 `codex resume ID`, …) in its pane; your shell comes back when it exits. ✕ dismisses the offer. Panes whose directory
 is gone, or that run something else by then, are skipped. The agent must be on erikterm's `PATH` (on Windows, a real
 `.exe`, not an npm `.cmd` shim). Aider has no session to resume.
+
+### Browsing past sessions
+
+**Agent Sessions…** (palette; the `AgentSessions` action, unbound by default) lists the Claude Code and GitHub Copilot
+CLI sessions on this machine, newest first, also ones erikterm never ran: when each was last active, its title, the
+agent, the folder, the model, and the cost when erikterm [recorded it](coding-agents.md#agent-usage).
+
+- **Scope**: the focused pane's repository, its worktrees included (outside a repository: its folder and below).
+  `Tab` switches to every folder and back.
+- **Title**: the one the agent keeps as metadata: Claude Code's `/rename` title, else the title it generates, else an
+  older summary record; Copilot CLI's session name. A session without one is named after its folder.
+- **Keys**: `↑`/`↓` (and `PgUp`/`PgDn`) move. Typing, or `/` first, filters by title and folder; `Backspace` edits
+  the filter. `d` shows the details (session id, folder, start, last activity, model, cost and file). `Esc` closes
+  the details, then the filter, then the list.
+- **Resuming**: `Enter` (or a click) starts the agent's resume command (`claude --resume ID`, `copilot --resume=ID`)
+  in a new split in the session's folder, `Shift+Enter` in a new tab named after it. Your shell comes back when the
+  agent exits. A session that is open in a pane right now (marked *open*) is shown instead of started twice. A
+  session whose folder is gone (a removed worktree) is dimmed and can't be resumed there.
+
+The list is read in the background while a spinner turns; the files are read again only when their time or size
+changed, so the list opens at once the next time. Of Claude Code's transcripts (`~/.claude/projects/*/ID.jsonl`) only
+the first 16 KB and the last 96 KB are read, and of those only the folder, times, title records and model; Copilot
+CLI's `workspace.yaml` gives the folder, name and times. Filtering searches titles and folders, never the
+conversation, which erikterm doesn't read.
