@@ -338,7 +338,8 @@ internal sealed class GitHubInbox(Func<string[], ToolResult>? gh = null, Func<lo
             int cost = " repo:".Length + repo.Length;
             if (batch is null || used + cost > room)
             {
-                batches.Add(batch = []);
+                batch = [];
+                batches.Add(batch);
                 used = 0;
             }
             batch.Add(repo);
@@ -399,16 +400,7 @@ internal sealed class GitHubInbox(Func<string[], ToolResult>? gh = null, Func<lo
             var bySection = new Dictionary<string, List<InboxItem>>(StringComparer.Ordinal);
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var search in data.EnumerateObject())
-            {
-                if (SectionOfAlias(search.Name) is not { } section) continue;
-                if (!search.Value.TryGetProperty("nodes", out var nodes) || nodes.ValueKind != JsonValueKind.Array) continue;
-                foreach (var node in nodes.EnumerateArray())
-                {
-                    if (ItemOf(node, section) is not { } item || !seen.Add(section + " " + item.Repo + "#" + item.Number)) continue;
-                    if (!bySection.TryGetValue(section, out var list)) bySection[section] = list = [];
-                    list.Add(item);
-                }
-            }
+                if (SectionOfAlias(search.Name) is { } section) AddSearch(search.Value, section, bySection, seen);
             var items = new List<InboxItem>();
             foreach (string section in InboxSection.All)
             {
@@ -419,6 +411,22 @@ internal sealed class GitHubInbox(Func<string[], ToolResult>? gh = null, Func<lo
             return items;
         }
         catch (JsonException) { return null; }
+    }
+
+    /// <summary>One search's nodes into their section's list, each item once.</summary>
+    private static void AddSearch(JsonElement search, string section, Dictionary<string, List<InboxItem>> bySection, HashSet<string> seen)
+    {
+        if (!search.TryGetProperty("nodes", out var nodes) || nodes.ValueKind != JsonValueKind.Array) return;
+        foreach (var node in nodes.EnumerateArray())
+        {
+            if (ItemOf(node, section) is not { } item || !seen.Add(section + " " + item.Repo + "#" + item.Number)) continue;
+            if (!bySection.TryGetValue(section, out var list))
+            {
+                list = [];
+                bySection[section] = list;
+            }
+            list.Add(item);
+        }
     }
 
     private static string? SectionOfAlias(string alias) => alias.Length < 2 || !char.IsAsciiDigit(alias[1]) ? null : alias[0] switch

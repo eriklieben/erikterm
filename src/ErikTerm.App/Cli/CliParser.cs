@@ -12,7 +12,7 @@ internal sealed class CliInvocation
     /// <summary>--socket; null = $ERIKTERM_SOCKET or discovery.</summary>
     public string? Socket { get; init; }
     /// <summary>list --format: "table" or "json".</summary>
-    public string Format { get; init; } = "table";
+    public string Format { get; init; } = CliParser.TableFormat;
     /// <summary>send-text without TEXT: the text comes from stdin.</summary>
     public bool ReadStdin { get; init; }
     public bool Help { get; init; }
@@ -33,6 +33,7 @@ internal static class CliParser
     private const string TabIdOption = "tab-id";
     private const string WindowIdOption = "window-id";
     private const string FormatOption = "format";
+    internal const string TableFormat = "table";
     private const string StateOption = "state";
     private const string RightOption = "right";
     private const string HorizontalOption = "horizontal";
@@ -132,7 +133,7 @@ internal static class CliParser
         public readonly Dictionary<string, string?> Flags = new(StringComparer.Ordinal);
         public readonly List<string> Positionals = [];
         public string[]? Program;
-        public string Format = "table";
+        public string Format = TableFormat;
         public bool ReadStdin;
 
         public bool Has(string name) => Flags.ContainsKey(name);
@@ -272,8 +273,8 @@ internal static class CliParser
 
     private static void FillFormat(CommandLine line, IpcRequest _)
     {
-        line.Format = line.Value(FormatOption) ?? "table";
-        if (line.Format is not ("table" or "json")) throw new CliUsageException($"--format: expected table or json, got '{line.Format}'");
+        line.Format = line.Value(FormatOption) ?? TableFormat;
+        if (line.Format is not (TableFormat or "json")) throw new CliUsageException($"--format: expected table or json, got '{line.Format}'");
     }
 
     /// <summary>inbox --format text|json (table is taken for text, like list and agents).</summary>
@@ -282,7 +283,7 @@ internal static class CliParser
         string format = line.Value(FormatOption) ?? "text";
         line.Format = format switch
         {
-            "text" or "table" => "table",
+            "text" or TableFormat => TableFormat,
             "json" => "json",
             _ => throw new CliUsageException($"--format: expected text or json, got '{format}'"),
         };
