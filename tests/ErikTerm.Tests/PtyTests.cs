@@ -186,7 +186,12 @@ public class PtyTests
         await Assert.That(output).EndsWith("got-now\r\n");
     }
 
-    private const string ShiftUp = "E[16;42;0;0;0;1_"; // ResizeNudge.ShiftUp, its ESC shown as E by tr
+    /// <summary>A Unix pty that settles resizes the way Windows does for a child on the MSYS2 runtime (ResizeNudge).</summary>
+    private static Pty.Pty NudgedShell(string script, bool msys = true, bool holdStartupInput = false) => Pty.Pty.Spawn(new PtyOptions
+    {
+        Program = "/bin/sh",
+        Arguments = ["sh", "-c", script],
+    }, holdStartupInput, nudgeResizes: true, readsThroughMsys: () => msys);
 
     /// <summary><see cref="RunToEnd(Pty.Pty)"/>, hanging the child up after 10 s: a child waiting for bytes that never come fails the test.</summary>
     private static async Task<string> RunToEndWithin10s(Pty.Pty pty)
@@ -197,14 +202,11 @@ public class PtyTests
     }
 
     [Test]
-    public async Task AResizeIsFollowedByANudgePerResizeAheadOfWhatIsTyped()
+    public async Task AChildThatDidNotRedrawAfterResizesGetsOneNulAheadOfWhatIsTyped()
     {
-        // Arrange: what Windows does for every pane (ResizeNudge), here on a Unix pty; raw, so the bytes arrive as sent.
-        using var pty = Pty.Pty.Spawn(new PtyOptions
-        {
-            Program = "/bin/sh",
-            Arguments = ["sh", "-c", "stty raw -echo; printf R; head -c 34 | tr '\\033' E"],
-        }, holdStartupInput: false, nudgeResizes: true);
+        // Arrange: a child that stays quiet after a resize, as one stuck in the runtime's discarding read does; raw, so
+        // the bytes arrive as sent (tr shows the NUL as N).
+        using var pty = NudgedShell("stty raw -echo; printf R; head -c 3 | tr '\\000' N");
         bool ready = await ReadUntil(pty, "R");
 
         // Act: two resizes, then keys typed at once.
@@ -214,30 +216,62 @@ public class PtyTests
         bool heldAfterResize = pty.HoldingInput;
         string output = await RunToEndWithin10s(pty);
 
-        // Assert: the keys waited for the two key-ups, so a swallowed record is a nudge, never "a".
+        // Assert: one NUL for the burst, then the keys, so a swallowed record is the NUL, never "a".
         await Assert.That(ready).IsTrue();
         await Assert.That(heldAfterResize).IsTrue();
-        await Assert.That(output).IsEqualTo(ShiftUp + ShiftUp + "ab");
+        await Assert.That(output).IsEqualTo("Nab");
         await Assert.That(pty.HoldingInput).IsFalse();
     }
 
     [Test]
-    public async Task AResizeWhileTheChildStartsSendsTheNudgeAndKeepsTheInputForThePrompt()
+    public async Task AChildThatRedrawsAfterAResizeGetsNoNul()
+    {
+        // Arrange: a child that keeps writing, as a shell that took the resize redraws its prompt.
+        using var pty = NudgedShell("stty raw -echo; printf R; (while :; do printf .; sleep 0.02; done) & head -c 2 | tr '\\000' N; kill $!");
+        bool ready = await ReadUntil(pty, "R");
+
+        // Act
+        pty.Resize(100, 30);
+        pty.Write("ab"u8);
+        string output = await RunToEndWithin10s(pty);
+
+        // Assert: only the typed keys, after the wait.
+        await Assert.That(ready).IsTrue();
+        await Assert.That(output.Replace(".", "")).IsEqualTo("ab");
+    }
+
+    [Test]
+    public async Task AChildNotOnTheMsysRuntimeGetsNoNul()
+    {
+        // Arrange: cmd, PowerShell and other native console programs don't lose a key after a resize.
+        using var pty = NudgedShell("stty raw -echo; printf R; head -c 2 | tr '\\000' N", msys: false);
+        bool ready = await ReadUntil(pty, "R");
+
+        // Act
+        pty.Resize(100, 30);
+        pty.Write("ab"u8);
+        bool held = pty.HoldingInput;
+        string output = await RunToEndWithin10s(pty);
+
+        // Assert: the keys still wait for the resize to settle, and come alone.
+        await Assert.That(ready).IsTrue();
+        await Assert.That(held).IsTrue();
+        await Assert.That(output).IsEqualTo("ab");
+    }
+
+    [Test]
+    public async Task AResizeWhileTheChildStartsSendsTheNulAndKeepsTheInputForThePrompt()
     {
         // Arrange: input typed into a starting child, then a resize (a split right after the pane opened).
-        using var pty = Pty.Pty.Spawn(new PtyOptions
-        {
-            Program = "/bin/sh",
-            Arguments = ["sh", "-c", "stty raw -echo; sleep 0.4; printf 'ready$ '; head -c 18 | tr '\\033' E"],
-        }, holdStartupInput: true, nudgeResizes: true);
+        using var pty = NudgedShell("stty raw -echo; sleep 0.4; printf 'ready$ '; head -c 3 | tr '\\000' N", holdStartupInput: true);
 
         // Act
         pty.Write("ab"u8);
         pty.Resize(100, 30);
         string output = await RunToEndWithin10s(pty);
 
-        // Assert: the nudge first, the typed keys after it, once the prompt was up.
-        await Assert.That(output).IsEqualTo("ready$ " + ShiftUp + "ab");
+        // Assert: the NUL first (the child was quiet when the resize settled), the typed keys after it, once the prompt was up.
+        await Assert.That(output).IsEqualTo("ready$ Nab");
         await Assert.That(pty.HoldingInput).IsFalse();
     }
 

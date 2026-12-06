@@ -3,40 +3,68 @@ using ErikTerm.Pty;
 
 namespace ErikTerm.Tests;
 
-/// <summary>What a Windows child gets after a resize, so a key the MSYS2 runtime swallows isn't a typed one (Pty/ResizeNudge.cs).</summary>
+/// <summary>When a Windows child gets a NUL after a resize, so a key the MSYS2 runtime swallows isn't a typed one (Pty/ResizeNudge.cs).</summary>
 public class ResizeNudgeTests
 {
     [Test]
-    public async Task EachResizeGetsAShiftKeyUpInWin32InputMode()
+    [Arguments("\e[6n")]
+    [Arguments("\e[3;3H")]
+    [Arguments("\e[6n\e[12;40H")]
+    [Arguments("\e[")]
+    [Arguments("\e[12;4")]
+    [Arguments("")]
+    public async Task WhatConPtyWritesForAResizeIsNotTheChildAnswering(string output)
     {
-        // Arrange
-        const string shiftUp = "\e[16;42;0;0;0;1_";
-
-        // Act
-        string two = Encoding.ASCII.GetString(ResizeNudge.For(2));
+        // Act: ConPTY asks where the cursor is and puts it back; a sequence may be cut off at the end of a read.
+        bool child = ResizeNudge.IsChildOutput(Encoding.ASCII.GetBytes(output));
 
         // Assert
-        await Assert.That(Encoding.ASCII.GetString(ResizeNudge.ShiftUp)).IsEqualTo(shiftUp);
-        await Assert.That(two).IsEqualTo(shiftUp + shiftUp);
+        await Assert.That(child).IsFalse();
     }
 
     [Test]
-    public async Task NoResizesNeedNoNudge()
+    [Arguments("\r")]
+    [Arguments("\e[K")]
+    [Arguments("\r\e[K\r$ ")]
+    [Arguments("\e[6n$ ")]
+    [Arguments("\e[?25l")]
+    [Arguments("\eM")]
+    public async Task AShellRedrawingItsPromptIsTheChildAnswering(string output)
     {
-        // Act
-        byte[] none = ResizeNudge.For(0);
+        // Act: sh's SIGWINCH redraw, other sequences, text after ConPTY's own.
+        bool child = ResizeNudge.IsChildOutput(Encoding.ASCII.GetBytes(output));
 
         // Assert
-        await Assert.That(none.Length).IsEqualTo(0);
+        await Assert.That(child).IsTrue();
     }
 
     [Test]
-    public async Task AWindowDragIsCappedAtAFewDozen()
+    [Arguments(@"C:\Program Files\Git\usr\bin\sh.exe", @"C:\Program Files\Git\usr\bin\msys-2.0.dll", true)]
+    [Arguments(@"C:\msys64\usr\bin\vim.exe", @"C:\msys64\usr\bin\msys-2.0.dll", true)]
+    [Arguments(@"C:\cygwin64\bin\bash.exe", @"C:\cygwin64\bin\cygwin1.dll", true)]
+    [Arguments(@"C:\Program Files\Git\mingw64\bin\git.exe", @"C:\Program Files\Git\usr\bin\msys-2.0.dll", false)]
+    [Arguments(@"C:\Program Files\PowerShell\7\pwsh.exe", @"C:\Program Files\Git\usr\bin\msys-2.0.dll", false)]
+    public async Task TheMsysRuntimeIsTheDllNextToTheProgram(string program, string existing, bool expected)
     {
+        // Arrange: only one file exists.
+        bool Exists(string path) => path == existing;
+
         // Act
-        byte[] drag = ResizeNudge.For(500);
+        bool msys = ResizeNudge.IsMsysRuntime(program, Exists);
 
         // Assert
-        await Assert.That(drag.Length).IsEqualTo(ResizeNudge.MaxPerBurst * ResizeNudge.ShiftUp.Length);
+        await Assert.That(msys).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task AnUnknownProgramIsNotOnTheRuntime()
+    {
+        // Act
+        bool none = ResizeNudge.IsMsysRuntime(null, _ => true);
+        bool bare = ResizeNudge.IsMsysRuntime("sh.exe", _ => true);
+
+        // Assert
+        await Assert.That(none).IsFalse();
+        await Assert.That(bare).IsFalse();
     }
 }
