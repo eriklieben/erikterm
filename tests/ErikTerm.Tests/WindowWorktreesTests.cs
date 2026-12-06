@@ -568,6 +568,45 @@ public class WindowWorktreesTests
         return (request, error);
     }
 
+    private static (WorktreeRequest? Request, string? Error) PlanLinked(IpcRequest r, GitHubItem linked)
+    {
+        var context = new CliWorktreeContext([Agent, Promptless], ["sh", "-l"], command => "/bin/" + command, "../{repo}.worktrees/{name}", null, linked);
+        var request = WindowWorktrees<FakePane>.PlanCliWorktree(r, PlanRepo, "/src/repo", in context, out string? error);
+        return (request, error);
+    }
+
+    [Test]
+    public async Task APlanForAnIssueTakesItsPromptAndBranch()
+    {
+        // Arrange
+        var issue = new GitHubItem(GitHubItemKind.Issue, 12, "Crash on empty config", "It crashes.", "https://github.com/o/r/issues/12", "open");
+
+        // Act
+        var (request, error) = PlanLinked(new IpcRequest { Agent = "ag", Prompt = "and add a test", Issue = 12 }, issue);
+
+        // Assert
+        await Assert.That(error).IsNull();
+        await Assert.That(request!.Branch).IsEqualTo("12-crash-on-empty-config");
+        await Assert.That(request.AgentArgv[^1]).IsEqualTo("Fix #12: Crash on empty config. The issue says: It crashes. and add a test");
+        await Assert.That(request.PullRequest).IsNull();
+    }
+
+    [Test]
+    public async Task APlanForAPullRequestChecksOutItsBranch()
+    {
+        // Arrange
+        var pr = new GitHubItem(GitHubItemKind.PullRequest, 45, "Add it", "", "https://github.com/o/r/pull/45", "OPEN", "feat/add-it");
+
+        // Act
+        var (request, error) = PlanLinked(new IpcRequest { PullRequest = 45 }, pr);
+
+        // Assert
+        await Assert.That(error).IsNull();
+        await Assert.That(request!.Branch).IsEqualTo("feat/add-it");
+        await Assert.That(request.PullRequest!.HeadBranch).IsEqualTo("feat/add-it");
+        await Assert.That(request.AgentArgv).IsEmpty();
+    }
+
     [Test]
     public async Task APlanWithoutAgentHasNoAgentArgv()
     {

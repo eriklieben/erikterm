@@ -160,26 +160,10 @@ internal static class RepoBadge
                 {
                     var m = dl.MetricsFor(px);
                     float cy = p.Baseline - m.Ascender + m.Height / 2;
-                    Spinner(dl, x + size / 2, cy, size / 2, th.Warning, p.Alpha, p.Spin);
+                    Spinner.DrawEm(dl, th, x + size / 2, cy, px, th.Warning, p.Alpha, p.Spin);
                 }
                 return size + th.S(1);
             default: return 0;
-        }
-    }
-
-    /// <summary>Eight dots on a circle; the bright one walks around (10 steps/s). <paramref name="now"/> = 0 draws it still.</summary>
-    public static void Spinner(DrawList dl, float cx, float cy, float radius, uint rgb, float a, long now)
-    {
-        int head = (int)(now / 100 % 8);
-        float dot = MathF.Max(2.5f, radius * 0.5f);
-        float r = radius - dot / 2;
-        for (int i = 0; i < 8; i++)
-        {
-            float angle = i * MathF.PI / 4 - MathF.PI / 2;
-            int age = (head - i + 8) % 8;
-            float alpha = 1f - age * 0.11f;
-            if (now == 0) alpha = i % 2 == 0 ? 0.9f : 0.35f;
-            dl.RoundRect(new RectF(cx + MathF.Cos(angle) * r - dot / 2, cy + MathF.Sin(angle) * r - dot / 2, dot, dot), dot / 2, rgb, a * alpha);
         }
     }
 

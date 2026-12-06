@@ -41,6 +41,89 @@ public class AgentWorktreeOverlayTests
         public TextInput Focused => Form.Field(Form.Focus);
     }
 
+    private static readonly GitHubItem Issue = new(GitHubItemKind.Issue, 12, "Crash on empty config", "It crashes.", "https://github.com/o/r/issues/12", "open");
+
+    /// <summary>Records each #N the overlay asks to look up; the test answers through the form.</summary>
+    private static List<int> Asks(Harness h)
+    {
+        var asked = new List<int>();
+        h.Overlay.Resolve = (_, number) => asked.Add(number);
+        return asked;
+    }
+
+    [Test]
+    public async Task AReferenceIsLookedUpOnceTypingStops()
+    {
+        // Arrange
+        var h = new Harness();
+        var asked = Asks(h);
+        h.Overlay.HandleText("#12", 1000);
+
+        // Act
+        h.Overlay.Tick(1500);
+        int early = asked.Count;
+        h.Overlay.Tick(5000);
+
+        // Assert
+        await Assert.That(early).IsEqualTo(0);
+        await Assert.That(asked).IsEquivalentTo([12]);
+        await Assert.That(h.Form.Resolving).IsTrue();
+    }
+
+    [Test]
+    public async Task TabLooksUpInsteadOfCyclingTheAgent()
+    {
+        // Arrange
+        var h = new Harness();
+        var asked = Asks(h);
+        h.Type("#12");
+        var agent = h.Form.AgentIndex;
+
+        // Act
+        h.Key(Sdl.K_TAB);
+
+        // Assert
+        await Assert.That(asked).IsEquivalentTo([12]);
+        await Assert.That(h.Form.AgentIndex).IsEqualTo(agent);
+    }
+
+    [Test]
+    public async Task LeavingThePromptLooksItUp()
+    {
+        // Arrange
+        var h = new Harness();
+        var asked = Asks(h);
+        h.Type("#12 and a test");
+
+        // Act
+        h.Key(Sdl.K_DOWN);
+
+        // Assert
+        await Assert.That(asked).IsEquivalentTo([12]);
+        await Assert.That(h.Form.Focus).IsEqualTo(WorktreeField.Arguments);
+    }
+
+    [Test]
+    public async Task EnterLooksUpFirstAndLaunchesOnceItResolved()
+    {
+        // Arrange
+        var h = new Harness();
+        var asked = Asks(h);
+        h.Type("#12");
+
+        // Act
+        h.Key(Sdl.K_RETURN);
+        int whileLooking = h.Launches.Count;
+        h.Form.CompleteLookup(12, Issue, null);
+        h.Key(Sdl.K_RETURN);
+
+        // Assert
+        await Assert.That(asked).IsEquivalentTo([12]);
+        await Assert.That(whileLooking).IsEqualTo(0);
+        await Assert.That(h.Launches.Count).IsEqualTo(1);
+        await Assert.That(h.Launches[0].Request.Branch).IsEqualTo("12-crash-on-empty-config");
+    }
+
     [Test]
     public async Task TypingGoesIntoThePromptAndNamesTheBranch()
     {

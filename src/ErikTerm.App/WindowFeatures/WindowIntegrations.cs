@@ -34,8 +34,11 @@ internal sealed class WindowIntegrations(
     private int _badgeEpoch;           // bumped when settings change every badge (WindowGitHub.AuthEpoch: gh availability)
     private long _spinnerFrameAt;
     private object? _integrationSettings; // the Settings instance the badges were built with
+    private bool _spinnerTurns = true; // animations on: the pending-CI ring turns (else it stands still)
 
     private const int ScanMs = 250, PillMs = 4000;
+    /// <summary>The pending-CI ring's frame time: about 30 frames a second, smooth for one turn a second.</summary>
+    private const int SpinFrameMs = 33;
 
     private int BadgeEpoch => _badgeEpoch + github.AuthEpoch;
 
@@ -53,10 +56,12 @@ internal sealed class WindowIntegrations(
             Scan(now);
         }
         TickPills(now, settings.GitStatus, mouseX, mouseY, settings.AnimationDurationMs);
-        // Pending CI: the spinner steps ten times a second while it is on screen and the window has focus.
-        if (windowFocused && now >= _spinnerFrameAt && SpinnerVisible(tabBarShown, settings.GitStatus, focused))
+        // Pending CI: the ring spinner turns at about 30 frames a second while it is on screen and the window has focus; with
+        // animations off (or reduced motion) it stands still, so nothing is redrawn for it.
+        _spinnerTurns = settings.AnimationDurationMs > 0;
+        if (windowFocused && _spinnerTurns && now >= _spinnerFrameAt && SpinnerVisible(tabBarShown, settings.GitStatus, focused))
         {
-            _spinnerFrameAt = now + 100;
+            _spinnerFrameAt = now + SpinFrameMs;
             window.Redraw();
         }
     }
@@ -68,7 +73,7 @@ internal sealed class WindowIntegrations(
         if (scan.Jobs.Busy) ms = 60;
         foreach (var tr in scan.Tracks.All.Values)
             if (tr.Pill.Target > 0 && tr.PillUntil > now) ms = (int)Math.Min(ms, tr.PillUntil - now + 1);
-        if (windowFocused && SpinnerVisible(tabBarShown, gitStatus, focused)) ms = (int)Math.Min(ms, Math.Max(1, _spinnerFrameAt - now));
+        if (windowFocused && _spinnerTurns && SpinnerVisible(tabBarShown, gitStatus, focused)) ms = (int)Math.Min(ms, Math.Max(1, _spinnerFrameAt - now));
         return ms;
     }
 

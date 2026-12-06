@@ -87,10 +87,12 @@ internal static class CliParser
                                                       report an agent's state (for Claude Code hooks; --hook-input
                                                       reads the hook's JSON from stdin for the message)
           new-worktree [--cwd DIR] [--branch NAME] [--base REF] [--agent KEY [--prompt TEXT] [--agent-args ARGS]]
-                       [--tab|--split] [--background] [--pane-id ID] [--window-id ID]
+                       [--issue N | --pr N] [--tab|--split] [--background] [--pane-id ID] [--window-id ID]
                                                       create a git worktree and open it like New Agent Worktree (a shell
                                                       without --agent); looks in --cwd, else the pane given by --pane-id,
-                                                      else this directory; prints the new pane id
+                                                      else this directory; prints the new pane id. --issue N: the prompt
+                                                      and branch come from GitHub issue N; --pr N: check out PR N's
+                                                      branch (looked up with gh)
           wait-for-state [--pane-id ID] --state STATE[,STATE...] [--timeout DURATION]
                                                       block until the pane's agent is idle, working, waiting, done or
                                                       none, or the pane's program is gone (exit); prints the state.
@@ -107,7 +109,7 @@ internal static class CliParser
 
     private static readonly HashSet<string> ValueFlags =
         ["socket", PaneIdOption, "percent", "cwd", "start-line", "end-line", "amount", "tab-index", "tab-relative", TabIdOption, FormatOption, WindowIdOption,
-         StateOption, "message", "kind", "passthrough", "with", "branch", "base", "agent", "prompt", "agent-args", "timeout"];
+         StateOption, "message", "kind", "passthrough", "with", "branch", "base", "agent", "prompt", "agent-args", "issue", "pr", "timeout"];
 
     private static readonly HashSet<string> BoolFlags =
         ["left", RightOption, "top", "bottom", HorizontalOption, "no-paste", "escapes", "zoom", "unzoom", "toggle", "help", "new-window", "hook-input",
@@ -168,7 +170,7 @@ internal static class CliParser
         ["rotate-panes"] = new([PaneIdOption, TabIdOption, "counter-clockwise"], 0, 0, false, FillRotate),
         ["select-layout"] = new([PaneIdOption, TabIdOption], 1, 1, false, FillLayout),
         ["move-pane-to-new-tab"] = new([PaneIdOption], 0, 0, false, null),
-        ["new-worktree"] = new([PaneIdOption, WindowIdOption, "cwd", "branch", "base", "agent", "prompt", "agent-args", "tab", SplitOption, "background"], 0, 0, false, FillNewWorktree),
+        ["new-worktree"] = new([PaneIdOption, WindowIdOption, "cwd", "branch", "base", "agent", "prompt", "agent-args", "issue", "pr", "tab", SplitOption, "background"], 0, 0, false, FillNewWorktree),
         ["wait-for-state"] = new([PaneIdOption, StateOption, "timeout"], 0, 1, false, FillWaitForState),
     };
 
@@ -388,8 +390,19 @@ internal static class CliParser
         if (r.Agent is null && (r.Prompt ?? r.AgentArguments) is not null) throw new CliUsageException("--prompt and --agent-args need --agent");
         r.Branch = line.Value("branch");
         r.Base = line.Value("base");
+        FillReference(line, r);
         r.NoFocus = line.Has("background");
         r.Cwd = CwdFlag(line.Flags) ?? (line.Has(PaneIdOption) ? null : CallerDirectory());
+    }
+
+    /// <summary>--issue N or --pr N: one of them, a positive number; a PR brings its own branch and base.</summary>
+    private static void FillReference(CommandLine line, IpcRequest r)
+    {
+        r.Issue = line.Int("issue");
+        r.PullRequest = line.Int("pr");
+        if (r.Issue is not null && r.PullRequest is not null) throw new CliUsageException("give only one of --issue, --pr");
+        if (r.Issue is <= 0 || r.PullRequest is <= 0) throw new CliUsageException("--issue and --pr take an issue or pull request number");
+        if (r.PullRequest is not null && (r.Branch ?? r.Base) is not null) throw new CliUsageException("--pr checks out the pull request's branch: leave out --branch and --base");
     }
 
     /// <summary>Where the command was run; null when that directory is gone (the target pane's is used instead).</summary>
