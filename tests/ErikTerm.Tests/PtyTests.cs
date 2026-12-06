@@ -271,7 +271,9 @@ public class PtyTests
         // Arrange: input typed into a starting child, then a resize (a split right after the pane opened). The child
         // prints nothing until the first byte reaches it, so it is quiet when the resize settles however late the
         // settle timer runs (a prompt printed before it counts as a redraw, and then rightly gets no NUL).
-        using var pty = NudgedShell("stty raw -echo; head -c 1 | tr '\\000' N; printf 'ready$ '; printf '[%s]' \"$(head -c 2)\"", holdStartupInput: true);
+        // dd reads one byte at a time: head would take all that is waiting and keep one (a child slower to start than
+        // the startup hold finds the NUL and the keys together).
+        using var pty = NudgedShell("stty raw -echo; dd bs=1 count=1 2>/dev/null | tr '\\000' N; printf 'ready$ '; printf '[%s]' \"$(dd bs=1 count=2 2>/dev/null)\"", holdStartupInput: true);
 
         // Act
         pty.Write("ab"u8);
