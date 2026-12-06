@@ -404,20 +404,18 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     /// <param name="first">The first pill shown (the strip scrolled with the wheel); the ones before it are hidden as well.</param>
     private void DrawPills(DrawList dl, TPane lead, List<TPane> list, int first, float x, RectF strip, bool compact, float alpha, long now)
     {
-        int hidden = 0;
-        bool waiting = false;
-        for (int i = 0; i < first; i++) Hide(list[i]);
         int shown = first;
         while (shown < list.Count && DrawPill(dl, list[shown], list[shown].Teammate!, ref x, strip, compact, alpha, now)) shown++;
-        for (int i = shown; i < list.Count; i++) Hide(list[i]);
-        if (hidden > 0) DrawMore(dl, lead, hidden, waiting, x, strip, alpha);
-
-        void Hide(TPane p)
+        // Hidden: the ones scrolled past (before first) and the ones that didn't fit (from shown on).
+        int hidden = first + list.Count - shown;
+        bool waiting = false;
+        for (int i = 0; i < list.Count; i++)
         {
-            p.Teammate!.PillRect = default;
-            hidden++;
-            waiting |= p.Agent.State == AgentState.Waiting;
+            if (i >= first && i < shown) continue;
+            list[i].Teammate!.PillRect = default;
+            waiting |= list[i].Agent.State == AgentState.Waiting;
         }
+        if (hidden > 0) DrawMore(dl, lead, hidden, waiting, x, strip, alpha);
     }
 
     /// <summary>Hook from the wheel (before the panes get it): over a strip that overflows, scrolls its pills one per notch.</summary>

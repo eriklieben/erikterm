@@ -71,7 +71,9 @@ internal sealed class StickyHeader
     /// <summary>The command, ellipsized to <paramref name="maxWidth"/> at <paramref name="px"/>; cached until either changes.</summary>
     public string Fitted(DrawList dl, float px, float maxWidth)
     {
+#pragma warning disable S1244 // A cache key: the exact last width and size, and any difference means fit again.
         if (maxWidth == _fittedWidth && px == _fittedPx) return _fitted;
+#pragma warning restore S1244
         _fittedWidth = maxWidth;
         _fittedPx = px;
         _fitted = maxWidth <= 0 ? "" : dl.Ellipsize(Command, px, maxWidth);
