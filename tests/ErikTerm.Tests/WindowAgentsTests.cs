@@ -691,11 +691,11 @@ public class WindowAgentsTests
 
         // Act
         agents.OpenSessions();
+        bool animating = agents.IsAnimating(Environment.TickCount64); // it opens on the real clock and fades in
         bool open = agents.OverlayOpen;
         bool took = agents.OverlayKey('/', 0, T0);
         bool typed = agents.OverlayText("fix", T0);
         string filter = history.Browser.Filter;
-        bool animating = agents.IsAnimating(T0);
         agents.OverlayMouseMove(-1, -1, T0);
         agents.OverlayKey(Sdl.K_ESCAPE, 0, T0); // the filter
         agents.OverlayKey(Sdl.K_ESCAPE, 0, T0); // the browser
