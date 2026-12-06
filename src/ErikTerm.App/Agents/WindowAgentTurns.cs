@@ -96,25 +96,24 @@ internal sealed class WindowAgentTurns(IFeatureWindow window, BackgroundJobs job
         return "no turn recorded yet";
     }
 
-    /// <summary>Hook from OnMouseDown (left button): a click on an agent pill with a recorded turn opens its menu.</summary>
-    public bool MouseDown(float x, float y)
+    /// <summary>
+    /// Hook from OnMouseDown (right button on an agent's corner box): the menu of its last recorded turn. False when no
+    /// turn is recorded yet.
+    /// </summary>
+    public bool OpenMenu(Pane pane)
     {
-        foreach (var pane in window.VisiblePanes())
+        var a = pane.Agent;
+        if (a.Turns.Last is null) return false;
+        var items = new List<ContextMenu.Item>
         {
-            var a = pane.Agent;
-            if (a.PillRect.W <= 0 || !a.PillRect.Contains(x, y) || a.Turns.Last is null) continue;
-            var items = new List<ContextMenu.Item>
-            {
-                new("Show What This Agent Changed", Icons.Eye, null, () => ShowChanges(pane, previous: false)),
-            };
-            if (a.Turns.BeforeLast is not null)
-                items.Add(new("Since the Turn Before", Icons.Eye, null, () => ShowChanges(pane, previous: true)));
-            items.Add(ContextMenu.Item.Separator);
-            items.Add(new("Undo This Turn…", Icons.History, null, () => RequestUndo(pane), a.State is not (AgentState.Working or AgentState.Waiting)));
-            openMenu(items, a.PillRect.X, a.PillRect.Bottom + window.Theme.S(4));
-            return true;
-        }
-        return false;
+            new("Show What This Agent Changed", Icons.Eye, null, () => ShowChanges(pane, previous: false)),
+        };
+        if (a.Turns.BeforeLast is not null)
+            items.Add(new("Since the Turn Before", Icons.Eye, null, () => ShowChanges(pane, previous: true)));
+        items.Add(ContextMenu.Item.Separator);
+        items.Add(new("Undo This Turn…", Icons.History, null, () => RequestUndo(pane), a.State is not (AgentState.Working or AgentState.Waiting)));
+        openMenu(items, a.BoxRect.X, a.BoxRect.Bottom + window.Theme.S(4));
+        return true;
     }
 
     // ---- Show ---------------------------------------------------------------------------------

@@ -8,7 +8,7 @@ using ErikTerm.Ui;
 namespace ErikTerm.App.WindowFeatures;
 
 /// <summary>What the repo pills draw with, from the window's frame (no calls back into the window while drawing).</summary>
-internal readonly record struct RepoPillFrame(DrawList Dl, Theme Theme, bool GitStatus, bool AgentPills, bool ZoomBadge, bool WindowFocused);
+internal readonly record struct RepoPillFrame(DrawList Dl, Theme Theme, bool GitStatus, bool WindowFocused);
 
 /// <summary>What the repository scan runs on, shared by the integrations and the merge/rebase bar: the background jobs, the per-pane tracking and git status.</summary>
 internal sealed record RepoScan(BackgroundJobs Jobs, PaneTracks Tracks, WindowGit Git);
@@ -298,24 +298,20 @@ internal sealed class WindowIntegrations(
             RectF pr = pane.Rect.Value(now);
             float margin = th.S(8);
             float slide = (1 - Ease.OutCubic(a)) * th.S(-6);
-            float right = RepoPillRight(f, pane, pr) - margin;
+            float right = RepoPillRight(th, pane, pr) - margin;
             float w = RepoBadge.DrawPill(f.Dl, th, badge, new RepoBadge.PillAnchor(right, pr.Y + margin + slide, pr.W - margin * 2), a, f.WindowFocused ? now : 0);
             if (w > 0) _pillRects[pane.Id] = new RectF(right - w, pr.Y + margin, w, RepoBadge.PillHeight(th));
         }
     }
 
     /// <summary>
-    /// Right edge for the repo pill (the caller keeps its margin from it): the pane's, or left of the agent-status pill
-    /// when that is shown in the same top-right corner (Agents/WindowAgents.cs / AgentBadge).
+    /// Right edge for the repo pill (the caller keeps its margin from it): the pane's, or left of the agent status box and
+    /// the curve that joins it to the pane's top edge, when the box is in the same corner. The box was drawn earlier in
+    /// this frame (Agents/WindowAgents.cs, Ui/AgentCornerBox.cs).
     /// </summary>
-    private static float RepoPillRight(in RepoPillFrame f, Pane pane, RectF paneRect)
+    private static float RepoPillRight(Theme th, Pane pane, RectF paneRect)
     {
-        if (!f.AgentPills) return paneRect.Right;
-        long now = Environment.TickCount64;
-        var th = f.Theme;
-        if (AgentBadge.PillBounds(f.Dl, th, pane.Agent, paneRect, f.ZoomBadge, now) is not { } agent) return paneRect.Right;
-        float margin = th.S(8), top = paneRect.Y + margin;
-        if (agent.Y >= top + RepoBadge.PillHeight(th)) return paneRect.Right; // pushed below the zoom badge: no overlap
-        return agent.X - th.S(6) + margin;
+        if (pane.Agent.BoxRect is not { W: > 0 } box) return paneRect.Right;
+        return box.X - AgentCornerBox.Radius(th) - th.S(4) + th.S(8);
     }
 }

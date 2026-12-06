@@ -44,6 +44,10 @@ internal interface INotificationWindow : IWindowChrome
     /// <summary>Adds the commands that finished since the last look and ran at least notify_command_duration, in every tab.</summary>
     void CollectFinishedCommands(List<FinishedCommandNotice> into, long now);
     void DeliverFinishedCommand(int tabIndex, int paneId, string title, string body, long now);
+    /// <summary>The window padding in pixels: a bar keeps the same space after it as before it.</summary>
+    Padding Padding { get; }
+    /// <summary>The tab bar's hairline is there (the tab bar is shown): a top bar is spaced from it (Ui/TabBar.cs).</summary>
+    bool TabLine { get; }
 }
 
 /// <summary>A finished command worth announcing, as the window found it.</summary>
@@ -101,12 +105,29 @@ internal sealed class WindowNotifications(INotificationWindow window, INotificat
 
     // ---- Layout -----------------------------------------------------------------------------------
 
-    /// <summary>Pixels the bars take below the tab bar.</summary>
-    public int ReserveTop =>
-        (infoBar.IsShown ? InfoBar.Reserve(window.Theme) : 0) + (_bar.IsShown && !BarAtBottom ? InfoBar.Reserve(window.Theme) : 0);
+    /// <summary>Pixels the bars take below the tab bar: each with a gap below it as wide as the padding above it.</summary>
+    public int ReserveTop
+    {
+        get
+        {
+            int each = InfoBar.Reserve(window.Theme, window.Padding.Top);
+            int top = (infoBar.IsShown ? each : 0) + (_bar.IsShown && !BarAtBottom ? each : 0);
+            return top > 0 ? top + BelowTabLine : 0;
+        }
+    }
 
-    /// <summary>Pixels the notification bar takes at the bottom (notification_bar_position = "bottom").</summary>
-    public int ReserveBottom => _bar.IsShown && BarAtBottom ? InfoBar.Reserve(window.Theme) : 0;
+    /// <summary>
+    /// The extra room above the first top bar under the tab bar's hairline, so the gap from the line to the bar is as
+    /// wide as the one below the bar (<see cref="InfoBar.Gap"/>); the tab bar's own room already has a little of it.
+    /// 0 without the line: the bar's gap above it is then the padding.
+    /// </summary>
+    private int BelowTabLine => window.TabLine ? Math.Max(0, InfoBar.Gap(window.Theme, window.Padding.Top) - TabBar.BelowLine(window.Theme)) : 0;
+
+    /// <summary>
+    /// Pixels the notification bar takes at the bottom (notification_bar_position = "bottom"), with a gap above it as
+    /// wide as the padding below it.
+    /// </summary>
+    public int ReserveBottom => _bar.IsShown && BarAtBottom ? InfoBar.Reserve(window.Theme, window.Padding.Bottom) : 0;
 
     // ---- Tick -------------------------------------------------------------------------------------
 
@@ -271,9 +292,9 @@ internal sealed class WindowNotifications(INotificationWindow window, INotificat
     {
         var theme = window.Theme;
         float x = pad.Left, width = Math.Max(1, windowWidth - pad.Left - pad.Right), height = InfoBar.Height(theme);
-        float top = pad.Top + tabBar;
+        float top = pad.Top + tabBar + BelowTabLine;
         infoBar.Draw(dl, theme, new RectF(x, top, width, height), fromTop: true, now);
-        if (infoBar.IsShown) top += InfoBar.Reserve(theme);
+        if (infoBar.IsShown) top += InfoBar.Reserve(theme, pad.Top);
         if (BarAtBottom)
             _bar.Draw(dl, theme, new RectF(x, windowHeight - pad.Bottom - height, width, height), fromTop: false, now);
         else

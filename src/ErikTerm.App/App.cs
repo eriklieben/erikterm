@@ -650,6 +650,18 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     bool IAgentProcess<Pane>.AnyWindowFocused => _notifications.AnyWindowFocused;
     int IAgentProcess<Pane>.WindowCount => Windows.Count;
     Agents.AgentUsageBook IAgentProcess<Pane>.Usage => _agentUsage;
+
+    /// <summary>Show or Hide of the agent status boxes, for every window until erikterm quits; null follows agent_status_box.</summary>
+    bool? IAgentProcess<Pane>.AgentBoxesHidden
+    {
+        get => _agentBoxesHidden;
+        set
+        {
+            _agentBoxesHidden = value;
+            foreach (var w in Windows.Windows) w.RequestRedraw();
+        }
+    }
+    private bool? _agentBoxesHidden;
     void IAgentProcess<Pane>.DrainAgentFocusRequests() => _panes.DrainFocusRequests();
     List<AgentRow<Pane>> IAgentProcess<Pane>.AgentRows() => _panes.AgentRows();
     void IAgentProcess<Pane>.JumpToAgentPane(Pane pane) => _panes.JumpToAgentPane(pane);

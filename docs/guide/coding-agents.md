@@ -15,8 +15,9 @@ pane:
 | blue | **done** | finished while you were elsewhere, until you focus the pane |
 | empty outline | **idle** | at its prompt, seen |
 
-The state shows as a dot on the tab and a pill in the pane's corner (*Claude · needs permission  $0.42 · 38% ctx*).
-A waiting pane also gets a red rim. Tabs are named after the agent and its task (*Claude: Fix the parser*).
+The state shows as a dot on the tab and in a [status box](#the-status-box) in the pane's top-right corner. While an
+agent waits for you, its box turns red, with a soft red glow behind it. Tabs are named after the agent and its task
+(*Claude: Fix the parser*).
 `Ctrl+Shift+A` (*Agents…*) lists every agent pane, waiting first, with its directory, last message and cost; `Enter`
 jumps there.
 
@@ -25,11 +26,40 @@ you allowed it and no erikterm window has focus, on the desktop.
 
 ```toml
 agent_status = true          # false: no agent detection
+agent_status_box = "collapsed"  # "expanded", or "hidden": no box in the pane's corner
+agent_waiting_glow = "corner"   # "edge": a waiting pane glows all round its edges
 agent_notifications = true   # false: agents never notify the desktop (they still show in the notification bar)
 agent_urgency = true         # flash the taskbar entry while an agent waits
 ```
 
 Claude Code 2.1+ and Codex need no setup. For others, and inside tmux, see [How erikterm knows](#how-erikterm-knows).
+
+### The status box
+
+The status box is part of the window frame: it reaches into the pane's top-right corner. At a split's divider it
+ends straight against the divider. Collapsed, the box shows the status dot and what the session cost so far
+(*$1,732*). Expanded, it shows three lines:
+
+- the state (*Claude · needs permission*),
+- what the agent is doing, when erikterm knows: its last message or the task in its title,
+- the cost, a bar for the context window (or the agent's progress) and *46% ctx*.
+
+Click the box to expand or collapse it. Right-click it for [what the agent changed](#what-did-this-agent-change).
+When there is text under the box, from a full-screen program or a long line, the box turns see-through until you
+point at it. In a narrow pane it shows only the dot.
+
+| Palette | Action (unbound) | |
+|---|---|---|
+| **Agent Status: Expand or Collapse** | `ToggleAgentStatus` | the focused pane's box |
+| **Agent Status: Show or Hide** | `ToggleAgentStatusShown` | every pane's box, until erikterm quits |
+
+`agent_status_box` sets how boxes start out: `"collapsed"` (the default), `"expanded"` or `"hidden"`.
+While the agent waits for you, the box turns red and a soft red glow lies behind it in the pane's corner. The glow
+stays behind the text and breathes slowly; with animations off it stays steady. When the agent moves on, the box and
+the glow fade back together. With `agent_waiting_glow = "edge"` soft red light seems to reflect off the frame all round
+the waiting pane instead: a brighter sheen at the window's edge (or the divider) and a faint wash that reaches about a
+third of the way in, carrying on behind a notification bar. It comes in as a wave that spreads past where it rests and
+settles back, then pulses a little deeper, mostly at the edge.
 
 ### Cost and context
 
@@ -78,7 +108,8 @@ To keep a status line script of your own, use
 `erikterm cli statusline --passthrough 'bash ~/.copilot/statusline.sh'`. Copilot runs the command when its state
 changes; `copilot help config` lists the other `statusLine` settings.
 
-The pill and Agent Usage show the model and context use as for Claude Code. Instead of a cost, Copilot reports:
+The status box and Agent Usage show context use as for Claude Code, and Agent Usage the model too.
+Instead of a cost, Copilot reports:
 
 - **AI credits** (usage-based billing): shown as an estimated cost, marked with `~` (*gpt-5.4 · ~$0.42 · 38% ctx*).
   It goes into the daily cost totals like Claude Code's.
@@ -107,7 +138,7 @@ So the files you changed before the turn don't count as the agent's.
 | **Show What This Agent Changed Since the Turn Before** | the same, over its last two turns |
 | **Undo This Turn…** | puts back the files the turn changed |
 
-Clicking the agent's pill offers the same three. The changes tab is the [branch review](compare-and-merge.md#reviewing-a-branch)
+Right-clicking the agent's status box offers the same three. The changes tab is the [branch review](compare-and-merge.md#reviewing-a-branch)
 with the branch parts off: `]`/`[` steps through changes, `r` refreshes, and `a` and `s` comment and send the comments
 back to the agent. From a shell it's `erikterm review --turn <tree>`.
 

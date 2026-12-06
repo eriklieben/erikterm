@@ -185,6 +185,8 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["ShowAbout"] = null,
         ["AgentsOverview"] = null,
         ["AgentUsage"] = null, // agent cost today / last 7 days and usage limits (Ui/AgentUsageOverlay.cs)
+        ["ToggleAgentStatus"] = null,      // expand or collapse the focused pane's agent status box (Ui/AgentCornerBox.cs)
+        ["ToggleAgentStatusShown"] = null, // show or hide every pane's agent status box, until erikterm quits
         ["NewAgentWorktree"] = null,
         ["ShowWorktrees"] = null,
         ["FinishWorktree"] = null,

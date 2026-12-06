@@ -435,6 +435,7 @@ internal sealed unsafe class TermWindow
         _layout = null!;
         _atlas?.Dispose();
         _fonts?.Dispose();
+        _agents?.ReleaseTextures(); // before the renderer goes
         _hitTest.Release(); // before the window goes (Chrome/WindowHitTest.cs)
         _accessibility?.Dispose();
         _accessibility = null;
@@ -889,7 +890,7 @@ internal sealed unsafe class TermWindow
         var window = new RectF(0, 0, w, h);
         SyncOverlayTheme(w, h);
         _progress.Draw(_dl, _theme, now); // OSC 9;4 along the panes' top edges (Windowing/WindowProgress.cs)
-        _agents.DrawBadges(_dl, now); // pane pills, waiting rims (Agents/WindowAgents.cs)
+        _agents.DrawBadges(_dl, now); // the panes' corner boxes (Agents/WindowAgents.cs)
         _broadcast.Draw(_dl, _theme, _layout, now); // the panes receiving broadcast input (Windowing/WindowBroadcast.cs)
         _recording.Draw(_dl, _theme, now); // "● REC 0:42" on recorded panes (Recording/WindowRecording.cs)
         _ime.Draw(_dl, _theme, _focused, now); // text being composed in an input method (Windowing/ImeComposer.cs)
@@ -940,6 +941,7 @@ internal sealed unsafe class TermWindow
     private void DrawPanes(long now)
     {
         _tabCtl.DrawOutgoing(_dl, _theme, _windowFocused, now); // Windowing/TabBarController.cs
+        _agents.DrawGlows(_dl, now); // waiting panes' glows, behind the cells so text stays on top (Agents/WindowAgents.cs)
         foreach (var pane in VisiblePanes())
         {
             RectF r = pane.Rect.Value(now);
@@ -948,21 +950,36 @@ internal sealed unsafe class TermWindow
         }
         if (_zoomed is not null) return;
 
-        // Dividers: a hairline centred in the gap; the hovered/dragged one glows in the accent color.
+        // Dividers: the tab bar line's hairline (Ui/TabBar.cs), centred in the gap and running the split's full length;
+        // one reaching the panes' top joins the line under the tab bar. The hovered/dragged one grows thicker and
+        // turns the accent color.
         float glow = _dividerGlow.Value(now);
-        float line = MathF.Max(1, MathF.Round(_scale));
+        var c = ContentBounds();
+        float lineBottom = _tabCtl.Shown && _notifications.ReserveTop == 0 ? c.Y - _floating.Lift - TabBar.BelowLine(_theme) : c.Y;
         foreach (var d in _dividers)
         {
             var r = DisplayedDividerRect(d, now);
             bool hot = d.Split == (_dragDivider ?? _hoverDivider);
-            bool horizontal = d.Split.Axis == SplitAxis.Horizontal;
-            float thick = hot ? line + MathF.Round(_scale * 2 * glow) : line;
-            uint color = hot ? Colors.Mix(_theme.Split, _theme.Accent, glow) : _theme.Split;
-            RectF bar = horizontal
-                ? new RectF(MathF.Round(r.X + (r.W - thick) / 2), r.Y + _scale * 4, thick, r.H - _scale * 8)
-                : new RectF(r.X + _scale * 4, MathF.Round(r.Y + (r.H - thick) / 2), r.W - _scale * 8, thick);
-            _dl.RoundRect(bar, thick / 2, color, 1);
+            float g = hot ? glow : 0;
+            var line = DividerLine(r, d.Split.Axis == SplitAxis.Horizontal, g, c.Y, lineBottom);
+            uint color = Colors.Mix(_theme.Foreground, _theme.Accent, g);
+            float alpha = TabBar.LineAlpha + (1 - TabBar.LineAlpha) * g;
+            if (line.W > 1 && line.H > 1) _dl.RoundRect(line, MathF.Min(line.W, line.H) / 2, color, alpha);
+            else _dl.Rect(line, color, alpha); // a hairline: a plain rect, even all along (a rounded one shades a 1 px line)
         }
+    }
+
+    /// <summary>
+    /// A divider's line in its gap <paramref name="r"/>: one pixel, growing by up to two points with
+    /// <paramref name="glow"/> (hovered or dragged), centred on whole pixels; between side-by-side panes from the top
+    /// down, starting at <paramref name="lineBottom"/> when it reaches the panes' top (<paramref name="top"/>).
+    /// </summary>
+    private RectF DividerLine(RectF r, bool sideBySide, float glow, float top, float lineBottom)
+    {
+        float thick = 1 + MathF.Round(_scale * 2 * glow);
+        if (!sideBySide) return new RectF(MathF.Round(r.X), MathF.Round(r.Y + (r.H - thick) / 2), MathF.Round(r.W), thick);
+        float y0 = r.Y - top < 1 ? lineBottom : MathF.Round(r.Y);
+        return new RectF(MathF.Round(r.X + (r.W - thick) / 2), y0, thick, MathF.Round(r.Bottom) - y0);
     }
 
     /// <summary>Divider position follows the animated panes on either side of it.</summary>
@@ -990,6 +1007,9 @@ internal sealed unsafe class TermWindow
         float w = MathF.Round(_dl.Measure(text, px) + px * 2.2f + _theme.S(20));
         float h = MathF.Round(px * 2.1f);
         var r = new RectF(window.Right - w - _theme.S(14), _theme.S(10) + _tabCtl.Reserve() + _notifications.ReserveTop - (1 - v) * _theme.S(8), w, h);
+        // Below the zoomed pane's agent status box, which is part of the pane's corner (Ui/AgentCornerBox.cs).
+        if (_zoomed?.Agent.BoxRect is { W: > 0 } box && box.X < r.Right && box.Right > r.X && box.Bottom + _theme.S(6) > r.Y)
+            r = r with { Y = box.Bottom + _theme.S(6) };
         _dl.Shadow(r.Offset(0, _theme.S(4)), h / 2, _theme.S(10), 0.35f * v);
         _dl.Panel(r, h / 2, _theme.PanelBg, 0.92f * v, Colors.Mix(_theme.PanelBg, _theme.Accent, 0.5f), v);
         float b = Widgets.Baseline(_dl, px, r.Y, h);
@@ -1371,8 +1391,10 @@ internal sealed unsafe class TermWindow
         if (_chrome.MouseMove(x, y, now)) return true; // Chrome/WindowChrome.cs
         if (_broadcast.MouseMove(x, y)) return true; // the BROADCAST pills (Windowing/WindowBroadcast.cs)
         if (_recording.MouseMove(x, y)) return true; // the REC pills (Recording/WindowRecording.cs)
+        bool dragging = _dragDivider is not null || _mouseReportPane is not null || _selecting is { Selection.Dragging: true };
+        if (!dragging && _agents.BoxMouseMove(x, y)) { SetCursor(_cursorPointer); return true; } // an agent's corner box: a button, solid while hovered
         if (_scrollbar.MouseDrag(y, now)) return true; // dragging a thumb (Panes/WindowScrollbar.cs)
-        return _dragDivider is null && _mouseReportPane is null && _selecting is not { Selection.Dragging: true } && _teammates.MouseMove(x, y, now); // Teammates/WindowTeammates.cs
+        return !dragging && _teammates.MouseMove(x, y, now); // Teammates/WindowTeammates.cs
     }
 
     private bool DragMouseMove(float x, float y, long now)
@@ -1487,11 +1509,22 @@ internal sealed unsafe class TermWindow
         return _menu.IsOpen && _menu.HandleMouseDown(x, y, now);
     }
 
+    /// <summary>
+    /// An agent's corner box (Ui/AgentCornerBox.cs): a click folds or unfolds it; a right click opens its last turn's menu
+    /// (Agents/WindowAgentTurns.cs), or without a recorded turn the pane's usual context menu.
+    /// </summary>
+    private bool AgentBoxMouseDown(byte button, float x, float y)
+    {
+        if (_agents.BoxAt(x, y) is not { } pane) return false;
+        if (button == Sdl.BUTTON_LEFT) { _agents.ToggleBox(pane); return true; }
+        return button == Sdl.BUTTON_RIGHT && _agentTurns.OpenMenu(pane);
+    }
+
     private bool BarsAndPillsMouseDown(byte button, byte clicks, float x, float y, long now)
     {
         bool left = button == Sdl.BUTTON_LEFT;
         if (left && (_notifications.BarsMouseDown(x, y) || _agentResume.MouseDown(x, y))) return true; // the info and notification bars, then the pill
-        if (left && _agentTurns.MouseDown(x, y)) return true; // an agent pill: its turn's changes (Agents/WindowAgentTurns.cs)
+        if (AgentBoxMouseDown(button, x, y)) return true;
         if (left && _exitHold.MouseDown(x, y)) return true; // Windowing/ExitHoldFlow.cs
         if (_chrome.MouseDown(button, clicks, x, y, now)) return true; // Chrome/WindowChrome.cs
         if (_teammates.MouseDown(button, x, y)) return true; // pills: open / park a teammate (Teammates/WindowTeammates.cs)
@@ -2073,9 +2106,14 @@ internal sealed unsafe class TermWindow
 
     void IWindowIntegrations.RunAgentAction(string name)
     {
-        if (name == "AgentsOverview") _agents.OpenOverview(); // Agents/WindowAgents.cs
-        else if (name == "AgentUsage") _agents.OpenUsage();
-        else _agents.OpenSend();
+        switch (name) // Agents/WindowAgents.cs
+        {
+            case "AgentsOverview": _agents.OpenOverview(); break;
+            case "AgentUsage": _agents.OpenUsage(); break;
+            case "ToggleAgentStatus": _agents.ToggleBox(_focused); break; // the corner box (Ui/AgentCornerBox.cs)
+            case "ToggleAgentStatusShown": _agents.ToggleBoxesShown(); break;
+            default: _agents.OpenSend(); break;
+        }
     }
 
     void IWindowIntegrations.RunWorktreeAction(string name)
@@ -2522,8 +2560,7 @@ internal sealed unsafe class TermWindow
     /// <summary>DrawOverlays hook (above the panes, below menus and toasts).</summary>
     private void DrawIntegrationOverlays(long now)
     {
-        bool zoomBadge = _zoomed is not null && _zoomBadge.Value(now) > 0.01f;
-        var frame = new RepoPillFrame(_dl, _theme, _settings.GitStatus, _agents.AnyAgents && _settings.AgentStatus, zoomBadge, _windowFocused);
+        var frame = new RepoPillFrame(_dl, _theme, _settings.GitStatus, _windowFocused);
         _integrations.DrawPills(frame, VisiblePanes(), now);
         _drop.Draw(_dl, _theme, now);
     }
@@ -2658,8 +2695,19 @@ internal sealed unsafe class TermWindow
     bool IAgentWindow<Pane>.IsFocused => _windowFocused;
     bool IAgentWindow<Pane>.IsCurrentWindow => ReferenceEquals(_app.Windows.Focused, this);
     bool IAgentWindow<Pane>.TabBarShown => _tabCtl.Shown;
-    (int Width, int Height) IAgentWindow<Pane>.PixelSize => WindowPixels();
-    bool IAgentWindow<Pane>.ZoomBadgeShown(long now) => _zoomed is not null && _zoomBadge.Value(now) > 0.01f;
+    PaneArea IAgentWindow<Pane>.PaneArea
+    {
+        get
+        {
+            var c = ContentBounds();
+            var p = ScaledPadding();
+            // A bar above the panes ends its gap (as wide as the top padding) above them, before the floating chrome's lift;
+            // without one, the tab bar's hairline (Ui/TabBar.cs) is the top edge the corner box hangs from.
+            float? bar = _notifications.ReserveTop > 0 ? c.Y - _floating.Lift - InfoBar.Gap(_theme, p.Top)
+                : _tabCtl.Shown ? c.Y - _floating.Lift - TabBar.BelowLine(_theme) : null;
+            return PaneArea.Around(c, (p.Left, p.Top, p.Right, p.Bottom), bar, Gap, (_notifications.ReserveTop, _notifications.ReserveBottom));
+        }
+    }
     int? IAgentWindow<Pane>.ActiveTabId => _tabs.Active?.Id;
     int IAgentWindow<Pane>.TabId(int tabIndex) => _tabs.Items[tabIndex].Id;
 
@@ -2772,6 +2820,8 @@ internal sealed unsafe class TermWindow
     // ---- INotificationWindow (Notifications/WindowNotifications.cs) ----
 
     uint INotificationWindow.Id => Id;
+    Padding INotificationWindow.Padding => ScaledPadding();
+    bool INotificationWindow.TabLine => _tabCtl.Shown;
     bool INotificationWindow.IsFocused => _windowFocused;
     int INotificationWindow.FocusedPaneId => _focused.Id;
     int? INotificationWindow.ActiveTabId => _tabs.Active?.Id;

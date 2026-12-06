@@ -50,14 +50,16 @@ internal sealed class TabBarController(
     }
 
     /// <summary>
-    /// Pixels reserved above the panes for the tab bar. A floating bar reserves only the strip the window grew for
-    /// it, and exactly that: the window is taller by the same number of pixels, so the panes come out the size they
-    /// already were and no terminal is resized (<see cref="FloatingChrome"/>).
+    /// Pixels reserved above the panes for the tab bar: the bar, room under it as tall as the window's top padding (the
+    /// tabs get as much room below them as above, down to the hairline, <see cref="TabBar.Line"/>), and a little gap. A
+    /// floating bar reserves only the strip the window grew for it, and exactly that: the window is taller by the same
+    /// number of pixels, so the panes come out the size they already were and no terminal is resized
+    /// (<see cref="FloatingChrome"/>).
     /// </summary>
     public int Reserve()
     {
         var theme = window.Theme;
-        int row = Shown ? (int)MathF.Round(TabBar.Height(theme) + theme.S(4)) : 0;
+        int row = Shown ? (int)MathF.Round(TabBar.Height(theme) + theme.S(4)) + window.ScaledPadding().Top : 0;
         // A grown window's strip holds the window bar; the tab row comes below it (FloatingChrome).
         return chrome.Overlay ? row + chrome.StripReserve : row;
     }
@@ -392,6 +394,8 @@ internal sealed class TabBarController(
         float top = pad.Top + chrome.Push(now);
         var rect = new RectF(pad.Left, top, Math.Max(1, w - pad.Left - pad.Right), TabBar.Height(theme));
         bar.Draw(dl, theme, rect, now);
+        // The hairline under it, across the whole window (one, not per pane), over the panes' glows.
+        if (shown) dl.Rect(TabBar.Line(theme, rect.X, rect.Y, rect.W, pad.Top), theme.Foreground, TabBar.LineAlpha);
     }
 
     public void BeginRename()

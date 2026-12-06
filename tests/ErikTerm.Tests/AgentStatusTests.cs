@@ -662,6 +662,42 @@ public class AgentTrackerTests
     }
 
     [Test]
+    public async Task A_message_ends_with_the_state_it_came_with()
+    {
+        // Arrange: the folder-trust prompt at the start, then the user answers and a turn runs.
+        var t = new AgentStatusTracker();
+        t.Report(new AgentReport(AgentState.Waiting, AgentSource.Osc7501, 100, "trust this folder", "permission"));
+        t.Update(Obs(AgentState.None, seen: true), 100);
+
+        // Act
+        t.Report(new AgentReport(AgentState.Working, AgentSource.Osc7501, 2000));
+        t.Update(Obs(AgentState.None, seen: true), 2000);
+        string? working = t.Message;
+        t.Report(new AgentReport(AgentState.Idle, AgentSource.Osc7501, 9000));
+        t.Update(Obs(AgentState.None, seen: true), 9000);
+
+        // Assert
+        await Assert.That(working).IsNull();
+        await Assert.That(t.Message).IsNull();
+    }
+
+    [Test]
+    public async Task A_message_stays_while_its_state_lasts()
+    {
+        // Arrange
+        var t = new AgentStatusTracker();
+        t.Report(new AgentReport(AgentState.Waiting, AgentSource.Osc7501, 100, "Run dotnet test", "permission"));
+        t.Update(Obs(AgentState.None, seen: true), 100);
+
+        // Act: a later report for the same state, without a message.
+        t.Report(new AgentReport(AgentState.Waiting, AgentSource.Osc7501, 500, null, "permission"));
+        t.Update(Obs(AgentState.None, seen: true), 500);
+
+        // Assert
+        await Assert.That(t.Message).IsEqualTo("Run dotnet test");
+    }
+
+    [Test]
     public async Task NotificationWaitsUntilTheAgentMovesOn()
     {
         // Arrange
@@ -903,6 +939,10 @@ public class AgentCliTests
     [Test]
     [Arguments(0.0712, "$0.07")]
     [Arguments(12.6, "$13")]
+    [Arguments(999.4, "$999")]
+    [Arguments(999.6, "$1,000")]
+    [Arguments(1732.4, "$1,732")]
+    [Arguments(1234567.0, "$1,234,567")]
     [Arguments(null, null)]
     public async Task CostFormatting(double? usd, string? expected)
     {

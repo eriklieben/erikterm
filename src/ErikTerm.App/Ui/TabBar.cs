@@ -112,6 +112,29 @@ internal sealed class TabBar
     /// <summary>Bar height in pixels (excluding the gap below it).</summary>
     public static float Height(Theme th) => MathF.Round(th.UiPx * 2.0f);
 
+    /// <summary>
+    /// The hairline between the bar and what's below it, for a bar at <paramref name="x"/>, <paramref name="top"/>,
+    /// <paramref name="width"/> wide, with <paramref name="below"/> pixels of room under it (the window's top padding,
+    /// so the tabs have as much room below them as above): one physical pixel at any scale, on whole pixels so it
+    /// stays crisp, at the bottom of that room, as wide as the bar (the window inside its side padding). The corner box,
+    /// a top bar and the split dividers hang from it.
+    /// </summary>
+    public static RectF Line(Theme th, float x, float top, float width, float below = 0) =>
+        new(MathF.Round(x), MathF.Round(top) + Height(th) + MathF.Round(below), MathF.Round(width), 1);
+
+    /// <summary>
+    /// How much of the foreground the hairline (and a resting split divider) is, drawn over what's below it: about an eighth, quiet, not a border. As a
+    /// translucent layer rather than a solid mix it stays a light line at any window opacity (a solid one would let
+    /// less of the desktop through and read as a dark shadow on a translucent window).
+    /// </summary>
+    public const float LineAlpha = 0.12f;
+
+    /// <summary>
+    /// Pixels between the hairline's bottom and the end of the room the bar takes (the gap below it,
+    /// <see cref="TabBarController.Reserve"/>): what is already there below the line.
+    /// </summary>
+    public static int BelowLine(Theme th) => Math.Max(0, (int)MathF.Round(th.S(4)) - 1);
+
     // ---- Model sync -------------------------------------------------------------------------
 
     public void BeginSync(bool shown, Theme th, long now)

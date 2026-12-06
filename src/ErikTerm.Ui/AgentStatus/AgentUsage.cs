@@ -12,11 +12,11 @@ namespace ErikTerm.Ui.AgentStatus;
 public sealed record AgentUsage(string? Model, double? CostUsd, double? ContextPercent, long? ContextTokens, long? ContextSize, string? SessionId,
     double? PremiumRequests = null, double? AiCredits = null, bool CostEstimated = false)
 {
-    /// <summary>"$0.42" (two decimals; "$12" from ten dollars up), or null.</summary>
+    /// <summary>"$0.42" (two decimals; "$12" from ten dollars up, "$1,732" from a thousand), or null.</summary>
     public static string? Cost(double? usd)
     {
         if (usd is not { } v || double.IsNaN(v) || v < 0) return null;
-        return v >= 10 ? "$" + Math.Round(v).ToString("0", CultureInfo.InvariantCulture) : "$" + v.ToString("0.00", CultureInfo.InvariantCulture);
+        return v >= 10 ? "$" + Math.Round(v).ToString("#,0", CultureInfo.InvariantCulture) : "$" + v.ToString("0.00", CultureInfo.InvariantCulture);
     }
 
     /// <summary>"38% ctx", or null.</summary>

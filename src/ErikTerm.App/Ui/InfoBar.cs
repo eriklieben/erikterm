@@ -75,8 +75,18 @@ internal sealed class InfoBar
     public bool Contains(string key) => IndexOf(key) >= 0;
 
     public static float Height(Theme th) => MathF.Round(th.UiPx * 2.35f);
-    /// <summary>Height plus the gap to the panes.</summary>
-    public static int Reserve(Theme th) => (int)MathF.Round(Height(th) + th.S(6));
+    /// <summary>
+    /// The room a bar takes: its height plus the gap to what follows it (the panes, or the next bar). The gap equals
+    /// the window padding on the bar's outer side, <paramref name="padding"/> pixels, so the bar sits with the same
+    /// space on both sides; never less than <see cref="MinGap"/>.
+    /// </summary>
+    public static int Reserve(Theme th, int padding) => (int)MathF.Round(Height(th)) + Gap(th, padding);
+
+    /// <summary>The space between a bar and what follows it (<see cref="Reserve"/>).</summary>
+    public static int Gap(Theme th, int padding) => Math.Max(padding, (int)MathF.Round(th.S(MinGap)));
+
+    /// <summary>The smallest gap after a bar, in points: with little or no window padding it doesn't touch the text.</summary>
+    public const float MinGap = 6;
 
     public bool IsAnimating(long now) => _visible.IsAnimating(now) || _content.IsAnimating(now);
     public bool IsVisible(long now) => IsShown || _visible.Value(now) > 0.001f;

@@ -53,7 +53,7 @@ public class WindowAgentsTests
         public bool IsFocused { get; set; } = true;
         public bool IsCurrentWindow { get; set; } = true;
         public bool TabBarShown => false;
-        public (int Width, int Height) PixelSize => (1000, 800);
+        public PaneArea PaneArea => new(new RectF(8, 8, 984, 784), new RectF(0, 0, 1000, 800));
         public int? ActiveTabId => 100 + ActiveTabIndex;
         public Theme Theme { get; } = new();
         public bool SuppressText { get; set; }
@@ -79,7 +79,6 @@ public class WindowAgentsTests
         public void ClearTabZoom(int tabIndex) { }
         public void Redraw() { }
         public void Toast(ToastKind kind, string title, string? detail = null) => Toasts.Add(title);
-        public bool ZoomBadgeShown(long now) => false;
         public int TabId(int tabIndex) => 100 + tabIndex;
         public void SyncTabs() => Syncs++;
         public void ShowTabAgentState(int tabIndex, AgentState state)
@@ -107,6 +106,7 @@ public class WindowAgentsTests
         public bool AnyWindowFocused => true;
         public int WindowCount => 1;
         public AgentUsageBook Usage { get; } = new(null);
+        public bool? AgentBoxesHidden { get; set; }
         public readonly List<FakePane> Jumped = [];
         public Func<List<AgentRow<FakePane>>>? Rows;
         public Func<List<AgentPaneRef<FakePane>>>? Panes;
@@ -132,6 +132,127 @@ public class WindowAgentsTests
     /// <summary>A pane that reports a status record, as a coding agent would (OSC 7501).</summary>
     private static void Report(FakePane pane, string state, string extra = "") =>
         Feed(pane, $"\x1b]7501;state={state}:app=claude-code{extra}\x1b\\");
+
+    [Test]
+    public async Task The_box_shows_for_an_idle_agent_in_the_focused_pane()
+    {
+        // Arrange
+        _pane.Agent.Definition = AgentCatalog.ByStatusApp("claude-code");
+        Report(_pane, "idle");
+
+        // Act
+        _sut.Tick(T0);
+
+        // Assert
+        await Assert.That(_window.Focused).IsEqualTo(_pane);
+        await Assert.That(_pane.Agent.State).IsEqualTo(AgentState.Idle);
+        await Assert.That(_pane.Agent.Pill.Target).IsEqualTo(1f);
+    }
+
+    [Test]
+    public async Task Toggling_a_box_expands_and_collapses_only_that_pane()
+    {
+        // Arrange
+        var other = new FakePane(2);
+
+        // Act
+        _sut.ToggleBox(_pane);
+        bool afterFirst = AgentCornerBox.IsExpanded(_pane.Agent.BoxExpanded, _process.Settings.AgentStatusBox);
+        _sut.ToggleBox(_pane);
+        bool afterSecond = AgentCornerBox.IsExpanded(_pane.Agent.BoxExpanded, _process.Settings.AgentStatusBox);
+
+        // Assert
+        await Assert.That(afterFirst).IsTrue();
+        await Assert.That(afterSecond).IsFalse();
+        await Assert.That(other.Agent.BoxExpanded).IsNull();
+    }
+
+    [Test]
+    public async Task With_agent_status_box_expanded_the_first_toggle_collapses()
+    {
+        // Arrange
+        _process.Settings = new Settings { AgentStatusBox = AgentStatusBox.Expanded };
+
+        // Act
+        _sut.ToggleBox(_pane);
+
+        // Assert
+        await Assert.That(_pane.Agent.BoxExpanded).IsFalse();
+    }
+
+    [Test]
+    public async Task Show_or_hide_hides_every_box_and_shows_them_again()
+    {
+        // Act
+        _sut.ToggleBoxesShown();
+        bool hidden = _sut.BoxesHidden;
+        _sut.ToggleBoxesShown();
+
+        // Assert
+        await Assert.That(hidden).IsTrue();
+        await Assert.That(_sut.BoxesHidden).IsFalse();
+        await Assert.That(_process.AgentBoxesHidden).IsFalse();
+    }
+
+    [Test]
+    public async Task Agent_status_box_hidden_starts_hidden_until_shown()
+    {
+        // Arrange
+        _process.Settings = new Settings { AgentStatusBox = AgentStatusBox.Hidden };
+        bool before = _sut.BoxesHidden;
+
+        // Act
+        _sut.ToggleBoxesShown();
+
+        // Assert
+        await Assert.That(before).IsTrue();
+        await Assert.That(_sut.BoxesHidden).IsFalse();
+    }
+
+    [Test]
+    public async Task Expanding_a_pane_while_the_boxes_are_hidden_shows_them_with_that_pane_expanded()
+    {
+        // Arrange
+        _sut.ToggleBoxesShown();
+
+        // Act
+        _sut.ToggleBox(_pane);
+
+        // Assert
+        await Assert.That(_sut.BoxesHidden).IsFalse();
+        await Assert.That(_pane.Agent.BoxExpanded).IsTrue();
+    }
+
+    [Test]
+    public async Task A_click_finds_the_pane_whose_box_is_there()
+    {
+        // Arrange
+        _pane.Agent.BoxRect = new RectF(300, 0, 100, 30);
+
+        // Act
+        var hit = _sut.BoxAt(350, 10);
+        var miss = _sut.BoxAt(250, 10);
+        bool over = _sut.BoxMouseMove(350, 10);
+
+        // Assert
+        await Assert.That(hit).IsEqualTo(_pane);
+        await Assert.That(miss).IsNull();
+        await Assert.That(over).IsTrue();
+    }
+
+    [Test]
+    public async Task The_palette_offers_both_box_actions()
+    {
+        // Arrange
+        var titles = new List<(string Title, string Action)>();
+
+        // Act
+        _sut.AddCommands((_, title, _, action, _) => titles.Add((title, action)));
+
+        // Assert
+        await Assert.That(titles).Contains(("Agent Status: Expand or Collapse", "ToggleAgentStatus"));
+        await Assert.That(titles).Contains(("Agent Status: Show or Hide", "ToggleAgentStatusShown"));
+    }
 
     [Test]
     public async Task A_blocked_record_outranks_the_main_working_record()

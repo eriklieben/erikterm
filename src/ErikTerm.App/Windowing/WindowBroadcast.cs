@@ -154,7 +154,7 @@ internal sealed class WindowBroadcast(IWindowHost window, Lock gate, TabList<Tab
     {
         uint c = theme.Warning;
         float t = MathF.Max(1, MathF.Round(theme.S(2)));
-        dl.RoundedOutline(r, theme.S(AgentBadge.RimRadius), t, c, 0.9f);
+        dl.RoundedOutline(r, theme.S(AgentBadge.CornerRadius), t, c, 0.9f);
 
         float px = theme.UiPx * 0.8f;
         var m = dl.MetricsFor(px);
