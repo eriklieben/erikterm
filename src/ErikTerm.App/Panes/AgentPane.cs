@@ -72,6 +72,20 @@ internal sealed class AgentPane
     /// <summary>The waiting glow and the box's red: their fade in and out, and what was last drawn (Ui/AgentGlow.cs).</summary>
     public ErikTerm.App.Ui.GlowState Glow;
 
+    // The box's CI part (WindowFeatures/WindowCi.cs, Ui/CiBox.cs).
+    /// <summary>The pull request and builds this pane's box shows, or null: set by WindowCi's scan.</summary>
+    public ErikTerm.App.Integrations.Ci.CiTrack? Ci;
+    /// <summary>A box with only the CI part (no agent) fades in and out with this.</summary>
+    public Tween CiAppear = new(0);
+    /// <summary>The expanded box's tab chosen by hand (0 the PR, 1 the base branch); null follows CiFollow.AutoTab.</summary>
+    public int? CiTab;
+    /// <summary>The selected row of the expanded box's tab, or -1.</summary>
+    public int CiRow = -1;
+    /// <summary>The expanded box has the keyboard: its keys go to the box until Esc (Agents/WindowAgents.cs).</summary>
+    public bool BoxFocused;
+    /// <summary>Where the expanded box's tabs and rows were last drawn, for clicks.</summary>
+    public readonly ErikTerm.App.Ui.CiBoxHits CiHits = new();
+
     // Cached strings for drawing (rebuilt when the state or usage changes, never per frame).
     public string PillText = "", UsageText = "";
     /// <summary><see cref="PillText"/> in two parts, "Claude · " and "needs permission": the box colours the state.</summary>

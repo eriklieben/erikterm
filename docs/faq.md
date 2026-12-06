@@ -78,13 +78,16 @@ when a feature needs them:
 
 - **gh**, for the pull request and CI status of the branch you're in (`github_status = true`, the default; only with
   `gh` installed and logged in). erikterm never reads your token.
+- **az**, for the pull request, pipelines and policies of a branch on Azure DevOps (`azure_devops_status = true`, the
+  default; only with `az` and its azure-devops extension installed and logged in). erikterm never reads your token.
 - **git**, when you ask for it: *Download More Color Schemes…* in Browse Themes (a clone of
   [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes) from GitHub), fetching the base branch in
   the review screen, or pushing a worktree to open a pull request. `git status` in the background stays local.
 - **ssh**, for `erikterm ssh`.
 - **docker or podman**, for `erikterm devcontainer`.
 
-Links you click open in your browser. Turn the GitHub status off with `github_status = false`.
+Links you click open in your browser. Turn the GitHub status off with `github_status = false`, and Azure DevOps with
+`azure_devops_status = false`.
 
 ## Does erikterm work with a screen reader?
 

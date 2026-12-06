@@ -32,6 +32,7 @@ command_palette_rows = 10
 # Nothing from the machine the scene runs on: no git badges, no session, no desktop notifications.
 git_status = false
 github_status = false
+azure_devops_status = false
 restore_session = false
 single_instance = false
 os_notifications = "off"

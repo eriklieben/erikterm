@@ -11,6 +11,7 @@ internal sealed class RepoInfo
     public RefreshState State;
     public GitStatus? Status;
     public string? Root, Slug;   // work tree root; "owner/repo" of its GitHub remote
+    public ErikTerm.App.Integrations.Ci.CiRemote? Ci; // where its PRs and builds are (GitHub or Azure DevOps)
     public long RemotesAt;
     public int Version;          // bumped whenever Status/Root/Slug change
 #pragma warning disable S3459 // A mutable struct: its state changes through its methods (Quiet.Checked), which this rule doesn't see as assignment.

@@ -283,6 +283,7 @@ internal static class SettingRules
         ("alert", ReadAlerts),
         ("git_status", Flag((s, v) => s with { GitStatus = v })),
         ("github_status", Flag((s, v) => s with { GithubStatus = v })),
+        ("azure_devops_status", Flag((s, v) => s with { AzureDevopsStatus = v })),
         ("git_worktree_dir", Checked(
             dir => dir.Contains("{name}", StringComparison.Ordinal) && !dir.Any(char.IsControl),
             _ => "must contain {name}, so every worktree gets its own directory",

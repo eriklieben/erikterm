@@ -2,6 +2,7 @@ using System.Text;
 using ErikTerm.App;
 using ErikTerm.App.Agents;
 using ErikTerm.App.Integrations;
+using ErikTerm.App.Integrations.Ci;
 using ErikTerm.App.Ipc;
 using ErikTerm.App.Native;
 using ErikTerm.App.Notifications;
@@ -907,5 +908,115 @@ public class WindowAgentsTests
     {
         Feed(pane, text);
         return new Selection { AnchorLine = pane.Term.ViewTopLine, AnchorCol = 0, HeadLine = pane.Term.ViewTopLine, HeadCol = text.Length, Mode = SelectionMode.Cell };
+    }
+
+    // ---- The box's CI part (Ui/CiBox.cs) --------------------------------------------------------------
+
+    /// <summary>Records what the box's keys and clicks asked WindowCi for.</summary>
+    private sealed class RecordedCiActions : ICiActions
+    {
+        public readonly List<string> Calls = [];
+        public void OpenLog(CiTrack track, CiRow row) => Calls.Add("log " + row.Name);
+        public void OpenBrowser(CiTrack track, string? url) => Calls.Add("browser " + url);
+        public void StopFollowing(CiTrack track) => Calls.Add("stop");
+        public void Seen(CiTrack track) => Calls.Add("seen");
+    }
+
+    private RecordedCiActions GiveCi(string state)
+    {
+        var actions = new RecordedCiActions();
+        var t = CiFakes.Make(state, DateTimeOffset.UtcNow)!;
+        t.Actions = actions;
+        _pane.Agent.Ci = t;
+        // Two rows as if drawn: the first failing check and the second.
+        var rows = t.Pr!.Checks;
+        _pane.Agent.CiHits.RowValues[0] = rows[0];
+        _pane.Agent.CiHits.RowValues[1] = rows[1];
+        _pane.Agent.CiHits.Count = 2;
+        return actions;
+    }
+
+    [Test]
+    public async Task Expanding_a_box_with_a_CI_part_gives_it_the_keyboard_and_Esc_gives_it_back()
+    {
+        // Arrange
+        var actions = GiveCi("failed");
+
+        // Act
+        _sut.ToggleBox(_pane);
+        bool focused = _pane.Agent.BoxFocused;
+        bool down = _sut.BoxKey(Sdl.K_DOWN, 0);
+        bool enter = _sut.BoxKey(Sdl.K_RETURN, 0);
+        bool right = _sut.BoxKey('l', 0);
+        int tab = AgentCornerBox.CiTab(_pane.Agent, _pane.Agent.Ci!);
+        bool esc = _sut.BoxKey(Sdl.K_ESCAPE, 0);
+
+        // Assert
+        await Assert.That(focused).IsTrue();
+        await Assert.That(down && enter && right && esc).IsTrue();
+        await Assert.That(actions.Calls).IsEquivalentTo(["seen", "log test (windows)"], CollectionOrdering.Matching);
+        await Assert.That(tab).IsEqualTo(1);
+        await Assert.That(_pane.Agent.BoxExpanded).IsFalse();
+        await Assert.That(_pane.Agent.BoxFocused).IsFalse();
+    }
+
+    [Test]
+    public async Task Any_other_key_gives_the_keyboard_back_and_goes_to_the_pane()
+    {
+        // Arrange
+        GiveCi("running");
+        _sut.ToggleBox(_pane);
+
+        // Act
+        bool taken = _sut.BoxKey('q', 0);
+        bool afterwards = _sut.BoxKey(Sdl.K_DOWN, 0);
+
+        // Assert
+        await Assert.That(taken).IsFalse();
+        await Assert.That(afterwards).IsFalse();
+        await Assert.That(_pane.Agent.BoxFocused).IsFalse();
+        await Assert.That(_pane.Agent.BoxExpanded).IsTrue();
+    }
+
+    [Test]
+    public async Task X_stops_following_a_merges_build_and_o_opens_the_build()
+    {
+        // Arrange
+        var actions = GiveCi("main-running");
+        _pane.Agent.CiHits.Count = 0;
+        _sut.ToggleBox(_pane);
+
+        // Act
+        _sut.BoxKey('o', 0);
+        _sut.BoxKey('x', 0);
+
+        // Assert
+        await Assert.That(actions.Calls).IsEquivalentTo(["seen", "browser https://github.com/you/erikterm/actions/runs/990", "stop"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_click_on_a_tab_switches_to_it_and_a_click_on_the_selected_row_opens_it()
+    {
+        // Arrange
+        var actions = GiveCi("failed");
+        _sut.ToggleBox(_pane);
+        var hits = _pane.Agent.CiHits;
+        hits.PrTab = new RectF(300, 0, 40, 20);
+        hits.BaseTab = new RectF(350, 0, 40, 20);
+        hits.RowRects[0] = new RectF(300, 100, 200, 20);
+        hits.RowRects[1] = new RectF(300, 120, 200, 20);
+
+        // Act
+        _sut.BoxClick(_pane, 360, 10);
+        int tab = AgentCornerBox.CiTab(_pane.Agent, _pane.Agent.Ci!);
+        _sut.BoxClick(_pane, 310, 125);
+        int selected = _pane.Agent.CiRow;
+        _sut.BoxClick(_pane, 310, 125);
+
+        // Assert
+        await Assert.That(tab).IsEqualTo(1);
+        await Assert.That(selected).IsEqualTo(1);
+        await Assert.That(actions.Calls[^1]).IsEqualTo("log SonarCloud quality gate");
+        await Assert.That(_pane.Agent.BoxExpanded).IsTrue();
     }
 }

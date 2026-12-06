@@ -147,6 +147,7 @@ internal sealed unsafe class TermWindow
     private readonly WindowIpc _ipc;
     private readonly WindowLaunches _launches;
     private readonly WindowGitHub _github;
+    private readonly WindowCi _ci; // the corner box's CI part (WindowFeatures/WindowCi.cs)
     private readonly WindowEditor _editor;
     private readonly WindowRepoPlans _repoPlans;
     private readonly WindowContainers _containers;
@@ -297,7 +298,10 @@ internal sealed unsafe class TermWindow
         var scan = new RepoScan(_jobs, _tracks, git);
         var gitOps = new WindowGitOperations(this, this, scan, _infoBar, _repoPlans, _editor, _launches);
         _containers = new WindowContainers(this, this, _jobs, _tracks);
-        _integrations = new WindowIntegrations(this, scan, _github, gitOps, _containers, _editor);
+        _ci = new WindowCi(this, _jobs, _tracks, _launches, _github, _lock);
+        _ci.BoxesHidden = () => _agents.BoxesHidden;
+        _github.FedElsewhere = _ci.FeedsBadge;
+        _integrations = new WindowIntegrations(this, scan, _github, _ci, gitOps, _containers, _editor);
         _review = new WindowReview(this, _jobs, _tracks, gitOps, _launches, _lock);
         _agentTurns = new WindowAgentTurns(this, _jobs, _tracks, _launches, _infoBar, (items, x, y) => _menu.Open(items, x, y, _theme, Now));
         _agents.TurnStarted = _agentTurns.TurnStarted; // snapshot of the files at each turn's start (Agents/WindowAgentTurns.cs)
@@ -1219,6 +1223,7 @@ internal sealed unsafe class TermWindow
         if (_quickSelect.IsOpen) { _links.QuickSelectKey(key, mod, now); SuppressText = true; return true; }
         if (_paneSelect.IsOpen) { _paneSelect.HandleKey(key, now); SuppressText = true; return true; }
         if (_agents.OverlayKey(key, mod, now)) return true; // Agents/WindowAgents.cs
+        if (_agents.BoxKey(key, mod)) return true; // the expanded corner box's CI part has the keyboard (Agents/WindowAgents.cs)
         if (_notifications.IsPanelOpen) { _notifications.PanelKey(key, mod, now); SuppressText = true; return true; }
         if (_about.IsOpen) { _about.HandleKey(key, mod, now); SuppressText = true; return true; }
         if (_palette.IsOpen) { _palette.HandleKey(key, mod, now); return true; }
@@ -1516,7 +1521,7 @@ internal sealed unsafe class TermWindow
     private bool AgentBoxMouseDown(byte button, float x, float y)
     {
         if (_agents.BoxAt(x, y) is not { } pane) return false;
-        if (button == Sdl.BUTTON_LEFT) { _agents.ToggleBox(pane); return true; }
+        if (button == Sdl.BUTTON_LEFT) { _agents.BoxClick(pane, x, y); return true; }
         return button == Sdl.BUTTON_RIGHT && _agentTurns.OpenMenu(pane);
     }
 
@@ -2280,7 +2285,7 @@ internal sealed unsafe class TermWindow
     void IWindowIntegrations.SizeParkedTeammates(LayoutTree<Pane> layout, RectI bounds, bool background) => _teammates.SizeParked(layout, bounds, background);
     bool IWindowIntegrations.SizeTerminal(Pane pane, RectI r, int strip) => SizeTerminal(pane, r, strip);
     // ghfake (made-up CI states) rides along with the drag-and-drop steps, as before.
-    bool IWindowIntegrations.RunDropScriptStep(string kind, string arg, long now) => _drop.RunScriptStep(kind, arg, now) || _github.RunScriptStep(kind, arg);
+    bool IWindowIntegrations.RunDropScriptStep(string kind, string arg, long now) => _drop.RunScriptStep(kind, arg, now) || _github.RunScriptStep(kind, arg) || _ci.RunScriptStep(kind, arg);
     bool IWindowIntegrations.RunTeammateScriptStep(string kind, string arg, long now) => _teammates.RunScriptStep(kind, arg, now, this);
     void IWindowIntegrations.RunShellScriptStep(string kind, string arg, long now) => _links.RunScriptStep(kind, arg, now);
 

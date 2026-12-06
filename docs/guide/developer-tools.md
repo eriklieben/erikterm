@@ -42,9 +42,68 @@ When checks finish while you're looking elsewhere, a toast says *CI passed* or *
 The palette has *GitHub: Open PR in Browser*, *View Checks*, *Watch Run* (in a split, with a toast when it ends) and
 *Open Repository*.
 
+When the branch has a pull request, the pane's [status box](coding-agents.md#the-status-box) also gets a
+[CI part](#ci-in-the-status-box), with or without an agent in the pane.
+
 ```toml
 github_status = true
 ```
+
+## Azure DevOps
+
+With `az` installed, its `azure-devops` extension added (`az extension add --name azure-devops`) and `az login` done,
+a branch of a repository on Azure DevOps gets its pull request in the [status box](#ci-in-the-status-box): its
+pipeline runs and branch policies (build validation, required reviewers "1 of 2", linked work items, comments
+resolved). erikterm finds the organization, project and repository in the remote URL (`dev.azure.com/org/project/_git/repo`,
+`ssh.dev.azure.com:v3/org/project/repo` or `org.visualstudio.com/project/_git/repo`) and passes them to `az`
+explicitly, so `az devops configure` defaults don't matter. It never reads a token: it only runs `az`. Azure DevOps
+numbers pull requests with a `!` (*!128*).
+
+```toml
+azure_devops_status = true
+```
+
+## CI in the status box
+
+A pane whose branch has a pull request gets a CI part in its top-right [status box](coding-agents.md#the-status-box),
+after the agent's cost, or in a box of its own in a plain shell pane. Without a pull request there is none.
+Collapsed it says how the checks are doing:
+
+| Collapsed | |
+|---|---|
+| *◐ 3/5* | running: how many of the checks have finished (*◐ 3/5 #44* without an agent) |
+| *✓ #44* | all passed |
+| *✗ 2 failed* | failed; the box turns red (without the waiting glow) |
+
+**Agent Status: Expand or Collapse**, or a click on the box, expands it into two tabs: the pull request and its base
+branch (*main*), each with its own mark. The pull request's tab has its title, branch → base, how long ago it was
+updated, the agent if there is one, the checks (failing first, then running, then passed, each with how long it ran),
+then GitHub's reviews or Azure DevOps' policies. The base branch's tab has its latest build. While the box is
+expanded it has the keyboard:
+
+| Key | |
+|---|---|
+| `←` `→`, `h` `l`, `1` `2` | switch tabs |
+| `↑` `↓`, `k` `j` | move through the checks |
+| `Enter` | the selected check's log in a split (`gh run view --log-failed` for a failed one); Azure DevOps opens it in the browser |
+| `o` | open it (or the pull request) in the browser |
+| `x` | stop following a merge's build |
+| `Esc` | collapse the box and give the keyboard back to the pane |
+
+Any other key goes to the pane. A click picks a tab or a check; clicking the selected check opens it.
+
+After the pull request merges, the box follows the build the merge started on the base branch, found by the merge
+commit (on Azure DevOps a batched build that took several merges counts too: the box says *+2* for the others). It
+shows *◐ main 2/4 #44* and stays after you check out main, until the build ends. Then a toast says *main passed* or
+*main failed* if you were looking elsewhere. A passed build leaves the box after a few seconds on screen; a failed one
+stays until you've opened the box or its log. A merge that starts no build (`[skip ci]`) shows *merged · no CI* for a
+moment.
+
+erikterm polls: every 30 seconds while something is running and the tab is in front, every 3 minutes once everything
+has finished, slower in a background window, and backing off after errors. It also looks again two seconds after a
+`git push` (or `gh pr create`, `gh pr merge`) finishes in a pane, which it knows from [shell
+integration](shell-integration.md). Offline, the box keeps the last state, dimmed, with its age. When `gh` or `az`
+isn't signed in, a one-time toast says what to run.
 
 ## Commits and issues
 

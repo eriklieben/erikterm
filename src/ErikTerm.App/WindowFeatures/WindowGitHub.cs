@@ -31,6 +31,12 @@ internal sealed class WindowGitHub(IFeatureWindow window, BackgroundJobs jobs, P
 
     private static long Now => Environment.TickCount64;
 
+    /// <summary>
+    /// Whether the CI part's fetch already brings this repository and branch's PR (WindowCi.FeedsBadge): then the badge
+    /// doesn't run gh itself but takes <see cref="Feed"/>, so a PR costs one gh call per poll. Set by the window.
+    /// </summary>
+    public Func<string, string, bool> FedElsewhere { get; set; } = static (_, _) => false;
+
     /// <summary>Bumped when gh turned out to be signed out: every badge drops its GitHub parts.</summary>
     public int AuthEpoch { get; private set; }
 
@@ -81,7 +87,8 @@ internal sealed class WindowGitHub(IFeatureWindow window, BackgroundJobs jobs, P
         if (_ghAuth != GhAuth.Yes) return;
         foreach (var info in _ghInfos.Values)
         {
-            var timing = info.Status?.Checks == CheckState.Pending ? RefreshTiming.GitHub with { PeriodMs = 60_000 } : RefreshTiming.GitHub;
+            if (FedElsewhere(info.Root, info.Branch)) continue;
+            var timing = info.Status?.Checks == CheckState.Pending ? RefreshTiming.GitHub with { PeriodMs = RefreshTiming.GitHubPendingPeriodMs } : RefreshTiming.GitHub;
             if (RefreshPolicy.Due(info.State, now, timing, periodic: true)) StartGh(info, now);
         }
     }
@@ -103,6 +110,19 @@ internal sealed class WindowGitHub(IFeatureWindow window, BackgroundJobs jobs, P
         RefreshPolicy.Started(ref info.State, now);
         string root = info.Root, branch = info.Branch;
         jobs.Run(() => RunGh(root, branch), r => GhDone(info, r));
+    }
+
+    /// <summary>
+    /// The PR's status from someone else's gh call (the CI part's): taken as if the badge had fetched it, with the same
+    /// pending → passed/failed toast. Ignored while the badge's own fetch runs.
+    /// </summary>
+    public void Feed(string root, string branch, string slug, GitHubStatus status)
+    {
+        string key = root + "\n" + branch;
+        if (!_ghInfos.TryGetValue(key, out var info)) _ghInfos[key] = info = new GhInfo { Root = root, Branch = branch, Slug = slug };
+        if (info.State.InFlight) return;
+        RefreshPolicy.Started(ref info.State, Now);
+        GhDone(info, new GhJobResult { Status = status });
     }
 
     /// <summary>Background: the branch's PR, else its latest workflow run.</summary>

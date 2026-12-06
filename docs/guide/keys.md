@@ -153,7 +153,10 @@ Bind keys in `[keys]` with wezterm's action names. *Show Key Bindings* in the pa
 have no default keys. [Shell profiles](profiles.md) have `NewTabWithProfile`, `SplitHorizontalWithProfile`, `SplitVerticalWithProfile` and
 `SwitchPaneProfile`, each with a profile's name (`NewTabWithProfile(WSL: Ubuntu)`) or none for the list.
 The [agent status box](coding-agents.md#the-status-box) has `ToggleAgentStatus` (expand or collapse the focused
-pane's box) and `ToggleAgentStatusShown` (show or hide every box), also without default keys.
+pane's box) and `ToggleAgentStatusShown` (show or hide every box), also without default keys. While an expanded box
+shows a pull request's checks it has the keyboard: `←` `→` (or `h` `l`, `1` `2`) switch tabs, `↑` `↓` move through
+the checks, `Enter` opens a log, `o` the browser, `x` stops following a merge's build and `Esc` gives the keyboard back
+(see [CI in the status box](developer-tools.md#ci-in-the-status-box)).
 
 For the same keys across Neovim splits, see
 [Scripting](scripting.md#neovim-smart-splitsnvim-across-neovim-splits-and-erikterm-panes).
