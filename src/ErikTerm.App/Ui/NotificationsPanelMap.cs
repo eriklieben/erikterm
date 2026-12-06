@@ -68,14 +68,15 @@ internal static class NotificationsPanelMap
     /// <summary>One scale for every pane (they share a cell size in the window): the largest at which each fits.</summary>
     private static float UniformPx(DrawList dl, PaneMap map, RectF area, float gap)
     {
-        float px = float.MaxValue;
+        float? px = null; // null: no pane has a shot
         foreach (var p in map.Panes)
             if (p.Shot is { } s)
             {
                 var r = PaneRect(p, area, gap);
-                px = MathF.Min(px, PaneShotPainter.FitPx(dl, s.Cols, s.Rows, r.W, r.H));
+                float fit = PaneShotPainter.FitPx(dl, s.Cols, s.Rows, r.W, r.H);
+                px = px is { } best ? MathF.Min(best, fit) : fit;
             }
-        return px == float.MaxValue ? 0 : px;
+        return px ?? 0;
     }
 
     /// <summary>One pane: its screen, then the glow and border and label when it is the one (<paramref name="label"/> set), else dimmed.</summary>

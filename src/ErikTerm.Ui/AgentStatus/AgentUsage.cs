@@ -28,8 +28,12 @@ public sealed record AgentUsage(string? Model, double? CostUsd, double? ContextP
         ? Count(n) + " req" : null;
 
     /// <summary>"42 credits", "1 credit", "0.5 credits", or null.</summary>
-    public static string? Credits(double? credits) => credits is { } n && double.IsFinite(n) && n >= 0
-        ? Count(n) + (n == 1 ? " credit" : " credits") : null;
+    public static string? Credits(double? credits)
+    {
+        if (credits is not { } n || !double.IsFinite(n) || n < 0) return null;
+        string text = Count(n);
+        return text == "1" ? "1 credit" : text + " credits"; // by what is shown: 1.004 reads "1 credit"
+    }
 
     /// <summary>A count with at most two decimals and no trailing zeros: "12", "0.33".</summary>
     public static string Count(double n) => Math.Round(n, 2).ToString("0.##", CultureInfo.InvariantCulture);

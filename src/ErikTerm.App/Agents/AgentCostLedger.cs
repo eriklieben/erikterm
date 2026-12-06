@@ -106,7 +106,9 @@ internal sealed class AgentCostLedger
             PremiumRequests = Delta(s.PremiumRequests, requests),
         };
         bool spent = delta.CostUsd > 0 || delta.PremiumRequests > 0;
+#pragma warning disable S1244 // Exact change detection: any difference from the stored running total means it was reported anew.
         bool changed = !known || spent || delta.DurationMs != 0 || delta.ApiDurationMs != 0 || cost != s.CostUsd || requests != s.PremiumRequests;
+#pragma warning restore S1244
         if (spent || delta.DurationMs > 0 || delta.ApiDurationMs > 0)
         {
             string key = DayKey(today);
