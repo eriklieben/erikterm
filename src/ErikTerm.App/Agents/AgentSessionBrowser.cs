@@ -52,14 +52,17 @@ internal sealed class AgentSessionBrowser
         {
             string? root = ScopeRepo is { } repo ? RepoFolder(repo) : ScopeDirectory;
             if (root is null) return "";
-            string name = Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            string name = SessionPaths.Name(root, Windows);
             return name.Length > 0 ? name : root;
         }
     }
 
     /// <summary>A repository key's working folder: the folder that holds its .git.</summary>
-    private static string RepoFolder(string repo) =>
-        Path.GetFileName(repo) == ".git" && Path.GetDirectoryName(repo) is { } parent ? parent : repo;
+    private string RepoFolder(string repo) =>
+        string.Equals(SessionPaths.Name(repo, Windows), ".git", SessionPaths.Comparison(Windows)) ? repo[..^".git".Length] : repo;
+
+    /// <summary>Paths are Windows paths: both separators, a drive letter, and no case. Tests set it.</summary>
+    public bool Windows { get; init; } = OperatingSystem.IsWindows();
 
     /// <summary>Starts over for the focused pane in <paramref name="directory"/> (in repository <paramref name="repoKey"/>).</summary>
     public void Open(string? directory, string? repoKey, IEnumerable<string>? openSessionIds = null)
@@ -167,14 +170,8 @@ internal sealed class AgentSessionBrowser
     public bool InScope(PastSession s)
     {
         if (ShowAll) return true;
-        if (ScopeRepo is not null) return s.RepoKey == ScopeRepo;
-        return ScopeDirectory is not null && IsUnder(s.Directory, ScopeDirectory);
-    }
-
-    private static bool IsUnder(string path, string root)
-    {
-        string r = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return path == r || path.StartsWith(r + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+        if (ScopeRepo is not null) return string.Equals(s.RepoKey, ScopeRepo, SessionPaths.Comparison(Windows));
+        return ScopeDirectory is not null && SessionPaths.IsUnder(s.Directory, ScopeDirectory, Windows);
     }
 
     /// <summary>Every word appears in the title or the directory (ignoring case); the conversation is never searched.</summary>
@@ -196,7 +193,7 @@ internal static class AgentSessionText
     public static string Title(PastSession s)
     {
         if (s.Title is { } title) return title;
-        string name = Path.GetFileName(s.Directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        string name = SessionPaths.Name(s.Directory, OperatingSystem.IsWindows());
         return name.Length > 0 ? name : s.Directory;
     }
 
@@ -207,18 +204,21 @@ internal static class AgentSessionText
     /// The directory with the home folder as ~ and, past three parts, only the last two ("…/erikterm/src"), so rows from
     /// deep worktree folders stay readable.
     /// </summary>
-    public static string Folder(string directory, string home)
+    /// <param name="windows">Windows paths: both separators, no case (default: this machine's).</param>
+    public static string Folder(string directory, string home, bool? windows = null)
     {
-        string d = directory;
-        string prefix = "";
-        if (home.Length > 1 && (d == home || d.StartsWith(home + Path.DirectorySeparatorChar, StringComparison.Ordinal)))
+        bool win = windows ?? OperatingSystem.IsWindows();
+        string d = directory, prefix = "";
+        string h = SessionPaths.Trim(home, win);
+        if (h.Length > 1 && SessionPaths.IsUnder(d, h, win))
         {
-            d = d[home.Length..];
+            d = d[h.Length..];
             prefix = "~";
         }
-        string[] parts = d.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length > 3) return "…" + Path.DirectorySeparatorChar + parts[^2] + Path.DirectorySeparatorChar + parts[^1];
-        return prefix.Length > 0 ? prefix + d : directory;
+        string[] parts = SessionPaths.Parts(d, win);
+        if (parts.Length <= 3) return prefix.Length > 0 ? prefix + d : directory;
+        char sep = SessionPaths.SeparatorIn(directory, win);
+        return "…" + sep + parts[^2] + sep + parts[^1];
     }
 
     /// <summary>When, in local time: "14:32" today, "yesterday", a weekday for the last week, then "3 Dec", and "3 Dec 2025" in another year.</summary>
@@ -242,5 +242,58 @@ internal static class AgentSessionText
         if (recorded is not { } r) return null;
         if (r.CostUsd > 0) return AgentUsage.Cost(r.CostUsd);
         return r.PremiumRequests > 0 ? AgentUsage.Requests(r.PremiumRequests) : null;
+    }
+}
+
+/// <summary>
+/// Comparing and taking apart the paths agents record, which come from the machine's own platform: on Windows both
+/// separators count, a drive root ("C:\") stays whole and case doesn't matter. The platform is a parameter so both
+/// kinds can be tested anywhere.
+/// </summary>
+internal static class SessionPaths
+{
+    public static StringComparison Comparison(bool windows) => windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    public static bool IsSeparator(char c, bool windows) => c == '/' || (windows && c == '\\');
+
+    /// <summary>The path without trailing separators, except a root's own ("/", "C:\").</summary>
+    public static string Trim(string path, bool windows)
+    {
+        int end = path.Length;
+        while (end > 1 && IsSeparator(path[end - 1], windows) && !(windows && end == 3 && path[1] == ':')) end--;
+        return path[..end];
+    }
+
+    /// <summary><paramref name="path"/> is <paramref name="root"/> or inside it.</summary>
+    public static bool IsUnder(string path, string root, bool windows)
+    {
+        string r = Slashes(Trim(root, windows), windows), p = Slashes(Trim(path, windows), windows);
+        var cmp = Comparison(windows);
+        if (string.Equals(p, r, cmp)) return true;
+        if (!p.StartsWith(r, cmp) || p.Length <= r.Length) return false;
+        return IsSeparator(r[^1], windows) || IsSeparator(p[r.Length], windows);
+    }
+
+    /// <summary>Windows: every separator as '/', so "C:\\x" and "C:/x" compare equal (the length doesn't change).</summary>
+    private static string Slashes(string path, bool windows) => windows ? path.Replace('\\', '/') : path;
+
+    /// <summary>The path's parts between separators ("C:" counts as one).</summary>
+    public static string[] Parts(string path, bool windows) =>
+        path.Split(windows ? ['/', '\\'] : ['/'], StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>The last part, or "" for a root.</summary>
+    public static string Name(string path, bool windows)
+    {
+        string[] parts = Parts(Trim(path, windows), windows);
+        if (parts.Length == 0 || (windows && parts.Length == 1 && parts[0].EndsWith(':'))) return "";
+        return parts[^1];
+    }
+
+    /// <summary>The separator the path uses (the first one in it), else the platform's.</summary>
+    public static char SeparatorIn(string path, bool windows)
+    {
+        foreach (char c in path)
+            if (IsSeparator(c, windows)) return c;
+        return windows ? '\\' : '/';
     }
 }

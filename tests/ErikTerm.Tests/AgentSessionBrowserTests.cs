@@ -280,6 +280,114 @@ public class AgentSessionBrowserTests : IDisposable
     }
 
     [Test]
+    [Arguments(@"C:\Users\u", @"C:\Users\u\src\app", @"~\src\app")]
+    [Arguments(@"C:\Users\u", @"c:\users\U\x", @"~\x")]
+    [Arguments(@"C:\Users\u\", @"C:\Users\u\a\b\c\d", @"…\c\d")]
+    [Arguments(@"C:\Users\u", @"D:\a\b\c\d", @"…\c\d")]
+    [Arguments(@"C:\Users\u", @"C:\Users\u2", @"C:\Users\u2")]
+    [Arguments(@"C:\Users\u", @"C:/Users/u/src", @"~/src")]
+    public async Task Windows_folders_are_shortened_whatever_the_case_and_separator(string home, string dir, string expected)
+    {
+        // Arrange
+
+        // Act
+        string shown = AgentSessionText.Folder(dir, home, windows: true);
+
+        // Assert
+        await Assert.That(shown).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task On_linux_case_matters_and_a_backslash_is_part_of_a_name()
+    {
+        // Arrange
+
+        // Act
+        string otherCase = AgentSessionText.Folder("/Home/u/src", "/home/u", windows: false);
+        string backslashes = AgentSessionText.Folder(@"/home/u/a\b\c\d", "/home/u", windows: false);
+
+        // Assert
+        await Assert.That(otherCase).IsEqualTo("/Home/u/src");
+        await Assert.That(backslashes).IsEqualTo(@"~/a\b\c\d");
+    }
+
+    [Test]
+    public async Task Windows_paths_are_compared_without_case_and_with_both_separators()
+    {
+        // Arrange
+        var sessions = new[]
+        {
+            Session("in", @"C:\Work\App\src", "t", 3),
+            Session("same", @"c:\work\app", "t", 2),
+            Session("slash", "C:/Work/App/web", "t", 1),
+            Session("apple", @"C:\Work\Apple", "t", 0),
+        };
+        var b = new AgentSessionBrowser { Windows = true };
+        b.Open(@"C:\Work\App\", null);
+        var r = new AgentSessionBrowser { Windows = true };
+        r.Open(@"C:\Work\App", @"C:\Work\App\.git");
+
+        // Act
+        b.Load(sessions);
+        r.Load([Session("repo", @"c:\work\app\x", "t", 1, repo: @"c:\work\app\.git")]);
+
+        // Assert
+        await Assert.That(Ids(b)).IsEqualTo("in,same,slash");
+        await Assert.That(b.ScopeName).IsEqualTo("App");
+        await Assert.That(Ids(r)).IsEqualTo("repo");
+        await Assert.That(r.ScopeName).IsEqualTo("App");
+    }
+
+    [Test]
+    public async Task On_linux_folders_differ_by_case()
+    {
+        // Arrange
+        var b = new AgentSessionBrowser { Windows = false };
+        b.Open("/w/App", null);
+
+        // Act
+        b.Load(Sample);
+
+        // Assert
+        await Assert.That(b.Shown).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(@"C:\", true, @"C:\", "")]
+    [Arguments(@"C:\x\\", true, @"C:\x", "x")]
+    [Arguments("/", false, "/", "")]
+    [Arguments("/a/b//", false, "/a/b", "b")]
+    [Arguments(@"/a\b", false, @"/a\b", @"a\b")]
+    public async Task Paths_keep_their_root_when_trimmed_and_name_their_last_part(string path, bool windows, string trimmed, string name)
+    {
+        // Arrange
+
+        // Act
+        string t = SessionPaths.Trim(path, windows);
+        string n = SessionPaths.Name(path, windows);
+
+        // Assert
+        await Assert.That(t).IsEqualTo(trimmed);
+        await Assert.That(n).IsEqualTo(name);
+    }
+
+    [Test]
+    [Arguments("/w/app", "/", false, true)]
+    [Arguments(@"D:\x", @"C:\", true, false)]
+    [Arguments(@"C:\x", @"c:\", true, true)]
+    [Arguments("/w/apple", "/w/app", false, false)]
+    public async Task A_folder_is_under_a_root(string path, string root, bool windows, bool expected)
+    {
+        // Arrange
+
+        // Act
+        bool under = SessionPaths.IsUnder(path, root, windows);
+
+        // Assert
+        await Assert.That(under).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task When_is_written_relative_to_today()
     {
         // Arrange
@@ -381,7 +489,7 @@ public class AgentSessionBrowserTests : IDisposable
         {
             string file = Path.Combine(dir, id + ".jsonl");
             File.WriteAllText(file,
-                "{\"type\":\"user\",\"cwd\":\"" + App + "\",\"timestamp\":\"2026-12-01T09:00:00Z\",\"message\":{\"content\":\"made up\"}}\n" +
+                "{\"type\":\"user\",\"cwd\":\"" + App.Replace("\\", "\\\\", StringComparison.Ordinal) + "\",\"timestamp\":\"2026-12-01T09:00:00Z\",\"message\":{\"content\":\"made up\"}}\n" +
                 $$"""{"type":"ai-title","aiTitle":"{{title}}"}""" + "\n");
             File.SetLastWriteTimeUtc(file, T0.AddHours(hour));
         }

@@ -36,12 +36,15 @@ public class AgentSessionHistoryTests : IDisposable
     private static string Record(string json) => json + "\n";
 
     private static string UserLine(string cwd, DateTime at, string text) =>
-        Record("{\"type\":\"user\",\"cwd\":\"" + cwd + "\",\"sessionId\":\"x\",\"timestamp\":\"" + at.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture)
+        Record("{\"type\":\"user\",\"cwd\":\"" + Json(cwd) + "\",\"sessionId\":\"x\",\"timestamp\":\"" + at.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture)
             + "\",\"message\":{\"role\":\"user\",\"content\":\"" + text + "\"}}");
 
     private static string AssistantLine(string cwd, string? requested, string? messageModel) =>
-        Record("{\"type\":\"assistant\",\"cwd\":\"" + cwd + "\"," + (requested is null ? "" : "\"requestedModel\":\"" + requested + "\",")
+        Record("{\"type\":\"assistant\",\"cwd\":\"" + Json(cwd) + "\"," + (requested is null ? "" : "\"requestedModel\":\"" + requested + "\",")
             + "\"message\":{\"id\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"made-up reply\"}]" + (messageModel is null ? "" : ",\"model\":\"" + messageModel + "\"") + "}}");
+
+    /// <summary>A path inside a JSON string: Windows' backslashes escaped.</summary>
+    private static string Json(string text) => text.Replace("\\", "\\\\", StringComparison.Ordinal);
 
     private static string AiTitle(string title) => Record($$"""{"type":"ai-title","sessionId":"x","aiTitle":"{{title}}"}""");
 
