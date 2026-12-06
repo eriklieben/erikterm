@@ -6,8 +6,25 @@ namespace ErikTerm.Tests;
 public class AutomationScheduleTests
 {
     private static readonly TimeZoneInfo Utc = TimeZoneInfo.Utc;
-    private static readonly TimeZoneInfo Amsterdam = TimeZoneInfo.FindSystemTimeZoneById("Europe/Amsterdam");
-    private static readonly TimeZoneInfo NewYork = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+
+    // Built here, not looked up: Windows runners don't always know IANA ids, and a lookup in a static field would fail
+    // the whole class. These rules are today's (EU since 1996, US since 2007).
+
+    /// <summary>Amsterdam: UTC+1, summer time UTC+2 from the last Sunday of March 02:00 to the last Sunday of October 03:00.</summary>
+    private static TimeZoneInfo Amsterdam => Zone("Test/Amsterdam", 1,
+        TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 2, 0, 0), 3, 5, DayOfWeek.Sunday),
+        TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 3, 0, 0), 10, 5, DayOfWeek.Sunday));
+
+    /// <summary>New York: UTC-5, summer time UTC-4 from the second Sunday of March to the first Sunday of November, both 02:00.</summary>
+    private static TimeZoneInfo NewYork => Zone("Test/New_York", -5,
+        TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 2, 0, 0), 3, 2, DayOfWeek.Sunday),
+        TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 2, 0, 0), 11, 1, DayOfWeek.Sunday));
+
+    private static TimeZoneInfo Zone(string id, int offsetHours, TimeZoneInfo.TransitionTime start, TimeZoneInfo.TransitionTime end)
+    {
+        var rule = TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(DateTime.MinValue.Date, DateTime.MaxValue.Date, TimeSpan.FromHours(1), start, end);
+        return TimeZoneInfo.CreateCustomTimeZone(id, TimeSpan.FromHours(offsetHours), id, id + " standard", id + " summer", [rule]);
+    }
 
     private static AutomationSchedule Parse(string text)
     {

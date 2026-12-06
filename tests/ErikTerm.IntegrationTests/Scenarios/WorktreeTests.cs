@@ -23,7 +23,7 @@ public class WorktreeTests
                 sleep:900
                 type:Fix the login redirect loop
                 key:down
-                type:--model haiku
+                key:left
                 key:up
                 sleep:300
                 shot:form.bmp
@@ -76,7 +76,7 @@ public class WorktreeTests
         string worktrees = repo.Run("worktree", "list");
         await Assert.That(worktrees.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length).IsEqualTo(2);
         await Assert.That(string.Join("\n", run.Calls)).Contains("Fix the login redirect loop");
-        await Assert.That(string.Join("\n", run.Calls)).Contains("[--model] [haiku]");
+        await Assert.That(string.Join("\n", run.Calls)).Contains("[--model] [haiku]"); // the Model row: ← from default wraps to haiku
         run.Release("started");
 
         // A background worktree (Ctrl+Enter) and one in a split (Alt+Enter): four worktrees in all.
