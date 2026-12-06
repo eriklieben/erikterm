@@ -140,7 +140,9 @@ So the files you changed before the turn don't count as the agent's.
 
 Right-clicking the agent's status box offers the same three. The changes tab is the [branch review](compare-and-merge.md#reviewing-a-branch)
 with the branch parts off: `]`/`[` steps through changes, `r` refreshes, and `a` and `s` comment and send the comments
-back to the agent. From a shell it's `erikterm review --turn <tree>`.
+back to the agent. From a shell it's `erikterm review --turn <tree>`. The branch review (**Git: Compare with main**)
+also shows the review threads of the branch's GitHub pull request, and `s` sends them to the agent with your own
+comments (see [Pull request comments from GitHub](compare-and-merge.md#pull-request-comments-from-github)).
 
 **Undo This Turn…** first asks on the info bar, listing the files (*Undo this turn's 3 files? restore a.txt,
 gone.txt · delete new.txt*), and waits for **Undo**. Files the turn changed or deleted go back to how they were when it

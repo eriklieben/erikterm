@@ -11,7 +11,8 @@ public enum ReviewCommentSide { New, Old }
 /// it was written; <see cref="Quoted"/> holds those lines, so the comment can follow them when the file changes.
 /// </summary>
 /// <param name="Commit">The commit it was written on, null when it's on the branch as a whole.</param>
-public sealed record ReviewComment(long Id, string Path, ReviewCommentSide Side, int StartLine, int EndLine, string[] Quoted, string Body, string? Commit);
+/// <param name="Author">The GitHub login of a comment from the branch's pull request; null for one written here.</param>
+public sealed record ReviewComment(long Id, string Path, ReviewCommentSide Side, int StartLine, int EndLine, string[] Quoted, string Body, string? Commit, string? Author = null);
 
 /// <summary>A coding agent's pane a review can send to.</summary>
 /// <param name="Socket">The control socket of the erikterm the pane is in.</param>
@@ -32,6 +33,8 @@ public interface IReviewCommentHost
     ReviewAgentSearch FindAgents(string root);
     /// <summary>Pastes and submits <paramref name="prompt"/> in the agent's pane; null on success, else why it didn't.</summary>
     string? Send(ReviewAgentTarget target, string prompt);
+    /// <summary>The review threads of the branch's open GitHub pull request, on a background thread; none without one.</summary>
+    GitHubReviewLoad LoadGitHub(string root, string branch) => GitHubReviewLoad.None;
 }
 
 /// <summary>For a review with nowhere to keep or send comments.</summary>
@@ -107,12 +110,16 @@ public static class ReviewPrompt
 {
     private const int MaxQuoteLines = 3, MaxQuoteChars = 120;
 
-    public static string Format(string branch, string @base, IEnumerable<PlacedComment> comments)
+    /// <param name="pullRequest">The GitHub pull request the comments with an author come from, 0 for none.</param>
+    public static string Format(string branch, string @base, IEnumerable<PlacedComment> comments, int pullRequest = 0)
     {
         var ordered = comments.OrderBy(c => c.Comment.Path, StringComparer.Ordinal).ThenBy(c => c.StartLine ?? c.Comment.StartLine).ToList();
         var sb = new StringBuilder();
         sb.Append("Review comments on branch ").Append(branch).Append(" (compared with ").Append(@base).Append("). ");
-        sb.Append("Please address each one, then say what you changed.\n");
+        sb.Append("Please address each one, then say what you changed.");
+        if (pullRequest > 0 && ordered.Any(c => c.Comment.Author is not null))
+            sb.Append(" The ones marked GitHub are review threads on pull request #").Append(pullRequest).Append(", replies included.");
+        sb.Append('\n');
         for (int i = 0; i < ordered.Count; i++) AppendComment(sb, i + 1, ordered[i]);
         return sb.ToString().TrimEnd();
     }
@@ -138,6 +145,7 @@ public static class ReviewPrompt
     {
         var c = placed.Comment;
         var parts = new List<string>();
+        if (c.Author is { } author) parts.Add($"GitHub review by {author}");
         if (c.Side == ReviewCommentSide.Old) parts.Add("removed code: this line number is in the base version");
         if (c.Commit is { } commit) parts.Add($"as of commit {commit[..Math.Min(7, commit.Length)]}");
         if (placed.StartLine is null) parts.Add("this code has changed since the comment; the quote shows what it was");

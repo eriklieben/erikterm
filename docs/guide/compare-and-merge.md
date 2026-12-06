@@ -55,8 +55,10 @@ counts; a dot marks uncommitted changes.
 | `f` | open **Finish Worktree** (in a linked worktree; see [Coding agents](coding-agents.md)) |
 | `a` (or `e`) | comment on the current line, or edit the comment there; `Enter` saves, `Ctrl+N` adds a line |
 | `v` | start a range; move, then `a` comments on all of it |
-| `x` `x` | delete the comment under the cursor |
+| `x` `x` | delete the comment under the cursor (on a GitHub thread: hide it) |
 | `s` | send the comments to the coding agent in this worktree, after confirming |
+| `R` | load the pull request's review threads from GitHub again |
+| `H` | show or hide resolved GitHub threads |
 | `r` | refresh (also happens when you come back to the tab) |
 | `d`, `i`, `h`/`l`, `q` | view, ignore rules, pan, close |
 
@@ -64,6 +66,27 @@ Comments follow their line as the file changes (`outdated` once it's gone). `s` 
 `file:line` references to the agent working in this worktree, in any window, and presses Enter. If there's no agent,
 or it's waiting for an answer, they stay. Unsent comments survive closing the review; nothing is written to the
 repository.
+
+### Pull request comments from GitHub
+
+When the branch has an open pull request on GitHub, the review loads its review threads when it opens (and again
+with `R`) and shows each one under its line as *GitHub · login*, with the replies under it. They're read-only here:
+reply and resolve on GitHub. They show on the branch's changes, not while one commit is open (`c`). Resolved threads
+are hidden; `H` shows them. The note line above the files says how many
+threads there are, how many resolved ones are hidden, and each reviewer's verdict.
+
+A thread whose line is gone, because GitHub marks it outdated or its lines aren't in the file here, is listed at the
+top of the file under **Not on the current diff**, with the line it was on. A comment on a whole file is listed there
+too.
+
+`s` sends the threads on screen together with your own comments, in the same prompt: each with its `file:line`, the
+reviewer's name and the replies. Threads that were sent, or hidden with `x` `x`, stay away until someone replies on
+GitHub; closing and opening the review brings them all back.
+
+erikterm runs only `gh pr view <branch> --json number,state,reviews`, `gh api repos/{owner}/{repo}/pulls/N/comments`
+and a GraphQL query for which threads are resolved, in the worktree, with a timeout. It never reads gh's token. Without
+`gh`, signed out, offline or without a pull request, nothing shows; `R` says why. If GitHub can't say which threads
+are resolved, all of them show and the note line says so.
 
 The header shows whether the branch would merge cleanly, and notes when your local base is behind `origin/<base>`.
 **erikterm never fetches on its own**, and the review changes nothing in the repository.
