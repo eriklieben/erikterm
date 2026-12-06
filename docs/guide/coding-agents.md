@@ -49,8 +49,8 @@ build on main. That works in a pane without an agent too. See [CI in the status 
 for GitHub and Azure DevOps, the tabs and their keys.
 
 Click the box to expand or collapse it. Right-click it for [what the agent changed](#what-did-this-agent-change).
-When there is text under the box, from a full-screen program or a long line, the box turns see-through until you
-point at it. In a narrow pane it shows only the dot.
+When there is text under the box, from a full-screen program or a long line, the box stays on top and turns fully
+opaque, so the text doesn't show through it on a translucent window. In a narrow pane it shows only the dot.
 
 | Palette | Action (unbound) | |
 |---|---|---|

@@ -327,10 +327,9 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             var cells = AgentCornerBox.CellsUnder(box, r, dl.Fonts.CellWidth, dl.Fonts.CellHeight, t.Columns, t.Rows);
             covers = AgentCornerBox.CoversText(t, in cells);
         }
-        float opacity = AgentCornerBox.Opacity(covers, pane.Id == _hoverBox || a.BoxFocused);
         // Red while its agent waits (fading with the glow, DrawGlows), or while its CI failed (no glow then).
         float red = MathF.Max(a.Glow.Red, AgentCornerBox.CiShown(a) is { } ci && AgentCornerBox.CiPart(a, ci, !AgentCornerBox.AgentShown(a, now)) is { Red: true } ? 1 : 0);
-        var frame = new AgentCornerBox.BoxFrame(box, surface, shape, opacity, red, window.IsFocused ? RingSpinner.Clock(now, th.AnimationMs) : 0);
+        var frame = new AgentCornerBox.BoxFrame(box, surface, shape, 1, red, window.IsFocused ? RingSpinner.Clock(now, th.AnimationMs) : 0, covers);
         AgentCornerBox.Draw(dl, th, a, frame, now);
     }
 
@@ -365,7 +364,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         return null;
     }
 
-    /// <summary>Hook from OnMouseMove: true while the mouse is on a box (it turns solid there, and is a button).</summary>
+    /// <summary>Hook from OnMouseMove: true while the mouse is on a box (a button: a click folds or unfolds it).</summary>
     public bool BoxMouseMove(float x, float y)
     {
         int over = BoxAt(x, y)?.Id ?? -1;

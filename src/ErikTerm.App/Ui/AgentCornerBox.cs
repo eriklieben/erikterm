@@ -78,7 +78,8 @@ internal readonly record struct CellSpan(int Col0, int Col1, int Row0, int Row1)
 /// <para>
 /// Collapsed (the default) it holds the status dot and the amount spent; expanded, three short lines: the state, what the
 /// agent is doing, and the amount with a context bar. A click folds or unfolds it (Agents/WindowAgents.cs). Over text in
-/// the cells it covers (a full-screen program, a long line, the cursor) it turns see-through until the mouse is on it.
+/// the cells it covers (a full-screen program, a long line, the cursor) its surface is fully opaque, so that text doesn't
+/// show through it on a translucent window.
 /// </para>
 /// The decisions (shape, size, place, the cells under it, opacity) are pure functions for the tests; drawing is
 /// allocation-free: its texts are cached on <see cref="AgentPane"/>.
@@ -91,8 +92,8 @@ internal static class AgentCornerBox
     /// </summary>
     public const float FillAlpha = 0.9f;
 
-    /// <summary>Opacity of a box over text, while the mouse isn't on it.</summary>
-    public const float SeeThroughAlpha = 0.25f;
+    /// <summary>Opacity of the box's surface over text: solid, so the text under it doesn't show through.</summary>
+    public const float OverTextAlpha = 1f;
 
     /// <summary>Narrower panes show only the dot (in UI points).</summary>
     public const float DotOnlyBelow = 160;
@@ -253,8 +254,8 @@ internal static class AgentCornerBox
 
     private static bool IsVisible(in Cell c) => c.Rune is not (0 or ' ') && (c.Flags & CellAttributes.Hidden) == 0;
 
-    /// <summary>The box's opacity: see-through over text, solid while the mouse is on it or nothing is under it.</summary>
-    public static float Opacity(bool coversText, bool hovered) => coversText && !hovered ? SeeThroughAlpha : 1;
+    /// <summary>The opacity of the box's surface: fully solid over text, else nearly (<see cref="FillAlpha"/>).</summary>
+    public static float SurfaceAlpha(bool coversText) => coversText ? OverTextAlpha : FillAlpha;
 
     /// <summary>The context bar's color: the state's for progress (OSC 7501), else Accent, Warning above 60%, Danger above 80%.</summary>
     public static uint BarColor(Theme th, AgentState s, bool progress, float fill)
@@ -349,7 +350,7 @@ internal static class AgentCornerBox
         float r = Radius(th);
 
         dl.PushClip(f.Backing.Clip); // it slides in from the window's or the pane's top edge
-        Frame(dl, f.Backing, r, ink.Fill, alpha * FillAlpha); // a waiting agent's glow lies behind it (AgentGlow)
+        Frame(dl, f.Backing, r, ink.Fill, alpha * SurfaceAlpha(f.OverText)); // a waiting agent's glow lies behind it (AgentGlow)
         dl.PushClip(box);
         bool agent = AgentShown(a, now);
         if (f.Shape == AgentBoxShape.Expanded && CiShown(a) is { } t)
@@ -371,7 +372,8 @@ internal static class AgentCornerBox
     /// box red, 0 to 1, fading with the waiting glow (Ui/AgentGlow.cs).
     /// </summary>
     /// <see cref="Spin"/>: the CI spinner's clock (0 draws it still: the window is in the background, or animations are off; see <see cref="RingSpinner.Clock"/>).
-    public readonly record struct BoxFrame(RectF Box, BoxSurface Backing, AgentBoxShape Shape, float Alpha, float Red = 0, long Spin = 0);
+    /// <see cref="OverText"/>: whether text in the pane lies under it, which makes its surface solid (<see cref="SurfaceAlpha"/>).
+    public readonly record struct BoxFrame(RectF Box, BoxSurface Backing, AgentBoxShape Shape, float Alpha, float Red = 0, long Spin = 0, bool OverText = false);
 
     /// <summary>The box's colours: its fill, its main text, the state word, and the rest of the text.</summary>
     public readonly record struct BoxInk(uint Fill, uint Text, uint State, uint Secondary);
