@@ -47,8 +47,8 @@ one per window, each that long after it opened; without `{window}` only the firs
 `ERIKTERM_DEBUG_SCRIPT="action:QuickSelect;wait;key:a"` (or `ERIKTERM_DEBUG_SCRIPT_FILE`, one step per line) runs steps
 every 350 ms (also `mouse:COL,ROW`, `ctrl:1`, `rclick:COL,ROW`, `gutter:ROW`, `scroll:N`, `feed:TEXT` with C# escapes
 and `\x3b` for `;`, `down:X,Y` / `drag:X,Y` / `up:X,Y` with the button held between them, `presstab:N`, `menutab:N`;
-`dragover:COL,ROW`, `drop:COL,ROW:/a.png|/b c.txt`, `dragleave`, `cellclick:COL,ROW` and `ghfake:pending|pass|fail` for
-the developer-tool integrations; `ckey:x` / `cskey:x` for Ctrl+x / Ctrl+Shift+x; `vim:KEYS` feeds vim mode keys in vim
+`dragover:COL,ROW`, `drop:COL,ROW:/a.png|/b c.txt`, `dragleave`, `cellclick:COL,ROW`, `ghfake:pending|pass|fail` and
+`inboxfake` (Issues & PRs with made-up GitHub and Azure DevOps items) for the developer-tool integrations; `ckey:x` / `cskey:x` for Ctrl+x / Ctrl+Shift+x; `vim:KEYS` feeds vim mode keys in vim
 notation, entering it first, e.g. `vim:5k<C-v>jjll` or `vim::theme gruv`; `throw:N` makes the next N frames fail, to
 exercise the internal-error handling; `exit:N` hangs up the focused pane's program as if it had exited with status N,
 for `exit_behavior`; `infobar:N` presses the N-th button of the bar under the tab bar; `ckey:tab` is Ctrl+Tab with Ctrl

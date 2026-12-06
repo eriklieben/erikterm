@@ -49,6 +49,75 @@ When the branch has a pull request, the pane's [status box](coding-agents.md#the
 github_status = true
 ```
 
+### Issues & PRs
+
+*Issues & PRs…* (`Ctrl+Shift+I`, action `Inbox`; the older name `GitHubInbox` still works) lists what's waiting for
+you on GitHub and Azure DevOps, in three sections:
+
+- **Review requested**: open pull requests that ask for your review.
+- **My pull requests**: your open pull requests, with their checks (passed, failed or running) and the review
+  decision.
+- **Assigned issues & work items**: open issues and work items assigned to you.
+
+Both hosts' items are mixed in each section, newest first; each row says where it is: *acme/app #46* on GitHub,
+*web/shop !128* for an Azure DevOps pull request, *web · Bug #4211* for a work item, with its type.
+
+It looks in the GitHub repositories of the panes open in any window, plus the ones you list in `inbox_repos`:
+
+```toml
+inbox_repos = ["owner/name", "owner/other"]
+```
+
+| Key | |
+|---|---|
+| `↑` / `↓` | Move (also `j` / `k`, the mouse wheel) |
+| `/` | Filter: every word must match the title, repository or project, `#number` or `!number`, a work item's type, the author, *team*, or the section. `Esc` clears it. |
+| `Enter` | A pull request: erikterm's [review](compare-and-merge.md) when a worktree of that repository has its branch checked out, else its page in the browser. An issue or work item: [New Agent Worktree](coding-agents.md#from-an-issue-or-pull-request) in a checkout of that repository (GitHub, with `#N` typed in) or project (Azure DevOps, with `AB#N`, the type and the title). |
+| `n` | New Agent Worktree, for a pull request too (on GitHub it checks out its branch) |
+| `o` | Open the page in the browser; the list stays open |
+| `r` | Refresh |
+| `Esc` | Close |
+
+Each host is asked in the background, side by side, with a spinner while either runs; GitHub's list comes from one
+`gh api graphql` call. erikterm keeps each answer for a minute, so opening the list again shows it at once. New Agent
+Worktree needs a pane in a checkout of the repository (or, for a work item, of any repository of its project); for a
+repository you only listed in `inbox_repos`, `o` opens the page instead. When `gh` or `az` isn't installed or signed
+in, or a host doesn't answer, one quiet line per host says so and the other host's items stay. From a script,
+`erikterm cli inbox` prints the same list (see [Scripting](scripting.md#inbox)).
+
+#### Azure DevOps in Issues & PRs
+
+With `az` set up as for the [status box](#azure-devops), the Azure DevOps projects of the open panes (from their
+remotes, while `azure_devops_status` is on) are in the list too. Add others, and the team whose review requests and
+work items you also want to see, with one `[[inbox_azure_devops]]` table per project:
+
+```toml
+[[inbox_azure_devops]]
+organization = "contoso"     # dev.azure.com/contoso
+project = "web"
+team = "web Team"            # optional
+
+[[inbox_azure_devops]]
+organization = "contoso"
+project = "mobile"
+```
+
+Per project it shows:
+
+- **Review requested**: active pull requests with you as a reviewer, and with a `team`, those the team is a reviewer
+  of, marked *team*.
+- **My pull requests**: the active pull requests you created, with their build policies as the checks (passed, failed
+  or running) and the reviewers' votes: *approved*, *waiting for author* or *rejected*.
+- **Assigned issues & work items**: open work items assigned to you (`[System.AssignedTo] = @Me`, not Closed, Done or
+  Removed), and with a `team`, the team's open work items in its area paths and current iteration, marked *team* and
+  with whom they're assigned to (at most 50; none twice).
+
+erikterm runs `az repos pr list`, `az boards query`, `az repos pr policy list`, and for a team `az devops team show`,
+`az boards area team list` and `az boards iteration team list --timeframe current`, always with `--org` and
+`--project`, so `az devops configure` defaults don't matter. "You" is the identity `az` signs in with, from the
+connection data (`az devops invoke --area Location --resource connectionData`), which needs no extra permission. It
+never reads a token: it only runs `az`.
+
 ## Azure DevOps
 
 With `az` installed, its `azure-devops` extension added (`az extension add --name azure-devops`) and `az login` done,
@@ -57,7 +126,8 @@ pipeline runs and branch policies (build validation, required reviewers "1 of 2"
 resolved). erikterm finds the organization, project and repository in the remote URL (`dev.azure.com/org/project/_git/repo`,
 `ssh.dev.azure.com:v3/org/project/repo` or `org.visualstudio.com/project/_git/repo`) and passes them to `az`
 explicitly, so `az devops configure` defaults don't matter. It never reads a token: it only runs `az`. Azure DevOps
-numbers pull requests with a `!` (*!128*).
+numbers pull requests with a `!` (*!128*). Your pull requests and work items are in
+[Issues & PRs](#azure-devops-in-issues--prs) too.
 
 ```toml
 azure_devops_status = true

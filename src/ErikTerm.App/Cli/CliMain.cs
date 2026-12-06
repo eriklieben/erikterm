@@ -68,6 +68,7 @@ internal static class CliMain
         WaitForState when request.TimeoutMs is { } ms => TimeSpan.FromMilliseconds(ms) + WaitGrace,
         WaitForState => Timeout.InfiniteTimeSpan,
         "new-worktree" => NewWorktreeTimeout,
+        "inbox" => InboxTimeout,
         _ => general ?? AskTimeout(request),
     };
 
@@ -84,6 +85,8 @@ internal static class CliMain
 
     /// <summary>Longer than git is given for a large checkout (WorktreeGit).</summary>
     private static readonly TimeSpan NewWorktreeTimeout = TimeSpan.FromMinutes(6);
+    /// <summary>inbox: gh's own time limit, twice (another window's fetch may be running first), and a little more.</summary>
+    private static readonly TimeSpan InboxTimeout = TimeSpan.FromSeconds(45);
 
     private static int ReportSendFailure(IpcRequest request, string socket, Exception ex, TextWriter stdout, TextWriter stderr)
     {
@@ -146,6 +149,12 @@ internal static class CliMain
                 break;
             case "get-text" or WaitForState:
                 stdout.Write(response.Output ?? "");
+                break;
+            case "inbox":
+                var report = response.Inbox ?? new Integrations.InboxReport();
+                stdout.Write(inv.Format == "json"
+                    ? JsonSerializer.Serialize(report, IpcJson.Pretty.InboxReport) + "\n"
+                    : Integrations.InboxProviders.FormatText(report));
                 break;
             case "agents":
                 var agents = response.Agents ?? [];

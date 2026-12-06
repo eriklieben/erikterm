@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ErikTerm.App.Integrations;
 
 namespace ErikTerm.App.Ipc;
 
@@ -205,6 +206,8 @@ internal sealed class IpcResponse
     public int? WindowId { get; set; }
     public List<PaneInfo>? Panes { get; set; }
     public List<AgentInfo>? Agents { get; set; }
+    /// <summary>inbox: the pull requests, issues and work items of Issues &amp; PRs (Integrations/Inbox.cs).</summary>
+    public InboxReport? Inbox { get; set; }
     /// <summary>The CLI's exit status for this failure; null = <see cref="CliExit.Failed"/>.</summary>
     public int? ExitCode { get; set; }
     /// <summary>Not sent: the real reply comes later, so the main thread isn't held up. The server cancels it when the client hangs up.</summary>
@@ -284,6 +287,7 @@ internal sealed class PaneSize
 [JsonSerializable(typeof(IpcResponse))]
 [JsonSerializable(typeof(List<PaneInfo>))]
 [JsonSerializable(typeof(List<AgentInfo>))]
+[JsonSerializable(typeof(InboxReport))]
 internal sealed partial class IpcJson : JsonSerializerContext
 {
     /// <summary>Indented, for <c>list --format json</c>.</summary>

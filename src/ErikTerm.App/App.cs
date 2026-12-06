@@ -59,6 +59,8 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     private readonly QuitSignals _quitSignals;
     private readonly RecentKeeper _recent = new(RecentHistory.DefaultPath());
     private readonly Agents.AgentUsageBook _agentUsage = new(Agents.AgentCostLedger.DefaultPath());
+    /// <summary>Issues &amp; PRs' providers, shared by the windows and <c>erikterm cli inbox</c> (Integrations/Inbox.cs).</summary>
+    internal readonly Integrations.InboxProviders Inbox = new();
     private readonly ProcessPanes _panes;
     private readonly ProcessNotifications _notifications;
     private readonly TabTearOff _tearOff;
@@ -100,7 +102,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
         _config = new ProcessConfig(configPath, overrides, this, _accessibility);
         _panes = new ProcessPanes(Windows);
         _socket = new ControlSocket(Wake);
-        _ipc = new IpcRequests(this, _config, _panes);
+        _ipc = new IpcRequests(this, _config, _panes, Inbox);
         _handleIpc = _ipc.Handle;
         _session = new SessionKeeper(SessionStore.DefaultPath(WindowClass), CaptureSession);
         _quitSignals = new QuitSignals(() => { _quit = true; Wake(); });
@@ -514,6 +516,9 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
 
     // Configuration (Host/ProcessConfig.cs)
     public Settings Settings => _config.Settings;
+
+    /// <summary>What Issues &amp; PRs looks in: the panes' repositories, inbox_repos and [[inbox_azure_devops]].</summary>
+    internal Integrations.InboxScope InboxScope() => _panes.InboxScope(_config.Settings);
     public Dictionary<KeyChord, ActionSpec> Keys => _config.Keys;
     public string ConfigPath => _config.ConfigPath;
     /// <summary>A theme chosen from the palette (any window); applies to all windows until the config reloads.</summary>

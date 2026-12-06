@@ -193,6 +193,8 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["FinishWorktree"] = null,
         ["CompareWithMain"] = ["", "Pick"], // a tab reviewing this branch against the default branch; Pick asks for the base first
         ["CleanUpWorktrees"] = null,
+        ["Inbox"] = null, // Issues & PRs: review requests, your pull requests, assigned issues and work items (Ui/InboxOverlay.cs)
+        ["GitHubInbox"] = null, // the same, by its first name (kept for existing bindings)
         ["NotificationsPanel"] = null,
         ["ClearNotifications"] = null,
         ["ToggleDesktopNotifications"] = null,

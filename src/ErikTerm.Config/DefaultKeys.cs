@@ -34,6 +34,7 @@ public static class DefaultKeys
         ("CTRL+SHIFT+g", "NewAgentWorktree"),
         ("CTRL+SHIFT+h", "ShowWorktrees"),
         ("CTRL+SHIFT+b", "NotificationsPanel"), // b for bell (CTRL+SHIFT+n is a new window)
+        ("CTRL+SHIFT+i", "Inbox"), // i for inbox: review requests, your pull requests, assigned issues and work items
         ("CTRL+SHIFT+left", "ActivatePaneDirection(Left)"),
         ("CTRL+SHIFT+right", "ActivatePaneDirection(Right)"),
         ("CTRL+SHIFT+up", "ActivatePaneDirection(Up)"),
