@@ -376,6 +376,26 @@ public class WindowAgentsTests
     }
 
     [Test]
+    public async Task A_Copilot_report_shows_its_requests_and_reaches_cli_agents()
+    {
+        // Arrange
+        _pane.Agent.Definition = AgentCatalog.ByStatusApp("claude-code");
+        Report(_pane, "working");
+        _sut.Tick(T0);
+        var usage = new UsageInfo { Model = "gpt-5.4", ContextPercent = 38, SessionId = "c1", PremiumRequests = 12, AiCredits = 0 };
+
+        // Act
+        _sut.IpcReportUsage(_pane, new IpcRequest { Usage = usage });
+        var rows = new List<AgentRow<FakePane>>();
+        _sut.CollectRows(rows, manyWindows: false, T0);
+        var info = WindowAgents<FakePane>.ToAgentInfo(rows[0], T0);
+
+        // Assert
+        await Assert.That(_pane.Agent.UsageText).IsEqualTo("12 req · 38% ctx");
+        await Assert.That((info.Usage!.PremiumRequests, info.Usage.AiCredits, info.Usage.CostEstimated)).IsEqualTo(((double?)12, (double?)0, (bool?)null));
+    }
+
+    [Test]
     public async Task List_fields_say_unknown_only_when_a_state_arrived_without_an_agent()
     {
         // Arrange

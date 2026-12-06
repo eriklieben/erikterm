@@ -63,7 +63,31 @@ that agent's pane.
 The daily totals are kept in `~/.local/state/erikterm/agent-usage.json` (on Windows `%LOCALAPPDATA%\erikterm`), readable
 only by you, for 35 days. A session's cost is a running total, so erikterm remembers each session's last total and adds
 only what is new: a session resumed later, even after erikterm restarted, isn't counted twice, and one you `/clear`
-counts on from zero. Costs are Claude Code's own estimate at list price, not your bill. Delete the file to start over.
+counts on from zero. Claude Code's costs are its own estimate at list price, not your bill. Delete the file to start
+over.
+
+### GitHub Copilot CLI
+
+Copilot CLI has a status line of its own that takes the same command. In `~/.copilot/settings.json`:
+
+```json
+{ "statusLine": { "type": "command", "command": "erikterm cli statusline" } }
+```
+
+To keep a status line script of your own, use
+`erikterm cli statusline --passthrough 'bash ~/.copilot/statusline.sh'`. Copilot runs the command when its state
+changes; `copilot help config` lists the other `statusLine` settings.
+
+The pill and Agent Usage show the model and context use as for Claude Code. Instead of a cost, Copilot reports:
+
+- **AI credits** (usage-based billing): shown as an estimated cost, marked with `~` (*gpt-5.4 · ~$0.42 · 38% ctx*).
+  It goes into the daily cost totals like Claude Code's.
+- **Premium requests** (premium-request billing, which annual Pro and Pro+ plans still use): shown as a count
+  (*gpt-5.4 · 12 req · 38% ctx*), never turned into dollars. Agent Usage adds a *Premium requests* line under Cost
+  (*14 today · 63 in the last 7 days*) once there are any, kept per session like the cost.
+
+The estimate assumes that one AIU in Copilot's status line is one AI credit, at $0.01 a credit. GitHub doesn't document
+these fields, so it is a guide, not your bill. Copilot reports no usage windows, so Usage limits stays empty for it.
 
 ## Sending text to an agent
 

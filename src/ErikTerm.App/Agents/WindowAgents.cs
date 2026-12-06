@@ -619,8 +619,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     {
         if (r.Usage is { } u)
         {
-            pane.Agent.Usage = new AgentUsage(u.Model is { } model ? AgentSignals.Clean(model, 64) : null, u.CostUsd, u.ContextPercent,
-                u.ContextTokens, u.ContextSize, u.SessionId);
+            pane.Agent.Usage = Cli.AgentCli.ToAgentUsage(u) with { Model = u.Model is { } model ? AgentSignals.Clean(model, 64) : null };
             pane.Agent.UsageCwd = u.Cwd is { } c && Directory.Exists(c) ? c : null;
             pane.Agent.RefreshText();
             foreach (var w in process.Usage.Report(u, Now)) WarnLimit(pane, w);
@@ -688,6 +687,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             {
                 Model = u.Model, CostUsd = u.CostUsd, ContextPercent = u.ContextPercent, ContextTokens = u.ContextTokens,
                 ContextSize = u.ContextSize, SessionId = u.SessionId,
+                PremiumRequests = u.PremiumRequests, AiCredits = u.AiCredits, CostEstimated = u.CostEstimated ? true : null,
             } : null,
         };
     }
