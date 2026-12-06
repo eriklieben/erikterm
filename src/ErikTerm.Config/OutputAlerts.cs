@@ -119,13 +119,20 @@ public static class OutputAlerts
     /// Builds the pattern for matching output lines: culture-invariant, with <see cref="MatchTimeout"/>; the
     /// non-backtracking engine (linear time, whatever the line) when the pattern has nothing it can't do.
     /// </summary>
-    public static bool TryCompile(string pattern, out Regex regex, out string? error)
+    public static bool TryCompile(string pattern, out Regex regex, out string? error) => TryCompile(pattern, MatchTimeout, out regex, out error);
+
+    /// <summary>
+    /// <see cref="TryCompile(string, out Regex, out string?)"/> with another time limit. The limit is wall-clock time and
+    /// a pattern's first match also pays for compiling the engine's code, so tests that aren't about the limit give
+    /// their patterns <see cref="Regex.InfiniteMatchTimeout"/>: on a busy machine that first match can take longer.
+    /// </summary>
+    public static bool TryCompile(string pattern, TimeSpan matchTimeout, out Regex regex, out string? error)
     {
         const RegexOptions options = RegexOptions.CultureInvariant;
         error = null;
         try
         {
-            regex = new Regex(pattern, options | RegexOptions.NonBacktracking, MatchTimeout);
+            regex = new Regex(pattern, options | RegexOptions.NonBacktracking, matchTimeout);
             return true;
         }
         catch (NotSupportedException)
@@ -140,7 +147,7 @@ public static class OutputAlerts
         }
         try
         {
-            regex = new Regex(pattern, options, MatchTimeout);
+            regex = new Regex(pattern, options, matchTimeout);
             return true;
         }
         catch (ArgumentException ex)
@@ -152,7 +159,10 @@ public static class OutputAlerts
     }
 
     /// <summary>A rule that matches <paramref name="text"/> literally, case-insensitively ("Alert When This Pane Prints…").</summary>
-    public static OutputAlertRule Literal(string text) =>
-        new(text, new Regex(Regex.Escape(text), RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking, MatchTimeout),
+    public static OutputAlertRule Literal(string text) => Literal(text, MatchTimeout);
+
+    /// <summary><see cref="Literal(string)"/> with another time limit (see <see cref="TryCompile(string, TimeSpan, out Regex, out string?)"/>).</summary>
+    public static OutputAlertRule Literal(string text, TimeSpan matchTimeout) =>
+        new(text, new Regex(Regex.Escape(text), RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking, matchTimeout),
             AlertAction.Notify, AlertWhen.Always);
 }

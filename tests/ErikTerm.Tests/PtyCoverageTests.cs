@@ -286,9 +286,10 @@ public class ProcessInfoTests
     [Test]
     public async Task ReadsTheForegroundProgramsArguments()
     {
-        // Arrange
+        // Arrange: exec renames the process before the new program's arguments are in place (/proc/<pid>/cmdline is
+        // empty for that moment, which a busy machine stretches), so wait until sleep is running with arguments
         using var pty = Pty.Pty.Spawn(new PtyOptions { Program = "/bin/sh", Arguments = ["sh", "-c", "exec sleep 30"] });
-        await Eventually.Value(() => pty.ForegroundProcessName, n => n == "sleep");
+        await Eventually.True(() => pty.ForegroundProcessName == "sleep" && pty.ForegroundArguments() is { Length: > 0 });
 
         // Act
         string[]? argv = pty.ForegroundArguments();

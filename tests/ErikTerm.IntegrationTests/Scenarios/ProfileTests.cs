@@ -121,7 +121,10 @@ public class ProfileTests
         await Assert.That(await MarkAsync(run, split[1].Int("pane_id"))).IsEqualTo("beta");
         await Assert.That(await MarkAsync(run, split[2].Int("pane_id"))).IsEqualTo("alpha");
         await Assert.That(await MarkAsync(run, last.Int("pane_id"))).IsEqualTo("beta");
-        foreach (var p in split)
+        // Read again now that every shell has answered: current_path is the foreground process's directory, and in the
+        // list from when the panes appeared that can still be the spawn helper (macOS), in erikterm's own.
+        var now = await run.PanesAsync();
+        foreach (var p in split.Select(s => now.Single(x => x.Int("pane_id") == s.Int("pane_id"))))
             await Assert.That(Platform.SamePath(p.Str("current_path"), alphaDir)).IsTrue().Because(p.ToString());
         // Right of the first, then below the second.
         await Assert.That(split[1].Int("left")).IsGreaterThan(0);
@@ -237,8 +240,12 @@ public class ProfileTests
         await Assert.That(await MarkAsync(run, first.Int("pane_id"))).IsEqualTo("beta");
         foreach (var p in second)
         {
-            await Assert.That(await MarkAsync(run, p.Int("pane_id"))).IsEqualTo("alpha");
-            await Assert.That(Platform.SamePath(p.Str("current_path"), alphaDir)).IsTrue().Because(p.ToString());
+            int id = p.Int("pane_id");
+            await Assert.That(await MarkAsync(run, id)).IsEqualTo("alpha");
+            // Read again now that alpha's shell has answered: current_path is the foreground process's directory, and
+            // in the list from when the pane appeared that can still be the spawn helper (macOS), in erikterm's own.
+            var pane = (await run.PanesAsync()).Single(x => x.Int("pane_id") == id);
+            await Assert.That(Platform.SamePath(pane.Str("current_path"), alphaDir)).IsTrue().Because(pane.ToString());
         }
         run.Release("done");
         await Checks.CleanExitAsync(run);

@@ -19,6 +19,9 @@ internal sealed class OutputAlertSet
 
     /// <summary>Pause Output Alerts: nothing is matched (temporary pane rules included) until resumed. Not saved.</summary>
     public bool Paused { get => _paused; set => _paused = value; }
+
+    /// <summary>The time limit for the temporary pane rules (Alert When This Pane Prints…): tests give their own.</summary>
+    public TimeSpan MatchTimeout { get; init; } = OutputAlerts.MatchTimeout;
 }
 
 /// <summary>A line that matched a rule, found on the reader thread and handled on the main thread (WindowOutputAlerts.cs).</summary>
