@@ -662,6 +662,105 @@ public class WindowAgentsTests
         await Assert.That(_sut.OverlayOpen).IsFalse();
     }
 
+    /// <summary>The window side of the Agent Sessions browser: records what it was asked to start.</summary>
+    private sealed class FakeSessionsWindow : IAgentSessionsWindow
+    {
+        public Theme Theme { get; } = new();
+        public bool SuppressText { get; set; }
+        public void Redraw() { }
+        public void Toast(ToastKind kind, string title, string? detail = null) { }
+        public bool AgentProgramFound(string program) => true;
+        public string? ResumeSession(string[] argv, string directory, string title, bool newTab) => null;
+    }
+
+    private (WindowAgents<FakePane> Agents, WindowAgentSessions History) WithHistory()
+    {
+        var dir = Directory.CreateTempSubdirectory("erikterm-agents-history-");
+        var history = new WindowAgentSessions(new FakeSessionsWindow(), new AgentSessionCatalog(Path.Combine(dir.FullName, "c"), Path.Combine(dir.FullName, "p")));
+        return (new WindowAgents<FakePane>(_window, _process, new Lock(), history), history);
+    }
+
+    [Test]
+    public async Task The_sessions_browser_opens_takes_keys_and_text_and_closes()
+    {
+        // Arrange
+        var (agents, history) = WithHistory();
+        _pane.KnownDirectory = "/w/app";
+        var titles = new List<(string Title, string Action)>();
+        agents.AddCommands((_, title, _, action, _) => titles.Add((title, action)));
+
+        // Act
+        agents.OpenSessions();
+        bool animating = agents.IsAnimating(Environment.TickCount64); // it opens on the real clock and fades in
+        bool open = agents.OverlayOpen;
+        bool took = agents.OverlayKey('/', 0, T0);
+        bool typed = agents.OverlayText("fix", T0);
+        string filter = history.Browser.Filter;
+        agents.OverlayMouseMove(-1, -1, T0);
+        agents.OverlayKey(Sdl.K_ESCAPE, 0, T0); // the filter
+        agents.OverlayKey(Sdl.K_ESCAPE, 0, T0); // the browser
+        bool closed = !agents.OverlayOpen;
+        bool textAfter = agents.OverlayText("x", T0);
+
+        // Assert
+        await Assert.That(titles).Contains(("Agent Sessions…", "AgentSessions"));
+        await Assert.That(open).IsTrue();
+        await Assert.That(took).IsTrue();
+        await Assert.That(typed).IsTrue();
+        await Assert.That(filter).IsEqualTo("fix");
+        await Assert.That(animating).IsTrue();
+        await Assert.That(history.Browser.ScopeDirectory).IsEqualTo("/w/app");
+        await Assert.That(closed).IsTrue();
+        await Assert.That(textAfter).IsFalse();
+    }
+
+    [Test]
+    public async Task The_sessions_action_toggles_the_browser_and_replaces_the_overview()
+    {
+        // Arrange
+        var (agents, _) = WithHistory();
+        var chord = KeyNames.Chord('y', (ushort)(Sdl.KMOD_CTRL | Sdl.KMOD_SHIFT))!.Value;
+        ActionSpec.TryParse("AgentSessions", out var action, out _);
+        _process.Keys[chord] = action!;
+        agents.OpenOverview();
+
+        // Act
+        agents.OpenSessions();
+        bool open = agents.OverlayOpen;
+        agents.OverlayKey('y', (ushort)(Sdl.KMOD_CTRL | Sdl.KMOD_SHIFT), T0);
+        bool closedByKey = !agents.OverlayOpen;
+        agents.OpenSessions();
+        agents.OpenSessions();
+        bool closedByAction = !agents.OverlayOpen;
+        agents.OpenSessions();
+        agents.OverlayMouseDown(-1, -1, T0);
+        bool closedByClick = !agents.OverlayOpen;
+        agents.OpenSessions();
+        agents.CloseOverlay(T0);
+
+        // Assert
+        await Assert.That(open).IsTrue();
+        await Assert.That(closedByKey).IsTrue();
+        await Assert.That(closedByAction).IsTrue();
+        await Assert.That(closedByClick).IsTrue();
+        await Assert.That(agents.OverlayOpen).IsFalse();
+    }
+
+    [Test]
+    public async Task Without_a_browser_there_is_no_sessions_command()
+    {
+        // Arrange
+        var titles = new List<string>();
+
+        // Act
+        _sut.AddCommands((_, title, _, _, _) => titles.Add(title));
+        _sut.OpenSessions();
+
+        // Assert
+        await Assert.That(titles).DoesNotContain("Agent Sessions…");
+        await Assert.That(_sut.OverlayOpen).IsFalse();
+    }
+
     [Test]
     public async Task An_exited_agent_is_not_offered()
     {

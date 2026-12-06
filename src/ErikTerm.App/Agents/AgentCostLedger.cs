@@ -148,6 +148,13 @@ internal sealed class AgentCostLedger
         if (newSession) d.Sessions++;
     }
 
+    /// <summary>
+    /// What erikterm recorded for one session (its last reported running totals), or null when it never reported one:
+    /// the cost and Copilot's premium requests, for the session browser.
+    /// </summary>
+    public (double CostUsd, double PremiumRequests)? Session(string id) =>
+        _sessions.TryGetValue(id, out var s) ? (s.CostUsd, s.PremiumRequests) : null;
+
     /// <summary>One day's totals (zero when nothing was recorded).</summary>
     public AgentCostTotals Day(DateOnly day) =>
         _days.TryGetValue(DayKey(day), out var d) ? new AgentCostTotals(d.CostUsd, d.DurationMs, d.ApiDurationMs, d.Sessions, d.PremiumRequests) : default;

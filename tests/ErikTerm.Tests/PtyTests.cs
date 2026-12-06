@@ -228,7 +228,9 @@ public class PtyTests
     {
         // Arrange: a child that keeps writing, as a shell that took the resize redraws its prompt.
         using var pty = NudgedShell("stty raw -echo; printf R; (while :; do printf .; sleep 0.02; done) & head -c 2 | tr '\\000' N; kill $!");
-        bool ready = await ReadUntil(pty, "R");
+        // Wait for the first dot too: until the loop runs the child is quiet, and a resize then (a slow runner) would
+        // rightly get the NUL.
+        bool ready = await ReadUntil(pty, "R.");
 
         // Act
         pty.Resize(100, 30);

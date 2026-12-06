@@ -28,6 +28,14 @@ internal static class AgentSessionFiles
     /// <summary>The largest sessions/&lt;pid&gt;.json read (real ones are about 1 KB).</summary>
     public const int MaxSessionFileBytes = 64 * 1024;
 
+    /// <summary>Claude Code's folder: <c>CLAUDE_CONFIG_DIR</c>, else <c>~/.claude</c>.</summary>
+    public static string ClaudeHome() => Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } c ? c : Path.Combine(UserHome(), ".claude");
+
+    /// <summary>GitHub Copilot CLI's folder: <c>COPILOT_HOME</c>, else <c>~/.copilot</c>.</summary>
+    public static string CopilotHome() => Environment.GetEnvironmentVariable("COPILOT_HOME") is { Length: > 0 } h ? h : Path.Combine(UserHome(), ".copilot");
+
+    private static string UserHome() => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
     /// <summary>The agents whose session ids can be found on disk.</summary>
     public static bool Supports(string? agentId) => agentId is ClaudeAgent or CopilotAgent;
 
