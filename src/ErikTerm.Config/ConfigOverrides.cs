@@ -62,21 +62,36 @@ public static class ConfigOverrides
         return true;
     }
 
-    /// <summary>Merges the overrides into <paramref name="root"/>, in order (later ones win).</summary>
-    public static void ApplyTo(TomlTable root, IReadOnlyList<ConfigOverride>? overrides)
+    /// <summary>
+    /// Settings only the config file may hold: an <c>[[automation]]</c> starts an agent with a prompt on its own, so
+    /// neither the command line, a launch handed over through the socket nor <c>:set</c> can add or change one.
+    /// </summary>
+    public static readonly IReadOnlyList<string> FileOnly = ["automation"];
+
+    /// <summary>
+    /// Merges the overrides into <paramref name="root"/>, in order (later ones win). <see cref="FileOnly"/> keys are
+    /// left out, with a note in <paramref name="diagnostics"/>.
+    /// </summary>
+    public static void ApplyTo(TomlTable root, IReadOnlyList<ConfigOverride>? overrides, List<string>? diagnostics = null)
     {
         if (overrides is null) return;
-        foreach (var o in overrides) Merge(root, o.Table);
+        foreach (var o in overrides)
+        {
+            foreach (string key in FileOnly.Where(k => o.Table.TryGet(k, out _, out _)))
+                diagnostics?.Add($"--set: {key} can only be set in the config file (ignored)");
+            Merge(root, o.Table, top: true);
+        }
     }
 
     /// <summary>
     /// Implicit tables (from dotted keys) merge key by key; values — including inline tables like
     /// <c>window_padding = { left = 2 }</c> — replace what was there.
     /// </summary>
-    private static void Merge(TomlTable into, TomlTable from)
+    private static void Merge(TomlTable into, TomlTable from, bool top = false)
     {
         foreach (string key in from.Keys)
         {
+            if (top && FileOnly.Contains(key)) continue;
             from.TryGet(key, out var value, out _);
             if (value is TomlTable { IsInline: false } sub)
             {

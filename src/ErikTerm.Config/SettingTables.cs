@@ -36,7 +36,7 @@ internal static class SettingTables
         "accent", "ansi", "brights",
     ];
 
-    private static readonly string[] KnownWorktreeAgentKeys = ["name", "command", "args", "prompt_args"];
+    private static readonly string[] KnownWorktreeAgentKeys = ["name", "command", "args", "prompt_args", "models", "model_flag", "efforts", "effort_flag"];
 
     private static List<WorktreeAgentSettings> ReadWorktreeAgents(TomlTable t, string path, List<string> diagnostics)
     {
@@ -50,29 +50,61 @@ internal static class SettingTables
                 continue;
             }
             var r = new ValueReader(table, path, diagnostics, $"worktree_agents.{name}.");
-            string? displayName = null, command = null;
-            List<string>? args = null, promptArgs = null;
-            foreach (var key in table.Keys)
-            {
-                switch (key)
-                {
-                    case "name": displayName = r.String(key); break;
-                    case "command": command = r.String(key); break;
-                    case "args": args = r.StringList(key); break;
-                    case "prompt_args":
-                        promptArgs = r.StringList(key);
-                        if (promptArgs is { Count: > 0 } && !promptArgs.Any(a => a.Contains("{prompt}", StringComparison.Ordinal)))
-                        {
-                            r.Warn(key, "must contain {prompt} (or be [] for an agent that takes no first prompt)");
-                            promptArgs = null;
-                        }
-                        break;
-                    default: r.Warn(key, "unknown setting (ignored)" + SettingsLoader.DidYouMean(key, KnownWorktreeAgentKeys)); break;
-                }
-            }
-            agents.Add(new WorktreeAgentSettings(name, displayName, command, args, promptArgs));
+            agents.Add(ReadWorktreeAgent(name, table, r));
         }
         return agents;
+    }
+
+    private static WorktreeAgentSettings ReadWorktreeAgent(string name, TomlTable table, ValueReader r)
+    {
+        string? displayName = null, command = null, modelFlag = null, effortFlag = null;
+        List<string>? args = null, promptArgs = null, models = null, efforts = null;
+        foreach (var key in table.Keys)
+        {
+            switch (key)
+            {
+                case "name": displayName = r.String(key); break;
+                case "command": command = r.String(key); break;
+                case "args": args = r.StringList(key); break;
+                case "prompt_args": promptArgs = ReadPromptArgs(r, key); break;
+                case "models": models = ReadChoices(r, key); break;
+                case "efforts": efforts = ReadChoices(r, key); break;
+                case "model_flag": modelFlag = ReadFlag(r, key); break;
+                case "effort_flag": effortFlag = ReadFlag(r, key); break;
+                default: r.Warn(key, "unknown setting (ignored)" + SettingsLoader.DidYouMean(key, KnownWorktreeAgentKeys)); break;
+            }
+        }
+        return new WorktreeAgentSettings(name, displayName, command, args, promptArgs)
+        {
+            Models = models, ModelFlag = modelFlag, Efforts = efforts, EffortFlag = effortFlag,
+        };
+    }
+
+    private static List<string>? ReadPromptArgs(ValueReader r, string key)
+    {
+        var promptArgs = r.StringList(key);
+        if (promptArgs is not { Count: > 0 } || promptArgs.Any(a => a.Contains("{prompt}", StringComparison.Ordinal))) return promptArgs;
+        r.Warn(key, "must contain {prompt} (or be [] for an agent that takes no first prompt)");
+        return null;
+    }
+
+    /// <summary>models / efforts: each one argument, so no spaces, and never read as a flag.</summary>
+    private static List<string>? ReadChoices(ValueReader r, string key)
+    {
+        if (r.StringList(key) is not { } list) return null;
+        var bad = list.FirstOrDefault(v => v.Length == 0 || v[0] == '-' || v.Length > 200 || v.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)));
+        if (bad is null) return list.Distinct(StringComparer.Ordinal).ToList();
+        r.Warn(key, $"\"{bad}\" can't be a choice: each must be one word that doesn't start with - (ignored)");
+        return null;
+    }
+
+    /// <summary>model_flag / effort_flag: like "--model" (the value follows) or "--model=" (the value is joined on); "" passes none.</summary>
+    private static string? ReadFlag(ValueReader r, string key)
+    {
+        if (r.String(key) is not { } flag) return null;
+        if (flag.Length == 0 || (flag[0] == '-' && !flag.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)))) return flag;
+        r.Warn(key, "expected a flag like \"--model\" (or \"--model=\" to join the value on)");
+        return null;
     }
 
     private static List<KeyBinding> ReadKeys(TomlTable t, string path, List<string> diagnostics)

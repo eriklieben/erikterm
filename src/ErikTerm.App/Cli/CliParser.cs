@@ -86,8 +86,9 @@ internal static class CliParser
           set-agent-status [--pane-id ID] --state waiting|working|done|idle|clear [--message TEXT] [--kind KIND] [--hook-input]
                                                       report an agent's state (for Claude Code hooks; --hook-input
                                                       reads the hook's JSON from stdin for the message)
-          new-worktree [--cwd DIR] [--branch NAME] [--base REF] [--agent KEY [--prompt TEXT] [--agent-args ARGS]]
-                       [--issue N | --pr N] [--tab|--split] [--background] [--pane-id ID] [--window-id ID]
+          new-worktree [--cwd DIR] [--branch NAME] [--base REF] [--agent KEY [--prompt TEXT] [--agent-args ARGS]
+                       [--model MODEL] [--effort LEVEL]] [--issue N | --pr N] [--tab|--split] [--background]
+                       [--pane-id ID] [--window-id ID]
                                                       create a git worktree and open it like New Agent Worktree (a shell
                                                       without --agent); looks in --cwd, else the pane given by --pane-id,
                                                       else this directory; prints the new pane id. --issue N: the prompt
@@ -109,7 +110,7 @@ internal static class CliParser
 
     private static readonly HashSet<string> ValueFlags =
         ["socket", PaneIdOption, "percent", "cwd", "start-line", "end-line", "amount", "tab-index", "tab-relative", TabIdOption, FormatOption, WindowIdOption,
-         StateOption, "message", "kind", "passthrough", "with", "branch", "base", "agent", "prompt", "agent-args", "issue", "pr", "timeout"];
+         StateOption, "message", "kind", "passthrough", "with", "branch", "base", "agent", "prompt", "agent-args", "model", "effort", "issue", "pr", "timeout"];
 
     private static readonly HashSet<string> BoolFlags =
         ["left", RightOption, "top", "bottom", HorizontalOption, "no-paste", "escapes", "zoom", "unzoom", "toggle", "help", "new-window", "hook-input",
@@ -170,7 +171,7 @@ internal static class CliParser
         ["rotate-panes"] = new([PaneIdOption, TabIdOption, "counter-clockwise"], 0, 0, false, FillRotate),
         ["select-layout"] = new([PaneIdOption, TabIdOption], 1, 1, false, FillLayout),
         ["move-pane-to-new-tab"] = new([PaneIdOption], 0, 0, false, null),
-        ["new-worktree"] = new([PaneIdOption, WindowIdOption, "cwd", "branch", "base", "agent", "prompt", "agent-args", "issue", "pr", "tab", SplitOption, "background"], 0, 0, false, FillNewWorktree),
+        ["new-worktree"] = new([PaneIdOption, WindowIdOption, "cwd", "branch", "base", "agent", "prompt", "agent-args", "model", "effort", "issue", "pr", "tab", SplitOption, "background"], 0, 0, false, FillNewWorktree),
         ["wait-for-state"] = new([PaneIdOption, StateOption, "timeout"], 0, 1, false, FillWaitForState),
     };
 
@@ -387,7 +388,10 @@ internal static class CliParser
         r.Agent = line.Value("agent");
         r.Prompt = line.Value("prompt");
         r.AgentArguments = line.Value("agent-args");
-        if (r.Agent is null && (r.Prompt ?? r.AgentArguments) is not null) throw new CliUsageException("--prompt and --agent-args need --agent");
+        r.Model = line.Value("model");
+        r.Effort = line.Value("effort");
+        if (r.Agent is null && (r.Prompt ?? r.AgentArguments ?? r.Model ?? r.Effort) is not null)
+            throw new CliUsageException("--prompt, --agent-args, --model and --effort need --agent");
         r.Branch = line.Value("branch");
         r.Base = line.Value("base");
         FillReference(line, r);

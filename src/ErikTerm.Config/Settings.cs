@@ -88,7 +88,15 @@ public enum CursorStyle { SteadyBlock, BlinkingBlock, SteadyUnderline, BlinkingU
 public enum ExitBehavior { Close, Hold, CloseOnCleanExit }
 
 /// <summary>One [worktree_agents.NAME] table; null keeps the built-in value (or the default for a new agent).</summary>
-public sealed record WorktreeAgentSettings(string Key, string? Name, string? Command, IReadOnlyList<string>? Args, IReadOnlyList<string>? PromptArgs);
+public sealed record WorktreeAgentSettings(string Key, string? Name, string? Command, IReadOnlyList<string>? Args, IReadOnlyList<string>? PromptArgs)
+{
+    /// <summary>models: the Model field's choices (passed with <see cref="ModelFlag"/>).</summary>
+    public IReadOnlyList<string>? Models { get; init; }
+    public string? ModelFlag { get; init; }
+    /// <summary>efforts: the Effort field's choices (passed with <see cref="EffortFlag"/>).</summary>
+    public IReadOnlyList<string>? Efforts { get; init; }
+    public string? EffortFlag { get; init; }
+}
 
 /// <summary>How a blinking cursor blinks: on/off with eased edges, or a continuous breathing pulse (Sublime Text's "phase").</summary>
 public enum CursorBlinkStyle { Fade, Phase }
@@ -332,6 +340,8 @@ public sealed record Settings
     public bool GitConflictCheck { get; init; } = true;
     /// <summary>New Agent Worktree: [worktree_agents.NAME] tables, on top of the built-in agents.</summary>
     public IReadOnlyList<WorktreeAgentSettings> WorktreeAgents { get; init; } = [];
+    /// <summary>[[automation]]: agents started on a schedule while erikterm runs (only from the config file, never --set).</summary>
+    public IReadOnlyList<AutomationSettings> Automations { get; init; } = [];
     /// <summary>How Ctrl+click opens file links: "nvim" (a running Neovim in the tab, else a new split), "split", "system" (xdg-open) or "none".</summary>
     public string EditorOpen { get; init; } = "nvim";
     /// <summary>Where Start Recording Pane saves its .cast files; null: ~/Videos/erikterm (the platform's videos folder), else ~/erikterm-recordings.</summary>

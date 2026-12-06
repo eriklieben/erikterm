@@ -681,6 +681,111 @@ public class WindowWorktreesTests
         await Assert.That(error!).Contains("isn't on PATH");
     }
 
+    private static readonly WorktreeAgent Chooser = new("ch", "Chooser", "ch", [], ["--", WorktreeLauncher.PromptPlaceholder])
+    {
+        Models = ["small", "big"], ModelFlag = "--model", Efforts = ["low", "high"], EffortFlag = "--effort",
+    };
+
+    [Test]
+    public async Task APlanPassesTheModelAndEffort()
+    {
+        // Arrange
+        var context = new CliWorktreeContext([Chooser], ["sh"], command => "/bin/" + command, "../{repo}.worktrees/{name}", null);
+
+        // Act
+        var request = WindowWorktrees<FakePane>.PlanCliWorktree(new IpcRequest { Agent = "ch", Prompt = "go now", Model = "big", Effort = "high" }, PlanRepo, "/src/repo",
+            in context, out string? error);
+
+        // Assert
+        await Assert.That(error).IsNull();
+        await Assert.That(request!.AgentArgv).IsEquivalentTo(["ch", "--model", "big", "--effort", "high", "--", "go now"], CollectionOrdering.Matching);
+        await Assert.That(request.Model).IsEqualTo("big");
+        await Assert.That(request.Effort).IsEqualTo("high");
+    }
+
+    [Test]
+    public async Task APlanTakesAModelThatIsntOffered()
+    {
+        // Arrange
+        var context = new CliWorktreeContext([Chooser], ["sh"], command => "/bin/" + command, "../{repo}.worktrees/{name}", null);
+
+        // Act
+        var request = WindowWorktrees<FakePane>.PlanCliWorktree(new IpcRequest { Agent = "ch", Model = "claude-opus-4-1" }, PlanRepo, "/src/repo", in context, out _);
+
+        // Assert
+        await Assert.That(request!.AgentArgv).IsEquivalentTo(["ch", "--model", "claude-opus-4-1"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    [Arguments("ag", "big", null, "takes no model")]
+    [Arguments("ag", null, "high", "takes no effort")]
+    [Arguments("ch", "-x", null, "can't start with -")]
+    [Arguments("ch", null, "a b", "can't contain spaces")]
+    public async Task APlanRefusesAModelOrEffortItCantPass(string agent, string? model, string? effort, string message)
+    {
+        // Arrange
+        var context = new CliWorktreeContext([Agent, Chooser], ["sh"], command => "/bin/" + command, "../{repo}.worktrees/{name}", null);
+
+        // Act
+        var request = WindowWorktrees<FakePane>.PlanCliWorktree(new IpcRequest { Agent = agent, Model = model, Effort = effort }, PlanRepo, "/src/repo", in context,
+            out string? error);
+
+        // Assert
+        await Assert.That(request).IsNull();
+        await Assert.That(error!).Contains(message);
+    }
+
+    [Test]
+    public async Task AnAutomationsTakenBranchGetsANumber()
+    {
+        // Arrange
+        var repo = new WorktreeRepo("/src/repo", "repo", "main", ["main", "auto/deps-2026-12-07"]);
+        var context = new CliWorktreeContext([Agent], ["sh"], command => "/bin/" + command, "../{repo}.worktrees/{name}", null);
+
+        // Act
+        var request = WindowWorktrees<FakePane>.PlanCliWorktree(new IpcRequest { Agent = "ag", Branch = "auto/deps-2026-12-07", UniqueBranch = true }, repo, "/src/repo",
+            in context, out string? error);
+
+        // Assert
+        await Assert.That(error).IsNull();
+        await Assert.That(request!.Branch).IsEqualTo("auto/deps-2026-12-07-2");
+    }
+
+    [Test]
+    public async Task RememberingAChoiceKeepsTheOthers()
+    {
+        // Arrange
+        var remembered = new Dictionary<string, string> { ["codex"] = "gpt-5" };
+
+        // Act
+        var added = WindowWorktrees<FakePane>.Remember(remembered, "claude", "opus");
+        var dropped = WindowWorktrees<FakePane>.Remember(new Dictionary<string, string> { ["claude"] = "opus" }, "claude", null);
+
+        // Assert
+        await Assert.That(added!["codex"]).IsEqualTo("gpt-5");
+        await Assert.That(added["claude"]).IsEqualTo("opus");
+        await Assert.That(dropped).IsNull();
+    }
+
+    [Test]
+    public async Task TheConfiguredAgentsCarryTheirChoices()
+    {
+        // Arrange
+        var settings = new Settings
+        {
+            WorktreeAgents = [new WorktreeAgentSettings("codex", null, null, null, null) { Models = ["gpt-5"], ModelFlag = "-m", Efforts = ["low"], EffortFlag = "--effort=" }],
+        };
+
+        // Act
+        var codex = WindowWorktrees<FakePane>.ConfiguredAgents(settings).Single(a => a.Key == "codex");
+
+        // Assert
+        await Assert.That(codex.Models).IsEquivalentTo(["gpt-5"]);
+        await Assert.That(codex.ModelFlag).IsEqualTo("-m");
+        await Assert.That(codex.Efforts).IsEquivalentTo(["low"]);
+        await Assert.That(codex.EffortFlag).IsEqualTo("--effort=");
+    }
+
     [Test]
     public async Task APlanRefusesABadBranch()
     {

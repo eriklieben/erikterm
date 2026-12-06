@@ -98,9 +98,9 @@ public class AgentWorktreeOverlayTests
         // Act
         h.Key(Sdl.K_DOWN);
 
-        // Assert
+        // Assert: Claude Code's next row is its Model.
         await Assert.That(asked).IsEquivalentTo([12]);
-        await Assert.That(h.Form.Focus).IsEqualTo(WorktreeField.Arguments);
+        await Assert.That(h.Form.Focus).IsEqualTo(WorktreeField.Model);
     }
 
     [Test]
@@ -186,8 +186,8 @@ public class AgentWorktreeOverlayTests
     {
         // Arrange: a branch name git refuses.
         var h = new Harness();
-        h.Key(Sdl.K_DOWN);
-        h.Key(Sdl.K_DOWN);
+        h.Key(Sdl.K_UP);
+        h.Key(Sdl.K_UP);
         h.Key('u', Ctrl);
         h.Type("bad..name");
 
@@ -227,8 +227,8 @@ public class AgentWorktreeOverlayTests
         h.Key(Sdl.K_UP);
         h.Key(Sdl.K_UP);
 
-        // Assert: Up from the prompt wraps to the last field.
-        await Assert.That(afterDown).IsEqualTo(WorktreeField.Arguments);
+        // Assert: Claude Code's Model row comes first; Up from the prompt wraps to the last field.
+        await Assert.That(afterDown).IsEqualTo(WorktreeField.Model);
         await Assert.That(h.Form.Focus).IsEqualTo(WorktreeField.Base);
     }
 

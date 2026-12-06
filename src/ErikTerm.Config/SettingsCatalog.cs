@@ -254,6 +254,8 @@ public static class SettingsCatalog
             "pills: Claude Code teammates keep running out of sight, as pills under the lead pane; click one to open it. split: each gets its own pane."),
         InFile(Agents, "worktree_agents", "Agents in New Agent Worktree",
             "Claude Code, Copilot and Codex are built in. Add others or change their arguments under [worktree_agents.NAME]."),
+        InFile(Agents, "automation", "Scheduled agent runs",
+            "[[automation]] tables: an agent started on a schedule in a new worktree, in a background tab. Runs happen only while erikterm is running."),
 
         Choice(Notifications, "os_notifications", "Desktop notifications", null, ["ask", "on", "off"],
             "Unset, erikterm uses the answer you gave its warning bar. on or off here wins over that answer.")

@@ -104,10 +104,16 @@ internal sealed class IpcRequest
     public string? Prompt { get; set; }
     /// <summary>new-worktree: the agent's arguments as one line, like the form's field; null = the configured ones.</summary>
     public string? AgentArguments { get; set; }
+    /// <summary>new-worktree --model: passed with the agent's model_flag; null = the agent's own default.</summary>
+    public string? Model { get; set; }
+    /// <summary>new-worktree --effort: passed with the agent's effort_flag; null = the agent's own default.</summary>
+    public string? Effort { get; set; }
     /// <summary>new-worktree --issue: the issue whose title and body make the prompt and name the branch.</summary>
     public int? Issue { get; set; }
     /// <summary>new-worktree --pr: the pull request whose head branch is checked out.</summary>
     public int? PullRequest { get; set; }
+    /// <summary>new-worktree from an automation: a taken <see cref="Branch"/> becomes branch-2, branch-3, …; never from a client.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool UniqueBranch { get; set; }
     /// <summary>new-worktree: "tab" or "split"; null = worktree_open_in.</summary>
     public string? Placement { get; set; }
     /// <summary>wait-for-state: how long to wait; null = until the state is reached or the pane closes.</summary>

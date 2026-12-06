@@ -95,7 +95,7 @@ public static class SettingsLoader
             root = new TomlTable();
             syntaxError = true;
         }
-        ConfigOverrides.ApplyTo(root, options?.Overrides);
+        ConfigOverrides.ApplyTo(root, options?.Overrides, diagnostics);
 
         var s = SettingRules.Apply(root, new ValueReader(root, path, diagnostics), custom, path, diagnostics);
         s = SettingTables.Read(root, s, path, diagnostics);
