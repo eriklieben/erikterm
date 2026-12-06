@@ -307,7 +307,7 @@ public class AgentCornerBoxTests
     }
 
     [Test]
-    public async Task Blank_cells_under_the_box_keep_it_solid()
+    public async Task Blank_cells_under_the_box_keep_its_usual_surface()
     {
         // Arrange: a short prompt at the left, the cursor after it.
         var t = new Terminal(40, 10, 100);
@@ -319,11 +319,11 @@ public class AgentCornerBoxTests
 
         // Assert
         await Assert.That(covers).IsFalse();
-        await Assert.That(AgentCornerBox.Opacity(covers, hovered: false)).IsEqualTo(1f);
+        await Assert.That(AgentCornerBox.SurfaceAlpha(covers)).IsEqualTo(AgentCornerBox.FillAlpha);
     }
 
     [Test]
-    public async Task A_long_line_under_the_box_makes_it_see_through_until_the_mouse_is_on_it()
+    public async Task A_long_line_under_the_box_makes_its_surface_solid()
     {
         // Arrange
         var t = new Terminal(40, 10, 100);
@@ -335,8 +335,7 @@ public class AgentCornerBoxTests
 
         // Assert
         await Assert.That(covers).IsTrue();
-        await Assert.That(AgentCornerBox.Opacity(covers, hovered: false)).IsEqualTo(AgentCornerBox.SeeThroughAlpha);
-        await Assert.That(AgentCornerBox.Opacity(covers, hovered: true)).IsEqualTo(1f);
+        await Assert.That(AgentCornerBox.SurfaceAlpha(covers)).IsEqualTo(1f);
     }
 
     [Test]
