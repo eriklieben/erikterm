@@ -711,6 +711,45 @@ public class AzureDevOpsInboxTests
 
     // ---- The scope ----------------------------------------------------------------------------------------------
 
+    private static readonly (string, string)[] GitHubPanes = [("acme/app", "/src/app")];
+    private static readonly (string, string, string, string)[] AzurePanes = [("contoso", "web", "shop", "/src/shop")];
+    private static readonly InboxAzureDevOpsSettings[] FabrikamOps = [new("fabrikam", "ops")];
+
+    [Test]
+    [Arguments(true, true, "acme/app,acme/lib", "contoso/web,fabrikam/ops")]
+    [Arguments(false, true, "", "contoso/web,fabrikam/ops")]
+    [Arguments(true, false, "acme/app,acme/lib", "")]
+    [Arguments(false, false, "", "")]
+    public async Task EachHostCanBeLeftOutOfTheInbox(bool github, bool azureDevOps, string repos, string projects)
+    {
+        // Arrange
+        var settings = new Settings
+        {
+            InboxShowGithub = github, InboxShowAzureDevops = azureDevOps, InboxRepos = ["acme/lib"], InboxAzureDevOps = FabrikamOps,
+        };
+
+        // Act
+        var scope = InboxScope.For(settings, GitHubPanes, AzurePanes);
+
+        // Assert: a host left out has nothing to look in, so it isn't asked
+        await Assert.That(string.Join(',', scope.Repos)).IsEqualTo(repos);
+        await Assert.That(string.Join(',', scope.Projects.Select(p => p.Name))).IsEqualTo(projects);
+    }
+
+    [Test]
+    public async Task WithoutAzureDevOpsStatusOnlyTheConfiguredProjectsCount()
+    {
+        // Arrange
+        var settings = new Settings { AzureDevopsStatus = false, InboxAzureDevOps = FabrikamOps };
+
+        // Act
+        var scope = InboxScope.For(settings, GitHubPanes, AzurePanes);
+
+        // Assert
+        await Assert.That(scope.Projects.Select(p => p.Name)).IsEquivalentTo(["fabrikam/ops"]);
+        await Assert.That(scope.Repos).IsEquivalentTo(["acme/app"]);
+    }
+
     [Test]
     public async Task PanesAndTheConfigGiveTheProjectsWithTheirTeams()
     {

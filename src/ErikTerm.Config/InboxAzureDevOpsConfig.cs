@@ -20,7 +20,7 @@ public static class InboxAzureDevOpsConfig
     public const string Key = "inbox_azure_devops";
     private const string OrganizationKey = "organization", ProjectKey = "project", TeamKey = "team";
     private static readonly string[] Fields = [OrganizationKey, ProjectKey, TeamKey];
-    private static readonly string[] OrganizationPrefixes = ["https://dev.azure.com/", "http://dev.azure.com/", "dev.azure.com/"];
+    private const string AzureHost = "dev.azure.com/";
 
     /// <summary>Reads the setting's value; a bad entry is reported through <paramref name="warn"/> and skipped.</summary>
     public static List<InboxAzureDevOpsSettings> Read(object? value, Action<string> warn)
@@ -77,10 +77,9 @@ public static class InboxAzureDevOpsConfig
     {
         if (text is null) return null;
         text = text.Trim().TrimEnd('/');
-        foreach (string prefix in OrganizationPrefixes)
-            if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return text[prefix.Length..];
         int scheme = text.IndexOf("://", StringComparison.Ordinal);
-        if (scheme >= 0) text = text[(scheme + 3)..];
+        if (scheme >= 0) text = text[(scheme + 3)..]; // https:// (or any other scheme someone typed)
+        if (text.StartsWith(AzureHost, StringComparison.OrdinalIgnoreCase)) return text[AzureHost.Length..];
         int dot = text.IndexOf(".visualstudio.com", StringComparison.OrdinalIgnoreCase);
         return dot > 0 ? text[..dot] : text;
     }

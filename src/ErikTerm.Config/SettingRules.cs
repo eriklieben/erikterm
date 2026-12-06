@@ -316,6 +316,8 @@ internal static class SettingRules
         ("git_status", Flag((s, v) => s with { GitStatus = v })),
         ("github_status", Flag((s, v) => s with { GithubStatus = v })),
         ("azure_devops_status", Flag((s, v) => s with { AzureDevopsStatus = v })),
+        ("inbox_show_github", Flag((s, v) => s with { InboxShowGithub = v })),
+        ("inbox_show_azure_devops", Flag((s, v) => s with { InboxShowAzureDevops = v })),
         ("inbox_repos", ReadInboxRepos),
         (InboxAzureDevOpsConfig.Key, ReadInboxAzureDevOps),
         ("git_worktree_dir", Checked(
