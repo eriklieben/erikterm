@@ -1,0 +1,389 @@
+using ErikTerm.App.Integrations;
+using ErikTerm.App.Integrations.Ci;
+using ErikTerm.App.Panes;
+using ErikTerm.App.Ui;
+using ErikTerm.Core;
+using ErikTerm.Ui;
+
+namespace ErikTerm.App.WindowFeatures;
+
+/// <summary>
+/// The corner box's CI part: for each pane whose repository and branch has a pull request, the PR's checks (GitHub
+/// through gh, Azure DevOps through az, picked from the remote: <see cref="CiRemote"/>), then after the merge the base
+/// branch's build for the merge commit, which the pane keeps following after a checkout until it ends
+/// (<see cref="CiFollow"/>). One <see cref="CiTrack"/> per repository + branch, shared by the panes on it; the box reads
+/// <see cref="AgentPane.Ci"/> (Ui/CiBox.cs, Agents/WindowAgents.cs).
+/// <para>
+/// GitHub: a branch's PR is found by WindowGitHub's badge poll (it runs anyway), and only a branch with one gets a track.
+/// Azure DevOps: the track looks for an active PR itself. Polling: every 30 s while something runs and the tab is in
+/// front, every 3 minutes once settled, three times slower in the background, backing off on errors; within two
+/// seconds after a <c>git push</c> in a pane (OSC 133's finished command). Offline keeps the last state, dimmed; signed
+/// out drops the part and says once how to sign in.
+/// </para>
+/// </summary>
+internal sealed class WindowCi(IFeatureWindow window, BackgroundJobs jobs, PaneTracks tracks, WindowLaunches launches, WindowGitHub github, Lock gate)
+    : ICiActions
+{
+    private sealed class Fetch
+    {
+        public CiResult<CiPr> Pr;
+        public CiResult<CiBuild>? Build;
+    }
+
+    private readonly Dictionary<string, CiTrack> _tracks = new(StringComparer.Ordinal);
+    /// <summary>The track each pane shows (by pane id): kept across a checkout while it follows a build.</summary>
+    private readonly Dictionary<int, CiTrack> _byPane = [];
+    /// <summary>The last finished command seen in each pane, to notice a push.</summary>
+    private readonly Dictionary<int, FinishedCommand> _lastCommand = [];
+    private readonly HashSet<CiHost> _hinted = [];
+    private readonly List<int> _dead = [];
+    private GitHubCi? _gh;
+    private AzureDevOpsCi? _az;
+    private long _lastScan, _pruneAt;
+
+    /// <summary>After a push, look again this soon: long enough for the host to have registered the new run.</summary>
+    /// <summary>The spinner's frame step: about 30 frames for its one turn a second, smooth without redrawing every vsync.</summary>
+    public const int SpinFrameMs = 33;
+
+    public const int AfterPushMs = 2_000;
+
+    private static long Now => Environment.TickCount64;
+
+    private GitHubCi Gh => _gh ??= new GitHubCi(Run);
+    private AzureDevOpsCi Az => _az ??= new AzureDevOpsCi(Run);
+
+    private static ToolResult Run(IReadOnlyList<string> argv, string? cwd, int timeoutMs) => ToolRunner.Run(argv, cwd, timeoutMs);
+
+    /// <summary>Whether the CI part is on for a host: its setting, git status, and its tool installed.</summary>
+    public bool Enabled(CiHost host)
+    {
+        var s = window.Settings;
+        if (!s.GitStatus) return false;
+        return host == CiHost.GitHub ? s.GithubStatus && github.Enabled : s.AzureDevopsStatus && ToolRunner.Has("az");
+    }
+
+    // ==== Scan ====================================================================================
+
+    /// <summary>
+    /// Hook from the integrations' scan (every 250 ms): gives each pane its track, notices pushes, lets time pass for
+    /// the phases that leave on their own, and starts the fetches that are due.
+    /// </summary>
+    public void Scan(long now)
+    {
+        long elapsed = _lastScan == 0 ? 0 : Math.Min(1000, now - _lastScan);
+        _lastScan = now;
+        var visible = window.VisiblePanes();
+        var tabs = window.Tabs;
+        var items = tabs.Items;
+        foreach (var id in _byPane.Keys) if (window.FindPane(id) is null) _dead.Add(id);
+        foreach (int id in _dead) { _byPane.Remove(id); _lastCommand.Remove(id); }
+        _dead.Clear();
+        for (int i = 0; i < items.Count; i++)
+        {
+            var leaves = (ReferenceEquals(items[i], tabs.Active) ? window.Layout : items[i].Layout).LeafList;
+            for (int j = 0; j < leaves.Count; j++) Attach(leaves[j], now, visible.Contains(leaves[j]));
+        }
+        if (items.Count == 0) foreach (var p in window.Layout.LeafList) Attach(p, now, true);
+
+        foreach (var t in _tracks.Values) TickTrack(t, now, elapsed, visible);
+        Schedule(now, visible);
+        if (now >= _pruneAt) { _pruneAt = now + 10_000; Prune(); }
+    }
+
+    private void Attach(Pane pane, long now, bool visible)
+    {
+        var a = pane.Agent;
+        var want = Wanted(pane);
+        // A pane that follows a merge's build keeps it after a checkout (of the base branch, say) until it ends.
+        if (_byPane.TryGetValue(pane.Id, out var had) && !ReferenceEquals(had, want) && (had.Fake || (had.Following && Enabled(had.Remote.Host)))) want = had;
+        if (want is null) _byPane.Remove(pane.Id);
+        else _byPane[pane.Id] = want;
+        if (!ReferenceEquals(a.Ci, want))
+        {
+            a.Ci = want;
+            a.CiTab = null;
+            a.CiRow = -1;
+            if (visible) window.Redraw();
+        }
+        bool shows = want is { Shows: true } && (want.Fake || window.Settings.GitStatus);
+        float target = shows ? 1 : 0;
+#pragma warning disable S1244 // Target only ever holds a value set here.
+        if (a.CiAppear.Target != target) { a.CiAppear.Set(target, now, window.Anim * (shows ? 1.2f : 2f)); if (visible) window.Redraw(); }
+#pragma warning restore S1244
+        if (want is not null) NoticePush(pane, want, now);
+    }
+
+    /// <summary>The track for the pane's repository and branch, created when there is something to look at; else null.</summary>
+    private CiTrack? Wanted(Pane pane)
+    {
+        if (tracks.Of(pane)?.Repo is not { Root: { } root, Status: { Detached: false } status, Ci: { } remote }) return null;
+        if (!Enabled(remote.Host)) return null;
+        string key = CiFollow.Key(root, status.Branch);
+        if (_tracks.TryGetValue(key, out var t)) return t;
+        // GitHub: only a branch the badge's poll found a PR for (it runs anyway); Azure DevOps looks for itself.
+        if (remote.Host == CiHost.GitHub && github.StatusFor(root, status.Branch) is not { HasPr: true, PrState: not "CLOSED" }) return null;
+        t = new CiTrack { Root = root, Branch = status.Branch, Remote = remote, Provider = remote.Host == CiHost.GitHub ? Gh : Az, Actions = this };
+        if (remote.Host == CiHost.GitHub && github.StatusFor(root, status.Branch) is { PrNumber: > 0 } gs)
+            t.Pr = new CiPr { Number = gs.PrNumber, Title = gs.PrTitle ?? "", Url = gs.PrUrl, Head = status.Branch }; // until the first fetch
+        RefreshPolicy.Request(ref t.State);
+        _tracks[key] = t;
+        return t;
+    }
+
+    /// <summary>A push (or a PR made or merged from the shell) just finished in the pane: look again in two seconds.</summary>
+    private void NoticePush(Pane pane, CiTrack t, long now)
+    {
+        FinishedCommand last;
+        lock (gate) last = pane.Term.LastFinishedCommand;
+        bool known = _lastCommand.TryGetValue(pane.Id, out var seen);
+        if (known && seen.Equals(last)) return;
+        _lastCommand[pane.Id] = last;
+        if (!known) return; // the first look: what finished before isn't news
+        string text;
+        lock (gate) text = pane.Term.CommandText(last);
+        if (!IsPush(text)) return;
+        RefreshPolicy.RequestAt(ref t.State, now + AfterPushMs);
+        tracks.ScanSoon();
+    }
+
+    /// <summary>Commands after which CI starts or a PR changes: git push, gh pr create|merge, az repos pr create|update.</summary>
+    public static bool IsPush(string command)
+    {
+        var c = command.Trim();
+        return c.Contains("git push", StringComparison.Ordinal) || c.Contains("gh pr create", StringComparison.Ordinal)
+            || c.Contains("gh pr merge", StringComparison.Ordinal) || c.Contains("az repos pr create", StringComparison.Ordinal)
+            || c.Contains("az repos pr update", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Time passes for the phases that leave on their own: "main passed" and "merged · no CI" after a while on screen,
+    /// a failed build once seen and its box closed.
+    /// </summary>
+    private void TickTrack(CiTrack t, long now, long elapsed, List<Pane> visible)
+    {
+        if (!t.Following) return;
+        bool shown = false, open = false;
+        foreach (var p in visible)
+        {
+            if (!ReferenceEquals(p.Agent.Ci, t)) continue;
+            shown = true;
+            open |= p.Agent.BoxExpanded == true;
+        }
+        int version = t.Version;
+        CiFollow.Tick(t, now, elapsed, shown && window.IsFocused, open);
+        if (t.Version != version) window.Redraw();
+    }
+
+    private void Schedule(long now, List<Pane> visible)
+    {
+        foreach (var t in _tracks.Values)
+        {
+            if (t.State.InFlight || !_byPane.ContainsValue(t)) continue;
+            // Finished with (closed, or its build followed to the end): only a push looks again.
+            if (t.Phase == CiPhase.Done && !t.State.Wanted && t.State.DueAt == 0) continue;
+            bool foreground = window.IsFocused && visible.Any(p => ReferenceEquals(p.Agent.Ci, t));
+            var timing = CiFollow.Timing(CiFollow.Pending(t), foreground, FeedsBadge(t, attached: true) && Enabled(CiHost.GitHub));
+            if (RefreshPolicy.Due(t.State, now, timing, periodic: true)) Start(t, now, visible);
+        }
+    }
+
+    private void Start(CiTrack t, long now, List<Pane> visible)
+    {
+        bool mainTab = visible.Any(p => ReferenceEquals(p.Agent.Ci, t) && p.Agent.BoxExpanded == true && AgentCornerBox.CiTab(p.Agent, t) == 1);
+        var plan = CiFollow.Plan(t, mainTab);
+        RefreshPolicy.Started(ref t.State, now);
+        var provider = t.Provider;
+        var q = new CiQuery(t.Root, t.Branch, t.Remote, plan.Pr);
+        string baseBranch = t.Pr?.Base ?? "";
+        jobs.Run(() =>
+        {
+            var pr = provider.PullRequest(in q);
+            CiResult<CiBuild>? build = null;
+            // The base branch's build: after the merge, the merge commit's; else the latest, now that the PR is known.
+            var mergeCommit = pr.Value is { State: CiPrState.Merged, MergeCommit: { } m } ? m : plan.MergeCommit;
+            string branch = pr.Value?.Base is { Length: > 0 } b ? b : baseBranch;
+            if (pr.Outcome == CiOutcome.Ok && branch.Length > 0 && (plan.Build || pr.Value!.State == CiPrState.Merged))
+                build = provider.BaseBuild(in q, branch, pr.Value!.State == CiPrState.Merged ? mergeCommit : null, plan.Detailed || pr.Value.State == CiPrState.Merged);
+            return new Fetch { Pr = pr, Build = build };
+        }, r => Done(t, r));
+    }
+
+    private void Done(CiTrack t, Fetch? r)
+    {
+        long now = Now;
+        var outcome = r is null ? CiOutcome.Failed : r.Pr.Outcome is CiOutcome.Ok or CiOutcome.NotFound ? r.Build?.Outcome ?? CiOutcome.Ok : r.Pr.Outcome;
+        RefreshPolicy.Completed(ref t.State, now, outcome switch
+        {
+            CiOutcome.Ok or CiOutcome.NotFound => RefreshOutcome.Ok,
+            CiOutcome.TimedOut => RefreshOutcome.TimedOut,
+            CiOutcome.RateLimited => RefreshOutcome.RateLimited,
+            _ => RefreshOutcome.Failed,
+        }, RefreshTiming.Ci);
+        if (r is null) return;
+        if (outcome is CiOutcome.SignedOut or CiOutcome.NoExtension) Hint(t, outcome);
+        int version = t.Version;
+        if (r.Pr.Value?.Badge is { } badge) github.Feed(t.Root, t.Branch, t.Remote.Slug ?? "", badge); // the tab badge's status, from the same gh call
+        var ev = CiFollow.Apply(t, r.Pr, r.Build, now, DateTimeOffset.UtcNow);
+        if (ev != CiEvent.None) Announce(t, ev);
+        if (t.Version != version) window.Redraw();
+    }
+
+    /// <summary>WindowGitHub.FedElsewhere: a GitHub track a pane shows, still polling, fetches the PR for the badge.</summary>
+    public bool FeedsBadge(string root, string branch) =>
+        _tracks.TryGetValue(CiFollow.Key(root, branch), out var t) && Enabled(CiHost.GitHub) && FeedsBadge(t, _byPane.ContainsValue(t));
+
+    /// <summary>
+    /// Whether a track's fetches bring the badge's status: a GitHub PR a pane shows, not finished with (a closed PR, or
+    /// a merge's build followed to the end, isn't polled any more; the badge then polls for itself again).
+    /// </summary>
+    public static bool FeedsBadge(CiTrack t, bool attached) =>
+        attached && !t.Fake && t.Remote.Host == CiHost.GitHub && t.Shows && t.Phase != CiPhase.Done;
+
+    /// <summary>Once per host: how to sign in (or add az's extension), since the CI part can't show without it.</summary>
+    private void Hint(CiTrack t, CiOutcome outcome)
+    {
+        if (!_hinted.Add(t.Provider.Host)) return;
+        string host = t.Provider.Host == CiHost.GitHub ? "GitHub" : "Azure DevOps";
+        string how = outcome == CiOutcome.NoExtension ? "az extension add --name azure-devops" : t.Provider.LoginHint;
+        window.Toast(ToastKind.Info, $"{host} CI needs a sign-in", $"Run {how} to see checks in the corner box");
+    }
+
+    /// <summary>"main passed" / "main failed" (and an Azure DevOps PR's checks ending; gh's have WindowGitHub's toast), when you're looking elsewhere.</summary>
+    private void Announce(CiTrack t, CiEvent ev)
+    {
+        if (ev is CiEvent.ChecksPassed or CiEvent.ChecksFailed && t.Provider.Host == CiHost.GitHub) return;
+        if (!LookingElsewhere(t)) return;
+        var pr = t.Pr!;
+        string number = t.Provider.PrPrefix + pr.Number;
+        string baseName = pr.Base.Length > 0 ? pr.Base : "main";
+        bool pass = ev is CiEvent.MainPassed or CiEvent.ChecksPassed;
+        string title = ev switch
+        {
+            CiEvent.MainPassed => $"{baseName} passed",
+            CiEvent.MainFailed => $"{baseName} failed",
+            CiEvent.ChecksPassed => "CI passed",
+            _ => "CI failed",
+        };
+        string? url = ev is CiEvent.MainPassed or CiEvent.MainFailed ? t.Base?.Url : pr.Url;
+        window.ToastWithAction(pass ? ToastKind.Success : ToastKind.Error, title, $"{number} {pr.Title}", "Open", url is null ? null : () => OpenUrl(url));
+        window.Redraw();
+    }
+
+    /// <summary>The window is in the background, or the focused pane doesn't show this track.</summary>
+    private bool LookingElsewhere(CiTrack t) => !window.IsFocused || !ReferenceEquals(window.Focused.Agent.Ci, t);
+
+    /// <summary>Forgets tracks no pane shows any more.</summary>
+    private void Prune()
+    {
+        var used = new HashSet<CiTrack>(_byPane.Values);
+        foreach (var key in _tracks.Where(kv => !used.Contains(kv.Value) && !kv.Value.State.InFlight).Select(kv => kv.Key).ToList()) _tracks.Remove(key);
+    }
+
+    /// <summary>Whether every pane's box is hidden (agent_status_box = "hidden", or Show or Hide): set by the window.</summary>
+    public Func<bool> BoxesHidden { get; set; } = static () => false;
+
+    /// <summary>
+    /// A ring spinner turns in a box on screen: the window then redraws <see cref="SpinFrameMs"/> apart while it has
+    /// focus. Never with animations off (the ring stands still) or the boxes hidden; only panes of the tab in front count.
+    /// </summary>
+    public bool Spins()
+    {
+        if (window.Settings.AnimationDurationMs <= 0 || BoxesHidden()) return false;
+        foreach (var p in window.VisiblePanes())
+            if (p.Agent.Ci is { Shows: true } t && (CiFollow.Pending(t) || t.Base?.Mark == CiMark.Running)) return true;
+        return false;
+    }
+
+    // ==== Actions (the box's keys and clicks) =====================================================
+
+    public void OpenLog(CiTrack t, CiRow row)
+    {
+        Seen(t);
+        if (t.Provider.LogCommand(row) is { } argv) launches.SplitRun(t.Root, Held(argv));
+        else OpenBrowser(t, row.Url ?? t.Base?.Url ?? t.Pr?.Url);
+    }
+
+    public void OpenBrowser(CiTrack t, string? url)
+    {
+        Seen(t);
+        if (url is not null) OpenUrl(url);
+    }
+
+    public void StopFollowing(CiTrack t)
+    {
+        CiFollow.Stop(t, Now);
+        window.Redraw();
+    }
+
+    public void Seen(CiTrack t)
+    {
+        if (t.Phase == CiPhase.MainFailed) t.Seen = true;
+    }
+
+    /// <summary>Only https links to GitHub or Azure DevOps go to the browser.</summary>
+    private void OpenUrl(string url)
+    {
+        if (!IsCiUrl(url)) return;
+        Clipboard.OpenLink(window, url);
+    }
+
+    public static bool IsCiUrl(string url) => GitHubParser.IsGitHubUrl(url)
+        || (url.Length < 2048 && !url.AsSpan().ContainsAny(" \0\n\r\t\"'<>`") && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == "https"
+            && (u.Host.Equals("dev.azure.com", StringComparison.OrdinalIgnoreCase) || u.Host.EndsWith(".visualstudio.com", StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>argv that runs <paramref name="argv"/> and waits for Enter, so a log that prints and exits stays readable.</summary>
+    private static string[] Held(string[] argv) =>
+        ["sh", "-c", "\"$@\"; s=$?; printf '\\n\\033[2m[exit %s · press Enter to close]\\033[0m' \"$s\"; read -r _", "sh", .. argv];
+
+    // ==== Palette ================================================================================
+
+    /// <summary>Palette hook: CI entries for the focused pane's PR.</summary>
+    public void AddCommands(List<Command> list)
+    {
+        if (window.Focused.Agent.Ci is not { Shows: true } t) return;
+        var pr = t.Pr!;
+        string number = t.Provider.PrPrefix + pr.Number;
+        void Add(string id, string title, int icon, Action run) =>
+            list.Add(new Command { Id = "ci:" + id, Category = "CI", Title = title, Icon = icon, Run = run });
+        if (pr.Url is { } url) Add("open-pr", $"Open PR {number} in Browser", RepoBadge.PullRequestIcon, () => OpenBrowser(t, url));
+        if (t.Base?.Url is { } buildUrl) Add("open-build", $"Open the {t.Base.Branch} Build in Browser", Icons.Refresh, () => OpenBrowser(t, buildUrl));
+        if (t.Following) Add("stop", "Stop Following the Build", Icons.Eye, () => StopFollowing(t));
+        Add("refresh", "Refresh CI", Icons.Refresh, () => { t.State.BlockedUntil = 0; RefreshPolicy.RequestAt(ref t.State, Now); tracks.ScanSoon(); });
+    }
+
+    // ==== Made-up states, for screenshots ===========================================================
+
+    /// <summary>
+    /// Debug script step <c>cifake:STATE</c>: puts a made-up CI state on the focused pane, never fetched (see
+    /// <see cref="CiFakes"/> for the states). <c>cifake:off</c> takes it away.
+    /// </summary>
+    public bool RunScriptStep(string kind, string arg)
+    {
+        if (kind != "cifake") return false;
+        var pane = window.Focused;
+        if (arg == "off")
+        {
+            _byPane.Remove(pane.Id);
+            pane.Agent.Ci = null;
+            window.Redraw();
+            return true;
+        }
+        if (CiFakes.Make(arg, DateTimeOffset.UtcNow) is not { } fake) return true;
+        long now = Now;
+        fake.Actions = this;
+        fake.Fake = true;
+        fake.State.Ever = true;
+        fake.State.InFlight = true; // never fetched
+        fake.PhaseAt = now;
+        fake.Version++;
+        string key = "fake\n" + pane.Id;
+        _tracks[key] = fake;
+        _byPane[pane.Id] = fake;
+        pane.Agent.Ci = fake;
+        pane.Agent.CiTab = null;
+        pane.Agent.CiRow = -1;
+        pane.Agent.CiAppear.Set(1, now, 0);
+        window.Redraw();
+        return true;
+    }
+}

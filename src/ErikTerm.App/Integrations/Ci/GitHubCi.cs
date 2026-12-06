@@ -1,0 +1,195 @@
+using System.Globalization;
+
+namespace ErikTerm.App.Integrations.Ci;
+
+/// <summary>
+/// GitHub through gh: the pull request with its checks rollup and reviews (<c>gh pr view --json …</c>, one GraphQL call),
+/// and the base branch's workflow runs (<c>gh run list</c>, with each run's jobs from <c>gh run view --json jobs</c>
+/// when the box shows them). Conditional requests (If-None-Match) aren't used: gh pr view is a GraphQL query, which
+/// has no ETags, and at 30 s it stays far inside GitHub's hourly budget.
+/// </summary>
+internal sealed class GitHubCi(CiRun run) : ICiProvider
+{
+    public const int TimeoutMs = 15_000;
+
+    /// <summary>The fields <c>gh pr view</c> is asked for.</summary>
+    public const string PrFields = "number,title,state,url,isDraft,reviewDecision,statusCheckRollup,headRefName,baseRefName,mergeCommit,mergedAt,latestReviews";
+
+    /// <summary>The fields <c>gh run list</c> is asked for.</summary>
+    public const string RunFields = "databaseId,name,workflowName,status,conclusion,url,headSha,event,startedAt,updatedAt";
+
+    /// <summary>How many runs' jobs one fetch reads at most (one gh call each).</summary>
+    public const int MaxDetailedRuns = 3;
+
+    public CiHost Host => CiHost.GitHub;
+    public string Tool => "gh";
+    public string LoginHint => "gh auth login";
+    public string PrPrefix => "#";
+
+    /// <summary>The argv for the PR: by number when known, else the branch's.</summary>
+    public static string[] PrArgv(in CiQuery q) =>
+        ["gh", "pr", "view", q.Pr > 0 ? q.Pr.ToString(CultureInfo.InvariantCulture) : q.Branch, "--json", PrFields];
+
+    public CiResult<CiPr> PullRequest(in CiQuery q)
+    {
+        if (q.Pr <= 0 && !CiText.IsBranch(q.Branch)) return CiResult<CiPr>.Not(CiOutcome.NotFound);
+        var r = run(PrArgv(in q), q.Root, TimeoutMs);
+        if (!r.Ok) return CiResult<CiPr>.Not(GitHubParser.IsNoPr(r.Stderr) ? CiOutcome.NotFound : CiText.Classify(in r));
+        return GitHubParser.ParsePr(r.Stdout) is { Number: > 0 } pr
+            ? CiResult<CiPr>.Of(FromPr(pr) with { Badge = GitHubParser.FromPr(pr) })
+            : CiResult<CiPr>.Not(CiOutcome.Failed);
+    }
+
+    /// <summary>The box's view of gh's PR: its checks as rows, and a review row.</summary>
+    public static CiPr FromPr(GhPullRequest pr) => new()
+    {
+        Number = pr.Number,
+        Title = pr.Title ?? "",
+        Url = GitHubParser.IsGitHubUrl(pr.Url) ? pr.Url : null,
+        State = pr.State?.ToUpperInvariant() switch { "MERGED" => CiPrState.Merged, "CLOSED" => CiPrState.Closed, _ => CiPrState.Open },
+        Head = pr.HeadRefName ?? "",
+        Base = pr.BaseRefName ?? "",
+        MergeCommit = CiText.IsCommit(pr.MergeCommit?.Oid) ? pr.MergeCommit!.Oid : null,
+        MergedAt = CiText.Time(pr.MergedAt),
+        Draft = pr.IsDraft,
+        Checks = pr.StatusCheckRollup is { } checks ? [.. checks.Select(Check)] : [],
+        Reviews = Reviews(pr.ReviewDecision, pr.LatestReviews),
+    };
+
+    /// <summary>A check of the rollup: a CheckRun (status, conclusion) or a commit status (state).</summary>
+    public static CiRow Check(GhCheck c)
+    {
+        string name = c.Name ?? c.Context ?? "check";
+        string? url = c.DetailsUrl ?? c.TargetUrl;
+        CiMark mark;
+        if (c.State is { Length: > 0 } state && c.Status is null)
+            mark = state.ToUpperInvariant() switch { "SUCCESS" => CiMark.Pass, "FAILURE" or "ERROR" => CiMark.Fail, _ => CiMark.Running };
+        else mark = Mark(c.Status, c.Conclusion);
+        return new CiRow(name, mark, CiText.Time(c.StartedAt), mark is CiMark.Running ? null : CiText.Time(c.CompletedAt),
+            RunId: GitHubParser.RunIdFromUrl(url), Url: GitHubParser.IsGitHubUrl(url) ? url : null);
+    }
+
+    /// <summary>A check run's, job's or workflow run's mark (gh writes these upper case in the rollup, lower case elsewhere).</summary>
+    public static CiMark Mark(string? status, string? conclusion)
+    {
+        switch (status?.ToUpperInvariant())
+        {
+            case "IN_PROGRESS": return CiMark.Running;
+            case "QUEUED" or "REQUESTED" or "PENDING": return CiMark.Queued;
+            case "WAITING": return CiMark.Waiting;
+            case "COMPLETED" or null or "": break;
+            default: return CiMark.Running;
+        }
+        return conclusion?.ToUpperInvariant() switch
+        {
+            "SUCCESS" => CiMark.Pass,
+            "NEUTRAL" or "SKIPPED" => CiMark.Skipped,
+            "FAILURE" or "TIMED_OUT" or "CANCELLED" or "ACTION_REQUIRED" or "STARTUP_FAILURE" or "STALE" => CiMark.Fail,
+            null or "" => status is null or "" ? CiMark.Queued : CiMark.Pass,
+            _ => CiMark.Pass,
+        };
+    }
+
+    /// <summary>
+    /// The review row: approved, changes requested, or a review still required ("none yet", or how many approved so far);
+    /// null when no review is required and none was given.
+    /// </summary>
+    public static CiRow? Reviews(string? decision, List<GhReview>? latest)
+    {
+        int approved = latest?.Count(r => string.Equals(r.State, "APPROVED", StringComparison.OrdinalIgnoreCase)) ?? 0;
+        string? Approvals() => approved > 0 ? $"{approved} approved" : null;
+        return decision?.ToUpperInvariant() switch
+        {
+            "APPROVED" => new CiRow("approved", CiMark.Pass, Detail: Approvals()),
+            "CHANGES_REQUESTED" => new CiRow("changes requested", CiMark.Fail),
+            "REVIEW_REQUIRED" => new CiRow("review required", CiMark.Waiting, Detail: Approvals() ?? "none yet"),
+            _ => approved > 0 ? new CiRow("approved", CiMark.Pass, Detail: Approvals()) : null,
+        };
+    }
+
+    /// <summary>The argv for the base branch's runs: those of a commit, or the branch's latest pushes.</summary>
+    public static string[] RunsArgv(string baseBranch, string? mergeCommit) => mergeCommit is not null
+        ? ["gh", "run", "list", "--commit", mergeCommit, "--limit", "20", "--json", RunFields]
+        : ["gh", "run", "list", "--branch", baseBranch, "--event", "push", "--limit", "10", "--json", RunFields];
+
+    public CiResult<CiBuild> BaseBuild(in CiQuery q, string baseBranch, string? mergeCommit, bool detailed)
+    {
+        if (!CiText.IsBranch(baseBranch) || (mergeCommit is not null && !CiText.IsCommit(mergeCommit))) return CiResult<CiBuild>.Not(CiOutcome.NotFound);
+        var r = run(RunsArgv(baseBranch, mergeCommit), q.Root, TimeoutMs);
+        if (!r.Ok) return CiResult<CiBuild>.Not(CiText.Classify(in r));
+        if (GitHubParser.ParseRuns(r.Stdout) is not { } runs) return CiResult<CiBuild>.Not(CiOutcome.Failed);
+        var picked = PickRuns(runs, mergeCommit);
+        if (picked.Count == 0) return CiResult<CiBuild>.Not(CiOutcome.NotFound);
+        List<CiRow>? jobs = null;
+        if (detailed)
+        {
+            jobs = [];
+            foreach (var one in picked.Take(MaxDetailedRuns))
+            {
+                var v = run(["gh", "run", "view", one.DatabaseId.ToString(CultureInfo.InvariantCulture), "--json", "jobs"], q.Root, TimeoutMs);
+                if (!v.Ok) return CiResult<CiBuild>.Not(CiText.Classify(in v));
+                if (ParseJobs(v.Stdout) is not { } view) return CiResult<CiBuild>.Not(CiOutcome.Failed);
+                jobs.AddRange(Jobs(view, one));
+            }
+        }
+        return CiResult<CiBuild>.Of(Build(baseBranch, picked, jobs));
+    }
+
+    /// <summary>The runs of the commit asked for, else those of the newest commit in the list (gh lists newest first).</summary>
+    public static List<GhRun> PickRuns(List<GhRun> runs, string? mergeCommit)
+    {
+        string? sha = mergeCommit ?? runs.FirstOrDefault()?.HeadSha;
+        if (sha is null) return [.. runs.Take(1)];
+        return [.. runs.Where(r => string.Equals(r.HeadSha, sha, StringComparison.OrdinalIgnoreCase))];
+    }
+
+    public static GhRunView? ParseJobs(string json)
+    {
+        try { return System.Text.Json.JsonSerializer.Deserialize(json, GhJsonContext.Default.GhRunView); }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
+    /// <summary>A run's jobs as rows (the run's id on each, so Enter opens that run's log).</summary>
+    public static IEnumerable<CiRow> Jobs(GhRunView view, GhRun run) => (view.Jobs ?? []).Select(j =>
+    {
+        var mark = Mark(j.Status, j.Conclusion);
+        return new CiRow(j.Name ?? "job", mark, CiText.Time(j.StartedAt), mark is CiMark.Running ? null : CiText.Time(j.CompletedAt),
+            Detail: mark is CiMark.Waiting or CiMark.Queued ? "waiting" : null, RunId: run.DatabaseId,
+            Url: GitHubParser.IsGitHubUrl(j.Url) ? j.Url : GitHubParser.IsGitHubUrl(run.Url) ? run.Url : null);
+    });
+
+    /// <summary>The build: its runs, with their jobs as rows when read, else the runs themselves.</summary>
+    public static CiBuild Build(string baseBranch, List<GhRun> runs, List<CiRow>? jobs)
+    {
+        var runRows = runs.Select(r =>
+        {
+            var mark = Mark(r.Status, r.Conclusion);
+            return new CiRow(r.WorkflowName ?? r.Name ?? "workflow", mark, CiText.Time(r.StartedAt), mark is CiMark.Running ? null : CiText.Time(r.UpdatedAt),
+                RunId: r.DatabaseId, Url: GitHubParser.IsGitHubUrl(r.Url) ? r.Url : null);
+        }).ToList();
+        var rows = jobs is { Count: > 0 } ? jobs : runRows;
+        var summary = CiSummary.Of(runRows);
+        // The run worth opening: a failed one, else a running one, else the first.
+        var main = runRows.FirstOrDefault(r => r.Mark == CiMark.Fail) ?? runRows.FirstOrDefault(r => !r.IsDone) ?? runRows[0];
+        return new CiBuild
+        {
+            Branch = baseBranch,
+            Title = string.Join(", ", runRows.Select(r => r.Name).Distinct()),
+            Commit = runs[0].HeadSha,
+            Mark = summary.Mark,
+            Rows = rows,
+            Url = main.Url,
+            RunId = main.RunId,
+        };
+    }
+
+    /// <summary>
+    /// <c>gh run view ID --log-failed</c> for a failed row; <c>gh run view ID</c> (its jobs and steps, so far) otherwise.
+    /// </summary>
+    public string[]? LogCommand(CiRow row)
+    {
+        if (row.RunId <= 0) return null;
+        string id = row.RunId.ToString(CultureInfo.InvariantCulture);
+        return row.Mark == CiMark.Fail ? ["gh", "run", "view", id, "--log-failed"] : ["gh", "run", "view", id];
+    }
+}

@@ -18,6 +18,7 @@ internal sealed class WindowGit(IFeatureWindow window, BackgroundJobs jobs, Pane
         public GitStatus? Status;
         public bool TimedOut, Failed, RemotesFetched;
         public string? Root, Slug;
+        public ErikTerm.App.Integrations.Ci.CiRemote? Ci;
     }
 
     private readonly Dictionary<string, RepoInfo> _repos = new(StringComparer.Ordinal);
@@ -85,6 +86,7 @@ internal sealed class WindowGit(IFeatureWindow window, BackgroundJobs jobs, Pane
         result.Root = top.Ok && top.Stdout.Trim() is { Length: > 0 } root && Path.IsPathRooted(root) ? root : null;
         var config = ToolRunner.Run(["git", "-C", cwd, "config", "--get-regexp", @"^remote\..*\.url$"], null, GitTimeoutMs);
         result.Slug = config.Ok ? GitStatusParser.GitHubSlugFromRemotes(config.Stdout) : null;
+        result.Ci = config.Ok ? ErikTerm.App.Integrations.Ci.CiRemote.FromRemotes(config.Stdout) : null;
         result.RemotesFetched = !top.TimedOut && !config.TimedOut;
         return result;
     }
@@ -115,10 +117,10 @@ internal sealed class WindowGit(IFeatureWindow window, BackgroundJobs jobs, Pane
         repo.Status = r.Status;
         if (r.RemotesFetched)
         {
-            changed |= repo.Root != r.Root || repo.Slug != r.Slug;
-            (repo.Root, repo.Slug, repo.RemotesAt) = (r.Root, r.Slug, now);
+            changed |= repo.Root != r.Root || repo.Slug != r.Slug || repo.Ci != r.Ci;
+            (repo.Root, repo.Slug, repo.Ci, repo.RemotesAt) = (r.Root, r.Slug, r.Ci, now);
         }
-        else if (r.Status is null) (repo.Root, repo.Slug) = (null, null);
+        else if (r.Status is null) (repo.Root, repo.Slug, repo.Ci) = (null, null, null);
         return changed;
     }
 

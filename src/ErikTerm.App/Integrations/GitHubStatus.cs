@@ -17,6 +17,42 @@ internal sealed class GhPullRequest
     public bool IsDraft { get; set; }
     public string? ReviewDecision { get; set; }
     public List<GhCheck>? StatusCheckRollup { get; set; }
+    // The CI part of the corner box (Integrations/Ci/GitHubCi.cs) asks for these too.
+    public string? HeadRefName { get; set; }
+    public string? BaseRefName { get; set; }
+    public GhCommit? MergeCommit { get; set; }
+    public string? MergedAt { get; set; }
+    public List<GhReview>? LatestReviews { get; set; }
+}
+
+/// <summary>A commit in gh's JSON (<c>mergeCommit</c>).</summary>
+internal sealed class GhCommit
+{
+    public string? Oid { get; set; }
+}
+
+/// <summary>One of <c>latestReviews</c>: its state (APPROVED, CHANGES_REQUESTED, COMMENTED, …).</summary>
+internal sealed class GhReview
+{
+    public string? State { get; set; }
+}
+
+/// <summary><c>gh run view ID --json jobs</c>.</summary>
+internal sealed class GhRunView
+{
+    public List<GhJob>? Jobs { get; set; }
+}
+
+/// <summary>A job of a workflow run (lowercase status: queued, in_progress, completed, waiting, pending, requested).</summary>
+internal sealed class GhJob
+{
+    public long DatabaseId { get; set; }
+    public string? Name { get; set; }
+    public string? Status { get; set; }
+    public string? Conclusion { get; set; }
+    public string? StartedAt { get; set; }
+    public string? CompletedAt { get; set; }
+    public string? Url { get; set; }
 }
 
 /// <summary>A CheckRun (status/conclusion) or a StatusContext (state) in the rollup.</summary>
@@ -31,6 +67,8 @@ internal sealed class GhCheck
     public string? DetailsUrl { get; set; }
     public string? TargetUrl { get; set; }
     public string? WorkflowName { get; set; }
+    public string? StartedAt { get; set; }
+    public string? CompletedAt { get; set; }
 }
 
 /// <summary><c>gh run list --json status,conclusion,url,name,databaseId</c>.</summary>
@@ -41,11 +79,17 @@ internal sealed class GhRun
     public string? Url { get; set; }
     public string? Name { get; set; }
     public long DatabaseId { get; set; }
+    public string? WorkflowName { get; set; }
+    public string? HeadSha { get; set; }
+    public string? Event { get; set; }
+    public string? StartedAt { get; set; }
+    public string? UpdatedAt { get; set; }
 }
 
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true, ReadCommentHandling = JsonCommentHandling.Skip)]
 [JsonSerializable(typeof(GhPullRequest))]
 [JsonSerializable(typeof(List<GhRun>))]
+[JsonSerializable(typeof(GhRunView))]
 internal sealed partial class GhJsonContext : JsonSerializerContext;
 
 /// <summary>What the badge shows for a branch: its PR (number, checks) or, without one, the latest workflow run.</summary>

@@ -24,7 +24,7 @@ internal sealed record RepoScan(BackgroundJobs Jobs, PaneTracks Tracks, WindowGi
 /// when what's shown changed. The per-frame hooks take what they need as arguments.
 /// </summary>
 internal sealed class WindowIntegrations(
-    IFeatureWindow window, RepoScan scan, WindowGitHub github, WindowGitOperations gitOps,
+    IFeatureWindow window, RepoScan scan, WindowGitHub github, WindowCi ci, WindowGitOperations gitOps,
     WindowContainers containers, WindowEditor editor)
 {
     private readonly Dictionary<int, RectF> _pillRects = [];
@@ -56,12 +56,12 @@ internal sealed class WindowIntegrations(
             Scan(now);
         }
         TickPills(now, settings.GitStatus, mouseX, mouseY, settings.AnimationDurationMs);
-        // Pending CI: the ring spinner turns at about 30 frames a second while it is on screen and the window has focus; with
-        // animations off (or reduced motion) it stands still, so nothing is redrawn for it.
+        // Pending CI: the badge's and the status box's ring spinners turn at about 30 frames a second while on screen and
+        // the window has focus; with animations off (or reduced motion) they stand still, so nothing is redrawn for them.
         _spinnerTurns = settings.AnimationDurationMs > 0;
-        if (windowFocused && _spinnerTurns && now >= _spinnerFrameAt && SpinnerVisible(tabBarShown, settings.GitStatus, focused))
+        if (windowFocused && now >= _spinnerFrameAt && SpinStep(tabBarShown, settings.GitStatus, focused) is > 0 and var step)
         {
-            _spinnerFrameAt = now + SpinFrameMs;
+            _spinnerFrameAt = now + step;
             window.Redraw();
         }
     }
@@ -73,9 +73,13 @@ internal sealed class WindowIntegrations(
         if (scan.Jobs.Busy) ms = 60;
         foreach (var tr in scan.Tracks.All.Values)
             if (tr.Pill.Target > 0 && tr.PillUntil > now) ms = (int)Math.Min(ms, tr.PillUntil - now + 1);
-        if (windowFocused && _spinnerTurns && SpinnerVisible(tabBarShown, gitStatus, focused)) ms = (int)Math.Min(ms, Math.Max(1, _spinnerFrameAt - now));
+        if (windowFocused && SpinStep(tabBarShown, gitStatus, focused) > 0) ms = (int)Math.Min(ms, Math.Max(1, _spinnerFrameAt - now));
         return ms;
     }
+
+    /// <summary>How far apart spinner frames are: the CI box's ring, else the badge's ring while it turns, else 0 (none).</summary>
+    private int SpinStep(bool tabBarShown, bool gitStatus, Pane focused) =>
+        ci.Spins() ? WindowCi.SpinFrameMs : _spinnerTurns && SpinnerVisible(tabBarShown, gitStatus, focused) ? SpinFrameMs : 0;
 
     /// <summary>IsAnimating hook.</summary>
     public bool IsAnimating(long now)
@@ -113,6 +117,7 @@ internal sealed class WindowIntegrations(
         scan.Git.Schedule(now);
         github.Schedule(now);
         github.CheckRunWatches();
+        ci.Scan(now); // the corner box's CI part
     }
 
     private void TrackAllPanes(long now)
@@ -243,6 +248,7 @@ internal sealed class WindowIntegrations(
         var tr = scan.Tracks.Of(window.Focused);
         scan.Git.AddCommands(list, tr);
         github.AddCommands(list, tr);
+        ci.AddCommands(list);
     }
 
     /// <summary>The badge of a tab: its focused pane's (<paramref name="focused"/>; no allocation, called while drawing the tab bar).</summary>

@@ -15,6 +15,16 @@ internal readonly record struct RefreshTiming(int MinIntervalMs, int PeriodMs, i
     /// <summary>gh: network calls against a rate-limited API.</summary>
     public static readonly RefreshTiming GitHub = new(MinIntervalMs: 20_000, PeriodMs: 180_000, BackoffMs: 30_000, MaxBackoffMs: 900_000,
         TimeoutBackoffMs: 120_000, RateLimitBackoffMs: 900_000);
+
+    /// <summary>gh's period while checks run (else <see cref="GitHub"/>'s): the tab badge's, and the CI part's at most while it feeds the badge.</summary>
+    public const int GitHubPendingPeriodMs = 60_000;
+
+    /// <summary>
+    /// The corner box's CI part (gh, az): the period is set per fetch (Integrations/Ci/CiFollow.Timing: 30 s while
+    /// something runs, 3 minutes once settled, slower in the background).
+    /// </summary>
+    public static readonly RefreshTiming Ci = new(MinIntervalMs: 10_000, PeriodMs: 180_000, BackoffMs: 30_000, MaxBackoffMs: 900_000,
+        TimeoutBackoffMs: 120_000, RateLimitBackoffMs: 900_000);
 }
 
 internal enum RefreshOutcome : byte { Ok, Failed, TimedOut, RateLimited }
@@ -24,6 +34,8 @@ internal struct RefreshState
 {
     public long LastStart, LastDone;
     public long BlockedUntil;
+    /// <summary>A run is wanted at this time, sooner than the minimum interval allows (a push just finished); 0 for none.</summary>
+    public long DueAt;
     public bool InFlight, Wanted, Ever;
     public int Failures;
 }
@@ -37,10 +49,14 @@ internal static class RefreshPolicy
 {
     public static void Request(ref RefreshState s) => s.Wanted = true;
 
+    /// <summary>Asks for a run at <paramref name="at"/> whatever the minimum interval says (a push just finished: CI starts).</summary>
+    public static void RequestAt(ref RefreshState s, long at) => s.DueAt = s.DueAt > 0 ? Math.Min(s.DueAt, at) : at;
+
     /// <summary>Whether a run should start now. <paramref name="periodic"/>: the key is visible, so periodic refreshes apply.</summary>
     public static bool Due(in RefreshState s, long now, in RefreshTiming t, bool periodic)
     {
         if (s.InFlight || now < s.BlockedUntil) return false;
+        if (s.DueAt > 0 && now >= s.DueAt) return true;
         if (!s.Ever) return s.Wanted || periodic;
         if (s.Wanted && now - s.LastStart >= t.MinIntervalMs) return true;
         return periodic && t.PeriodMs > 0 && now - s.LastDone >= t.PeriodMs && now - s.LastStart >= t.MinIntervalMs;
@@ -50,6 +66,7 @@ internal static class RefreshPolicy
     {
         s.InFlight = true;
         s.Wanted = false;
+        s.DueAt = 0;
         s.Ever = true;
         s.LastStart = now;
     }
@@ -98,6 +115,7 @@ internal static class RefreshPolicy
             if (s.Wanted) at = s.LastStart + t.MinIntervalMs;
             if (periodic && t.PeriodMs > 0) at = Math.Min(at, Math.Max(s.LastDone + t.PeriodMs, s.LastStart + t.MinIntervalMs));
         }
+        if (s.DueAt > 0) at = Math.Min(at, s.DueAt);
         if (at == long.MaxValue) return long.MaxValue;
         return Math.Max(0, Math.Max(at, s.BlockedUntil) - now);
     }

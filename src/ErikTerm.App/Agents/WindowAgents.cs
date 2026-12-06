@@ -1,4 +1,5 @@
 using ErikTerm.App.Integrations;
+using ErikTerm.App.Integrations.Ci;
 using ErikTerm.App.Ipc;
 using ErikTerm.App.Native;
 using ErikTerm.App.Notifications;
@@ -172,8 +173,10 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     public bool IsAnimating(long now)
     {
         if (_overlay.IsAnimating(now) || _usage.IsAnimating(now)) return true;
-        if (!_anyAgents) return false;
 #pragma warning disable S3267 // IsAnimating runs every frame: no LINQ iterator or closure here.
+        foreach (var p in window.Layout.LeafList)
+            if (p.Agent.CiAppear.IsAnimating(now)) return true; // a box with only the CI part slides in
+        if (!_anyAgents) return false;
         foreach (var p in window.Layout.LeafList)
             if (p.Agent.Pill.IsAnimating(now) || p.Agent.Glow.FadingAt(now)) return true; // the glow fades in and out at the display's rate
 #pragma warning restore S3267
@@ -183,7 +186,8 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     /// <summary>Hook from DrawOverlays, above the panes: the corner boxes of the visible panes.</summary>
     public void DrawBadges(DrawList dl, long now)
     {
-        if (!_anyAgents || !process.Settings.AgentStatus)
+        bool agents = _anyAgents && process.Settings.AgentStatus;
+        if (!agents && !AnyCiBox())
         {
             if (_boxesDrawn) ForgetBoxes();
             return;
@@ -194,7 +198,9 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         {
             var a = pane.Agent;
             a.BoxRect = default;
-            if (!a.Active && a.Pill.Value(now) <= 0.002f) continue;
+            if (a.BoxFocused && !ReferenceEquals(pane, window.Focused)) a.BoxFocused = false; // the keyboard went to another pane
+            bool agentBox = agents && (a.Active || a.Pill.Value(now) > 0.002f);
+            if (!agentBox && (a.Ci is null || a.CiAppear.Value(now) <= 0.002f)) continue;
             var r = pane.AgentBounds(now);
             DrawBox(dl, pane, r, hidden, now);
         }
@@ -295,8 +301,10 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             var cells = AgentCornerBox.CellsUnder(box, r, dl.Fonts.CellWidth, dl.Fonts.CellHeight, t.Columns, t.Rows);
             covers = AgentCornerBox.CoversText(t, in cells);
         }
-        float opacity = AgentCornerBox.Opacity(covers, pane.Id == _hoverBox);
-        var frame = new AgentCornerBox.BoxFrame(box, surface, shape, opacity, a.Glow.Red); // fades with the glow (DrawGlows)
+        float opacity = AgentCornerBox.Opacity(covers, pane.Id == _hoverBox || a.BoxFocused);
+        // Red while its agent waits (fading with the glow, DrawGlows), or while its CI failed (no glow then).
+        float red = MathF.Max(a.Glow.Red, AgentCornerBox.CiShown(a) is { } ci && AgentCornerBox.CiPart(a, ci, !AgentCornerBox.AgentShown(a, now)) is { Red: true } ? 1 : 0);
+        var frame = new AgentCornerBox.BoxFrame(box, surface, shape, opacity, red, window.IsFocused ? RingSpinner.Clock(now, th.AnimationMs) : 0);
         AgentCornerBox.Draw(dl, th, a, frame, now);
     }
 
@@ -309,6 +317,16 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     }
 
     // ---- The corner box ---------------------------------------------------------------------------
+
+    /// <summary>A visible pane has a CI part to show (WindowFeatures/WindowCi.cs), even without an agent.</summary>
+    private bool AnyCiBox()
+    {
+#pragma warning disable S3267 // per frame: no LINQ
+        foreach (var pane in window.VisiblePanes())
+            if (pane.Agent.Ci is not null) return true;
+#pragma warning restore S3267
+        return false;
+    }
 
     /// <summary>The boxes are hidden: by Show or Hide this session, else by agent_status_box.</summary>
     public bool BoxesHidden => AgentCornerBox.IsHidden(process.AgentBoxesHidden, process.Settings.AgentStatusBox);
@@ -333,7 +351,10 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         return over >= 0;
     }
 
-    /// <summary>ToggleAgentStatus, or a click on the box: expands or collapses the pane's box (and shows the boxes if hidden).</summary>
+    /// <summary>
+    /// ToggleAgentStatus, or a click on the box: expands or collapses the pane's box (and shows the boxes if hidden). An
+    /// expanded box with a CI part takes the keyboard (<see cref="BoxKey"/>) until Esc.
+    /// </summary>
     public void ToggleBox(TPane pane)
     {
         var a = pane.Agent;
@@ -343,7 +364,124 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             a.BoxExpanded = true;
         }
         else a.BoxExpanded = !AgentCornerBox.IsExpanded(a.BoxExpanded, process.Settings.AgentStatusBox);
+        bool expanded = a.BoxExpanded == true;
+        a.BoxFocused = expanded && AgentCornerBox.CiShown(a) is not null && ReferenceEquals(pane, window.Focused);
+        if (expanded && AgentCornerBox.CiShown(a) is { } t)
+        {
+            t.Actions?.Seen(t);
+            a.CiRow = -1;
+        }
         window.Redraw();
+    }
+
+    /// <summary>
+    /// A click on the box: on an expanded CI box's tab, that tab; on one of its rows, selects it (the selected one opens
+    /// its log); elsewhere folds or unfolds the box.
+    /// </summary>
+    public void BoxClick(TPane pane, float x, float y)
+    {
+        var a = pane.Agent;
+        if (a.BoxExpanded == true && AgentCornerBox.CiShown(a) is { } t)
+        {
+            if (a.CiHits.TabAt(x, y) is >= 0 and var tab)
+            {
+                SetCiTab(a, t, tab);
+                a.BoxFocused = ReferenceEquals(pane, window.Focused);
+                return;
+            }
+            if (a.CiHits.RowAt(x, y) is >= 0 and var row)
+            {
+                if (row == a.CiRow && a.CiHits.RowValues[row] is { } picked) t.Actions?.OpenLog(t, picked);
+                a.CiRow = row;
+                a.BoxFocused = ReferenceEquals(pane, window.Focused);
+                window.Redraw();
+                return;
+            }
+        }
+        ToggleBox(pane);
+    }
+
+    private void SetCiTab(AgentPane a, CiTrack t, int tab)
+    {
+        if (AgentCornerBox.CiTab(a, t) != tab) a.CiRow = -1;
+        a.CiTab = tab;
+        window.Redraw();
+    }
+
+    /// <summary>
+    /// Keys for the focused pane's expanded CI box while it has the keyboard: ←/→ or h/l switch tabs, 1/2 jump to one,
+    /// ↑/↓ (or k/j) move through the rows, Enter opens the selected row's log (in a split, or the browser), o the browser,
+    /// x stops following a merge's build, Esc collapses the box. Any other key gives the keyboard back to the pane and
+    /// goes to it.
+    /// </summary>
+    public bool BoxKey(uint key, ushort mod)
+    {
+        var pane = window.Focused;
+        var a = pane.Agent;
+        if (!a.BoxFocused) return false;
+        if (a.BoxExpanded != true || AgentCornerBox.CiShown(a) is not { } t || (mod & (Sdl.KMOD_CTRL | Sdl.KMOD_LALT | Sdl.KMOD_GUI)) != 0)
+        {
+            a.BoxFocused = false;
+            return false;
+        }
+        if (!NavigateKey(a, t, key) && !ActionKey(a, t, key))
+        {
+            a.BoxFocused = false;
+            window.Redraw();
+            return false;
+        }
+        window.Redraw();
+        return Swallow();
+    }
+
+    /// <summary>Tabs and rows: ←/→ h/l, 1/2, ↑/↓ k/j.</summary>
+    private bool NavigateKey(AgentPane a, CiTrack t, uint key)
+    {
+        int rows = a.CiHits.Count;
+        switch (key)
+        {
+            case Sdl.K_LEFT or 'h': SetCiTab(a, t, 0); return true;
+            case Sdl.K_RIGHT or 'l': SetCiTab(a, t, 1); return true;
+            case '1' or '2': SetCiTab(a, t, (int)(key - '1')); return true;
+            case Sdl.K_UP or 'k': a.CiRow = rows == 0 ? -1 : a.CiRow <= 0 ? rows - 1 : a.CiRow - 1; return true;
+            case Sdl.K_DOWN or 'j': a.CiRow = rows == 0 ? -1 : (a.CiRow + 1) % rows; return true;
+            default: return false;
+        }
+    }
+
+    /// <summary>Enter (the selected row's log, else the build's or the PR), o (the browser), x (stop following), Esc.</summary>
+    private static bool ActionKey(AgentPane a, CiTrack t, uint key)
+    {
+        int tab = AgentCornerBox.CiTab(a, t);
+        var row = a.CiRow >= 0 && a.CiRow < a.CiHits.Count ? a.CiHits.RowValues[a.CiRow] : null;
+        switch (key)
+        {
+            case Sdl.K_RETURN or Sdl.K_KP_ENTER:
+                var target = row ?? (tab == 1 && t.Base is { } b ? new CiRow(b.Title, b.Mark, RunId: b.RunId, Url: b.Url) : null);
+                if (target is not null) t.Actions?.OpenLog(t, target);
+                else t.Actions?.OpenBrowser(t, t.Pr?.Url);
+                return true;
+            case 'o':
+                t.Actions?.OpenBrowser(t, row?.Url ?? (tab == 1 ? t.Base?.Url : null) ?? t.Pr?.Url);
+                return true;
+            case 'x':
+                if (!t.Following) return true;
+                t.Actions?.StopFollowing(t);
+                a.BoxFocused = false;
+                return true;
+            case Sdl.K_ESCAPE:
+                a.BoxExpanded = false;
+                a.BoxFocused = false;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private bool Swallow()
+    {
+        window.SuppressText = true;
+        return true;
     }
 
     /// <summary>ToggleAgentStatusShown: hides or shows every pane's box, in every window, until erikterm quits.</summary>
@@ -760,7 +898,8 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     {
         add("Agents", "Agents…", Icons.Sparkle, "AgentsOverview", () => process.Settings.AgentStatus);
         add("Agents", "Agent Usage", Icons.Graph, "AgentUsage", null);
-        add("Agents", "Agent Status: Expand or Collapse", Icons.ChevronDown, "ToggleAgentStatus", () => process.Settings.AgentStatus && window.Focused.Agent.Active);
+        add("Agents", "Agent Status: Expand or Collapse", Icons.ChevronDown, "ToggleAgentStatus",
+            () => (process.Settings.AgentStatus && window.Focused.Agent.Active) || window.Focused.Agent.Ci is { Shows: true });
         add("Agents", "Agent Status: Show or Hide", Icons.Eye, "ToggleAgentStatusShown", () => process.Settings.AgentStatus);
     }
 

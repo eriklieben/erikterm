@@ -322,6 +322,8 @@ public sealed record Settings
     public bool GitStatus { get; init; } = true;
     /// <summary>The branch's pull request and CI checks via the GitHub CLI (gh), when it is installed and logged in.</summary>
     public bool GithubStatus { get; init; } = true;
+    /// <summary>An Azure DevOps branch's pull request, pipelines and policies in the corner box, via az (azure-devops extension) when logged in.</summary>
+    public bool AzureDevopsStatus { get; init; } = true;
     /// <summary>New Agent Worktree: where worktrees go ({repo}, {name}; relative to the main worktree's root).</summary>
     public string GitWorktreeDir { get; init; } = "../{repo}.worktrees/{name}";
     /// <summary>New Agent Worktree: the command run in a new worktree before the agent, per repository name ("*": any other).</summary>

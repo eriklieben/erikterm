@@ -44,6 +44,10 @@ ends straight against the divider. Collapsed, the box shows the status dot and w
 - what the agent is doing, when erikterm knows: its last message or the task in its title,
 - the cost, a bar for the context window (or the agent's progress) and *46% ctx*.
 
+When the pane's branch has a pull request, the box also shows its checks: *$0.42 | ◐ 3/5*, and after the merge the
+build on main. That works in a pane without an agent too. See [CI in the status box](developer-tools.md#ci-in-the-status-box)
+for GitHub and Azure DevOps, the tabs and their keys.
+
 Click the box to expand or collapse it. Right-click it for [what the agent changed](#what-did-this-agent-change).
 When there is text under the box, from a full-screen program or a long line, the box turns see-through until you
 point at it. In a narrow pane it shows only the dot.

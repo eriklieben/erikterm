@@ -89,6 +89,7 @@ internal sealed class AppRun : IAsyncDisposable
         hide_tab_bar_if_only_one_tab = false
         git_status = false
         github_status = false
+        azure_devops_status = false
         restore_session = false
         single_instance = false
         remote_control = "full"
