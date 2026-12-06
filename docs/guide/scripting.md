@@ -82,7 +82,8 @@ erikterm cli new-worktree --pr 45 --agent claude
 
 Prints what [Issues & PRs](developer-tools.md#issues--prs) shows: open pull requests that ask for your review, your
 open pull requests with their checks, and open issues and work items assigned to you, in the GitHub repositories and
-Azure DevOps projects of the open panes, `inbox_repos` and `[[inbox_azure_devops]]`. `--format text` (the default) is
+Azure DevOps projects of the open panes, `inbox_repos` and `[[inbox_azure_devops]]` (a host switched off with
+`inbox_show_github` or `inbox_show_azure_devops` is left out). `--format text` (the default) is
 a table, with a line per host that failed after it; `--format json` gives `repos`, `projects` (Azure DevOps,
 `organization/project`), `items` and, when a host failed, `errors` (each with `provider` and `message`). Each item has
 `provider` (`github` or `azure_devops`), `section` (`review_requested`, `my_pull_request` or `assigned_issue`), `repo`,

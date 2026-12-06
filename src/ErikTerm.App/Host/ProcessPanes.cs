@@ -193,8 +193,7 @@ internal sealed class ProcessPanes(WindowSet<TermWindow, Tab> windows)
     }
 
     /// <summary>
-    /// What Issues &amp; PRs looks in: every window's panes' GitHub repositories plus inbox_repos, and their Azure DevOps
-    /// repositories (while azure_devops_status is on) plus [[inbox_azure_devops]].
+    /// What Issues &amp; PRs looks in: every window's panes' repositories, as <see cref="Integrations.InboxScope.For"/> picks.
     /// </summary>
     public InboxScope InboxScope(ErikTerm.Config.Settings settings)
     {
@@ -202,8 +201,7 @@ internal sealed class ProcessPanes(WindowSet<TermWindow, Tab> windows)
         var azure = new List<(string Org, string Project, string Repo, string Root)>();
         for (int i = 0; i < windows.Count; i++)
             if (!windows[i].CloseRequested) windows[i].CollectInboxRepos(repos, azure);
-        if (!settings.AzureDevopsStatus) azure.Clear();
-        return Integrations.InboxScope.Build(repos, settings.InboxRepos).WithAzureDevOps(azure, settings.InboxAzureDevOps);
+        return Integrations.InboxScope.For(settings, repos, azure);
     }
 
     /// <summary>What a window's GitHub status knows about this worktree's branch (nothing is fetched for this).</summary>

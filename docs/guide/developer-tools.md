@@ -68,6 +68,14 @@ It looks in the GitHub repositories of the panes open in any window, plus the on
 inbox_repos = ["owner/name", "owner/other"]
 ```
 
+Working with only one of the two? Turn the other off, and it isn't asked at all (no `gh` or `az` call, no line about
+it, and `erikterm cli inbox` leaves it out too):
+
+```toml
+inbox_show_github = true          # GitHub pull requests and issues
+inbox_show_azure_devops = false   # Azure DevOps pull requests and work items
+```
+
 | Key | |
 |---|---|
 | `↑` / `↓` | Move (also `j` / `k`, the mouse wheel) |

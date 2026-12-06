@@ -156,6 +156,19 @@ internal sealed partial class InboxScope
     /// <summary>Whether <paramref name="slug"/> is an "owner/name" GitHub could have (nothing else reaches the search).</summary>
     public static bool IsSlug(string slug) => SlugRegex().IsMatch(slug) && slug[(slug.IndexOf('/') + 1)..] is not ("." or "..");
 
+    /// <summary>
+    /// The scope for <paramref name="settings"/>: the panes' GitHub repositories plus inbox_repos while
+    /// inbox_show_github is on, and their Azure DevOps projects (while azure_devops_status is on) plus
+    /// [[inbox_azure_devops]] while inbox_show_azure_devops is on. A provider left out is not asked at all.
+    /// </summary>
+    public static InboxScope For(Settings settings, IEnumerable<(string Slug, string Root)> gitHub,
+        IEnumerable<(string Org, string Project, string Repo, string Root)> azureDevOps)
+    {
+        var scope = settings.InboxShowGithub ? Build(gitHub, settings.InboxRepos) : Build([], []);
+        if (!settings.InboxShowAzureDevops) return scope;
+        return scope.WithAzureDevOps(settings.AzureDevopsStatus ? azureDevOps : [], settings.InboxAzureDevOps);
+    }
+
     /// <param name="panes">Each pane's repository and work tree root.</param>
     /// <param name="configured"><c>inbox_repos</c>.</param>
     public static InboxScope Build(IEnumerable<(string Slug, string Root)> panes, IEnumerable<string> configured)

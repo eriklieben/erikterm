@@ -333,6 +333,10 @@ public sealed record Settings
     /// <summary>An Azure DevOps branch's pull request, pipelines and policies in the corner box, via az (azure-devops extension) when logged in.</summary>
     public bool AzureDevopsStatus { get; init; } = true;
 
+    /// <summary>Whether Issues &amp; PRs lists GitHub's pull requests and issues (through gh).</summary>
+    public bool InboxShowGithub { get; init; } = true;
+    /// <summary>Whether Issues &amp; PRs lists Azure DevOps' pull requests and work items (through az).</summary>
+    public bool InboxShowAzureDevops { get; init; } = true;
     /// <summary>Issues &amp; PRs looks in these GitHub repositories ("owner/name") as well as those of the open panes.</summary>
     public IReadOnlyList<string> InboxRepos { get; init; } = [];
     /// <summary>[[inbox_azure_devops]]: Azure DevOps projects (and teams) Issues &amp; PRs looks in, as well as those of the open panes.</summary>
