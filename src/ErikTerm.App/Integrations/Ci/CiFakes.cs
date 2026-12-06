@@ -10,6 +10,10 @@ internal sealed class CiNameOnly(CiHost host) : ICiProvider
     public CiResult<CiPr> PullRequest(in CiQuery q) => CiResult<CiPr>.Not(CiOutcome.NotFound);
     public CiResult<CiBuild> BaseBuild(in CiQuery q, string baseBranch, string? mergeCommit, bool detailed) => CiResult<CiBuild>.Not(CiOutcome.NotFound);
     public string[]? LogCommand(CiRow row) => null;
+
+    /// <summary>A made-up log for each row (the screenshots' send to the agent).</summary>
+    public CiFailureLogs FailureLogs(in CiQuery q, IReadOnlyList<CiRow> rows) =>
+        new([.. rows.Select(r => new CiJobLog(r.Name, CiFakes.Log(r.Name), r.Url))]);
 }
 
 /// <summary>
@@ -45,6 +49,22 @@ internal static class CiFakes
         public CiRow Done(string name, CiMark mark, int started, int took, long run = 0) => new(name, mark, Ago(started), Ago(started - took), RunId: run);
         public CiRow Running(string name, int started, long run = 0) => new(name, CiMark.Running, Ago(started), RunId: run);
     }
+
+    /// <summary>A made-up failed test run's log tail.</summary>
+    public static IReadOnlyList<string> Log(string job) =>
+    [
+        $"Run {job}",
+        "  Determining projects to restore...",
+        "  All projects are up-to-date for restore.",
+        "  ErikTerm.Tests -> /home/runner/work/erikterm/tests/bin/Release/ErikTerm.Tests.dll",
+        "failed Invoice_export_keeps_the_currency (12ms)",
+        "  Expected: \"EUR 12.50\"",
+        "  But was:  \"12.50\"",
+        "    at ErikTerm.Tests.InvoiceTests.Invoice_export_keeps_the_currency() in InvoiceTests.cs:line 41",
+        "Test run summary: Failed!",
+        "  total: 2141, failed: 1, succeeded: 2139, skipped: 1",
+        "##[error]Process completed with exit code 1.",
+    ];
 
     private static bool GitHub(CiTrack t, string state, Clock f)
     {

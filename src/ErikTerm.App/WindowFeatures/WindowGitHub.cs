@@ -37,6 +37,12 @@ internal sealed class WindowGitHub(IFeatureWindow window, BackgroundJobs jobs, P
     /// </summary>
     public Func<string, string, bool> FedElsewhere { get; set; } = static (_, _) => false;
 
+    /// <summary>
+    /// The "CI failed" toast's "Send to agent" for a repository and branch whose pane runs an agent (WindowCi.SendAction),
+    /// else null. Set by the window.
+    /// </summary>
+    public Func<string, string, Action?> SendFailures { get; set; } = static (_, _) => null;
+
     /// <summary>Bumped when gh turned out to be signed out: every badge drops its GitHub parts.</summary>
     public int AuthEpoch { get; private set; }
 
@@ -168,8 +174,15 @@ internal sealed class WindowGitHub(IFeatureWindow window, BackgroundJobs jobs, P
         bool pass = s.Checks == CheckState.Pass;
         string what = s.HasPr ? $"#{s.PrNumber} {s.PrTitle}" : $"{s.RunName ?? "Workflow"} on {info.Branch}";
         string? url = s.HasPr ? s.PrUrl + "/checks" : s.RunUrl;
-        window.ToastWithAction(pass ? ToastKind.Success : ToastKind.Error, pass ? "CI passed" : "CI failed", $"{info.Slug} · {what}",
-            "Open", url is null ? null : () => OpenUrl(url));
+        Action? open = url is null ? null : () => OpenUrl(url);
+        string title = pass ? "CI passed" : "CI failed", detail = $"{info.Slug} · {what}";
+        // A failed PR whose pane runs an agent: a second button sends it the failures (WindowCi.SendAction).
+        if (!pass && s.HasPr && SendFailures(info.Root, info.Branch) is { } send)
+        {
+            if (open is null) window.ToastWithAction(ToastKind.Error, title, detail, WindowCi.SendLabel, send);
+            else window.ToastWithActions(ToastKind.Error, title, detail, ("Open", open), (WindowCi.SendLabel, send));
+        }
+        else window.ToastWithAction(pass ? ToastKind.Success : ToastKind.Error, title, detail, "Open", open);
         window.Redraw();
     }
 

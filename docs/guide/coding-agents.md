@@ -130,6 +130,10 @@ these fields, so it is a guide, not your bill. Copilot reports no usage windows,
 or a prompt you type, into an agent in any window. `Enter` jumps there so you can finish it; `Ctrl+Enter` also
 presses Enter and keeps you where you are.
 
+A pull request's failed checks go to the pane's agent from its [status box](developer-tools.md#sending-ci-failures-to-the-agent):
+`s` in the expanded box, **CI: Send Failures to Agent** in the palette, or **Send to agent** on the *CI failed* toast.
+erikterm reads the failed logs, shows the message with its line count, and sends it on `Enter`.
+
 ## What did this agent change?
 
 Each time an agent starts a turn (it goes from idle or done to working), erikterm records the files of the pane's git

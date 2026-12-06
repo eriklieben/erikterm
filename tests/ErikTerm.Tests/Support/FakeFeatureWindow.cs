@@ -129,7 +129,22 @@ internal sealed class FakeFeatureWindow : IRecentWindow, IIpcWindow, ITmuxWindow
     public int CellWidth => 10;
     public int CellHeight => 20;
     public int Gap => 4;
-    public void ToastWithAction(ToastKind kind, string title, string? detail, string actionLabel, Action? action) => Toasts.Add((kind, title, detail));
+    public void ToastWithAction(ToastKind kind, string title, string? detail, string actionLabel, Action? action)
+    {
+        Toasts.Add((kind, title, detail));
+        var buttons = new List<(string Label, Action Run)>();
+        if (action is not null) buttons.Add((actionLabel, action));
+        ToastButtons.Add(buttons);
+    }
+
+    public void ToastWithActions(ToastKind kind, string title, string? detail, (string Label, Action Run) first, (string Label, Action Run) second)
+    {
+        Toasts.Add((kind, title, detail));
+        ToastButtons.Add([first, second]);
+    }
+
+    /// <summary>Each toast's buttons, in the order of <see cref="Toasts"/>.</summary>
+    public readonly List<List<(string Label, Action Run)>> ToastButtons = [];
     public void Wake() => Wakes++;
     public void CloseMenus(long now) => Calls.Add("CloseMenus");
     public void CloseContextMenu(long now) => Calls.Add("CloseContextMenu");

@@ -21,7 +21,7 @@ namespace ErikTerm.App.WindowFeatures;
 /// out drops the part and says once how to sign in.
 /// </para>
 /// </summary>
-internal sealed class WindowCi(IFeatureWindow window, BackgroundJobs jobs, PaneTracks tracks, WindowLaunches launches, WindowGitHub github, Lock gate)
+internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, BackgroundJobs jobs, PaneTracks tracks, WindowLaunches launches, WindowGitHub github, Lock gate)
     : ICiActions
 {
     private sealed class Fetch
@@ -103,6 +103,7 @@ internal sealed class WindowCi(IFeatureWindow window, BackgroundJobs jobs, PaneT
             a.Ci = want;
             a.CiTab = null;
             a.CiRow = -1;
+            if (a.CiSending is not null) a.SetCiSending(null);
             if (visible) window.Redraw();
         }
         bool shows = want is { Shows: true } && (want.Fake || window.Settings.GitStatus);
@@ -182,7 +183,7 @@ internal sealed class WindowCi(IFeatureWindow window, BackgroundJobs jobs, PaneT
             // Finished with (closed, or its build followed to the end): only a push looks again.
             if (t.Phase == CiPhase.Done && !t.State.Wanted && t.State.DueAt == 0) continue;
             bool foreground = window.IsFocused && visible.Any(p => ReferenceEquals(p.Agent.Ci, t));
-            var timing = CiFollow.Timing(CiFollow.Pending(t), foreground, FeedsBadge(t, attached: true) && Enabled(CiHost.GitHub));
+            var timing = CiFollow.Timing(CiFollow.Pending(t) || CiFollow.AwaitingPush(t, now), foreground, FeedsBadge(t, attached: true) && Enabled(CiHost.GitHub));
             if (RefreshPolicy.Due(t.State, now, timing, periodic: true)) Start(t, now, visible);
         }
     }
@@ -265,7 +266,13 @@ internal sealed class WindowCi(IFeatureWindow window, BackgroundJobs jobs, PaneT
             _ => "CI failed",
         };
         string? url = ev is CiEvent.MainPassed or CiEvent.MainFailed ? t.Base?.Url : pr.Url;
-        window.ToastWithAction(pass ? ToastKind.Success : ToastKind.Error, title, $"{number} {pr.Title}", "Open", url is null ? null : () => OpenUrl(url));
+        Action? open = url is null ? null : () => OpenUrl(url);
+        if (!pass && SendAction(t) is { } send)
+        {
+            if (open is null) window.ToastWithAction(ToastKind.Error, title, $"{number} {pr.Title}", SendLabel, send);
+            else window.ToastWithActions(ToastKind.Error, title, $"{number} {pr.Title}", ("Open", open), (SendLabel, send));
+        }
+        else window.ToastWithAction(pass ? ToastKind.Success : ToastKind.Error, title, $"{number} {pr.Title}", "Open", open);
         window.Redraw();
     }
 
@@ -320,6 +327,114 @@ internal sealed class WindowCi(IFeatureWindow window, BackgroundJobs jobs, PaneT
         if (t.Phase == CiPhase.MainFailed) t.Seen = true;
     }
 
+    // ==== Failures to the agent ===================================================================
+
+    /// <summary>The CI failed toast's button that sends the failures to the pane's agent.</summary>
+    public const string SendLabel = "Send to agent";
+
+    /// <summary>Opens the pane's box with the keyboard on it (WindowAgents.ExpandBox): set by the window.</summary>
+    public Action<Pane> ExpandBox { get; set; } = static _ => { };
+
+    /// <summary>Shows the pane, switching tabs if needed (WindowAgents.JumpToPane): set by the window.</summary>
+    public Func<Pane, bool> JumpTo { get; set; } = static _ => false;
+
+    public void SendFailures(CiTrack t, AgentPane a, IReadOnlyList<CiRow> rows, int tab)
+    {
+        if (rows.Count == 0) return;
+        Seen(t);
+        var send = new CiSend { Track = t, Rows = rows, Tab = tab };
+        a.SetCiSending(send);
+        var provider = t.Provider;
+        var q = new CiQuery(t.Root, t.Branch, t.Remote, t.Pr?.Number ?? 0);
+        jobs.Run(() => provider.FailureLogs(in q, rows), logs => Ready(a, send, logs), wakeLoop: true); // the user waits for the question
+        window.Redraw();
+    }
+
+    /// <summary>The logs are read: the message, and the question in the box (unless it was dropped meanwhile).</summary>
+    private void Ready(AgentPane a, CiSend send, CiFailureLogs? logs)
+    {
+        if (!ReferenceEquals(a.CiSending, send)) return;
+        logs ??= CiFailureLogs.LinksOnly(send.Rows, "The logs couldn't be read: those are names and links only.");
+        send.Message = CiFailures.Message(send.Track, send.Tab, send.Rows, logs);
+        send.Lines = CiFailures.LineCount(send.Message);
+        send.Note = logs.Note;
+        send.Stage = CiSendStage.Confirm;
+        a.SetCiSending(send);
+        window.Redraw();
+    }
+
+    public void ConfirmSend(CiTrack t, AgentPane a)
+    {
+        if (a.CiSending is not { Stage: CiSendStage.Confirm } send) return;
+        if (PaneOf(a) is not { } pane || pane.Exited || a.Definition is not { } agent)
+        {
+            a.SetCiSending(null);
+            window.Toast(ToastKind.Info, "No coding agent to send to", "The pane no longer runs one");
+            return;
+        }
+        if (AgentSend.AwaitsAnswer(a.Tracker.State, a.Tracker.Source, a.Heuristic.State))
+        {
+            window.Toast(ToastKind.Info, $"{agent.Name} is waiting for an answer", "Answer it there first, then send again");
+            return;
+        }
+        bool bracketed;
+        lock (gate) bracketed = pane.Term.BracketedPaste;
+        var (payload, _) = AgentSend.Payload(send.Message, bracketed, window.Settings.PasteSanitize, submit: true);
+        if (payload.Length > 0) input.SendInput(pane, payload);
+        a.SetCiSending(null);
+        a.BoxExpanded = false;
+        a.BoxFocused = false;
+        t.AwaitPushUntil = Now + CiFailures.AwaitPushMs;
+        window.Toast(ToastKind.Success, $"Sent CI failures to {agent.Name}", Counted.Of(send.Lines, "line"));
+        window.Redraw();
+    }
+
+    /// <summary>The pane in this window whose agent state is <paramref name="a"/>.</summary>
+    private Pane? PaneOf(AgentPane a)
+    {
+        if (ReferenceEquals(window.Focused.Agent, a)) return window.Focused;
+        for (int i = 0; i < window.TabCount; i++)
+            foreach (var p in window.TabLayout(i).LeafList)
+                if (ReferenceEquals(p.Agent, a)) return p;
+        return null;
+    }
+
+    /// <summary>
+    /// The palette's and the toast's way in: shows the pane, opens its box on the tab with the failures and starts the
+    /// send there. False when the pane has no agent or nothing failed.
+    /// </summary>
+    public bool StartSend(Pane pane)
+    {
+        var a = pane.Agent;
+        if (pane.Exited || a.Definition is null || a.Ci is not { } t || CiFailures.FailedTab(t) is not (>= 0 and var tab)) return false;
+        if (!ReferenceEquals(window.Focused, pane)) JumpTo(pane);
+        a.CiTab = tab;
+        a.CiRow = -1;
+        ExpandBox(pane);
+        a.BoxFocused = true;
+        SendFailures(t, a, CiFailures.Rows(t, tab, null), tab);
+        return true;
+    }
+
+    /// <summary>The toast's "Send to agent": for a pane showing the track whose agent can take it, else null.</summary>
+    private Action? SendAction(CiTrack t)
+    {
+        foreach (var (id, shown) in _byPane)
+        {
+            if (!ReferenceEquals(shown, t) || window.FindPane(id) is not { Exited: false, Agent.Definition: not null } pane) continue;
+            return () => StartSend(pane);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// WindowGitHub's "CI failed" toast: the send button's action for the branch's track, or null. The track may not
+    /// have the failed checks yet (the toast comes from the same answer, a moment before the track takes it), so what
+    /// failed is looked at when the button is clicked.
+    /// </summary>
+    public Action? SendAction(string root, string branch) =>
+        _tracks.TryGetValue(CiFollow.Key(root, branch), out var t) ? SendAction(t) : null;
+
     /// <summary>Only https links to GitHub or Azure DevOps go to the browser.</summary>
     private void OpenUrl(string url)
     {
@@ -348,6 +463,9 @@ internal sealed class WindowCi(IFeatureWindow window, BackgroundJobs jobs, PaneT
         if (pr.Url is { } url) Add("open-pr", $"Open PR {number} in Browser", RepoBadge.PullRequestIcon, () => OpenBrowser(t, url));
         if (t.Base?.Url is { } buildUrl) Add("open-build", $"Open the {t.Base.Branch} Build in Browser", Icons.Refresh, () => OpenBrowser(t, buildUrl));
         if (t.Following) Add("stop", "Stop Following the Build", Icons.Eye, () => StopFollowing(t));
+        var focused = window.Focused;
+        if (focused.Agent.Definition is not null && !focused.Exited && CiFailures.FailedTab(t) >= 0)
+            Add("send-failures", "Send Failures to Agent", Icons.Send, () => StartSend(focused));
         Add("refresh", "Refresh CI", Icons.Refresh, () => { t.State.BlockedUntil = 0; RefreshPolicy.RequestAt(ref t.State, Now); tracks.ScanSoon(); });
     }
 

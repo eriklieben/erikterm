@@ -35,6 +35,8 @@ internal interface IFeatureWindow : IWindowPanes<Pane>, IWindowChrome
     int Gap { get; }
     /// <summary>A toast with a button (<paramref name="action"/> null: none).</summary>
     void ToastWithAction(ToastKind kind, string title, string? detail, string actionLabel, Action? action);
+    /// <summary>A toast with two buttons: <paramref name="second"/> left of <paramref name="first"/>, which a click elsewhere runs.</summary>
+    void ToastWithActions(ToastKind kind, string title, string? detail, (string Label, Action Run) first, (string Label, Action Run) second);
     /// <summary>Wakes the event loop (from any thread).</summary>
     void Wake();
     /// <summary>The context menu and the command palette close.</summary>

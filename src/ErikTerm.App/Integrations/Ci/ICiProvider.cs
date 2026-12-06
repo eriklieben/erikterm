@@ -43,6 +43,12 @@ internal interface ICiProvider
 
     /// <summary>A command that prints a row's log in a split (failed steps only when it failed), or null: the browser.</summary>
     string[]? LogCommand(CiRow row);
+
+    /// <summary>
+    /// The failed <paramref name="rows"/>' log tails, for the agent (<see cref="CiFailures"/>); a row whose log can't be
+    /// read comes back as its name and link, with a note saying why.
+    /// </summary>
+    CiFailureLogs FailureLogs(in CiQuery q, IReadOnlyList<CiRow> rows);
 }
 
 /// <summary>Reading the tools' errors and dates, for both providers.</summary>

@@ -114,6 +114,20 @@ internal sealed class AdoRecord
     public string? StartTime { get; set; }
     public string? FinishTime { get; set; }
     public int? Order { get; set; }
+    public AdoLogRef? Log { get; set; }
+}
+
+/// <summary>A timeline record's log: its id in the build's logs.</summary>
+internal sealed class AdoLogRef
+{
+    public int Id { get; set; }
+}
+
+/// <summary><c>az devops invoke --area build --resource logs</c> for one log, asked for as JSON: its lines.</summary>
+internal sealed class AdoLogLines
+{
+    public int Count { get; set; }
+    public List<string>? Value { get; set; }
 }
 
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true, ReadCommentHandling = JsonCommentHandling.Skip,
@@ -123,6 +137,7 @@ internal sealed class AdoRecord
 [JsonSerializable(typeof(List<AdoPolicy>))]
 [JsonSerializable(typeof(List<AdoBuild>))]
 [JsonSerializable(typeof(AdoTimeline))]
+[JsonSerializable(typeof(AdoLogLines))]
 internal sealed partial class AdoJsonContext : JsonSerializerContext;
 
 /// <summary>
@@ -131,7 +146,8 @@ internal sealed partial class AdoJsonContext : JsonSerializerContext;
 /// pipeline runs (<c>az pipelines runs list</c> on refs/pull/N/merge) and branch policies (<c>az repos pr policy list</c>),
 /// and the base branch's runs, found after a merge by <c>lastMergeCommit</c> against each run's <c>sourceVersion</c>;
 /// a batched run that took several merges is found with <c>git merge-base --is-ancestor</c>. Stages come from the
-/// build's timeline (<c>az devops invoke</c>). az prints no logs, so a run opens in the browser.
+/// build's timeline (<c>az devops invoke</c>). az prints no logs, so a run opens in the browser; for the agent, the failed
+/// tasks' logs are read through <c>az devops invoke</c> too (<see cref="FailureLogs"/>).
 /// </summary>
 internal sealed partial class AzureDevOpsCi(CiRun run) : ICiProvider
 {
@@ -409,4 +425,80 @@ internal sealed partial class AzureDevOpsCi(CiRun run) : ICiProvider
 
     /// <summary>az prints no run logs: Enter opens the run in the browser.</summary>
     public string[]? LogCommand(CiRow row) => null;
+
+    /// <summary>At most this many failed tasks' logs are read per build.</summary>
+    public const int MaxTaskLogs = 4;
+
+    public static string[] LogArgv(CiRemote r, long buildId, int logId) =>
+        ["az", "devops", "invoke", "--area", "build", "--resource", "logs",
+            "--route-parameters", "project=" + r.Project, "buildId=" + buildId.ToString(CultureInfo.InvariantCulture), "logId=" + logId.ToString(CultureInfo.InvariantCulture),
+            .. Common(r)];
+
+    /// <summary>
+    /// The failed tasks' logs of the rows' builds: the build's timeline names the failed tasks and their log ids, and
+    /// the build's logs route gives each log's lines as JSON. Anything az won't hand out leaves the row (or the task)
+    /// as its name and link, with a note saying so.
+    /// </summary>
+    public CiFailureLogs FailureLogs(in CiQuery q, IReadOnlyList<CiRow> rows)
+    {
+        var jobs = new List<CiJobLog>();
+        bool missed = false;
+        foreach (var row in rows.Where(r => r.RunId <= 0)) jobs.Add(new CiJobLog(row.Name, [], row.Url));
+        foreach (var group in rows.Where(r => r.RunId > 0).GroupBy(r => r.RunId).Take(CiFailures.MaxRuns))
+        {
+            var read = BuildLogs(in q, group.Key, [.. group]);
+            missed |= read.Missed;
+            jobs.AddRange(read.Jobs);
+        }
+        return new CiFailureLogs(jobs, missed ? "Azure DevOps didn't hand out some logs through az: those are names and links only." : null);
+    }
+
+    private (List<CiJobLog> Jobs, bool Missed) BuildLogs(in CiQuery q, long buildId, List<CiRow> rows)
+    {
+        string url = BuildUrl(q.Remote, buildId);
+        var t = run(TimelineArgv(q.Remote, buildId), q.Root, TimeoutMs);
+        var tasks = t.Ok && Parse(t.Stdout, AdoJsonContext.Default.AdoTimeline) is { } timeline ? FailedTasks(timeline, rows.Select(r => r.Name)) : [];
+        if (tasks.Count == 0) return ([.. rows.Select(r => new CiJobLog(r.Name, [], r.Url ?? url))], true);
+        var jobs = new List<CiJobLog>();
+        bool missed = false;
+        foreach (var (name, logId) in tasks.Take(MaxTaskLogs))
+        {
+            var l = run(LogArgv(q.Remote, buildId, logId), q.Root, TimeoutMs);
+            if (l.Ok && Parse(l.Stdout, AdoJsonContext.Default.AdoLogLines)?.Value is { Count: > 0 } lines)
+                jobs.Add(new CiJobLog(name, [.. lines.Select(CiFailures.Clean)], url));
+            else
+            {
+                missed = true;
+                jobs.Add(new CiJobLog(name, [], url));
+            }
+        }
+        return (jobs, missed);
+    }
+
+    /// <summary>
+    /// The timeline's failed tasks with a log, named "job › task": those under a stage named like one of
+    /// <paramref name="rowNames"/> (the base tab's stage rows), else all of them.
+    /// </summary>
+    public static List<(string Name, int LogId)> FailedTasks(AdoTimeline timeline, IEnumerable<string> rowNames)
+    {
+        var records = timeline.Records ?? [];
+        var byId = records.Where(r => r.Id is not null).GroupBy(r => r.Id!).ToDictionary(g => g.Key, g => g.First());
+        AdoRecord? Up(AdoRecord r, string type)
+        {
+            for (var p = r; p?.ParentId is { } parent && byId.TryGetValue(parent, out p);)
+                if (string.Equals(p.Type, type, StringComparison.OrdinalIgnoreCase)) return p;
+            return null;
+        }
+        var failed = records.Where(r => string.Equals(r.Type, "Task", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(r.Result, "failed", StringComparison.OrdinalIgnoreCase) && r.Log is { Id: > 0 })
+            .OrderBy(r => r.Order ?? int.MaxValue)
+            .Select(r => (Record: r, Job: Up(r, "Job")?.Name, Stage: Up(r, "Stage")?.Name)).ToList();
+        var names = rowNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var inStage = failed.Where(f => f.Stage is not null && names.Contains(f.Stage)).ToList();
+        return [.. (inStage.Count > 0 ? inStage : failed).Select(f =>
+        {
+            string task = f.Record.Name ?? "task";
+            return (f.Job is { Length: > 0 } job && job != task ? $"{job} › {task}" : task, f.Record.Log!.Id);
+        })];
+    }
 }

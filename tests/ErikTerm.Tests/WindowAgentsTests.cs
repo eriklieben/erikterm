@@ -920,6 +920,12 @@ public class WindowAgentsTests
         public void OpenBrowser(CiTrack track, string? url) => Calls.Add("browser " + url);
         public void StopFollowing(CiTrack track) => Calls.Add("stop");
         public void Seen(CiTrack track) => Calls.Add("seen");
+        public void SendFailures(CiTrack track, AgentPane agent, IReadOnlyList<CiRow> rows, int tab)
+        {
+            Calls.Add($"send {tab}: " + string.Join(", ", rows.Select(r => r.Name)));
+            agent.SetCiSending(new CiSend { Track = track, Rows = rows, Tab = tab });
+        }
+        public void ConfirmSend(CiTrack track, AgentPane agent) => Calls.Add("confirm");
     }
 
     private RecordedCiActions GiveCi(string state)
@@ -958,6 +964,102 @@ public class WindowAgentsTests
         await Assert.That(tab).IsEqualTo(1);
         await Assert.That(_pane.Agent.BoxExpanded).IsFalse();
         await Assert.That(_pane.Agent.BoxFocused).IsFalse();
+    }
+
+    [Test]
+    public async Task S_on_a_failed_row_sends_that_check_and_without_a_selection_every_failed_one()
+    {
+        // Arrange
+        var actions = GiveCi("failed");
+        _pane.Agent.Definition = AgentCatalog.Claude;
+        _sut.ToggleBox(_pane);
+
+        // Act
+        bool all = _sut.BoxKey('s', 0);
+        _sut.BoxKey(Sdl.K_ESCAPE, 0); // drops the question, keeps the box
+        bool keptOpen = _pane.Agent.BoxExpanded == true && _pane.Agent.CiSending is null;
+        _sut.BoxKey(Sdl.K_DOWN, 0);
+        _sut.BoxKey(Sdl.K_DOWN, 0); // the second row: SonarCloud, failed
+        bool one = _sut.BoxKey('s', 0);
+
+        // Assert
+        await Assert.That(all && one && keptOpen).IsTrue();
+        await Assert.That(actions.Calls).IsEquivalentTo(
+            ["seen", "send 0: test (windows), SonarCloud quality gate", "send 0: SonarCloud quality gate"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task S_without_an_agent_in_the_pane_goes_to_the_pane()
+    {
+        // Arrange
+        var actions = GiveCi("failed");
+        _pane.Agent.Definition = null;
+        _sut.ToggleBox(_pane);
+
+        // Act
+        bool taken = _sut.BoxKey('s', 0);
+
+        // Assert
+        await Assert.That(taken).IsFalse();
+        await Assert.That(actions.Calls).IsEquivalentTo(["seen"], CollectionOrdering.Matching);
+        await Assert.That(_pane.Agent.BoxFocused).IsFalse();
+    }
+
+    [Test]
+    public async Task Enter_on_the_question_sends_once_the_message_is_ready()
+    {
+        // Arrange
+        var actions = GiveCi("failed");
+        _pane.Agent.Definition = AgentCatalog.Claude;
+        _sut.ToggleBox(_pane);
+        _sut.BoxKey('s', 0);
+
+        // Act
+        _sut.BoxKey(Sdl.K_RETURN, 0); // still reading: nothing happens
+        _pane.Agent.CiSending!.Stage = CiSendStage.Confirm;
+        _sut.BoxKey(Sdl.K_RETURN, 0);
+
+        // Assert
+        await Assert.That(actions.Calls.Count(c => c == "confirm")).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Another_key_drops_the_question_and_collapsing_the_box_does_too()
+    {
+        // Arrange
+        GiveCi("failed");
+        _pane.Agent.Definition = AgentCatalog.Claude;
+        _sut.ToggleBox(_pane);
+        _sut.BoxKey('s', 0);
+
+        // Act
+        bool right = _sut.BoxKey('l', 0);
+        bool droppedByKey = _pane.Agent.CiSending is null;
+        _sut.BoxKey('h', 0);
+        _sut.BoxKey('s', 0);
+        _sut.ToggleBox(_pane);
+
+        // Assert
+        await Assert.That(right && droppedByKey).IsTrue();
+        await Assert.That(AgentCornerBox.CiTab(_pane.Agent, _pane.Agent.Ci!)).IsEqualTo(0);
+        await Assert.That(_pane.Agent.CiSending).IsNull();
+        await Assert.That(_pane.Agent.BoxExpanded).IsFalse();
+    }
+
+    [Test]
+    public async Task ExpandBox_shows_hidden_boxes_and_gives_the_box_the_keyboard()
+    {
+        // Arrange
+        GiveCi("failed");
+        _sut.ToggleBoxesShown();
+
+        // Act
+        _sut.ExpandBox(_pane);
+
+        // Assert
+        await Assert.That(_sut.BoxesHidden).IsFalse();
+        await Assert.That(_pane.Agent.BoxExpanded).IsTrue();
+        await Assert.That(_pane.Agent.BoxFocused).IsTrue();
     }
 
     [Test]
