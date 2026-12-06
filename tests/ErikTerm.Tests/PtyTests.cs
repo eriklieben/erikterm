@@ -271,16 +271,20 @@ public class PtyTests
         // Arrange: input typed into a starting child, then a resize (a split right after the pane opened). The child
         // prints nothing until the first byte reaches it, so it is quiet when the resize settles however late the
         // settle timer runs (a prompt printed before it counts as a redraw, and then rightly gets no NUL).
-        using var pty = NudgedShell("stty raw -echo; head -c 1 | tr '\\000' N; printf 'ready$ '; head -c 2", holdStartupInput: true);
+        using var pty = NudgedShell("stty raw -echo; head -c 1 | tr '\\000' N; printf 'ready$ '; printf '[%s]' \"$(head -c 2)\"", holdStartupInput: true);
 
         // Act
         pty.Write("ab"u8);
         pty.Resize(100, 30);
         string output = await RunToEndWithin10s(pty);
 
-        // Assert: the NUL first (the child was quiet when the resize settled), the typed keys after it, once the prompt was up.
-        // A NUL that arrives before stty has run is echoed by the still-cooked terminal as "^@" (macOS); that echo isn't input.
-        await Assert.That(output.Replace("^@", "", StringComparison.Ordinal)).IsEqualTo("Nready$ ab");
+        // Assert: the NUL first (the child was quiet when the resize settled), the typed keys after it, once the prompt was up;
+        // the child prints what it read, in brackets. Bytes that arrive before stty has run are echoed first by the
+        // still-cooked terminal (a slow macOS runner: "^@ab"); that echo isn't what the child read, so only it may come before.
+        int child = output.IndexOf("Nready$ ", StringComparison.Ordinal);
+        await Assert.That(child).IsGreaterThanOrEqualTo(0);
+        await Assert.That(output[child..]).IsEqualTo("Nready$ [ab]");
+        await Assert.That(output[..child].Replace("^@", "", StringComparison.Ordinal).Trim('a', 'b')).IsEmpty();
         await Assert.That(pty.HoldingInput).IsFalse();
     }
 
