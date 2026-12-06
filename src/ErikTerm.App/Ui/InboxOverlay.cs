@@ -52,6 +52,9 @@ internal sealed class InboxOverlay
     public string Filter => _filter;
     /// <summary>The rows shown, headings included (for tests).</summary>
     internal IReadOnlyList<Line> Lines => _lines;
+
+    /// <summary>The row the selection highlight is drawn on at <paramref name="now"/> (between two while it moves).</summary>
+    internal float HighlightRow(long now) => _highlight.Value(now);
     public InboxItem? Selected => _selected >= 0 && _selected < _lines.Count ? _lines[_selected].Item : null;
 
     /// <summary>The quiet lines: each provider's reason it couldn't fetch, or that there is nothing to look in.</summary>
@@ -109,7 +112,11 @@ internal sealed class InboxOverlay
                 Provider = shown.Provider, Repos = shown.Repos, Projects = shown.Projects, Items = shown.Items, Error = report.Error, FetchedAt = shown.FetchedAt,
             };
         _reports[report.Provider] = report;
+        int before = _selected;
         Rebuild(keep);
+        // The highlight jumps along: from the empty list's first row to the first item, or with the kept item when
+        // the other provider's items arrived above it.
+        if (_selected != before) _highlight.Snap(Math.Max(0, _selected));
     }
 
     // ---- Rows -------------------------------------------------------------------------------------------------
