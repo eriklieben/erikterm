@@ -640,6 +640,8 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
             Setup = WorktreeLauncher.SetupFor(process.Settings.GitWorktreeSetup, repo.Name),
             LastAgent = probe.Preferences.WorktreeAgent,
             RememberedArguments = probe.Preferences.WorktreeAgentArguments,
+            RememberedModels = probe.Preferences.WorktreeAgentModels,
+            RememberedEfforts = probe.Preferences.WorktreeAgentEfforts,
             NameSeed = Environment.TickCount,
             Placement = WorktreeLauncher.ParsePlacement(process.Settings.WorktreeOpenIn),
         }), window.Theme, now);
@@ -717,8 +719,14 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
         RememberWorktreeLaunch(request);
     }
 
-    private List<WorktreeAgent> ConfiguredAgents() =>
-        WorktreeLauncher.MergeAgents(process.Settings.WorktreeAgents.Select(a => new WorktreeAgentOverride(a.Key, a.Name, a.Command, a.Args, a.PromptArgs)));
+    private List<WorktreeAgent> ConfiguredAgents() => ConfiguredAgents(process.Settings);
+
+    /// <summary>The built-in agents with [worktree_agents.NAME] on top.</summary>
+    internal static List<WorktreeAgent> ConfiguredAgents(Settings settings) =>
+        WorktreeLauncher.MergeAgents(settings.WorktreeAgents.Select(a => new WorktreeAgentOverride(a.Key, a.Name, a.Command, a.Args, a.PromptArgs)
+        {
+            Models = a.Models, ModelFlag = a.ModelFlag, Efforts = a.Efforts, EffortFlag = a.EffortFlag,
+        }));
 
     private string[] DefaultShell() => Profiles.ProfileCatalog.Shared.DefaultShell(process.Settings);
 
@@ -806,11 +814,22 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
         form.Prompt.Set(r.Prompt ?? "");
         if (linked is not null) form.Link(linked, r.Prompt ?? ""); // --prompt comes after the issue's text
         if (r.AgentArguments is { } arguments) form.Arguments.Set(arguments);
+        if (r.Model is { } model) form.SetChoice(WorktreeField.Model, model);
+        if (r.Effort is { } effort) form.SetChoice(WorktreeField.Effort, effort);
         if (r.Base is { } baseRef) form.Base.Set(baseRef);
-        if (r.Branch is { } branch) form.Branch.Set(branch);
+        if (r.Branch is { } branch) form.Branch.Set(r.UniqueBranch ? UniqueBranch(branch, repo, dirTemplate) : branch);
         form.Changed(r.Branch is null ? WorktreeField.Prompt : WorktreeField.Branch);
         if (form.TrySubmit() is not { } request) { error = form.Error; return null; }
         return r.Agent is null ? request with { AgentArgv = [] } : request;
+    }
+
+    /// <summary><paramref name="branch"/>, or branch-2, branch-3, … when it or its directory is taken.</summary>
+    private static string UniqueBranch(string branch, WorktreeRepo repo, string dirTemplate)
+    {
+        var taken = new HashSet<string>(repo.Branches, StringComparer.OrdinalIgnoreCase);
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return WorktreeLauncher.UniqueName(branch, name => taken.Contains(name)
+            || (WorktreeLauncher.BranchProblem(name) is null && Directory.Exists(WorktreeLauncher.ExpandDirectory(dirTemplate, repo.Name, name, repo.MainRoot, home))));
     }
 
     private static WorktreeAgent? ChooseCliAgent(IpcRequest r, IReadOnlyList<WorktreeAgent> agents, Func<string, string?> findOnPath, out string? error)
@@ -872,6 +891,15 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
         return window.Respawn(pane, [.. step.Argv], pane.LaunchCwd);
     }
 
+    /// <summary>The agent's choice in <paramref name="remembered"/> (none: its default is forgotten); null when nothing is left.</summary>
+    internal static Dictionary<string, string>? Remember(Dictionary<string, string>? remembered, string agent, string? value)
+    {
+        var map = remembered ?? [];
+        if (value is null) map.Remove(agent);
+        else map[agent] = value;
+        return map.Count > 0 ? map : null;
+    }
+
     /// <summary>Remembers the agent, and its arguments only where they differ from the config; they come back in the field, in plain sight.</summary>
     private static void RememberWorktreeLaunch(WorktreeRequest request)
     {
@@ -884,6 +912,8 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
             if (request.ArgumentsText == WorktreeLauncher.JoinArguments(request.Agent.Args)) arguments.Remove(request.Agent.Key);
             else arguments[request.Agent.Key] = request.ArgumentsText;
             preferences.WorktreeAgentArguments = arguments.Count > 0 ? arguments : null;
+            preferences.WorktreeAgentModels = Remember(preferences.WorktreeAgentModels, request.Agent.Key, request.Model);
+            preferences.WorktreeAgentEfforts = Remember(preferences.WorktreeAgentEfforts, request.Agent.Key, request.Effort);
             PreferencesStore.Save(path, preferences);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

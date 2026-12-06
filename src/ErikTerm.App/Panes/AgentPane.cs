@@ -15,6 +15,8 @@ internal sealed class AgentPane
     public AgentDefinition? Definition;
     public readonly AgentStatusTracker Tracker = new();
     public AgentUsage? Usage;
+    /// <summary>The [[automation]] this pane's run is: its notifications come from the run (Automations/AutomationRunner.cs), not the transitions.</summary>
+    public string? Automation;
     public string? UsageCwd;
     /// <summary>The agent the restored session had here, until it is resumed or the offer is dismissed (Agents/WindowAgentResume.cs).</summary>
     public SessionAgent? SavedAgent;

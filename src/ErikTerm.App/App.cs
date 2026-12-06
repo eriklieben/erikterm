@@ -68,6 +68,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     private readonly LiveResizeWatch _liveResize;
     private readonly SystemCursors _cursors = new();
     private readonly UpgradeRestart _upgrade;
+    private readonly Automations.AutomationRunner _automations;
 
     /// <summary>Guards every terminal: reader threads feed under it, the main thread reads and draws under it.</summary>
     internal readonly Lock Lock = new();
@@ -109,6 +110,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
         _pacer = new FramePacer(Windows, _errors, _tearOff);
         _liveResize = new LiveResizeWatch(this, _pacer);
         _upgrade = new UpgradeRestart(this);
+        _automations = new Automations.AutomationRunner(new Automations.AppAutomationHost(this, _panes), new Automations.AutomationStore(Automations.AutomationStore.DefaultPath()));
     }
 
     private static long Now => Environment.TickCount64;
@@ -411,6 +413,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             _session.Tick(Now); // debounced session save
             _recent.Tick(Now);
             _agentUsage.Tick(Now);
+            _automations.Tick(Now); // [[automation]] runs (Automations/AutomationRunner.cs)
             _script.Run(Now);
             CloseRequestedWindows();
             if (_quit) return;
@@ -518,6 +521,38 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     internal void ReloadSchemesQuietly() => _config.ReloadSchemesQuietly();
     internal List<ColorScheme> AllSchemes() => _config.AllSchemes();
     internal List<string> ConfigProblems() => _config.Problems();
+
+    /// <summary>Hook from TermWindow.BuildCommands: Automation: Run Now… and Enable or Disable…, when the config has any.</summary>
+    internal void AddAutomationCommands(List<Command> list, TermWindow w)
+    {
+        if (Settings.Automations.Count == 0) return;
+        list.Add(new Command { Id = "automation-run", Category = "Automation", Title = "Run Now…", Icon = Icons.Rerun, Run = () => PickAutomation(w, run: true) });
+        list.Add(new Command { Id = "automation-toggle", Category = "Automation", Title = "Enable or Disable…", Icon = Icons.History, Run = () => PickAutomation(w, run: false) });
+    }
+
+    private void PickAutomation(TermWindow w, bool run)
+    {
+        var list = _automations.Lines().Select(line => new Command
+        {
+            Id = "automation:" + line.Name, Category = "Automation", Title = line.Name, Icon = run ? Icons.Rerun : Icons.History,
+            Detail = $"{line.Schedule} · {(line.Enabled ? "enabled" : "disabled")} · next {line.Next}",
+            Run = run ? () => RunAutomationNow(w, line.Name) : () => ToggleAutomation(w, line.Name),
+        }).ToList();
+        ((WindowFeatures.IFeatureWindow)w).OpenPalette(list, new CommandPalette.Options
+        {
+            Placeholder = run ? "Run which automation now?" : "Enable or disable which automation?",
+            Noun = list.Count == 1 ? "automation" : "automations",
+        });
+    }
+
+    private void RunAutomationNow(TermWindow w, string name)
+    {
+        if (_automations.RunNow(name) is { } problem) w.Toast(ToastKind.Error, $"{name} didn't start", problem);
+        else w.Toast(ToastKind.Info, $"Starting {name}…", "In a background tab: the notification bar says when it finishes or waits");
+    }
+
+    private void ToggleAutomation(TermWindow w, string name) =>
+        w.Toast(ToastKind.Success, _automations.Toggle(name) ? $"{name} is enabled" : $"{name} is disabled", "Until its enabled changes in the config");
 
     /// <summary>Hook from TermWindow.BuildCommands: Show Config Problems (a list in the palette).</summary>
     internal void AddConfigCommands(List<Command> list, TermWindow w)
@@ -664,6 +699,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     private bool? _agentBoxesHidden;
     void IAgentProcess<Pane>.DrainAgentFocusRequests() => _panes.DrainFocusRequests();
     List<AgentRow<Pane>> IAgentProcess<Pane>.AgentRows() => _panes.AgentRows();
+    List<Automations.AutomationLine> IAgentProcess<Pane>.AutomationLines() => _automations.Lines();
     void IAgentProcess<Pane>.JumpToAgentPane(Pane pane) => _panes.JumpToAgentPane(pane);
     List<AgentPaneRef<Pane>> IAgentProcess<Pane>.CollectAgentPanes() => _panes.CollectAgentPanes();
 

@@ -98,6 +98,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             _overlay.Source = process.AgentRows; // every window's agents (Host/ProcessPanes.cs)
             _overlay.Jump = process.JumpToAgentPane;
             _overlay.Answer = Answer;
+            _overlay.Automations = process.AutomationLines; // [[automation]]s (Automations/AutomationRunner.cs)
         }
         if (window.IsFocused != _windowFocused)
         {
@@ -684,7 +685,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         window.Redraw();
         if (AgentTurnRules.StartsTurn(t)) TurnStarted?.Invoke(pane);
         if (t.From == AgentState.Waiting && t.To != AgentState.Waiting) process.Notifications.ResolveWaiting(pane.Id); // answered
-        if (seen || a.InHandoverQuiet(now)) return;
+        if (seen || a.InHandoverQuiet(now) || a.Automation is not null) return; // an automation's run says it itself
         if (t.To is not (AgentState.Waiting or AgentState.Done)) return;
         if (t.From == AgentState.Waiting && t.To == AgentState.Done) return; // answered elsewhere: nothing new to say
 

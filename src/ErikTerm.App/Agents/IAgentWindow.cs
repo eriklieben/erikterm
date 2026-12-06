@@ -85,6 +85,8 @@ internal interface IAgentProcess<TPane> where TPane : class
     void DrainAgentFocusRequests();
     /// <summary>Every window's agents, most urgent first.</summary>
     List<AgentRow<TPane>> AgentRows();
+    /// <summary>The [[automation]]s for the overview's Automations section (Automations/AutomationRunner.cs).</summary>
+    List<Automations.AutomationLine> AutomationLines() => [];
     /// <summary>Shows the pane in its window and raises that window when it's another one.</summary>
     void JumpToAgentPane(TPane pane);
     /// <summary>Every window's panes, for the send picker.</summary>

@@ -1,0 +1,855 @@
+using ErikTerm.App.Automations;
+using ErikTerm.Config;
+using ErikTerm.Ui.AgentStatus;
+
+namespace ErikTerm.Tests;
+
+/// <summary>
+/// Scheduled agent runs: when a run starts, what counts as missed, no overlap, the repository check, following the run's
+/// pane into the notification bar, the palette's Run Now and Enable or Disable, and what the Agents list shows.
+/// Nothing here starts an agent: the host is a fake, and the repository a temporary directory.
+/// </summary>
+public class AutomationRunnerTests
+{
+    private static readonly DateTimeOffset Monday0700 = new(2026, 12, 7, 7, 0, 0, TimeSpan.Zero);
+
+    private sealed class FakeHost : IAutomationHost
+    {
+        public IReadOnlyList<AutomationSettings> Automations { get; set; } = [];
+        public DateTimeOffset Now { get; set; } = Monday0700;
+        public TimeZoneInfo Zone => TimeZoneInfo.Utc;
+        public int ProcessId => 100;
+        public readonly List<(AutomationSettings Automation, string Branch)> Launches = [];
+        public readonly List<(int PaneId, string Title, string Body, bool Urgent)> Notices = [];
+        public readonly Dictionary<int, AutomationPaneView> Panes = [];
+        public readonly Dictionary<int, string?> Adopted = [];
+        public readonly HashSet<int> Alive = [];
+        public Func<Task<AutomationLaunch>> NextLaunch = () => Task.FromResult(new AutomationLaunch(7, null));
+
+        public Task<AutomationLaunch> Launch(AutomationSettings automation, string branch)
+        {
+            Launches.Add((automation, branch));
+            return NextLaunch();
+        }
+
+        public void Adopt(int paneId, string? automation) => Adopted[paneId] = automation;
+        public AutomationPaneView? Observe(int paneId) => Panes.TryGetValue(paneId, out var view) ? view : null;
+        public void Notify(int paneId, string title, string body, bool urgent) => Notices.Add((paneId, title, body, urgent));
+        public bool IsProcessAlive(int pid) => Alive.Contains(pid);
+    }
+
+    /// <summary>A runner over a temporary state directory and a temporary git-looking repository.</summary>
+    private sealed class Harness : IDisposable
+    {
+        public readonly FakeHost Host = new();
+        public readonly string Dir = Directory.CreateTempSubdirectory("erikterm-automation-").FullName;
+        public readonly string Repo;
+        public readonly AutomationStore Store;
+        public AutomationRunner Runner;
+        private long _tick;
+
+        public Harness(string schedule = "daily 07:30", bool enabled = true)
+        {
+            Repo = Path.Combine(Dir, "repo");
+            Directory.CreateDirectory(Path.Combine(Repo, ".git"));
+            Store = new AutomationStore(Path.Combine(Dir, "state", AutomationStore.FileName));
+            Host.Automations = [Automation("deps", schedule, enabled)];
+            Runner = new AutomationRunner(Host, Store);
+        }
+
+        public AutomationSettings Automation(string name, string schedule, bool enabled = true)
+        {
+            AutomationSchedule.TryParse(schedule, out var parsed, out _);
+            return new AutomationSettings { Name = name, Schedule = parsed!, Repo = Repo, Agent = "claude", Prompt = "Update", Enabled = enabled };
+        }
+
+        /// <summary>Moves the clock to <paramref name="at"/> and ticks.</summary>
+        public void At(DateTimeOffset at)
+        {
+            Host.Now = at;
+            Tick();
+        }
+
+        public void Tick()
+        {
+            _tick += 2000;
+            Runner.Tick(_tick);
+        }
+
+        /// <summary>A new runner over the same state: erikterm started again.</summary>
+        public void Restart() => Runner = new AutomationRunner(Host, Store);
+
+        public AutomationRecord Record => Store.Load().Automations["deps"];
+
+        public void Dispose() => Directory.Delete(Dir, recursive: true);
+    }
+
+    // ---- When it runs -------------------------------------------------------------------------------
+
+    [Test]
+    public async Task ARunStartsWhenItIsDue()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.Host.Panes[7] = new AutomationPaneView(false, AgentState.None, null, null);
+        h.At(Monday0700);
+
+        // Act
+        h.At(Monday0700.AddMinutes(30));
+        h.Tick();
+
+        // Assert
+        await Assert.That(h.Host.Launches.Count).IsEqualTo(1);
+        await Assert.That(h.Host.Launches[0].Branch).IsEqualTo("auto/deps-2026-12-07");
+        await Assert.That(h.Host.Adopted[7]).IsEqualTo("deps");
+        await Assert.That(h.Record.LastRun!.State).IsEqualTo(AutomationRunState.Working);
+        await Assert.That(h.Record.LastRun.Pid).IsEqualTo(100);
+    }
+
+    [Test]
+    public async Task NothingStartsBeforeItIsDue()
+    {
+        // Arrange
+        using var h = new Harness();
+
+        // Act
+        h.At(Monday0700);
+        h.At(Monday0700.AddMinutes(29));
+
+        // Assert
+        await Assert.That(h.Host.Launches).IsEmpty();
+    }
+
+    [Test]
+    public async Task ATickWithinASecondDoesNothing()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.Runner.Tick(1000);
+        h.Host.Now = Monday0700.AddMinutes(31);
+
+        // Act
+        h.Runner.Tick(1500);
+
+        // Assert
+        await Assert.That(h.Host.Launches).IsEmpty();
+    }
+
+    [Test]
+    public async Task ASlotRunsOnce()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.At(Monday0700);
+        h.At(Monday0700.AddMinutes(30));
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Done, null, null);
+
+        // Act
+        h.At(Monday0700.AddMinutes(31));
+        h.At(Monday0700.AddMinutes(45));
+
+        // Assert
+        await Assert.That(h.Host.Launches.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task AMissedRunIsNotRunOnStartup()
+    {
+        // Arrange: seen on Monday, then erikterm was closed until Wednesday.
+        using var h = new Harness();
+        h.At(Monday0700);
+        h.Restart();
+
+        // Act
+        h.At(Monday0700.AddDays(2).AddHours(3));
+
+        // Assert
+        await Assert.That(h.Host.Launches).IsEmpty();
+        await Assert.That(h.Record.Missed).IsEqualTo(Monday0700.AddDays(2).AddMinutes(30).ToUnixTimeMilliseconds());
+        var line = h.Runner.Lines().Single();
+        await Assert.That(line.Missed).IsEqualTo("today 07:30");
+        await Assert.That(line.Next).IsEqualTo("tomorrow 07:30");
+    }
+
+    [Test]
+    public async Task TheFirstSightMissesNothing()
+    {
+        // Arrange
+        using var h = new Harness();
+
+        // Act
+        h.At(Monday0700.AddHours(5));
+
+        // Assert
+        await Assert.That(h.Record.Missed).IsNull();
+        await Assert.That(h.Runner.Lines().Single().Missed).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task ASlotFoundLateCountsAsMissed()
+    {
+        // Arrange: the computer slept through 07:30.
+        using var h = new Harness();
+        h.At(Monday0700);
+
+        // Act
+        h.At(Monday0700.AddHours(2));
+
+        // Assert
+        await Assert.That(h.Host.Launches).IsEmpty();
+        await Assert.That(h.Record.Missed).IsEqualTo(Monday0700.AddMinutes(30).ToUnixTimeMilliseconds());
+    }
+
+    [Test]
+    public async Task AMissedRunIsClearedByTheNextRun()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.At(Monday0700);
+        h.At(Monday0700.AddHours(2));
+
+        // Act
+        h.At(Monday0700.AddDays(1).AddMinutes(30));
+
+        // Assert
+        await Assert.That(h.Host.Launches.Count).IsEqualTo(1);
+        await Assert.That(h.Runner.Lines().Single().Missed).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task ADisabledAutomationDoesntRunOrMiss()
+    {
+        // Arrange
+        using var h = new Harness(enabled: false);
+        h.At(Monday0700);
+        h.Restart();
+
+        // Act
+        h.At(Monday0700.AddDays(1).AddMinutes(30));
+
+        // Assert
+        await Assert.That(h.Host.Launches).IsEmpty();
+        await Assert.That(h.Record.Missed).IsNull();
+        await Assert.That(h.Runner.Lines().Single().Next).IsEqualTo("disabled");
+    }
+
+    // ---- Never overlapping, and the repository --------------------------------------------------------
+
+    [Test]
+    public async Task ARunStillGoingSkipsTheNextSlot()
+    {
+        // Arrange
+        using var h = new Harness("every 30m");
+        h.At(Monday0700.AddMinutes(1));
+        h.At(Monday0700.AddMinutes(30));
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Waiting, null, "Allow?");
+        h.Tick();
+
+        // Act
+        h.At(Monday0700.AddMinutes(60));
+
+        // Assert
+        await Assert.That(h.Host.Launches.Count).IsEqualTo(1);
+        await Assert.That(h.Host.Notices.Last().Title).IsEqualTo("Automation deps skipped");
+        await Assert.That(h.Host.Notices.Last().Body).IsEqualTo("its previous run is still going");
+        await Assert.That(h.Record.LastRun!.State).IsEqualTo(AutomationRunState.Waiting);
+        await Assert.That(h.Record.Skipped!.Detail).IsEqualTo("its previous run is still going");
+    }
+
+    [Test]
+    public async Task ARunInAnotherLiveErikTermIsntOverlapped()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.Store.Save("deps", new AutomationRecord
+        {
+            Since = Monday0700.AddDays(-1).ToUnixTimeMilliseconds(),
+            LastRun = new AutomationRun { Slot = 1, Started = 1, State = AutomationRunState.Working, Pid = 555 },
+        });
+        h.Host.Alive.Add(555);
+        h.At(Monday0700);
+
+        // Act
+        h.At(Monday0700.AddMinutes(30));
+
+        // Assert
+        await Assert.That(h.Host.Launches).IsEmpty();
+        await Assert.That(h.Record.Skipped!.Detail).IsEqualTo("its previous run is still going");
+    }
+
+    [Test]
+    public async Task ARunLeftByAGoneErikTermIsClosed()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.Store.Save("deps", new AutomationRecord
+        {
+            Since = Monday0700.ToUnixTimeMilliseconds(),
+            LastRun = new AutomationRun { Slot = Monday0700.ToUnixTimeMilliseconds(), Started = 1, State = AutomationRunState.Waiting, Pid = 555 },
+        });
+
+        // Act
+        h.At(Monday0700.AddMinutes(1));
+        h.At(Monday0700.AddMinutes(30));
+
+        // Assert
+        await Assert.That(h.Host.Launches.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task AGoneRepositoryIsSkippedWithANotification()
+    {
+        // Arrange
+        using var h = new Harness();
+        Directory.Delete(h.Repo, recursive: true);
+        h.At(Monday0700);
+
+        // Act
+        h.At(Monday0700.AddMinutes(30));
+
+        // Assert
+        await Assert.That(h.Host.Launches).IsEmpty();
+        await Assert.That(h.Host.Notices.Single().Body).Contains("doesn't exist");
+        await Assert.That(h.Runner.Lines().Single().Last).Contains("skipped");
+    }
+
+    [Test]
+    public async Task ADirectoryWithoutGitIsSkipped()
+    {
+        // Arrange
+        using var h = new Harness();
+        Directory.Delete(Path.Combine(h.Repo, ".git"));
+        h.At(Monday0700);
+
+        // Act
+        h.At(Monday0700.AddMinutes(30));
+
+        // Assert
+        await Assert.That(h.Host.Launches).IsEmpty();
+        await Assert.That(h.Host.Notices.Single().Body).Contains("isn't a git repository");
+    }
+
+    [Test]
+    public async Task ALinkedWorktreesGitFileCounts()
+    {
+        // Arrange
+        string dir = Directory.CreateTempSubdirectory("erikterm-wt-").FullName;
+        File.WriteAllText(Path.Combine(dir, ".git"), "gitdir: /elsewhere");
+
+        // Act
+        string? problem = AutomationRunner.RepoProblem(dir);
+        Directory.Delete(dir, recursive: true);
+
+        // Assert
+        await Assert.That(problem).IsNull();
+    }
+
+    [Test]
+    public async Task AnotherErikTermsClaimLeavesTheSlotToIt()
+    {
+        // Arrange
+        using var h = new Harness();
+        var slot = Monday0700.AddMinutes(30).ToUnixTimeMilliseconds();
+        await Assert.That(h.Store.Claim("deps", slot, slot)).IsTrue();
+        h.At(Monday0700);
+
+        // Act
+        h.At(Monday0700.AddMinutes(30));
+
+        // Assert
+        await Assert.That(h.Host.Launches).IsEmpty();
+        await Assert.That(h.Host.Notices).IsEmpty();
+    }
+
+    // ---- Following the run --------------------------------------------------------------------------
+
+    /// <summary>A run that started at 07:30 and whose pane (7) is open, its agent not seen yet.</summary>
+    private static Harness Running()
+    {
+        var h = new Harness();
+        h.Host.Panes[7] = new AutomationPaneView(false, AgentState.None, null, null);
+        h.At(Monday0700);
+        h.At(Monday0700.AddMinutes(30));
+        h.Tick();
+        return h;
+    }
+
+    [Test]
+    public async Task WaitingIsAnUrgentNotificationFromThePane()
+    {
+        // Arrange
+        using var h = Running();
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Working, null, null);
+        h.Tick();
+
+        // Act
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Waiting, 0.5, "Allow Bash?");
+        h.Tick();
+
+        // Assert
+        var notice = h.Host.Notices.Single();
+        await Assert.That(notice.PaneId).IsEqualTo(7);
+        await Assert.That(notice.Title).IsEqualTo("Automation deps: claude is waiting");
+        await Assert.That(notice.Body).IsEqualTo("Allow Bash? · $0.50");
+        await Assert.That(notice.Urgent).IsTrue();
+        await Assert.That(h.Record.LastRun!.State).IsEqualTo(AutomationRunState.Waiting);
+    }
+
+    [Test]
+    public async Task FinishingIsReportedWithItsCost()
+    {
+        // Arrange
+        using var h = Running();
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Working, 0.25, null);
+        h.Tick();
+
+        // Act
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Done, 1.2, null);
+        h.Tick();
+
+        // Assert
+        await Assert.That(h.Host.Notices.Single().Title).IsEqualTo("Automation deps: claude finished");
+        await Assert.That(h.Host.Notices.Single().Body).IsEqualTo("$1.20");
+        await Assert.That(h.Record.LastRun!.State).IsEqualTo(AutomationRunState.Done);
+        await Assert.That(h.Record.LastRun.CostUsd).IsEqualTo(1.2);
+        await Assert.That(h.Host.Adopted[7]).IsNull(); // the pane is the user's again
+        await Assert.That(h.Runner.Lines().Single().Last).IsEqualTo("today 07:30 · done · $1.20");
+    }
+
+    [Test]
+    public async Task IdleCountsAsFinishedOnlyAfterWork()
+    {
+        // Arrange
+        using var h = Running();
+
+        // Act
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Idle, null, null);
+        h.Tick();
+        var before = h.Record.LastRun!.State;
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Working, null, null);
+        h.Tick();
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Idle, null, null);
+        h.Tick();
+
+        // Assert
+        await Assert.That(before).IsEqualTo(AutomationRunState.Working);
+        await Assert.That(h.Record.LastRun!.State).IsEqualTo(AutomationRunState.Done);
+    }
+
+    [Test]
+    public async Task AnAgentThatLeftThePaneExited()
+    {
+        // Arrange
+        using var h = Running();
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Working, null, null);
+        h.Tick();
+
+        // Act
+        h.Host.Panes[7] = new AutomationPaneView(false, AgentState.None, null, null);
+        h.Tick();
+
+        // Assert
+        await Assert.That(h.Record.LastRun!.State).IsEqualTo(AutomationRunState.Exited);
+        await Assert.That(h.Host.Notices.Single().Title).IsEqualTo("Automation deps: claude exited");
+    }
+
+    [Test]
+    public async Task AnAgentErikTermDoesntKnowExitsWhenTheShellTakesOver()
+    {
+        // Arrange
+        using var h = Running();
+
+        // Act
+        h.Host.Panes[7] = new AutomationPaneView(false, AgentState.None, null, null, LaunchOver: true);
+        h.Tick();
+
+        // Assert
+        await Assert.That(h.Record.LastRun!.State).IsEqualTo(AutomationRunState.Exited);
+        await Assert.That(h.Runner.RunNow("deps")).IsNull(); // not running any more
+    }
+
+    [Test]
+    public async Task APaneWithoutAnAgentYetKeepsRunning()
+    {
+        // Arrange
+        using var h = Running();
+
+        // Act
+        h.Host.Panes[7] = new AutomationPaneView(false, AgentState.None, null, null);
+        h.Tick();
+
+        // Assert
+        await Assert.That(h.Record.LastRun!.State).IsEqualTo(AutomationRunState.Working);
+        await Assert.That(h.Runner.Lines().Single().Running).IsTrue();
+    }
+
+    [Test]
+    public async Task AClosedTabEndsTheRun()
+    {
+        // Arrange
+        using var h = Running();
+
+        // Act
+        h.Host.Panes.Remove(7);
+        h.Tick();
+
+        // Assert
+        await Assert.That(h.Record.LastRun!.State).IsEqualTo(AutomationRunState.Closed);
+        await Assert.That(h.Runner.Lines().Single().Last).Contains("closed (its tab was closed)");
+    }
+
+    [Test]
+    public async Task AFailedLaunchIsReported()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.Host.NextLaunch = () => Task.FromResult(new AutomationLaunch(null, "claude isn't on PATH"));
+        h.At(Monday0700);
+
+        // Act
+        h.At(Monday0700.AddMinutes(30));
+        h.Tick();
+
+        // Assert
+        await Assert.That(h.Record.LastRun!.State).IsEqualTo(AutomationRunState.Failed);
+        await Assert.That(h.Host.Notices.Single().Title).IsEqualTo("Automation deps couldn't start");
+        await Assert.That(h.Host.Notices.Single().Body).IsEqualTo("claude isn't on PATH");
+    }
+
+    [Test]
+    public async Task ALaunchThatThrowsIsAFailure()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.Host.NextLaunch = () => Task.FromException<AutomationLaunch>(new InvalidOperationException("boom"));
+        h.At(Monday0700);
+
+        // Act
+        h.At(Monday0700.AddMinutes(30));
+        h.Tick();
+
+        // Assert
+        await Assert.That(h.Record.LastRun!.State).IsEqualTo(AutomationRunState.Failed);
+        await Assert.That(h.Record.LastRun.Detail).IsEqualTo("boom");
+    }
+
+    [Test]
+    public async Task ALaunchStillGoingShowsAsRunning()
+    {
+        // Arrange
+        using var h = new Harness();
+        var pending = new TaskCompletionSource<AutomationLaunch>();
+        h.Host.NextLaunch = () => pending.Task;
+        h.At(Monday0700);
+
+        // Act
+        h.At(Monday0700.AddMinutes(30));
+
+        // Assert
+        var line = h.Runner.Lines().Single();
+        await Assert.That(line.Running).IsTrue();
+        await Assert.That(line.Last).Contains("starting");
+    }
+
+    // ---- The palette --------------------------------------------------------------------------------
+
+    [Test]
+    public async Task RunNowStartsADisabledOne()
+    {
+        // Arrange
+        using var h = new Harness(enabled: false);
+        h.At(Monday0700);
+
+        // Act
+        string? problem = h.Runner.RunNow("deps");
+
+        // Assert
+        await Assert.That(problem).IsNull();
+        await Assert.That(h.Host.Launches.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task RunNowSaysWhyNot()
+    {
+        // Arrange
+        using var h = Running();
+
+        // Act
+        string? busy = h.Runner.RunNow("deps");
+        string? unknown = h.Runner.RunNow("nope");
+
+        // Assert
+        await Assert.That(busy).IsEqualTo("its previous run is still going");
+        await Assert.That(unknown).IsEqualTo("There is no automation nope");
+    }
+
+    [Test]
+    public async Task ToggleTurnsItOffAndOn()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.At(Monday0700);
+
+        // Act
+        bool off = h.Runner.Toggle("deps");
+        h.At(Monday0700.AddMinutes(30));
+        bool on = h.Runner.Toggle("deps");
+
+        // Assert
+        await Assert.That(off).IsFalse();
+        await Assert.That(on).IsTrue();
+        await Assert.That(h.Host.Launches).IsEmpty();
+        await Assert.That(h.Runner.IsEnabled("deps")).IsTrue();
+        await Assert.That(h.Runner.Toggle("nope")).IsFalse();
+    }
+
+    [Test]
+    public async Task AToggleHoldsAcrossARestart()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.At(Monday0700);
+        h.Runner.Toggle("deps");
+        h.Restart();
+
+        // Act
+        h.At(Monday0700.AddMinutes(30));
+
+        // Assert
+        await Assert.That(h.Host.Launches).IsEmpty();
+        await Assert.That(h.Runner.IsEnabled("deps")).IsFalse();
+    }
+
+    [Test]
+    public async Task ChangingEnabledInTheConfigEndsTheToggle()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.At(Monday0700);
+        h.Runner.Toggle("deps"); // off
+
+        // Act: the config now says enabled = false itself, then true again.
+        h.Host.Automations = [h.Automation("deps", "daily 07:30", enabled: false)];
+        h.Tick();
+        h.Host.Automations = [h.Automation("deps", "daily 07:30", enabled: true)];
+        h.Tick();
+        h.At(Monday0700.AddMinutes(30));
+
+        // Assert
+        await Assert.That(h.Runner.IsEnabled("deps")).IsTrue();
+        await Assert.That(h.Host.Launches.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task ANewScheduleCountsFromNow()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.At(Monday0700);
+
+        // Act
+        h.Host.Automations = [h.Automation("deps", "daily 06:00")];
+        h.At(Monday0700.AddMinutes(1));
+
+        // Assert
+        await Assert.That(h.Runner.Lines().Single().Next).IsEqualTo("tomorrow 06:00");
+        await Assert.That(h.Runner.Lines().Single().Missed).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task ARemovedAutomationLeavesTheList()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.At(Monday0700);
+
+        // Act
+        h.Host.Automations = [h.Automation("other", "every 2h")];
+        var names = h.Runner.Names;
+
+        // Assert
+        await Assert.That(names).IsEquivalentTo(["other"]);
+    }
+
+    // ---- The Agents list's words --------------------------------------------------------------------
+
+    [Test]
+    [Arguments(0, "today 07:30")]
+    [Arguments(1, "tomorrow 07:30")]
+    [Arguments(-1, "yesterday 07:30")]
+    [Arguments(3, "Thu 07:30")]
+    [Arguments(-3, "Fri 07:30")]
+    [Arguments(10, "17 Dec 07:30")]
+    public async Task TimesAreSaidNearNow(int days, string expected)
+    {
+        // Arrange
+        var at = Monday0700.AddMinutes(30).AddDays(days);
+
+        // Act
+        string text = AutomationText.When(at, Monday0700, TimeZoneInfo.Utc);
+
+        // Assert
+        await Assert.That(text).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task NoNextRunIsNever()
+    {
+        // Act
+        string text = AutomationText.Next(null, Monday0700, TimeZoneInfo.Utc);
+
+        // Assert
+        await Assert.That(text).IsEqualTo("never");
+    }
+
+    [Test]
+    [Arguments(0, "starting")]
+    [Arguments(1, "running")]
+    [Arguments(2, "waiting for you")]
+    [Arguments(3, "done")]
+    [Arguments(4, "agent exited")]
+    [Arguments(5, "closed")]
+    [Arguments(6, "failed")]
+    [Arguments(7, "skipped")]
+    public async Task EachStateHasItsWord(int state, string expected)
+    {
+        // Act
+        string text = AutomationText.State((AutomationRunState)state);
+
+        // Assert
+        await Assert.That(text).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task ANeverRunAutomationSaysSo()
+    {
+        // Arrange
+        using var h = new Harness();
+
+        // Act
+        h.At(Monday0700);
+
+        // Assert
+        var line = h.Runner.Lines().Single();
+        await Assert.That(line.Last).IsEqualTo("never run");
+        await Assert.That(line.Schedule).IsEqualTo("daily 07:30");
+        await Assert.That(line.Enabled).IsTrue();
+        await Assert.That(line.Running).IsFalse();
+    }
+
+    // ---- The store ------------------------------------------------------------------------------------
+
+    [Test]
+    public async Task TheStoreKeepsOtherAutomationsWhenSaving()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.Store.Save("a", new AutomationRecord { Since = 1 });
+
+        // Act
+        h.Store.Save("b", new AutomationRecord { Since = 2 });
+
+        // Assert
+        var file = h.Store.Load();
+        await Assert.That(file.Automations["a"].Since).IsEqualTo(1);
+        await Assert.That(file.Automations["b"].Since).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task AMalformedStoreReadsAsEmpty()
+    {
+        // Arrange
+        using var h = new Harness();
+        Directory.CreateDirectory(Path.GetDirectoryName(h.Store.Path)!);
+        File.WriteAllText(h.Store.Path, "{ not json");
+
+        // Act
+        var file = h.Store.Load();
+
+        // Assert
+        await Assert.That(file.Automations).IsEmpty();
+    }
+
+    [Test]
+    public async Task ASlotIsClaimedOnce()
+    {
+        // Arrange
+        using var h = new Harness();
+
+        // Act
+        bool first = h.Store.Claim("deps", 42, 42);
+        bool second = h.Store.Claim("deps", 42, 42);
+        bool other = h.Store.Claim("deps", 43, 43);
+
+        // Assert
+        await Assert.That(first).IsTrue();
+        await Assert.That(second).IsFalse();
+        await Assert.That(other).IsTrue();
+    }
+
+    [Test]
+    public async Task TheDefaultPathIsNextToThePreferences()
+    {
+        // Act
+        string path = AutomationStore.DefaultPath();
+
+        // Assert
+        await Assert.That(Path.GetFileName(path)).IsEqualTo("automations.json");
+        await Assert.That(Path.GetDirectoryName(path)).IsEqualTo(Path.GetDirectoryName(App.Notifications.PreferencesStore.DefaultPath()));
+    }
+
+    [Test]
+    public async Task TheLatestMissedSlotIsFound()
+    {
+        // Arrange
+        AutomationSchedule.TryParse("daily 07:30", out var schedule, out _);
+
+        // Act
+        var missed = AutomationRunner.LatestMissed(schedule!, Monday0700.AddDays(-3).ToUnixTimeMilliseconds(), Monday0700, TimeZoneInfo.Utc);
+        var none = AutomationRunner.LatestMissed(schedule!, Monday0700.AddMinutes(-10).ToUnixTimeMilliseconds(), Monday0700, TimeZoneInfo.Utc);
+
+        // Assert
+        await Assert.That(missed).IsEqualTo(Monday0700.AddDays(-1).AddMinutes(30));
+        await Assert.That(none).IsNull();
+    }
+
+    [Test]
+    public async Task TheRequestIsABackgroundTabOnAUniqueBranch()
+    {
+        // Arrange
+        AutomationSchedule.TryParse("daily 07:30", out var schedule, out _);
+        var automation = new AutomationSettings { Name = "deps", Schedule = schedule!, Repo = "/r", Agent = "claude", Prompt = "Go", Model = "opus", Effort = "high" };
+
+        // Act
+        var r = AppAutomationHost.Request(automation, "auto/deps-2026-12-07");
+
+        // Assert
+        await Assert.That(r.Command).IsEqualTo("new-worktree");
+        await Assert.That(r.Cwd).IsEqualTo("/r");
+        await Assert.That(r.Agent).IsEqualTo("claude");
+        await Assert.That(r.Prompt).IsEqualTo("Go");
+        await Assert.That(r.Model).IsEqualTo("opus");
+        await Assert.That(r.Effort).IsEqualTo("high");
+        await Assert.That(r.Branch).IsEqualTo("auto/deps-2026-12-07");
+        await Assert.That(r.UniqueBranch).IsTrue();
+        await Assert.That(r.Placement).IsEqualTo("tab");
+        await Assert.That(r.NoFocus).IsTrue();
+    }
+
+    [Test]
+    public async Task ALaterReplyBecomesThePane()
+    {
+        // Arrange
+        var later = new TaskCompletionSource<App.Ipc.IpcResponse>();
+        var launch = AppAutomationHost.Outcome(new App.Ipc.IpcResponse { Ok = true, Later = later });
+
+        // Act
+        later.SetResult(new App.Ipc.IpcResponse { Ok = true, PaneId = 12 });
+        var result = await launch;
+        var failed = await AppAutomationHost.Outcome(App.Ipc.IpcResponse.Failure("not a repository"));
+
+        // Assert
+        await Assert.That(result).IsEqualTo(new AutomationLaunch(12, null));
+        await Assert.That(failed).IsEqualTo(new AutomationLaunch(null, "not a repository"));
+    }
+}

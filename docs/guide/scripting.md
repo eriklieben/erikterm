@@ -61,8 +61,10 @@ them, such as an install script the agent started; turn it off again when you no
 
 Does what [New Agent Worktree](coding-agents.md#new-agent-worktree) does. It finds the repository from `--cwd`, else
 the pane given by `--pane-id`, else the current directory. `--agent KEY` (`claude`, `copilot`, `codex` or a
-`[worktree_agents]` key; without it you get a shell), `--prompt`, `--agent-args`, `--branch`, `--base` and `--tab` /
-`--split` stand in for the form. `--background` leaves the focus where it is.
+`[worktree_agents]` key; without it you get a shell), `--prompt`, `--agent-args`, `--model`, `--effort`, `--branch`,
+`--base` and `--tab` / `--split` stand in for the form. `--model` and `--effort` take any value the agent accepts,
+not only the form's choices, and need the agent to have a `model_flag` / `effort_flag` (Claude Code has both,
+Copilot `--model` and `--reasoning-effort`). `--background` leaves the focus where it is.
 
 `--issue N` starts from GitHub issue N, as [`#N` in the form](coding-agents.md#from-an-issue-or-pull-request) does.
 The issue's title and body make the prompt, with `--prompt` added at the end, and the branch is `N-title-slug`

@@ -1,3 +1,4 @@
+using ErikTerm.App.Automations;
 using ErikTerm.App.Native;
 using ErikTerm.App.Rendering;
 using ErikTerm.Ui;
@@ -14,7 +15,8 @@ internal sealed record AgentRow<TPane>(TPane Pane, int TabIndex, uint WindowId, 
 /// Ctrl+Shift+A: every pane running a coding agent, across tabs, most urgent first (waiting, done, working, idle):
 /// state, agent, directory, last message, time in state, cost and context use. Enter (or a click) jumps there.
 /// A permission prompt that can be read off the screen (<see cref="AgentPrompts"/>) offers its one-time answers on the
-/// row: Y / N for the selected row or a click, with what it asks about shown under the list.
+/// row: Y / N for the selected row or a click, with what it asks about shown under the list. Under it all, the
+/// Automations section: each [[automation]]'s schedule, next run, last run (when, how it went, cost), missed and enabled.
 /// </summary>
 internal sealed class AgentsOverlay<TPane> where TPane : class
 {
@@ -32,6 +34,9 @@ internal sealed class AgentsOverlay<TPane> where TPane : class
     public Action<TPane>? Jump;
     /// <summary>The user picked one of a row's answers (<see cref="AgentRow{TPane}.Prompt"/>).</summary>
     public Action<AgentRow<TPane>, AgentAnswer>? Answer;
+    /// <summary>The [[automation]]s, refreshed with the rows; none: no section.</summary>
+    public Func<List<AutomationLine>>? Automations;
+    private List<AutomationLine> _automations = [];
 
     private readonly List<(RectF Rect, int Row, AgentAnswer Answer)> _answerHits = [];
     private const int MaxBodyRows = 4;
@@ -60,6 +65,7 @@ internal sealed class AgentsOverlay<TPane> where TPane : class
     {
         var current = _selected < _rows.Count ? _rows[_selected].Pane : null;
         _rows = Source?.Invoke() ?? [];
+        _automations = Automations?.Invoke() ?? [];
         int i = current is null ? -1 : _rows.FindIndex(r => r.Pane == current);
         _selected = Math.Clamp(i >= 0 ? i : _selected, 0, Math.Max(0, _rows.Count - 1));
         double total = 0;
@@ -139,8 +145,10 @@ internal sealed class AgentsOverlay<TPane> where TPane : class
         var selectedPrompt = _selected < _rows.Count ? _rows[_selected].Prompt : null;
         float bodyLineH = MathF.Round(px * 1.35f);
         float bodyH = selectedPrompt is null ? 0 : BodyRowsWithMore(selectedPrompt) * bodyLineH + th.S(10);
+        float autoLineH = MathF.Round(px * 2.7f);
+        float autoH = _automations.Count == 0 ? 0 : MathF.Round(px * 2.2f) + _automations.Count * autoLineH;
         var panel = new RectF(MathF.Round(window.X + (window.W - width) / 2), MathF.Round(window.Y + window.H * 0.12f + slide), width,
-            headerH + listH + bodyH + th.S(12) + footerH);
+            headerH + listH + bodyH + autoH + th.S(12) + footerH);
         Widgets.FloatingPanel(dl, th, panel, th.S(14), v);
 
         float pad = th.S(18);
@@ -177,6 +185,7 @@ internal sealed class AgentsOverlay<TPane> where TPane : class
         }
         dl.PopClip();
         if (selectedPrompt is not null) DrawPromptBody(dl, th, selectedPrompt, new RectF(panel.X + pad, list.Bottom + th.S(6), panel.W - 2 * pad, bodyH), bodyLineH, v);
+        if (autoH > 0) DrawAutomations(dl, th, new RectF(panel.X + pad, list.Bottom + bodyH + th.S(6), panel.W - 2 * pad, autoH), autoLineH, v);
 
         float fy = panel.Bottom - footerH;
         dl.Rect(new RectF(panel.X + th.S(1), fy, panel.W - th.S(2), MathF.Max(1, th.S(1))), th.Border, v);
@@ -243,6 +252,33 @@ internal sealed class AgentsOverlay<TPane> where TPane : class
         dl.Text(text, r.X + th.S(8), baseline, px, Colors.Mix(th.PanelFg, color, 0.45f), v, FontStyle.Bold);
         _answerHits.Add((r, row, answer));
         return r.X - th.S(6);
+    }
+
+    /// <summary>
+    /// The Automations section: per automation its name and schedule with the next run on the right, then the last run
+    /// and, when a slot passed without a run, "missed". A disabled one is dimmed.
+    /// </summary>
+    private void DrawAutomations(DrawList dl, Theme th, RectF area, float lineH, float v)
+    {
+        float px = th.UiPx, small = px * 0.85f;
+        float headH = MathF.Round(px * 2.2f);
+        dl.Rect(new RectF(area.X, area.Y + th.S(4), area.W, MathF.Max(1, th.S(1))), th.Border, v);
+        dl.Text("Automations", area.X, Widgets.Baseline(dl, small, area.Y + th.S(4), headH), small, th.Muted, v, FontStyle.Bold);
+        float y = area.Y + headH;
+        foreach (var line in _automations)
+        {
+            float l1 = MathF.Round(y + lineH * 0.42f), l2 = MathF.Round(y + lineH * 0.84f);
+            float alpha = line.Enabled ? v : v * 0.55f;
+            string next = line.Running ? "running now" : line.Next == "disabled" ? "disabled" : "next " + line.Next;
+            float nextW = dl.Measure(next, small);
+            dl.Text(next, area.Right - nextW, l1, small, line.Running ? th.Accent : th.Muted, alpha);
+            float x = area.X + dl.Text(line.Name, area.X, l1, px, th.PanelFg, alpha, FontStyle.Bold) + th.S(10);
+            dl.Text(dl.Ellipsize(line.Schedule, small, area.Right - nextW - th.S(12) - x), x, l1, small, th.Muted, alpha);
+            float mx = area.X;
+            if (line.Missed.Length > 0) mx += dl.Text($"missed {line.Missed}  ·  ", mx, l2, small, th.Warning, alpha);
+            dl.Text(dl.Ellipsize("last " + line.Last, small, area.Right - mx), mx, l2, small, Colors.Mix(th.PanelFg, th.Muted, 0.35f), alpha);
+            y += lineH;
+        }
     }
 
     /// <summary>What the selected row's prompt asks about, so an answer isn't given blind.</summary>
