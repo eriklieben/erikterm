@@ -81,6 +81,17 @@ internal sealed class AgentPane
     public int? CiTab;
     /// <summary>The selected row of the expanded box's tab, or -1.</summary>
     public int CiRow = -1;
+    /// <summary>CI failures on their way to this pane's agent: the expanded box shows the question instead of its tab.</summary>
+    public ErikTerm.App.Integrations.Ci.CiSend? CiSending;
+    /// <summary>Bumped whenever <see cref="CiSending"/> changes, so the box rebuilds its lines.</summary>
+    public int CiSendVersion;
+
+    /// <summary>Starts, moves on or drops (null) the send of CI failures; the box redraws its lines.</summary>
+    public void SetCiSending(ErikTerm.App.Integrations.Ci.CiSend? send)
+    {
+        CiSending = send;
+        CiSendVersion++;
+    }
     /// <summary>The expanded box has the keyboard: its keys go to the box until Esc (Agents/WindowAgents.cs).</summary>
     public bool BoxFocused;
     /// <summary>Where the expanded box's tabs and rows were last drawn, for clicks.</summary>

@@ -365,12 +365,27 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         }
         else a.BoxExpanded = !AgentCornerBox.IsExpanded(a.BoxExpanded, process.Settings.AgentStatusBox);
         bool expanded = a.BoxExpanded == true;
+        if (!expanded && a.CiSending is not null) a.SetCiSending(null);
         a.BoxFocused = expanded && AgentCornerBox.CiShown(a) is not null && ReferenceEquals(pane, window.Focused);
         if (expanded && AgentCornerBox.CiShown(a) is { } t)
         {
             t.Actions?.Seen(t);
             a.CiRow = -1;
         }
+        window.Redraw();
+    }
+
+    /// <summary>
+    /// Opens the pane's box with the keyboard on it (showing the boxes if hidden): for the CI part's send from the palette
+    /// or a toast (WindowFeatures/WindowCi.cs), whose question shows there.
+    /// </summary>
+    public void ExpandBox(TPane pane)
+    {
+        var a = pane.Agent;
+        if (BoxesHidden) process.AgentBoxesHidden = false;
+        a.BoxExpanded = true;
+        a.BoxFocused = AgentCornerBox.CiShown(a) is not null && ReferenceEquals(pane, window.Focused);
+        if (AgentCornerBox.CiShown(a) is { } t) t.Actions?.Seen(t);
         window.Redraw();
     }
 
@@ -385,6 +400,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         {
             if (a.CiHits.TabAt(x, y) is >= 0 and var tab)
             {
+                if (a.CiSending is not null) a.SetCiSending(null);
                 SetCiTab(a, t, tab);
                 a.BoxFocused = ReferenceEquals(pane, window.Focused);
                 return;
@@ -424,6 +440,11 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             a.BoxFocused = false;
             return false;
         }
+        if (a.CiSending is not null && SendKey(a, t, key))
+        {
+            window.Redraw();
+            return Swallow();
+        }
         if (!NavigateKey(a, t, key) && !ActionKey(a, t, key))
         {
             a.BoxFocused = false;
@@ -432,6 +453,26 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         }
         window.Redraw();
         return Swallow();
+    }
+
+    /// <summary>
+    /// The send question (<see cref="AgentPane.CiSending"/>): Enter sends once the message is ready, Esc drops it and
+    /// keeps the box. Any other key drops it too and then does what it does in the box.
+    /// </summary>
+    private static bool SendKey(AgentPane a, CiTrack t, uint key)
+    {
+        switch (key)
+        {
+            case Sdl.K_RETURN or Sdl.K_KP_ENTER:
+                if (a.CiSending is { Stage: CiSendStage.Confirm }) t.Actions?.ConfirmSend(t, a);
+                return true;
+            case Sdl.K_ESCAPE:
+                a.SetCiSending(null);
+                return true;
+            default:
+                a.SetCiSending(null);
+                return false;
+        }
     }
 
     /// <summary>Tabs and rows: ←/→ h/l, 1/2, ↑/↓ k/j.</summary>
@@ -449,7 +490,10 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         }
     }
 
-    /// <summary>Enter (the selected row's log, else the build's or the PR), o (the browser), x (stop following), Esc.</summary>
+    /// <summary>
+    /// Enter (the selected row's log, else the build's or the PR), o (the browser), s (the failures to the pane's agent),
+    /// x (stop following), Esc.
+    /// </summary>
     private static bool ActionKey(AgentPane a, CiTrack t, uint key)
     {
         int tab = AgentCornerBox.CiTab(a, t);
@@ -457,13 +501,13 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         switch (key)
         {
             case Sdl.K_RETURN or Sdl.K_KP_ENTER:
-                var target = row ?? (tab == 1 && t.Base is { } b ? new CiRow(b.Title, b.Mark, RunId: b.RunId, Url: b.Url) : null);
-                if (target is not null) t.Actions?.OpenLog(t, target);
-                else t.Actions?.OpenBrowser(t, t.Pr?.Url);
+                OpenRow(t, tab, row);
                 return true;
             case 'o':
                 t.Actions?.OpenBrowser(t, row?.Url ?? (tab == 1 ? t.Base?.Url : null) ?? t.Pr?.Url);
                 return true;
+            case 's':
+                return SendFailures(a, t, tab, row);
             case 'x':
                 if (!t.Following) return true;
                 t.Actions?.StopFollowing(t);
@@ -476,6 +520,23 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             default:
                 return false;
         }
+    }
+
+    /// <summary>Enter: the row's log, else the base tab's build, else the PR in the browser.</summary>
+    private static void OpenRow(CiTrack t, int tab, CiRow? row)
+    {
+        var target = row ?? (tab == 1 && t.Base is { } b ? new CiRow(b.Title, b.Mark, RunId: b.RunId, Url: b.Url) : null);
+        if (target is not null) t.Actions?.OpenLog(t, target);
+        else t.Actions?.OpenBrowser(t, t.Pr?.Url);
+    }
+
+    /// <summary>s: the tab's failures (or the selected failed row) to the pane's agent; without an agent s isn't the box's.</summary>
+    private static bool SendFailures(AgentPane a, CiTrack t, int tab, CiRow? row)
+    {
+        if (a.Definition is null) return false;
+        var failed = CiFailures.Rows(t, tab, row);
+        if (failed.Count > 0) t.Actions?.SendFailures(t, a, failed, tab);
+        return true;
     }
 
     private bool Swallow()

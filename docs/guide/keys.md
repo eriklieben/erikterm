@@ -155,7 +155,8 @@ have no default keys. [Shell profiles](profiles.md) have `NewTabWithProfile`, `S
 The [agent status box](coding-agents.md#the-status-box) has `ToggleAgentStatus` (expand or collapse the focused
 pane's box) and `ToggleAgentStatusShown` (show or hide every box), also without default keys. While an expanded box
 shows a pull request's checks it has the keyboard: `←` `→` (or `h` `l`, `1` `2`) switch tabs, `↑` `↓` move through
-the checks, `Enter` opens a log, `o` the browser, `x` stops following a merge's build and `Esc` gives the keyboard back
+the checks, `Enter` opens a log, `o` the browser, `s` sends the failures to the pane's agent (only with an agent in
+the pane), `x` stops following a merge's build and `Esc` gives the keyboard back
 (see [CI in the status box](developer-tools.md#ci-in-the-status-box)).
 
 For the same keys across Neovim splits, see

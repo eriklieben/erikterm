@@ -298,9 +298,12 @@ internal sealed unsafe class TermWindow
         var scan = new RepoScan(_jobs, _tracks, git);
         var gitOps = new WindowGitOperations(this, this, scan, _infoBar, _repoPlans, _editor, _launches);
         _containers = new WindowContainers(this, this, _jobs, _tracks);
-        _ci = new WindowCi(this, _jobs, _tracks, _launches, _github, _lock);
+        _ci = new WindowCi(this, this, _jobs, _tracks, _launches, _github, _lock);
         _ci.BoxesHidden = () => _agents.BoxesHidden;
+        _ci.ExpandBox = pane => _agents.ExpandBox(pane);
+        _ci.JumpTo = JumpToPane;
         _github.FedElsewhere = _ci.FeedsBadge;
+        _github.SendFailures = _ci.SendAction;
         _integrations = new WindowIntegrations(this, scan, _github, _ci, gitOps, _containers, _editor);
         _review = new WindowReview(this, _jobs, _tracks, gitOps, _launches, _lock);
         _agentTurns = new WindowAgentTurns(this, _jobs, _tracks, _launches, _infoBar, (items, x, y) => _menu.Open(items, x, y, _theme, Now));
@@ -2628,6 +2631,9 @@ internal sealed unsafe class TermWindow
 
     void IFeatureWindow.ToastWithAction(ToastKind kind, string title, string? detail, string actionLabel, Action? action) =>
         _toasts.Show(kind, title, detail, _theme, Now, actionLabel, action);
+
+    void IFeatureWindow.ToastWithActions(ToastKind kind, string title, string? detail, (string Label, Action Run) first, (string Label, Action Run) second) =>
+        _toasts.Show(kind, title, detail, _theme, Now, first, second);
 
     void IFeatureWindow.CloseMenus(long now)
     {

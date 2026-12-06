@@ -123,4 +123,34 @@ internal static class CiRecordedJson
           {"id":"j1","parentId":"s1","type":"Job","name":"Build job","state":"completed","result":"succeeded","order":1}
         ]}
         """;
+
+    /// <summary>
+    /// <c>gh run view 12345 --log-failed</c>: "job⇥step⇥time text" lines (a BOM on the first time, colours, a progress
+    /// line redrawn with a carriage return), for two failed jobs.
+    /// </summary>
+    public const string GhLogFailed =
+        "test (windows)\tRun tests\t\uFEFF2026-12-06T09:09:58.1234567Z \u001b[36;1mdotnet test\u001b[0m\n" +
+        "test (windows)\tRun tests\t2026-12-06T09:10:01.0000000Z Restoring 10%\rRestoring 100%\n" +
+        "test (windows)\tRun tests\t2026-12-06T09:10:02.0000000Z failed Export_keeps_the_currency\n" +
+        "test (windows)\tRun tests\t2026-12-06T09:10:03.0000000Z ##[error]Process completed with exit code 1.\n" +
+        "test (windows)\tRun tests\t2026-12-06T09:10:03.1000000Z \n" +
+        "lint\tdotnet format\t2026-12-06T09:08:00.0000000Z src/Invoice.cs(4,1): error WHITESPACE\n";
+
+    /// <summary>
+    /// <c>az devops invoke --area build --resource timeline</c> for build 20931: a stage, its job, and two tasks, one
+    /// failed with log 7.
+    /// </summary>
+    public const string AzFailedTimeline = """
+        {"records":[
+          {"id":"s1","parentId":null,"type":"Stage","name":"Build","state":"completed","result":"failed","order":1},
+          {"id":"j1","parentId":"s1","type":"Job","name":"Build and test","state":"completed","result":"failed","order":1,"log":{"id":3}},
+          {"id":"t1","parentId":"j1","type":"Task","name":"Restore","state":"completed","result":"succeeded","order":1,"log":{"id":5}},
+          {"id":"t2","parentId":"j1","type":"Task","name":"Test","state":"completed","result":"failed","order":2,"log":{"id":7,"type":"Container","url":"https://dev.azure.com/contoso/web/_apis/build/builds/20931/logs/7"}}
+        ]}
+        """;
+
+    /// <summary><c>az devops invoke --area build --resource logs … logId=7</c>: the log's lines as JSON.</summary>
+    public const string AzLogLines = """
+        {"count":3,"value":["2026-12-06T09:14:01.5123456Z ##[section]Starting: Test","2026-12-06T09:14:09.0000000Z Failed Invoice_export_keeps_the_currency","2026-12-06T09:14:10.0000000Z ##[error]Process completed with exit code 1."]}
+        """;
 }

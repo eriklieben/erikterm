@@ -192,4 +192,41 @@ internal sealed class GitHubCi(CiRun run) : ICiProvider
         string id = row.RunId.ToString(CultureInfo.InvariantCulture);
         return row.Mark == CiMark.Fail ? ["gh", "run", "view", id, "--log-failed"] : ["gh", "run", "view", id];
     }
+
+    /// <summary>
+    /// <c>gh run view ID --log-failed</c> once per run of the rows: each row's job's failed steps (all the run's failed
+    /// jobs when no job carries a row's name). A row without a run (a commit status, SonarCloud) is its name and link.
+    /// </summary>
+    public CiFailureLogs FailureLogs(in CiQuery q, IReadOnlyList<CiRow> rows)
+    {
+        var jobs = new List<CiJobLog>();
+        string? note = null;
+        foreach (var row in rows.Where(r => r.RunId <= 0)) jobs.Add(new CiJobLog(row.Name, [], row.Url));
+        foreach (var group in rows.Where(r => r.RunId > 0).GroupBy(r => r.RunId).Take(CiFailures.MaxRuns))
+        {
+            var r = run(["gh", "run", "view", group.Key.ToString(CultureInfo.InvariantCulture), "--log-failed"], q.Root, LogTimeoutMs);
+            var logs = r.Ok ? CiFailures.ParseGhLog(r.Stdout) : [];
+            if (logs.Count == 0)
+            {
+                note ??= r.Ok ? "gh printed no failed steps for some of these" : $"gh couldn't read some logs ({CiFailures.FirstLine(r.Stderr) ?? CiText.Classify(in r).ToString()})";
+                jobs.AddRange(group.Select(row => new CiJobLog(row.Name, [], row.Url)));
+                continue;
+            }
+            jobs.AddRange(Matched(group.ToList(), logs));
+        }
+        return new CiFailureLogs(jobs, note is null ? null : note + ": those are names and links only.");
+    }
+
+    /// <summary>A run's job logs for its rows: those named like a row (with the row's link), else all of them.</summary>
+    public static IEnumerable<CiJobLog> Matched(List<CiRow> rows, List<CiJobLog> logs)
+    {
+        var named = logs.Where(l => rows.Any(r => string.Equals(r.Name, l.Name, StringComparison.OrdinalIgnoreCase)))
+            .Select(l => l with { Url = rows.First(r => string.Equals(r.Name, l.Name, StringComparison.OrdinalIgnoreCase)).Url }).ToList();
+        if (named.Count == 0) return logs.Select(l => l with { Url = rows[0].Url });
+        var unmatched = rows.Where(r => !logs.Any(l => string.Equals(r.Name, l.Name, StringComparison.OrdinalIgnoreCase))).Select(r => new CiJobLog(r.Name, [], r.Url));
+        return named.Concat(unmatched);
+    }
+
+    /// <summary>A log takes longer than a JSON answer: gh downloads the run's log archive.</summary>
+    public const int LogTimeoutMs = 45_000;
 }

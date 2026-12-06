@@ -38,6 +38,10 @@ internal interface ICiActions
     void StopFollowing(CiTrack track);
     /// <summary>The user opened the box on it: a failed build may leave once the box closes.</summary>
     void Seen(CiTrack track);
+    /// <summary>s: reads the failed <paramref name="rows"/>' logs for the pane's agent, then asks (<see cref="CiSend"/>).</summary>
+    void SendFailures(CiTrack track, Panes.AgentPane agent, IReadOnlyList<CiRow> rows, int tab);
+    /// <summary>Enter on the question: the message goes to the pane's agent and the box collapses.</summary>
+    void ConfirmSend(CiTrack track, Panes.AgentPane agent);
 }
 
 /// <summary>
@@ -68,6 +72,8 @@ internal sealed class CiTrack
     public bool Fake;
     /// <summary>Bumped on every change the box shows.</summary>
     public int Version;
+    /// <summary>Its failures went to an agent: until then (Environment.TickCount64), poll as if running, for the agent's push.</summary>
+    public long AwaitPushUntil;
 
     public string Key => CiFollow.Key(Root, Branch);
 
@@ -250,6 +256,14 @@ internal static class CiFollow
         CiPhase.Open => t.Pr is { } pr && CiSummary.Of(pr.Checks).Mark == CiMark.Running,
         _ => false,
     };
+
+    /// <summary>
+    /// Its failures went to an agent a moment ago and still show: polled every 30 s (like running checks, without the
+    /// spinner) so the run the agent's push starts shows up soon. The agent's own git push isn't a shell command the
+    /// pane sees finish, so polling is what notices it.
+    /// </summary>
+    public static bool AwaitingPush(CiTrack t, long now) =>
+        now < t.AwaitPushUntil && t.Phase == CiPhase.Open && t.Pr is { } pr && CiSummary.Of(pr.Checks).Mark == CiMark.Fail;
 
     /// <summary>
     /// The polling timing: every 30 s while anything runs and the window is in front, every 3 minutes once settled; three

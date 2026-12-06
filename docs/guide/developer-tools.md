@@ -87,6 +87,7 @@ expanded it has the keyboard:
 | `↑` `↓`, `k` `j` | move through the checks |
 | `Enter` | the selected check's log in a split (`gh run view --log-failed` for a failed one); Azure DevOps opens it in the browser |
 | `o` | open it (or the pull request) in the browser |
+| `s` | send the failures to the pane's agent (see [below](#sending-ci-failures-to-the-agent)); only when an agent runs in the pane |
 | `x` | stop following a merge's build |
 | `Esc` | collapse the box and give the keyboard back to the pane |
 
@@ -104,6 +105,42 @@ has finished, slower in a background window, and backing off after errors. It al
 `git push` (or `gh pr create`, `gh pr merge`) finishes in a pane, which it knows from [shell
 integration](shell-integration.md). Offline, the box keeps the last state, dimmed, with its age. When `gh` or `az`
 isn't signed in, a one-time toast says what to run.
+
+### Sending CI failures to the agent
+
+When an agent runs in the pane, `s` in the expanded box hands it the failures: the selected check when it failed,
+else every failed check on the tab (on the base branch's tab, the failed jobs of the merge's build). Reviews and
+policies are never sent. erikterm reads the failed steps' logs (`gh run view <run> --log-failed`), keeps the last
+150 lines of each job and 400 in all, without timestamps or colours, and builds one message:
+
+````text
+CI failed on PR #44 (fix/sonar-reliability): test (windows), SonarCloud quality gate. Fix it and push.
+
+test (windows) (last 150 lines of the failed steps' log):
+```
+…
+```
+
+SonarCloud quality gate: no log here, see https://sonarcloud.io/…
+````
+
+A check without a log (a commit status like SonarCloud's) goes as its name and link. Before anything is sent the box
+asks: *Send 2 failed checks to Claude Code?* with the message's line count, its first lines, and a note when a log
+couldn't be read. `Enter` pastes it into the agent's input and presses Enter, like **Send to Agent…** with
+`Ctrl+Enter` ([Sending text to an agent](coding-agents.md#sending-text-to-an-agent)), then collapses the box; `Esc`
+keeps the box without sending. It isn't sent while the agent has a question open: answer it first.
+
+On Azure DevOps there is no log command, so erikterm reads the build's timeline and each failed task's log through
+`az devops invoke` (`--area build --resource timeline`, then `--resource logs`). When az doesn't hand a log out, that
+task (or the whole run) goes as its name and link, and the message and the question say so.
+
+The palette's **CI: Send Failures to Agent** does the same for the focused pane: it opens the box on the tab with the
+failures and asks. When checks fail while you look elsewhere, the *CI failed* toast has a **Send to agent** button
+beside **Open** if the pane runs an agent.
+
+An agent's own `git push` isn't a command the pane sees finish, so after a send the box polls every 30 seconds for
+twenty minutes while the failure still shows. The new run's checks then show up as running, and the box follows them
+as usual.
 
 ## Commits and issues
 

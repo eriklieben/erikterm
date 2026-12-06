@@ -29,7 +29,12 @@ internal sealed record CiBoxModel(IReadOnlyList<CiLine> Lines, string PrTab, CiM
     /// <summary>The lines that are rows (the selection moves through these), in order.</summary>
     public IEnumerable<CiLine> Rows => Lines.Where(l => l.Row is not null);
 
-    public static CiBoxModel Build(CiTrack t, int tab, bool agent, bool focused, DateTimeOffset now)
+    /// <summary>At most this many lines of the message show in the send question; the rest are "… N more lines".</summary>
+    public const int PreviewLines = 8;
+
+    /// <param name="agentName">The agent running in the pane, which <c>s</c> sends failures to; null: none, so no <c>s</c>.</param>
+    /// <param name="send">Failures on their way to that agent: the question shows instead of the tab.</param>
+    public static CiBoxModel Build(CiTrack t, int tab, bool agent, bool focused, DateTimeOffset now, string? agentName = null, CiSend? send = null)
     {
         var pr = t.Pr ?? new CiPr();
         string number = t.Provider.PrPrefix + pr.Number;
@@ -37,13 +42,45 @@ internal sealed record CiBoxModel(IReadOnlyList<CiLine> Lines, string PrTab, CiM
         string host = t.Provider.Host == CiHost.GitHub ? "GitHub" : "Azure DevOps";
         var checks = CiSummary.Of(pr.Checks);
         CiMark? prMark = pr.State == CiPrState.Merged ? CiMark.Pass : checks.Any ? checks.Mark : null;
-        var lines = tab == 1 ? BaseLines(t, pr, number, baseName, host, now) : PrLines(t, pr, number, host, agent, now);
-        if (focused)
+        List<CiLine> lines;
+        if (send is not null && ReferenceEquals(send.Track, t)) lines = SendLines(send, agentName ?? "the agent", focused);
+        else
         {
-            string open = t.Provider.Host == CiHost.GitHub ? "log in a split" : "open in browser";
-            lines.Add(new CiLine(CiLineKind.Hint, "←→|tab|Enter|" + open + "|o|browser" + (t.Following ? "|x|stop following" : "") + "|Esc|collapse"));
+            lines = tab == 1 ? BaseLines(t, pr, number, baseName, host, now) : PrLines(t, pr, number, host, agent, now);
+            if (focused)
+            {
+                string open = t.Provider.Host == CiHost.GitHub ? "log in a split" : "open in browser";
+                string sendKey = agentName is not null && CiFailures.Rows(t, tab, null).Count > 0 ? "|s|send to " + agentName : "";
+                lines.Add(new CiLine(CiLineKind.Hint, "←→|tab|Enter|" + open + "|o|browser" + sendKey + (t.Following ? "|x|stop following" : "") + "|Esc|collapse"));
+            }
         }
         return new CiBoxModel(lines, "PR " + number, prMark, baseName, t.Base?.Mark);
+    }
+
+    /// <summary>
+    /// The send question: what goes to whom and how many lines, a note when some logs couldn't be read, the message's
+    /// first lines, and Enter / Esc; while the logs are read, just that.
+    /// </summary>
+    private static List<CiLine> SendLines(CiSend send, string agentName, bool focused)
+    {
+        string what = CiFailures.What(send.Tab, send.Rows.Count);
+        var lines = new List<CiLine>();
+        if (send.Stage == CiSendStage.Reading)
+        {
+            lines.Add(new CiLine(CiLineKind.Title, $"Send {what} to {agentName}"));
+            lines.Add(new CiLine(CiLineKind.Sub, "reading the failed logs…"));
+            if (focused) lines.Add(new CiLine(CiLineKind.Hint, "Esc|cancel"));
+            return lines;
+        }
+        lines.Add(new CiLine(CiLineKind.Title, $"Send {what} to {agentName}?", Counted.Of(send.Lines, "line")));
+        if (send.Note is { } note) lines.Add(new CiLine(CiLineKind.Sub, note));
+        lines.Add(new CiLine(CiLineKind.Header, "MESSAGE"));
+        var preview = send.Message.Split('\n');
+        int shown = preview.Length > PreviewLines ? PreviewLines - 1 : preview.Length;
+        for (int i = 0; i < shown; i++) lines.Add(new CiLine(CiLineKind.Sub, preview[i]));
+        if (shown < preview.Length) lines.Add(new CiLine(CiLineKind.More, $"… {Counted.Of(preview.Length - shown, "more line")}"));
+        if (focused) lines.Add(new CiLine(CiLineKind.Hint, "Enter|send it and press Enter|Esc|cancel"));
+        return lines;
     }
 
     private static List<CiLine> PrLines(CiTrack t, CiPr pr, string number, string host, bool agent, DateTimeOffset now)
@@ -272,10 +309,12 @@ internal static class CiBox
     public static CiBoxModel ModelFor(DrawList dl, Theme th, AgentPane a, CiTrack t, int tab, bool agent, DateTimeOffset now)
     {
         var hits = a.CiHits;
-        var key = (t.Version, tab, now.ToUnixTimeSeconds(), agent, a.BoxFocused, Px(th), agent ? HashCode.Combine(a.PillText, a.AmountText, a.DoingText) : 0);
+        string? agentName = a.Definition?.Name;
+        var key = (t.Version, tab, now.ToUnixTimeSeconds(), agent, a.BoxFocused, Px(th),
+            HashCode.Combine(agent ? HashCode.Combine(a.PillText, a.AmountText, a.DoingText) : 0, agentName, a.CiSendVersion));
         if (hits.Model is not null && hits.Key == key && ReferenceEquals(hits.ModelTrack, t)) return hits.Model;
         hits.ModelTrack = t;
-        var model = CiBoxModel.Build(t, tab, agent, a.BoxFocused, now);
+        var model = CiBoxModel.Build(t, tab, agent, a.BoxFocused, now, agentName, a.CiSending);
         hits.Model = model;
         hits.Key = key;
         hits.Width = Measure(dl, th, a, model);
