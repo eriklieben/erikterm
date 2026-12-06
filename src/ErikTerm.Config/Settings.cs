@@ -17,6 +17,26 @@ public enum TmuxAgentPanes
     Split,
 }
 
+/// <summary>agent_waiting_glow: where a pane whose agent waits for you glows red.</summary>
+public enum AgentWaitingGlow
+{
+    /// <summary>In the pane's top-right corner, behind its status box.</summary>
+    Corner,
+    /// <summary>Along all four edges of the pane, and round its status box.</summary>
+    Edge,
+}
+
+/// <summary>agent_status_box: how a pane's agent status box starts out (the palette and the box itself change it).</summary>
+public enum AgentStatusBox
+{
+    /// <summary>The status dot and the amount spent, about one text row high.</summary>
+    Collapsed,
+    /// <summary>The state, what the agent is doing, and the amount with its context use.</summary>
+    Expanded,
+    /// <summary>No box: the tab dot, the waiting glow and the overview still show the state.</summary>
+    Hidden,
+}
+
 /// <summary>
 /// update_restart: when the erikterm binary changes on disk (a new version installed), Ask offers to restart into it
 /// with every shell kept running; Never doesn't (the palette's Restart erikterm (Keep Shells) still does it).
@@ -260,6 +280,10 @@ public sealed record Settings
 
     /// <summary>Detect coding agents (Claude Code, Codex, …) and show their state on tabs and panes.</summary>
     public bool AgentStatus { get; init; } = true;
+    /// <summary>How the status box in an agent pane's top-right corner starts out: collapsed, expanded or hidden.</summary>
+    public AgentStatusBox AgentStatusBox { get; init; } = AgentStatusBox.Collapsed;
+    /// <summary>Where a waiting agent's pane glows: its corner, or all round its edges.</summary>
+    public AgentWaitingGlow AgentWaitingGlow { get; init; } = AgentWaitingGlow.Corner;
     /// <summary>Desktop notification (notify-send) / toast when an agent waits or finishes out of sight.</summary>
     public bool AgentNotifications { get; init; } = true;
     /// <summary>Flash the window in the taskbar when an agent waits while the window is unfocused.</summary>

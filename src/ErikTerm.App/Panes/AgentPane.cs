@@ -63,31 +63,71 @@ internal sealed class AgentPane
     /// <summary>Snapshots of the working tree at each turn's start (Agents/WindowAgentTurns.cs).</summary>
     public readonly AgentTurns Turns = new();
 
-    // Badge (pill) and waiting rim, faded with the state.
+    // Corner box, faded with the state, and the waiting glow.
     public Tween Pill = new(0);
-    /// <summary>Where the pill was last drawn (empty while hidden): a click there opens the turn menu.</summary>
-    public RectF PillRect;
-    public Tween Rim = new(0);
+    /// <summary>Where the corner box was last drawn (empty while hidden): a click there folds or unfolds it.</summary>
+    public RectF BoxRect;
+    /// <summary>This pane's box was expanded (true) or collapsed (false) by hand; null follows agent_status_box.</summary>
+    public bool? BoxExpanded;
+    /// <summary>The waiting glow and the box's red: their fade in and out, and what was last drawn (Ui/AgentGlow.cs).</summary>
+    public ErikTerm.App.Ui.GlowState Glow;
 
     // Cached strings for drawing (rebuilt when the state or usage changes, never per frame).
     public string PillText = "", UsageText = "";
+    /// <summary><see cref="PillText"/> in two parts, "Claude · " and "needs permission": the box colours the state.</summary>
+    public string PillLead = "", PillStateText = "";
+    /// <summary>The box's texts: "$1,732" (or "~$0.42", "12 req"), "46% ctx", and what the agent is doing; "" when unknown.</summary>
+    public string AmountText = "", ContextText = "", DoingText = "";
     public AgentState PillState;
     public string? PillKind;
     public AgentUsage? PillUsage;
+    private string? _pillMessage, _pillTitle;
+
+    /// <summary>The longest <see cref="DoingText"/>, in characters: the box stays a corner, not a banner.</summary>
+    public const int DoingMaxChars = 48;
 
     public AgentState State => Tracker.State;
     public bool Active => Definition is not null || Tracker.State != AgentState.None;
     public string Name => Definition?.Name ?? "Agent";
 
-    /// <summary>Text for the pill: "Claude · waiting" (or "· needs permission"), rebuilt only on change.</summary>
+    /// <summary>Texts for the pill and the box: "Claude · waiting" (or "· needs permission"), rebuilt only on change.</summary>
     public void RefreshText()
     {
         var s = Tracker.State;
-        if (s == PillState && Tracker.Kind == PillKind && ReferenceEquals(Usage, PillUsage) && PillText.Length > 0) return;
+        if (s == PillState && Tracker.Kind == PillKind && ReferenceEquals(Usage, PillUsage) && ReferenceEquals(Tracker.Message, _pillMessage)
+            && ReferenceEquals(Title, _pillTitle) && PillText.Length > 0) return;
         PillState = s;
         PillKind = Tracker.Kind;
         PillUsage = Usage;
-        PillText = $"{Name} · {AgentStateText.Describe(s, Tracker.Kind)}";
-        UsageText = Usage is null ? "" : string.Join(" · ", new[] { Usage.Amount(), AgentUsage.Context(Usage.ContextPercent ?? Usage.ContextFraction * 100) }.Where(x => x is not null));
+        _pillMessage = Tracker.Message;
+        _pillTitle = Title;
+        PillLead = $"{Name} · ";
+        PillStateText = AgentStateText.Describe(s, Tracker.Kind);
+        PillText = PillLead + PillStateText;
+        AmountText = Usage?.Amount() ?? "";
+        ContextText = Usage is null ? "" : AgentUsage.Context(Usage.ContextPercent ?? Usage.ContextFraction * 100) ?? "";
+        UsageText = AmountText.Length > 0 && ContextText.Length > 0 ? $"{AmountText} · {ContextText}" : AmountText + ContextText;
+        DoingText = Shorten(Tracker.Message ?? (Definition is { } def ? TitleTask(Title, def) : null), DoingMaxChars);
+    }
+
+    /// <summary>
+    /// The task an agent put in the terminal title, without its state glyph: "✳ Fix the parser" → "Fix the parser". Null
+    /// when the title holds none (empty, "erikterm", or only the agent's own name or command).
+    /// </summary>
+    public static string? TitleTask(string? title, AgentDefinition def)
+    {
+        if (title is null or "" or "erikterm") return null;
+        var t = title.AsSpan();
+        if (AgentTitle.Parse(title) != AgentState.None) t = t[1..].TrimStart();
+        if (t.IsEmpty || t.Equals(def.Name, StringComparison.OrdinalIgnoreCase) || t.Equals(def.Commands[0], StringComparison.Ordinal)) return null;
+        return t.ToString();
+    }
+
+    /// <summary>One line of at most <paramref name="max"/> characters, cut with "…"; "" for null or blank.</summary>
+    public static string Shorten(string? text, int max)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return "";
+        string line = text.ReplaceLineEndings(" ").Trim();
+        return line.Length <= max ? line : string.Concat(line.AsSpan(0, max - 1).TrimEnd(), "…");
     }
 }

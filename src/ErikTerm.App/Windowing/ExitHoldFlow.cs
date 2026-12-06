@@ -44,12 +44,16 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
         return true;
     }
 
-    /// <summary>Height of a held pane's exit bar (0 when not held, or when the pane is too small to give up rows).</summary>
+    /// <summary>
+    /// The room a held pane's exit bar takes off its rows: the bar and a gap above it as wide as the window's bottom
+    /// padding (at least <see cref="InfoBar.MinGap"/>), like the other bars (<see cref="InfoBar.Reserve"/>). 0 when not
+    /// held, or when the pane is too small to give up rows.
+    /// </summary>
     public int BarHeightFor(Pane pane, RectI r, int strip)
     {
         if (!pane.Held) return 0;
         var theme = window.Theme;
-        int h = (int)MathF.Round(InfoBar.Height(theme) + theme.S(8));
+        int h = InfoBar.Reserve(theme, window.ScaledPadding().Bottom);
         return h * 3 > r.H - strip ? 0 : h; // a tiny pane keeps its rows; the bar covers its bottom instead
     }
 
@@ -200,9 +204,11 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
             if (pane.ExitBar is not { } bar || !bar.IsVisible(now)) continue;
             AdoptBar(pane);
             var r = pane.Rect.Value(now);
+            // On the pane's bottom edge, which has the window's padding (or the gap to a neighbour) below it; the gap
+            // above it, to the rows, is in BarHeightFor.
             float h = InfoBar.Height(theme), inset = theme.S(4);
             float bottom = r.Bottom - pane.StripPx;
-            bar.Draw(dl, theme, new RectF(r.X + inset, MathF.Round(bottom - h - inset), MathF.Max(0, r.W - 2 * inset), h), fromTop: false, now);
+            bar.Draw(dl, theme, new RectF(r.X + inset, MathF.Round(bottom - h), MathF.Max(0, r.W - 2 * inset), h), fromTop: false, now);
         }
     }
 

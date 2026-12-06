@@ -35,6 +35,7 @@ public sealed class AgentStatusTracker
     private AgentReport? _notification;  // latest notification-derived Waiting
     private AgentReport? _osc;           // current OSC 7501 summary (kept apart so a hook can't erase it)
     private AgentState _raw = AgentState.None;
+    private AgentState _messageState = AgentState.None; // the raw state Message was reported for
     private AgentState _pending = AgentState.None;
     private long _pendingSince, _workSince;
     private bool _unseen;
@@ -44,6 +45,7 @@ public sealed class AgentStatusTracker
     public AgentState Raw => _raw;
     public AgentSource Source { get; private set; } = AgentSource.Activity;
     public long Since { get; private set; }
+    /// <summary>The latest message reported for the current state; cleared when the state it came with ends.</summary>
     public string? Message { get; private set; }
     public string? Kind { get; private set; }
     public int? Progress { get; private set; }
@@ -134,9 +136,14 @@ public sealed class AgentStatusTracker
 
     private void ApplyDetails(AgentReport? report, AgentState raw)
     {
+        if (report is { Message: { } m })
+        {
+            Message = m;
+            _messageState = raw;
+        }
+        else if (raw != _messageState) Message = null; // e.g. "trust this folder" outliving the prompt it came with
         if (report is { } r)
         {
-            if (r.Message is not null) Message = r.Message;
             Kind = r.Kind;
             Progress = r.Progress;
         }

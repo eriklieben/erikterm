@@ -17,7 +17,7 @@ internal interface IAgentPane : IPaneView, IPaneAgentStatus
     Selection? Selection { get; }
     /// <summary>The agent-team teammate this pane is, or null.</summary>
     Teammate? Teammate { get; }
-    /// <summary>The pane's rectangle right now (animating with the layout): where the pill and the rim draw.</summary>
+    /// <summary>The pane's rectangle right now (animating with the layout): where the corner box and the glow draw.</summary>
     RectF AgentBounds(long now);
     /// <summary>The foreground program's name, or null when it isn't known.</summary>
     string? ForegroundName { get; }
@@ -49,10 +49,8 @@ internal interface IAgentWindow<TPane> : IWindowPanes<TPane>, IWindowChrome, ITa
     /// <summary>The window is the app's focused one (the last focused one while another application has focus).</summary>
     bool IsCurrentWindow { get; }
     bool TabBarShown { get; }
-    /// <summary>The window's size in pixels: the waiting rim stays inside it.</summary>
-    (int Width, int Height) PixelSize { get; }
-    /// <summary>The zoom badge is showing in the top-right corner, where the pill would go.</summary>
-    bool ZoomBadgeShown(long now);
+    /// <summary>Where the panes are laid out, and that with the window padding around it: the corner box reaches the window's edge.</summary>
+    PaneArea PaneArea { get; }
     int? ActiveTabId { get; }
     int TabId(int tabIndex);
     /// <summary>Stores a tab's combined agent state; a change refreshes its title and redraws.</summary>
@@ -81,6 +79,8 @@ internal interface IAgentProcess<TPane> where TPane : class
     int WindowCount { get; }
     /// <summary>Agent spending per day and the usage windows (Agents/AgentUsageBook.cs).</summary>
     AgentUsageBook Usage { get; }
+    /// <summary>Show or Hide hid (true) or showed (false) the agent status boxes this session; null follows agent_status_box.</summary>
+    bool? AgentBoxesHidden { get; set; }
     /// <summary>Clicked notifications: focuses their panes, wherever they are now.</summary>
     void DrainAgentFocusRequests();
     /// <summary>Every window's agents, most urgent first.</summary>

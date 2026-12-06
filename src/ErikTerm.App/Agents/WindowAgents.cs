@@ -17,7 +17,7 @@ namespace ErikTerm.App.Agents;
 /// picked up when the terminal's signal version moved, and the agent's screen rules run only when the content
 /// changed. <see cref="AgentStatusTracker"/> turns that into waiting / working / done / idle; transitions post
 /// notifications (the notification bar, the desktop: NotificationCenter via Host/ProcessNotifications.cs) and flash the taskbar.
-/// Drawing: tab dots (TabBar), the pane pill and the waiting rim (<see cref="AgentBadge"/>), the overview
+/// Drawing: tab dots (TabBar), the corner box (<see cref="AgentCornerBox"/>) and the waiting glow (<see cref="AgentGlow"/>), the overview
 /// (<see cref="AgentsOverlay{TPane}"/>, which lists every window's agents via Host/ProcessPanes.cs). The taskbar flash is per
 /// window; notifications are the process's (Host/ProcessNotifications.cs). Nothing here is saved with the session.
 /// <para>
@@ -40,12 +40,16 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     private readonly AgentUsageOverlay _usage = new();
     private readonly AgentSessionTracker _sessions = new(AgentSessionLookup.ForThisMachine().Find);
     private readonly List<TerminalNotification> _notifyScratch = [];
-    private long _tickAt, _pulseAt, _overlayRefreshAt;
-    private bool _pulse, _anyAgents, _windowFocused = true, _wereEnabled = true;
+    private readonly GlowTexture _cornerGlow = new(AgentGlow.FillCorner);
+    private readonly GlowTexture _edgeSheen = new(AgentEdgeGlow.FillSheen), _edgeWash = new(AgentEdgeGlow.FillWash);
+    private long _tickAt, _pulseAt, _glowAt, _overlayRefreshAt;
+    private bool _pulse, _glow, _anyAgents, _windowFocused = true, _wereEnabled = true, _boxesDrawn;
+    /// <summary>The pane whose corner box the mouse is on, or -1: that box is solid even over text.</summary>
+    private int _hoverBox = -1;
 
     private static long Now => Environment.TickCount64;
 
-    /// <summary>Some pane runs an agent: the corner may hold a pill.</summary>
+    /// <summary>Some pane runs an agent: the corner may hold a status box.</summary>
     public bool AnyAgents => _anyAgents;
 
     /// <summary>A pane's agent started a turn (idle, done or unknown to working): Agents/WindowAgentTurns.cs records the files.</summary>
@@ -110,6 +114,11 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             _pulseAt = now + PulseFrameMs;
             window.Redraw();
         }
+        if (_glow && now >= _glowAt)
+        {
+            _glowAt = now + AgentGlow.FrameMs; // the glow breathes at about 30 fps, only while one shows
+            window.Redraw();
+        }
         if (OverlayOpen && now >= _overlayRefreshAt)
         {
             _overlayRefreshAt = now + 500;
@@ -122,7 +131,8 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     {
         _tickAt = now + TickMs;
         window.SyncTabs();
-        bool any = false, pulse = false;
+        bool any = false, pulse = false, glow = false;
+        bool breathes = window.Theme.AnimationMs > 0;
         int activeTab = window.ActiveTabIndex;
         for (int t = 0; t < window.TabCount; t++)
         {
@@ -138,11 +148,13 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
                 if (AgentStateText.Urgency(s) > AgentStateText.Urgency(tabState)) tabState = s;
                 any |= pane.AgentActive;
                 if (s == AgentState.Working && (active && (window.Zoomed is null || pane == window.Zoomed) || window.TabBarShown)) pulse = true;
+                if (breathes && s == AgentState.Waiting && active && (window.Zoomed is null || pane == window.Zoomed)) glow = true;
             }
             window.ShowTabAgentState(t, tabState);
         }
         _anyAgents = any;
         _pulse = pulse;
+        _glow = glow;
     }
 
     /// <summary>Hook from the event loop: wake for the next poll while agents run, or the next pulse frame.</summary>
@@ -151,6 +163,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         if (!process.Settings.AgentStatus) return int.MaxValue;
         int ms = int.MaxValue;
         if (_pulse) ms = (int)Math.Max(1, _pulseAt - now);
+        if (_glow) ms = (int)Math.Min(ms, Math.Max(1, _glowAt - now));
         if (_anyAgents) ms = (int)Math.Min(ms, Math.Max(1, _tickAt - now));
         return ms;
     }
@@ -162,39 +175,189 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         if (!_anyAgents) return false;
 #pragma warning disable S3267 // IsAnimating runs every frame: no LINQ iterator or closure here.
         foreach (var p in window.Layout.LeafList)
-            if (p.Agent.Pill.IsAnimating(now) || p.Agent.Rim.IsAnimating(now)) return true;
+            if (p.Agent.Pill.IsAnimating(now) || p.Agent.Glow.FadingAt(now)) return true; // the glow fades in and out at the display's rate
 #pragma warning restore S3267
         return false;
     }
 
-    /// <summary>Hook from DrawOverlays, above the panes: pills and waiting rims of the visible panes.</summary>
+    /// <summary>Hook from DrawOverlays, above the panes: the corner boxes of the visible panes.</summary>
     public void DrawBadges(DrawList dl, long now)
     {
-        if (!_anyAgents || !process.Settings.AgentStatus) return;
-        var (w, h) = window.PixelSize;
-        var bounds = new RectF(0, 0, w, h);
+        if (!_anyAgents || !process.Settings.AgentStatus)
+        {
+            if (_boxesDrawn) ForgetBoxes();
+            return;
+        }
+        _boxesDrawn = true;
+        bool hidden = BoxesHidden;
         foreach (var pane in window.VisiblePanes())
         {
             var a = pane.Agent;
-            a.PillRect = default;
+            a.BoxRect = default;
             if (!a.Active && a.Pill.Value(now) <= 0.002f) continue;
             var r = pane.AgentBounds(now);
-            AgentBadge.Rim(dl, window.Theme, a, r, bounds, now);
-            a.PillRect = AgentBadge.Pill(dl, window.Theme, a, r, window.ZoomBadgeShown(now), now);
+            DrawBox(dl, pane, r, hidden, now);
         }
+    }
+
+    /// <summary>A pane's corner box as drawn this frame: its shape, the text box and its surface.</summary>
+    private readonly record struct BoxGeometry(AgentBoxShape Shape, RectF Box, BoxSurface Surface);
+
+    private BoxGeometry Geometry(DrawList dl, TPane pane, RectF r, bool hidden, long now)
+    {
+        var a = pane.Agent;
+        var th = window.Theme;
+        var shape = AgentCornerBox.ShapeFor(hidden, AgentCornerBox.IsExpanded(a.BoxExpanded, process.Settings.AgentStatusBox), r, th);
+        var area = window.PaneArea;
+        var box = AgentCornerBox.Bounds(dl, th, a, r, shape, now);
+        var surface = box.W > 0 ? AgentCornerBox.Surface(box, r, in area) : default;
+        return new BoxGeometry(shape, box, surface);
+    }
+
+    /// <summary>
+    /// Hook from DrawPanes, before the panes: each waiting pane's glow, under the cells so the text stays on top. In
+    /// the corner behind the box (agent_waiting_glow = "corner"), or all round the pane (<see cref="AgentEdgeGlow"/>).
+    /// Dithered textures, drawn pixel for pixel and tinted.
+    /// </summary>
+    public void DrawGlows(DrawList dl, long now)
+    {
+        if (!_anyAgents || !process.Settings.AgentStatus) return;
+        var th = window.Theme;
+        bool edge = EdgeGlow, hidden = BoxesHidden;
+        float low = edge ? AgentEdgeGlow.Low : AgentGlow.Low;
+        var area = window.PaneArea;
+        foreach (var pane in window.VisiblePanes())
+        {
+            var a = pane.Agent;
+            var look = AgentGlow.Step(ref a.Glow, a.State == AgentState.Waiting, now, th.AnimationMs, low, wave: edge);
+            if (look.Gone) continue;
+            var r = pane.AgentBounds(now);
+            if (edge) DrawEdgeGlow(dl, AgentEdgeGlow.DepthFor(r, AgentEdgeGlow.Outer(r, in area)), AgentEdgeGlow.Outer(r, in area, behindBars: true), in look);
+            else DrawCornerGlow(dl, r, Geometry(dl, pane, r, hidden, now).Surface.Rect, AgentEdgeGlow.Outer(r, in area), look.Sheen);
+        }
+    }
+
+    /// <summary>
+    /// The corner glow: its texture centred on the box's current surface, pixel for pixel, clipped to what the pane
+    /// owns (its half of a split's gap).
+    /// </summary>
+    private void DrawCornerGlow(DrawList dl, RectF r, RectF surface, RectF outer, float glow)
+    {
+        var th = window.Theme;
+        var at = AgentGlow.Place(surface, r, th);
+        nint texture = _cornerGlow.Get(dl.Renderer, (int)at.W, (int)at.H);
+        dl.PushClip(outer);
+        dl.Image(texture, new QuadCorners(at.X, at.Y, at.Right, at.Bottom), new QuadUv(0, 0, 1, 1), th.Danger,
+            AgentGlow.CornerPeak * glow, Sdl.SCALEMODE_NEAREST);
+        dl.PopClip();
+    }
+
+    private bool EdgeGlow => process.Settings.AgentWaitingGlow == ErikTerm.Config.AgentWaitingGlow.Edge;
+
+    /// <summary>
+    /// The edge glow: all round what the pane owns, behind any notification bar, the wash (built at rest for depth
+    /// <paramref name="d"/>, the same with or without a bar, drawn at the spread) and the sheen over it, each a 9-slice
+    /// of one texture.
+    /// </summary>
+    private void DrawEdgeGlow(DrawList dl, int d, RectF outer, in GlowLook look)
+    {
+        var th = window.Theme;
+        int sheen = Math.Max(4, (int)MathF.Round(d * AgentGlow.SheenWidth));
+        int ws = AgentEdgeGlow.TextureSize(d), ss = AgentEdgeGlow.TextureSize(sheen);
+        AgentEdgeGlow.Draw(dl, _edgeWash.Get(dl.Renderer, ws, ws), outer, (int)MathF.Round(d * look.Spread), d,
+            AgentGlow.WashColor(th), AgentGlow.WashPeak * look.Wash);
+        AgentEdgeGlow.Draw(dl, _edgeSheen.Get(dl.Renderer, ss, ss), outer, sheen, sheen, th.Danger, AgentGlow.SheenPeak * look.Sheen);
+    }
+
+    /// <summary>Frees the glows' textures: the window's renderer is about to go.</summary>
+    public void ReleaseTextures()
+    {
+        _cornerGlow.Dispose();
+        _edgeSheen.Dispose();
+        _edgeWash.Dispose();
+    }
+
+    /// <summary>
+    /// The corner box of one pane (<paramref name="r"/>, animating), red while its agent waits and fading back with the
+    /// glow behind it (<see cref="DrawGlows"/>).
+    /// </summary>
+    private void DrawBox(DrawList dl, TPane pane, RectF r, bool hidden, long now)
+    {
+        var a = pane.Agent;
+        var th = window.Theme;
+        var (shape, box, surface) = Geometry(dl, pane, r, hidden, now);
+        if (box.W <= 0) return;
+        a.BoxRect = surface.Rect; // clicks and hover take the padding part too
+        bool covers;
+        lock (gate)
+        {
+            var t = pane.Term;
+            var cells = AgentCornerBox.CellsUnder(box, r, dl.Fonts.CellWidth, dl.Fonts.CellHeight, t.Columns, t.Rows);
+            covers = AgentCornerBox.CoversText(t, in cells);
+        }
+        float opacity = AgentCornerBox.Opacity(covers, pane.Id == _hoverBox);
+        var frame = new AgentCornerBox.BoxFrame(box, surface, shape, opacity, a.Glow.Red); // fades with the glow (DrawGlows)
+        AgentCornerBox.Draw(dl, th, a, frame, now);
+    }
+
+    /// <summary>No box is drawn any more (agent_status off, or no agents left): none can be clicked.</summary>
+    private void ForgetBoxes()
+    {
+        _boxesDrawn = false;
+        _hoverBox = -1;
+        foreach (var pane in window.VisiblePanes()) pane.Agent.BoxRect = default;
+    }
+
+    // ---- The corner box ---------------------------------------------------------------------------
+
+    /// <summary>The boxes are hidden: by Show or Hide this session, else by agent_status_box.</summary>
+    public bool BoxesHidden => AgentCornerBox.IsHidden(process.AgentBoxesHidden, process.Settings.AgentStatusBox);
+
+    /// <summary>The visible pane whose box is at (x, y), or null.</summary>
+    public TPane? BoxAt(float x, float y)
+    {
+        foreach (var pane in window.VisiblePanes())
+            if (pane.Agent.BoxRect.W > 0 && pane.Agent.BoxRect.Contains(x, y)) return pane;
+        return null;
+    }
+
+    /// <summary>Hook from OnMouseMove: true while the mouse is on a box (it turns solid there, and is a button).</summary>
+    public bool BoxMouseMove(float x, float y)
+    {
+        int over = BoxAt(x, y)?.Id ?? -1;
+        if (over != _hoverBox)
+        {
+            _hoverBox = over;
+            window.Redraw();
+        }
+        return over >= 0;
+    }
+
+    /// <summary>ToggleAgentStatus, or a click on the box: expands or collapses the pane's box (and shows the boxes if hidden).</summary>
+    public void ToggleBox(TPane pane)
+    {
+        var a = pane.Agent;
+        if (BoxesHidden)
+        {
+            process.AgentBoxesHidden = false;
+            a.BoxExpanded = true;
+        }
+        else a.BoxExpanded = !AgentCornerBox.IsExpanded(a.BoxExpanded, process.Settings.AgentStatusBox);
+        window.Redraw();
+    }
+
+    /// <summary>ToggleAgentStatusShown: hides or shows every pane's box, in every window, until erikterm quits.</summary>
+    public void ToggleBoxesShown()
+    {
+        process.AgentBoxesHidden = !BoxesHidden;
+        window.Redraw();
     }
 
     /// <summary>Hook from RefreshTabTitles: an agent's name (and the task it put in the title) instead of "claude".</summary>
     public string TabLabel(TPane pane, string label)
     {
         if (!process.Settings.AgentStatus || pane.Agent.Definition is not { } def) return label;
-        string title = pane.Term.Title;
-        if (title is "" or "erikterm") return def.Name;
-        // Claude Code: "✳ Fix the parser" / "◐ Fix the parser" → "Claude: Fix the parser".
-        var t = title.AsSpan();
-        if (AgentTitle.Parse(title) != AgentState.None) t = t[1..].TrimStart();
-        if (t.IsEmpty || t.Equals(def.Name, StringComparison.OrdinalIgnoreCase) || t.Equals(def.Commands[0], StringComparison.Ordinal)) return def.Name;
-        return $"{def.Name}: {t}";
+        return AgentPane.TitleTask(pane.Term.Title, def) is { } task ? $"{def.Name}: {task}" : def.Name;
     }
 
     // ---- Polling ----------------------------------------------------------------------------------
@@ -345,12 +508,9 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     {
         var a = pane.Agent;
         var s = a.State;
-        bool focused = pane == window.Focused && window.IsFocused;
-        float pill = s is AgentState.Working or AgentState.Waiting or AgentState.Done || s == AgentState.Idle && !focused ? 1 : 0;
+        float pill = s == AgentState.None ? 0 : 1; // the box shows while there is an agent, idle and focused included: its amount stays in view
 #pragma warning disable S1244 // Target only ever holds the 0 or 1 set here, so exact comparison is the point.
         if (a.Pill.Target != pill) a.Pill.Set(pill, now, pill > 0 ? ms * 0.8f : ms * 2.5f);
-        float rim = s == AgentState.Waiting ? 1 : 0;
-        if (a.Rim.Target != rim) a.Rim.Set(rim, now, ms);
 #pragma warning restore S1244
         if (s != AgentState.None) a.RefreshText();
     }
@@ -358,7 +518,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     private void Disable(long now)
     {
         _wereEnabled = false;
-        _anyAgents = _pulse = false;
+        _anyAgents = _pulse = _glow = false;
         for (int t = 0; t < window.TabCount; t++)
         {
             window.ClearTabAgentState(t);
@@ -370,7 +530,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
                 lock (gate) { p.Term.ProgramStatusEnabled = false; p.Term.ClearProgramStatus(transientOnly: false); }
                 p.Agent.Pgid = -2;
                 p.Agent.Pill.Snap(0);
-                p.Agent.Rim.Snap(0);
+                p.Agent.Glow = default;
             }
         }
         CloseOverlay(now);
@@ -600,6 +760,8 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     {
         add("Agents", "Agents…", Icons.Sparkle, "AgentsOverview", () => process.Settings.AgentStatus);
         add("Agents", "Agent Usage", Icons.Graph, "AgentUsage", null);
+        add("Agents", "Agent Status: Expand or Collapse", Icons.ChevronDown, "ToggleAgentStatus", () => process.Settings.AgentStatus && window.Focused.Agent.Active);
+        add("Agents", "Agent Status: Show or Hide", Icons.Eye, "ToggleAgentStatusShown", () => process.Settings.AgentStatus);
     }
 
     // ---- IPC ------------------------------------------------------------------------------------

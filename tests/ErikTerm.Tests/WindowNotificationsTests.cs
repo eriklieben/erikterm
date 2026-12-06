@@ -51,6 +51,8 @@ public class WindowNotificationsTests
         public string[] ShortcutFor(ActionSpec action) => [];
         public void CollectFinishedCommands(List<FinishedCommandNotice> into, long now) { into.AddRange(Found); Found.Clear(); }
         public void DeliverFinishedCommand(int tabIndex, int paneId, string title, string body, long now) => Delivered.Add((tabIndex, paneId, title));
+        public Padding Padding { get; set; } = new(10, 10, 10, 10);
+        public bool TabLine { get; set; }
     }
 
     private readonly FakeProcess _process = new();
@@ -189,7 +191,79 @@ public class WindowNotificationsTests
 
         // Assert
         await Assert.That(_sut.ReserveTop).IsEqualTo(0);
-        await Assert.That(_sut.ReserveBottom).IsEqualTo(InfoBar.Reserve(_window.Theme));
+        await Assert.That(_sut.ReserveBottom).IsEqualTo(InfoBar.Reserve(_window.Theme, 10));
+    }
+
+    [Test]
+    public async Task ATopBarKeepsAsMuchSpaceBelowItAsThePaddingAboveIt()
+    {
+        // Arrange: 15 px of padding above the bar.
+        _window.Padding = new Padding(10, 15, 10, 10);
+        Post(HerePane, "mine", T0);
+
+        // Act
+        _sut.Tick(T0 + 1);
+
+        // Assert
+        await Assert.That(_sut.ReserveTop).IsEqualTo((int)MathF.Round(InfoBar.Height(_window.Theme)) + 15);
+    }
+
+    [Test]
+    public async Task UnderTheTabBarsLineATopBarHasTheSameGapAboveItAsBelowIt()
+    {
+        // Arrange: 15 px of padding, the tab bar (and its hairline) shown.
+        _window.Padding = new Padding(10, 15, 10, 10);
+        _window.TabLine = true;
+        Post(HerePane, "mine", T0);
+
+        // Act
+        _sut.Tick(T0 + 1);
+        int above = TabBar.BelowLine(_window.Theme) + (_sut.ReserveTop - InfoBar.Reserve(_window.Theme, 15));
+
+        // Assert: from the line's bottom to the bar 15 px, as from the bar to the panes.
+        await Assert.That(above).IsEqualTo(15);
+    }
+
+    [Test]
+    public async Task WithoutABarTheTabBarsLineTakesNoExtraRoom()
+    {
+        // Arrange
+        _window.TabLine = true;
+
+        // Act
+        _sut.Tick(T0 + 1);
+
+        // Assert
+        await Assert.That(_sut.ReserveTop).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ABottomBarKeepsAsMuchSpaceAboveItAsThePaddingBelowIt()
+    {
+        // Arrange: 12 px of padding below the bar.
+        _process.Settings = new Settings { NotificationBarPosition = "bottom" };
+        _window.Padding = new Padding(10, 10, 10, 12);
+        Post(HerePane, "mine", T0);
+
+        // Act
+        _sut.Tick(T0 + 1);
+
+        // Assert
+        await Assert.That(_sut.ReserveBottom).IsEqualTo((int)MathF.Round(InfoBar.Height(_window.Theme)) + 12);
+    }
+
+    [Test]
+    [Arguments(0, 6)]
+    [Arguments(2, 6)]
+    [Arguments(10, 10)]
+    [Arguments(24, 24)]
+    public async Task TheGapAfterABarFollowsThePaddingButNeverTouchesTheText(int padding, int expected)
+    {
+        // Act
+        int gap = InfoBar.Gap(_window.Theme, padding);
+
+        // Assert
+        await Assert.That(gap).IsEqualTo(expected);
     }
 
     [Test]
@@ -203,7 +277,7 @@ public class WindowNotificationsTests
 
         // Assert
         await Assert.That(_infoBar.Current?.Text).IsEqualTo("make wants to send desktop notifications");
-        await Assert.That(_sut.ReserveTop).IsEqualTo(2 * InfoBar.Reserve(_window.Theme));
+        await Assert.That(_sut.ReserveTop).IsEqualTo(2 * InfoBar.Reserve(_window.Theme, 10));
     }
 
     [Test]

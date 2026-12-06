@@ -144,7 +144,7 @@ internal sealed class ActionDispatcher(
             case "NewTabWithProfile" or "SplitHorizontalWithProfile" or "SplitVerticalWithProfile" or "SwitchPaneProfile":
                 window.RunProfileAction(name, arg.Trim('\'', '"').Trim()); // a profile name may hold a comma (WindowFeatures/WindowProfiles.cs)
                 break;
-            case "AgentsOverview" or "AgentUsage" or "SendToAgent": window.RunAgentAction(name); break; // Agents/WindowAgents.cs
+            case "AgentsOverview" or "AgentUsage" or "SendToAgent" or "ToggleAgentStatus" or "ToggleAgentStatusShown": window.RunAgentAction(name); break; // Agents/WindowAgents.cs
             case "NewAgentWorktree" or "ShowWorktrees" or "FinishWorktree" or "CleanUpWorktrees": window.RunWorktreeAction(name); break; // Worktrees/WindowWorktrees.cs
             case "CompareWithMain": window.OpenReview(firstArg == "Pick"); break; // WindowFeatures/WindowReview.cs
             case "ToggleAgentPane": window.RunTeammateToggle(firstArg); break; // Teammates/WindowTeammates.cs
