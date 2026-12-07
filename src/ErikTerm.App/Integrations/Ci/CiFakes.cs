@@ -14,6 +14,19 @@ internal sealed class CiNameOnly(CiHost host) : ICiProvider
     /// <summary>A made-up log for each row (the screenshots' send to the agent).</summary>
     public CiFailureLogs FailureLogs(in CiQuery q, IReadOnlyList<CiRow> rows) =>
         new([.. rows.Select(r => new CiJobLog(r.Name, CiFakes.Log(r.Name), r.Url))]);
+
+    public CiMergeHow? MergeHow(in CiQuery q, ErikTerm.Config.PrMergeMethod setting, out string? error)
+    {
+        error = null;
+        return host == CiHost.GitHub ? CiMergeHow.Squash : CiMergeHow.Default;
+    }
+
+    public string[] MergeArgv(in CiQuery q, int pr, CiMergeHow how, string? head) =>
+        host == CiHost.GitHub ? ["gh", "pr", "merge", pr.ToString(System.Globalization.CultureInfo.InvariantCulture), "--squash"]
+            : ["az", "repos", "pr", "update", "--id", pr.ToString(System.Globalization.CultureInfo.InvariantCulture), "--status", "completed"];
+
+    /// <summary>Made-up states never merge.</summary>
+    public string? Merge(in CiQuery q, string[] argv) => "a made-up pull request can't merge";
 }
 
 /// <summary>

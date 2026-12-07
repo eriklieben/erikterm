@@ -1025,6 +1025,7 @@ public class WindowAgentsTests
             agent.SetCiSending(new CiSend { Track = track, Rows = rows, Tab = tab });
         }
         public void ConfirmSend(CiTrack track, AgentPane agent) => Calls.Add("confirm");
+        public void ToggleWatch(CiTrack track, AgentPane agent) => Calls.Add("watch");
     }
 
     private RecordedCiActions GiveCi(string state)

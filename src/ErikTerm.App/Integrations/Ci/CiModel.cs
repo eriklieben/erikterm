@@ -12,6 +12,14 @@ internal enum CiMark : byte { Queued, Running, Waiting, Pass, Fail, Skipped }
 /// <summary>A pull request's state: open (Azure DevOps "active"), merged ("completed") or closed ("abandoned").</summary>
 internal enum CiPrState : byte { Open, Merged, Closed }
 
+/// <summary>
+/// Whether the host would merge the PR now: <see cref="Clean"/> yes; <see cref="Blocked"/> not yet (a review, a rule, a
+/// draft); <see cref="Behind"/> the base branch moved on and the repository wants the branch up to date first;
+/// <see cref="Conflicts"/> it can't merge without resolving them; <see cref="Unknown"/> not worked out yet (GitHub
+/// computes it on request).
+/// </summary>
+internal enum CiMergeable : byte { Unknown, Clean, Blocked, Behind, Conflicts }
+
 /// <summary>How a fetch went: an answer, nothing there, or why there's no answer.</summary>
 internal enum CiOutcome : byte { Ok, NotFound, Offline, SignedOut, NoExtension, RateLimited, TimedOut, Failed }
 
@@ -49,6 +57,11 @@ internal sealed record CiPr
     public string? MergeCommit { get; init; }
     public DateTimeOffset? MergedAt { get; init; }
     public bool Draft { get; init; }
+    /// <summary>The commit at the PR's head, which its checks ran on (null when the host didn't say).</summary>
+    public string? HeadCommit { get; init; }
+    public CiMergeable Mergeable { get; init; }
+    /// <summary>What holds a <see cref="CiMergeable.Blocked"/> PR back, in a few words ("review required"), when known.</summary>
+    public string? BlockedBy { get; init; }
     public IReadOnlyList<CiRow> Checks { get; init; } = [];
     public IReadOnlyList<CiRow> Policies { get; init; } = [];
     public CiRow? Reviews { get; init; }
@@ -61,6 +74,7 @@ internal sealed record CiPr
 
     public bool Equivalent(CiPr? o) => o is not null && Number == o.Number && Title == o.Title && State == o.State && Head == o.Head
         && Base == o.Base && MergeCommit == o.MergeCommit && Draft == o.Draft && Reviews == o.Reviews
+        && HeadCommit == o.HeadCommit && Mergeable == o.Mergeable && BlockedBy == o.BlockedBy
         && Checks.SequenceEqual(o.Checks) && Policies.SequenceEqual(o.Policies);
 }
 

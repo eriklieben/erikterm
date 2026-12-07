@@ -85,6 +85,7 @@ public class WindowCiScanTests : IDisposable
     private FakeFeatureWindow _window = null!;
     private readonly BackgroundJobs _jobs = new(() => { });
     private WindowCi _ci = null!;
+    private readonly InfoBar InfoBar = new();
     private long _now = 1_000_000;
 
     private void Open(Settings? settings = null)
@@ -93,7 +94,7 @@ public class WindowCiScanTests : IDisposable
         var tracks = new PaneTracks();
         var launches = new WindowLaunches(_window, _window, null!);
         var github = new WindowGitHub(_window, _jobs, tracks, launches, new Lock());
-        _ci = new WindowCi(_window, _window, _jobs, tracks, launches, github, new Lock());
+        _ci = new WindowCi(_window, _window, _jobs, tracks, launches, github, InfoBar, new Lock());
     }
 
     public void Dispose()
@@ -138,7 +139,22 @@ public class WindowCiScanTests : IDisposable
             return Build;
         }
         public string[]? LogCommand(CiRow row) => null;
-        public CiFailureLogs FailureLogs(in CiQuery q, IReadOnlyList<CiRow> rows) => CiFailureLogs.LinksOnly(rows, "none");
+        public CiFailureLogs FailureLogs(in CiQuery q, IReadOnlyList<CiRow> rows)
+        {
+            lock (Asked) Asked.Add("logs");
+            return CiFailureLogs.LinksOnly(rows, "none");
+        }
+        public CiMergeHow? MergeHow(in CiQuery q, PrMergeMethod setting, out string? error)
+        {
+            error = null;
+            return CiMergeHow.Squash;
+        }
+        public string[] MergeArgv(in CiQuery q, int pr, CiMergeHow how, string? head) => ["merge", pr.ToString(System.Globalization.CultureInfo.InvariantCulture), head ?? "-"];
+        public string? Merge(in CiQuery q, string[] argv)
+        {
+            lock (Asked) Asked.Add(string.Join(' ', argv));
+            return null;
+        }
     }
 
     /// <summary>A made-up track that is fetched (from <paramref name="provider"/>) on the next scan.</summary>
@@ -445,5 +461,68 @@ public class WindowCiScanTests : IDisposable
         await Assert.That(github).IsFalse();
         await Assert.That(azure).IsFalse();
         await Assert.That(feeds).IsFalse();
+    }
+
+    /// <summary>Starts the watch on the focused pane's track and says yes to the question.</summary>
+    private async Task WatchAndSayYes()
+    {
+        _ci.StartWatch(_window.Focused);
+        await Settle();
+        var question = InfoBar.Current!;
+        question.Buttons.Single(b => b.Label == "Watch and Merge").Run();
+    }
+
+    [Test]
+    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    public async Task A_watched_PR_whose_checks_passed_merges_once_you_said_yes_to_the_command()
+    {
+        // Arrange
+        Open();
+        var provider = new ScriptedProvider(CiHost.GitHub);
+        var t = Fetching("passed", provider);
+        provider.Pr = CiResult<CiPr>.Of(t.Pr! with { HeadCommit = "abc1234def", Mergeable = CiMergeable.Clean });
+        _ci.Scan(_now);
+        await Settle();
+
+        // Act
+        await WatchAndSayYes();
+        _ci.Scan(_now);
+        await Settle();
+        provider.Pr = CiResult<CiPr>.Of(provider.Pr.Value! with { State = CiPrState.Merged, MergeCommit = "790bbba1c2d3" });
+        t.State.DueAt = 0;
+        RefreshPolicy.RequestAt(ref t.State, _now); // the merge asked for a look on the real clock
+        _ci.Scan(_now);
+        await Settle();
+
+        // Assert
+        await Assert.That(provider.Asked).Contains("merge 44 abc1234def");
+        await Assert.That(_window.Toasts[^1]).IsEqualTo((ToastKind.Success, "Merged #44", (string?)"Resolve SonarCloud issues"));
+        await Assert.That(t.Watch).IsNull();
+    }
+
+    [Test]
+    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    public async Task A_watched_PR_whose_checks_failed_sends_them_to_the_idle_agent_without_asking()
+    {
+        // Arrange
+        Open();
+        _window.Focused.Agent.Definition = AgentCatalog.Claude;
+        var provider = new ScriptedProvider(CiHost.GitHub);
+        var t = Fetching("failed", provider);
+        provider.Pr = CiResult<CiPr>.Of(t.Pr! with { HeadCommit = "abc1234def", Mergeable = CiMergeable.Clean });
+        _ci.Scan(_now);
+        await Settle();
+
+        // Act
+        await WatchAndSayYes();
+        _ci.Scan(_now);
+        await Settle();
+
+        // Assert
+        await Assert.That(provider.Asked).Contains("logs");
+        await Assert.That(provider.Asked.Any(a => a.StartsWith("merge", StringComparison.Ordinal))).IsFalse();
+        await Assert.That(_window.Inputs.Single().Text).Contains("CI failed on PR #44");
+        await Assert.That(t.Watch!.Rounds).IsEqualTo(1);
+        await Assert.That(_window.Toasts[^1].Title).IsEqualTo("Sent CI failures to Claude");
     }
 }
