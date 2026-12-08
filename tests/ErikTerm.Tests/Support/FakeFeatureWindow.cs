@@ -171,6 +171,7 @@ internal sealed class FakeFeatureWindow : IRecentWindow, IIpcWindow, ITmuxWindow
     public string? FocusedWorktreeCwd() => null;
     public bool OverlayOpen { get; set; }
     public void VimHintChosen(QuickSelect.Item item, bool yank, bool open) => Calls.Add("VimHintChosen");
+    public void ShowWorktrees(Pane pane, string? path) => Calls.Add($"ShowWorktrees({pane.Id}, {path})");
 
     // ---- ITeammateWindow (for WindowTeammates, which WindowTmux and WindowIpc take) -------------
 

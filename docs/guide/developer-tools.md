@@ -17,6 +17,10 @@ path:line*.
 editor_open = "nvim"   # or "split", "system", "none"
 ```
 
+`file://` hyperlinks a program prints (OSC 8) open the same way, at the line their fragment gives (`#L12`). See
+[Hyperlinks](shell-integration.md#hyperlinks-osc-8). With `"system"`, files that would run as programs are never
+opened.
+
 For the running Neovim to be found, load `contrib/nvim/erikterm.lua` (see
 [Scripting](scripting.md#neovim-smart-splitsnvim-across-neovim-splits-and-erikterm-panes)).
 
