@@ -219,7 +219,8 @@ internal sealed class AgentUsageOverlay
         var modelRows = byModel ? ModelRows(view, Period, out more) : [];
         string? modelNote = byModel ? ModelNote(modelRows.Count, more, Period) : null;
         int costRows = costLines.Count;
-        float modelsH = byModel ? sectionH + (modelRows.Count + (modelNote is null ? 0 : 1)) * lineH : 0;
+        int noteRows = modelNote is null ? 0 : 1;
+        float modelsH = byModel ? sectionH + (modelRows.Count + noteRows) * lineH : 0;
         int maxAgents = Math.Max(1, (int)((window.H * 0.8f - headerH - footerH - 3 * sectionH - limitRows * lineH - costRows * lineH - chartH - modelsH) / agentH));
         int agentRows = Math.Clamp(view.Agents.Count, 1, maxAgents);
         float width = MathF.Round(Widgets.FitWidth(px * 46, th.S(420), window.W - th.S(48)));

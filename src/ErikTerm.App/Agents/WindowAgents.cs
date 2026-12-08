@@ -433,25 +433,30 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             window.Redraw();
             return;
         }
-        if (a.BoxExpanded == true && AgentCornerBox.CiShown(a) is { } t)
-        {
-            if (a.CiHits.TabAt(x, y) is >= 0 and var tab)
-            {
-                if (a.CiSending is not null) a.SetCiSending(null);
-                SetCiTab(a, t, tab);
-                a.BoxFocused = ReferenceEquals(pane, window.Focused);
-                return;
-            }
-            if (a.CiHits.RowAt(x, y) is >= 0 and var row)
-            {
-                if (row == a.CiRow && a.CiHits.RowValues[row] is { } picked) t.Actions?.OpenLog(t, picked);
-                a.CiRow = row;
-                a.BoxFocused = ReferenceEquals(pane, window.Focused);
-                window.Redraw();
-                return;
-            }
-        }
+        if (a.BoxExpanded == true && AgentCornerBox.CiShown(a) is { } t && CiBoxClick(pane, t, x, y)) return;
         ToggleBox(pane);
+    }
+
+    /// <summary>A click on an expanded CI box's tab or row (<see cref="BoxClick"/>); false when it hit neither.</summary>
+    private bool CiBoxClick(TPane pane, CiTrack t, float x, float y)
+    {
+        var a = pane.Agent;
+        if (a.CiHits.TabAt(x, y) is >= 0 and var tab)
+        {
+            if (a.CiSending is not null) a.SetCiSending(null);
+            SetCiTab(a, t, tab);
+            a.BoxFocused = ReferenceEquals(pane, window.Focused);
+            return true;
+        }
+        if (a.CiHits.RowAt(x, y) is >= 0 and var row)
+        {
+            if (row == a.CiRow && a.CiHits.RowValues[row] is { } picked) t.Actions?.OpenLog(t, picked);
+            a.CiRow = row;
+            a.BoxFocused = ReferenceEquals(pane, window.Focused);
+            window.Redraw();
+            return true;
+        }
+        return false;
     }
 
     private void SetCiTab(AgentPane a, CiTrack t, int tab)
@@ -962,20 +967,24 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             return true; // the browser decides whether the key's text event is wanted (its filter)
         }
         if (_usage.IsOpen)
-        {
-            if (action == "AgentUsage" || key == Sdl.K_ESCAPE || key is Sdl.K_RETURN or Sdl.K_KP_ENTER) _usage.Close(now);
-            else if (key == Sdl.K_TAB && (mod & AnyModifier) == 0)
-            {
-                _usage.NextPeriod();
-                window.Redraw();
-            }
-        }
+            UsageKey(key, mod, action, now);
         else if (action == "AgentsOverview")
             _overlay.Close(now);
         else
             _overlay.HandleKey(key, now, (mod & AnyModifier) == 0);
         window.SuppressText = true;
         return true;
+    }
+
+    /// <summary>A key for the usage panel: its own shortcut, Esc or Enter closes it, Tab shows the next period.</summary>
+    private void UsageKey(uint key, ushort mod, string? action, long now)
+    {
+        if (action == "AgentUsage" || key == Sdl.K_ESCAPE || key is Sdl.K_RETURN or Sdl.K_KP_ENTER) _usage.Close(now);
+        else if (key == Sdl.K_TAB && (mod & AnyModifier) == 0)
+        {
+            _usage.NextPeriod();
+            window.Redraw();
+        }
     }
 
     /// <summary>

@@ -8,6 +8,9 @@ using ErikTerm.Ui.AgentStatus;
 
 namespace ErikTerm.App.WindowFeatures;
 
+/// <summary>Where <see cref="WindowCi"/> learns what to follow: each pane's repository and branch, and GitHub's PR badge poll.</summary>
+internal sealed record CiSources(PaneTracks Tracks, WindowGitHub GitHub);
+
 /// <summary>
 /// The corner box's CI part: for each pane whose repository and branch has a pull request, the PR's checks (GitHub
 /// through gh, Azure DevOps through az, picked from the remote: <see cref="CiRemote"/>), then after the merge the base
@@ -22,9 +25,13 @@ namespace ErikTerm.App.WindowFeatures;
 /// out drops the part and says once how to sign in.
 /// </para>
 /// </summary>
-internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, BackgroundJobs jobs, PaneTracks tracks, WindowLaunches launches, WindowGitHub github, InfoBar infoBar, Lock gate)
+internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, BackgroundJobs jobs, CiSources sources, WindowLaunches launches, InfoBar infoBar, Lock gate)
     : ICiActions
 {
+    // Named as the constructor's parameters were before they became CiSources.
+    private readonly PaneTracks tracks = sources.Tracks;
+    private readonly WindowGitHub github = sources.GitHub;
+
     private sealed class Fetch
     {
         public CiResult<CiPr> Pr;

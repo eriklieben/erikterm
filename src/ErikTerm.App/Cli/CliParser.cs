@@ -45,6 +45,7 @@ internal static class CliParser
     private const string HorizontalOption = "horizontal";
     private const string PreviousOption = "previous";
     private const string SplitOption = "split";
+    private const string AgentOption = "agent";
 
     public const string Usage = """
         usage: erikterm cli [--socket PATH] <subcommand> [options]
@@ -125,7 +126,7 @@ internal static class CliParser
 
     private static readonly HashSet<string> ValueFlags =
         ["socket", PaneIdOption, "percent", "cwd", "start-line", "end-line", "amount", "tab-index", "tab-relative", TabIdOption, FormatOption, WindowIdOption,
-         StateOption, "message", "kind", "passthrough", "with", "branch", "base", "agent", "prompt", "agent-args", "model", "effort", "issue", "pr", "timeout"];
+         StateOption, "message", "kind", "passthrough", "with", "branch", "base", AgentOption, "prompt", "agent-args", "model", "effort", "issue", "pr", "timeout"];
 
     private static readonly HashSet<string> BoolFlags =
         ["left", RightOption, "top", "bottom", HorizontalOption, "no-paste", "escapes", "zoom", "unzoom", "toggle", "help", "new-window", "hook-input",
@@ -183,12 +184,12 @@ internal static class CliParser
         ["inbox"] = new([FormatOption], 0, 0, false, FillInboxFormat),
         ["set-agent-status"] = new([PaneIdOption, StateOption, "message", "kind", "hook-input"], 0, 1, false, FillAgentStatus),
         ["statusline"] = new([PaneIdOption, "passthrough"], 0, 0, false, FillStatusline),
-        ["install-statusline"] = new(["agent", "uninstall", "dry-run"], 0, 0, false, FillInstallStatusline),
+        ["install-statusline"] = new([AgentOption, "uninstall", "dry-run"], 0, 0, false, FillInstallStatusline),
         ["swap-pane"] = new([PaneIdOption, "with", PreviousOption], 0, 0, false, FillSwap),
         ["rotate-panes"] = new([PaneIdOption, TabIdOption, "counter-clockwise"], 0, 0, false, FillRotate),
         ["select-layout"] = new([PaneIdOption, TabIdOption], 1, 1, false, FillLayout),
         ["move-pane-to-new-tab"] = new([PaneIdOption], 0, 0, false, null),
-        ["new-worktree"] = new([PaneIdOption, WindowIdOption, "cwd", "branch", "base", "agent", "prompt", "agent-args", "model", "effort", "issue", "pr", "tab", SplitOption, "background"], 0, 0, false, FillNewWorktree),
+        ["new-worktree"] = new([PaneIdOption, WindowIdOption, "cwd", "branch", "base", AgentOption, "prompt", "agent-args", "model", "effort", "issue", "pr", "tab", SplitOption, "background"], 0, 0, false, FillNewWorktree),
         ["wait-for-state"] = new([PaneIdOption, StateOption, "timeout"], 0, 1, false, FillWaitForState),
     };
 
@@ -214,7 +215,7 @@ internal static class CliParser
         {
             Request = r, Socket = socket, Format = line.Format, ReadStdin = line.ReadStdin,
             HookInput = line.Has("hook-input"), Passthrough = line.Value("passthrough"),
-            Agent = sub == InstallStatusline ? line.Value("agent") : null, Uninstall = line.Has("uninstall"), DryRun = line.Has("dry-run"),
+            Agent = sub == InstallStatusline ? line.Value(AgentOption) : null, Uninstall = line.Has("uninstall"), DryRun = line.Has("dry-run"),
         };
     }
 
@@ -322,7 +323,7 @@ internal static class CliParser
 
     private static void FillInstallStatusline(CommandLine line, IpcRequest _)
     {
-        if (line.Value("agent") is { } agent && !StatuslineAgents.Contains(agent))
+        if (line.Value(AgentOption) is { } agent && !StatuslineAgents.Contains(agent))
             throw new CliUsageException($"--agent: expected claude, copilot or all, got '{agent}'");
     }
 
@@ -427,7 +428,7 @@ internal static class CliParser
         if (line.Has("tab") && line.Has(SplitOption)) throw new CliUsageException("give only one of --tab, --split");
         if (line.Has("tab")) r.Placement = "tab";
         if (line.Has(SplitOption)) r.Placement = "split";
-        r.Agent = line.Value("agent");
+        r.Agent = line.Value(AgentOption);
         r.Prompt = line.Value("prompt");
         r.AgentArguments = line.Value("agent-args");
         r.Model = line.Value("model");

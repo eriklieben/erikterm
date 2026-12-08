@@ -94,7 +94,7 @@ public class WindowCiScanTests : IDisposable
         var tracks = new PaneTracks();
         var launches = new WindowLaunches(_window, _window, null!);
         var github = new WindowGitHub(_window, _jobs, tracks, launches, new Lock());
-        _ci = new WindowCi(_window, _window, _jobs, tracks, launches, github, InfoBar, new Lock());
+        _ci = new WindowCi(_window, _window, _jobs, new CiSources(tracks, github), launches, InfoBar, new Lock());
     }
 
     public void Dispose()
@@ -144,16 +144,21 @@ public class WindowCiScanTests : IDisposable
             lock (Asked) Asked.Add("logs");
             return CiFailureLogs.LinksOnly(rows, "none");
         }
+        /// <summary>How the PR merges (null: it can't be worked out, <see cref="HowError"/> says why).</summary>
+        public CiMergeHow? How = CiMergeHow.Squash;
+        public string? HowError;
+        /// <summary>What the merge command says: null when it worked.</summary>
+        public string? MergeError;
         public CiMergeHow? MergeHow(in CiQuery q, PrMergeMethod setting, out string? error)
         {
-            error = null;
-            return CiMergeHow.Squash;
+            error = HowError;
+            return How;
         }
         public string[] MergeArgv(in CiQuery q, int pr, CiMergeHow how, string? head) => ["merge", pr.ToString(System.Globalization.CultureInfo.InvariantCulture), head ?? "-"];
         public string? Merge(in CiQuery q, string[] argv)
         {
             lock (Asked) Asked.Add(string.Join(' ', argv));
-            return null;
+            return MergeError;
         }
     }
 
@@ -524,5 +529,179 @@ public class WindowCiScanTests : IDisposable
         await Assert.That(_window.Inputs.Single().Text).Contains("CI failed on PR #44");
         await Assert.That(t.Watch!.Rounds).IsEqualTo(1);
         await Assert.That(_window.Toasts[^1].Title).IsEqualTo("Sent CI failures to Claude");
+    }
+
+    /// <summary>A track on the focused pane that the scan fetches from <paramref name="provider"/>, with its PR as given.</summary>
+    private async Task<CiTrack> Fetched(string state, ScriptedProvider provider, CiMergeable mergeable = CiMergeable.Clean)
+    {
+        var t = Fetching(state, provider);
+        provider.Pr = CiResult<CiPr>.Of(t.Pr! with { HeadCommit = "abc1234def", Mergeable = mergeable });
+        _ci.Scan(_now);
+        await Settle();
+        return t;
+    }
+
+    [Test]
+    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    public async Task W_on_an_open_PR_asks_to_watch_it_and_on_a_watched_one_stops_watching()
+    {
+        // Arrange
+        Open();
+        var provider = new ScriptedProvider(CiHost.GitHub);
+        var t = await Fetched("running", provider);
+        var pane = _window.Focused;
+
+        // Act
+        _ci.ToggleWatch(t, pane.Agent);
+        await Settle();
+        var question = InfoBar.Current!;
+        question.Buttons.Single(b => b.Label == "Watch and Merge").Run();
+        var watching = t.Watch;
+        var commands = new List<Command>();
+        _ci.AddCommands(commands);
+        _ci.ToggleWatch(t, pane.Agent);
+
+        // Assert
+        await Assert.That(question.Text).IsEqualTo("Watch #44 until it merges?");
+        await Assert.That(question.Detail).StartsWith("Failed checks stop the watch. When the checks pass and GitHub allows the merge, erikterm runs: merge 44 ");
+        await Assert.That(watching).IsNotNull();
+        await Assert.That(commands.Single(c => c.Id == "ci:unwatch").Title).IsEqualTo("Stop Watching PR #44");
+        await Assert.That(t.Watch).IsNull();
+        await Assert.That(_window.Toasts[^1]).IsEqualTo((ToastKind.Info, "Stopped watching #44", (string?)null));
+    }
+
+    [Test]
+    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    public async Task The_palette_watches_an_open_PR_and_stops_a_watched_one()
+    {
+        // Arrange
+        Open();
+        _window.Focused.Agent.Definition = AgentCatalog.Claude;
+        var provider = new ScriptedProvider(CiHost.AzureDevOps);
+        var t = await Fetched("ado-running", provider);
+        var open = new List<Command>();
+        _ci.AddCommands(open);
+
+        // Act
+        open.Single(c => c.Id == "ci:watch").Run!();
+        await Settle();
+        var question = InfoBar.Current!;
+        question.Buttons.Single(b => b.Label == "Watch and Merge").Run();
+        var watched = new List<Command>();
+        _ci.AddCommands(watched);
+        watched.Single(c => c.Id == "ci:unwatch").Run!();
+
+        // Assert
+        await Assert.That(open.Single(c => c.Id == "ci:watch").Title).IsEqualTo("Watch PR !128 Until Merged…");
+        await Assert.That(question.Detail).StartsWith("Failed checks and merge conflicts go to Claude, up to 3 times. When the checks pass and Azure DevOps allows the merge");
+        await Assert.That(t.Watch).IsNull();
+        await Assert.That(_window.Toasts[^1].Title).IsEqualTo("Stopped watching !128");
+    }
+
+    [Test]
+    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    public async Task Cancel_or_close_on_the_question_doesnt_watch()
+    {
+        // Arrange
+        Open();
+        var provider = new ScriptedProvider(CiHost.GitHub);
+        var t = await Fetched("running", provider);
+
+        // Act
+        _ci.StartWatch(_window.Focused);
+        await Settle();
+        InfoBar.Current!.Buttons.Single(b => b.Label == "Cancel").Run();
+        bool afterCancel = InfoBar.IsShown;
+        _ci.StartWatch(_window.Focused);
+        await Settle();
+        InfoBar.Current!.Dismissed!();
+
+        // Assert
+        await Assert.That(afterCancel).IsFalse();
+        await Assert.That(InfoBar.IsShown).IsFalse();
+        await Assert.That(t.Watch).IsNull();
+    }
+
+    [Test]
+    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    public async Task A_PR_whose_merge_method_cant_be_worked_out_isnt_watched_and_says_why()
+    {
+        // Arrange
+        Open();
+        var provider = new ScriptedProvider(CiHost.GitHub) { How = null, HowError = "the repository allows no merge method gh knows" };
+        var t = await Fetched("running", provider);
+
+        // Act
+        bool started = _ci.StartWatch(_window.Focused);
+        await Settle();
+
+        // Assert
+        await Assert.That(started).IsTrue();
+        await Assert.That(InfoBar.IsShown).IsFalse();
+        await Assert.That(t.Watch).IsNull();
+        await Assert.That(_window.Toasts[^1]).IsEqualTo((ToastKind.Error, "Can't watch #44", (string?)"the repository allows no merge method gh knows"));
+    }
+
+    [Test]
+    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    public async Task A_merge_the_host_refuses_stops_the_watch_and_says_why()
+    {
+        // Arrange
+        Open();
+        var provider = new ScriptedProvider(CiHost.GitHub) { MergeError = "the base branch policy prohibits the merge" };
+        var t = await Fetched("passed", provider);
+
+        // Act
+        await WatchAndSayYes();
+        _ci.Scan(_now);
+        await Settle();
+
+        // Assert
+        await Assert.That(provider.Asked).Contains("merge 44 abc1234def");
+        await Assert.That(t.Watch).IsNull();
+        await Assert.That(_window.Toasts[^1]).IsEqualTo((ToastKind.Error, "#44 didn't merge", (string?)"the base branch policy prohibits the merge"));
+    }
+
+    [Test]
+    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    public async Task A_watched_PR_behind_its_base_asks_the_idle_agent_to_bring_it_up_to_date()
+    {
+        // Arrange
+        Open();
+        _window.Focused.Agent.Definition = AgentCatalog.Claude;
+        var provider = new ScriptedProvider(CiHost.GitHub);
+        var t = await Fetched("passed", provider, CiMergeable.Behind);
+
+        // Act
+        await WatchAndSayYes();
+        _ci.Scan(_now);
+        await Settle();
+
+        // Assert
+        await Assert.That(provider.Asked.Any(a => a.StartsWith("merge", StringComparison.Ordinal))).IsFalse();
+        await Assert.That(_window.Inputs.Single().Text).Contains("main");
+        await Assert.That(t.Watch!.Rounds).IsEqualTo(1);
+        await Assert.That(_window.Toasts[^1].Title).IsEqualTo("Sent the update request to Claude");
+    }
+
+    [Test]
+    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    public async Task A_watched_PR_whose_checks_fail_without_an_agent_stops_with_the_reason()
+    {
+        // Arrange
+        Open();
+        var provider = new ScriptedProvider(CiHost.GitHub);
+        var t = await Fetched("failed", provider);
+
+        // Act
+        await WatchAndSayYes();
+        _ci.Scan(_now);
+        await Settle();
+
+        // Assert
+        await Assert.That(t.Watch).IsNull();
+        await Assert.That(_window.Toasts[^1].Kind).IsEqualTo(ToastKind.Error);
+        await Assert.That(_window.Toasts[^1].Title).IsEqualTo("Stopped watching #44");
+        await Assert.That(_window.Toasts[^1].Detail).IsEqualTo("2 checks failed, and no coding agent runs in the pane to fix it");
     }
 }

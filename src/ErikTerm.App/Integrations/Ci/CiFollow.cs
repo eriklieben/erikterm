@@ -327,15 +327,7 @@ internal static class CiFollow
         switch (t.Phase)
         {
             case CiPhase.Open:
-                var s = CiSummary.Of(pr.Checks);
-                string watch = t.Watch is { } w ? (w.Rounds > 0 ? $"watch {w.Rounds}/{w.MaxRounds}" : "watch") : "";
-                if (!s.Any) return new CiCollapsed(null, number, watch, false);
-                return s.Mark switch
-                {
-                    CiMark.Fail => new CiCollapsed(CiMark.Fail, $"{s.Failed} failed", watch, true),
-                    CiMark.Running => new CiCollapsed(CiMark.Running, $"{s.Done}/{s.Total}", Join(alone ? number : "", watch), false),
-                    _ => new CiCollapsed(CiMark.Pass, number, watch, false),
-                };
+                return OpenCollapsed(t, pr, number, alone);
             case CiPhase.Merged:
                 return new CiCollapsed(CiMark.Pass, number + " merged", "→ " + baseName, false);
             case CiPhase.MainRunning:
@@ -350,5 +342,26 @@ internal static class CiFollow
             default:
                 return null;
         }
+    }
+
+    /// <summary>The collapsed box's CI part while the PR is open (<see cref="Collapsed"/>).</summary>
+    private static CiCollapsed OpenCollapsed(CiTrack t, CiPr pr, string number, bool alone)
+    {
+        var s = CiSummary.Of(pr.Checks);
+        string watch = WatchLabel(t.Watch);
+        if (!s.Any) return new CiCollapsed(null, number, watch, false);
+        return s.Mark switch
+        {
+            CiMark.Fail => new CiCollapsed(CiMark.Fail, $"{s.Failed} failed", watch, true),
+            CiMark.Running => new CiCollapsed(CiMark.Running, $"{s.Done}/{s.Total}", Join(alone ? number : "", watch), false),
+            _ => new CiCollapsed(CiMark.Pass, number, watch, false),
+        };
+    }
+
+    /// <summary>"watch 2/5" once a watch has sent rounds, "watch" before that, "" when nothing is watched.</summary>
+    private static string WatchLabel(CiWatch? w)
+    {
+        if (w is null) return "";
+        return w.Rounds > 0 ? $"watch {w.Rounds}/{w.MaxRounds}" : "watch";
     }
 }

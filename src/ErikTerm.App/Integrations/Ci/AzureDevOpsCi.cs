@@ -160,15 +160,18 @@ internal sealed partial class AzureDevOpsCi(CiRun run) : ICiProvider
     public string LoginHint => "az login";
     public string PrPrefix => "!";
 
+    private const string Az = "az";
+    private const string Repos = "repos";
+
     private static string[] Common(CiRemote r) => ["--org", r.OrgUrl, "--detect", "false", "--only-show-errors", "--output", "json"];
 
     /// <summary>The argv for the PR: <c>pr show</c> by number (it takes no project or repository), else the branch's open one.</summary>
     public static string[] PrArgv(in CiQuery q) => q.Pr > 0
-        ? ["az", "repos", "pr", "show", "--id", q.Pr.ToString(CultureInfo.InvariantCulture), .. Common(q.Remote)]
-        : ["az", "repos", "pr", "list", "--source-branch", q.Branch, "--status", "active", "--top", "1",
+        ? [Az, Repos, "pr", "show", "--id", q.Pr.ToString(CultureInfo.InvariantCulture), .. Common(q.Remote)]
+        : [Az, Repos, "pr", "list", "--source-branch", q.Branch, "--status", "active", "--top", "1",
             "--project", q.Remote.Project, "--repository", q.Remote.Repo, .. Common(q.Remote)];
 
-    public static string[] PolicyArgv(CiRemote r, int pr) => ["az", "repos", "pr", "policy", "list", "--id", pr.ToString(CultureInfo.InvariantCulture), .. Common(r)];
+    public static string[] PolicyArgv(CiRemote r, int pr) => [Az, Repos, "pr", "policy", "list", "--id", pr.ToString(CultureInfo.InvariantCulture), .. Common(r)];
 
     public static string[] RunsArgv(CiRemote r, string branchRef, int top) =>
         ["az", "pipelines", "runs", "list", "--branch", branchRef, "--top", top.ToString(CultureInfo.InvariantCulture), "--project", r.Project, .. Common(r)];
@@ -219,7 +222,7 @@ internal sealed partial class AzureDevOpsCi(CiRun run) : ICiProvider
 
     public string[] MergeArgv(in CiQuery q, int pr, CiMergeHow how, string? head)
     {
-        string[] argv = ["az", "repos", "pr", "update", "--id", pr.ToString(CultureInfo.InvariantCulture), "--status", "completed"];
+        string[] argv = [Az, Repos, "pr", "update", "--id", pr.ToString(CultureInfo.InvariantCulture), "--status", "completed"];
         if (how is CiMergeHow.Squash or CiMergeHow.Merge) argv = [.. argv, "--squash", how == CiMergeHow.Squash ? "true" : "false"];
         return [.. argv, .. Common(q.Remote)];
     }

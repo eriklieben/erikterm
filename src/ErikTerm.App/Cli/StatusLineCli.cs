@@ -25,8 +25,11 @@ internal static class StatusLineCli
     }
 
     /// <summary>The home folder the agents keep their settings under: $HOME, on Windows %USERPROFILE%.</summary>
-    public static string Home(Func<string, string?> env, bool windows) =>
-        env(windows ? "USERPROFILE" : "HOME") is { Length: > 0 } h ? h : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    public static string Home(Func<string, string?> env, bool windows)
+    {
+        string? home = env(windows ? "USERPROFILE" : "HOME");
+        return home is { Length: > 0 } ? home : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    }
 
     /// <summary>The agents --agent names: claude, copilot, or both (all, or none given).</summary>
     public static IEnumerable<StatusLineAgent> Agents(string? which) => which switch

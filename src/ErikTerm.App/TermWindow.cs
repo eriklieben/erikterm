@@ -305,7 +305,7 @@ internal sealed unsafe class TermWindow
         var scan = new RepoScan(_jobs, _tracks, git);
         var gitOps = new WindowGitOperations(this, this, scan, _infoBar, _repoPlans, _editor, _launches);
         _containers = new WindowContainers(this, this, _jobs, _tracks);
-        _ci = new WindowCi(this, this, _jobs, _tracks, _launches, _github, _infoBar, _lock);
+        _ci = new WindowCi(this, this, _jobs, new CiSources(_tracks, _github), _launches, _infoBar, _lock);
         _ci.BoxesHidden = () => _agents.BoxesHidden;
         _ci.ExpandBox = pane => _agents.ExpandBox(pane);
         _ci.JumpTo = JumpToPane;
