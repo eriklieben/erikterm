@@ -188,6 +188,7 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["AgentSessions"] = null, // past Claude Code / Copilot CLI sessions to resume (Agents/WindowAgentSessions.cs)
         ["ToggleAgentStatus"] = null,      // expand or collapse the focused pane's agent status box (Ui/AgentCornerBox.cs)
         ["ToggleAgentStatusShown"] = null, // show or hide every pane's agent status box, until erikterm quits
+        ["SetUpAgentStatusLines"] = null,  // add erikterm's status line to Claude Code's and Copilot CLI's settings (Agents/WindowStatusLines.cs)
         ["NewAgentWorktree"] = null,
         ["ShowWorktrees"] = null,
         ["FinishWorktree"] = null,

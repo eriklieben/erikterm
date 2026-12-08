@@ -290,6 +290,8 @@ public sealed record Settings
     public bool AgentStatus { get; init; } = true;
     /// <summary>How the status box in an agent pane's top-right corner starts out: collapsed, expanded or hidden.</summary>
     public AgentStatusBox AgentStatusBox { get; init; } = AgentStatusBox.Collapsed;
+    /// <summary>Offer to set up erikterm's status line when Claude Code or GitHub Copilot CLI runs without it.</summary>
+    public bool AgentStatuslineOffer { get; init; } = true;
     /// <summary>Where a waiting agent's pane glows: its corner, or all round its edges.</summary>
     public AgentWaitingGlow AgentWaitingGlow { get; init; } = AgentWaitingGlow.Corner;
     /// <summary>Desktop notification (notify-send) / toast when an agent waits or finishes out of sight.</summary>

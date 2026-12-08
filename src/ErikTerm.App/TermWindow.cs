@@ -138,6 +138,7 @@ internal sealed unsafe class TermWindow
     private readonly WindowOutputAlerts _outputAlerts;
     private readonly WindowWorktrees<Pane> _worktrees;
     private readonly WindowAgents<Pane> _agents;
+    private readonly WindowStatusLines _statusLines; // Set Up Agent Status Lines… and the offer (Agents/WindowStatusLines.cs)
     private readonly WindowAgentResume<Pane> _agentResume;
     private readonly WindowTeammates<Pane> _teammates;
     private readonly BackgroundJobs _jobs;                  // git, GitHub, worktrees, links, themes
@@ -293,6 +294,8 @@ internal sealed unsafe class TermWindow
         _ipcTargets = new IpcTargets(this);
         _tmux = new WindowTmux(this, this, _ipcTargets, _teammates, _lock);
         _paneAccess = new WindowPaneAccess(this, _infoBar, app.PaneAccess);
+        _statusLines = WindowStatusLines.Create(new StatusLineWindow(() => _theme, () => app.Settings, (kind, title, detail) => Toast(kind, title, detail), RequestRedraw), _infoBar, _jobs);
+        _agents.AgentSeen = _statusLines.AgentSeen;
         _ipc = new WindowIpc(this, this, this, _ipcTargets, new IpcHandlers(_tmux, _agents, _teammates, _worktrees, _tabColors, _vim, _paneAccess), _lock);
         _launches = new WindowLaunches(this, this, _ipc);
         var git = new WindowGit(this, _jobs, _tracks, _launches);
@@ -2151,6 +2154,7 @@ internal sealed unsafe class TermWindow
             case "AgentSessions": _agents.OpenSessions(); break; // Agents/WindowAgentSessions.cs
             case "ToggleAgentStatus": _agents.ToggleBox(_focused); break; // the corner box (Ui/AgentCornerBox.cs)
             case "ToggleAgentStatusShown": _agents.ToggleBoxesShown(); break;
+            case "SetUpAgentStatusLines": _statusLines.OpenSetUp(); break;
             default: _agents.OpenSend(); break;
         }
     }

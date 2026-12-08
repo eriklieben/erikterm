@@ -302,6 +302,7 @@ internal static class SettingRules
         ("tmux_agent_panes", Named<TmuxAgentPanes>("expected \"pills\" or \"split\"", (s, v) => s with { TmuxAgentPanes = v })),
         ("agent_status", Flag((s, v) => s with { AgentStatus = v })),
         ("agent_status_box", Named<AgentStatusBox>("expected \"collapsed\", \"expanded\" or \"hidden\"", (s, v) => s with { AgentStatusBox = v })),
+        ("agent_statusline_offer", Flag((s, v) => s with { AgentStatuslineOffer = v })),
         ("agent_waiting_glow", Named<AgentWaitingGlow>("expected \"corner\" or \"edge\"", (s, v) => s with { AgentWaitingGlow = v })),
         ("agent_notifications", Flag((s, v) => s with { AgentNotifications = v })),
         ("agent_urgency", Flag((s, v) => s with { AgentUrgency = v })),

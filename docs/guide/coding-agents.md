@@ -30,6 +30,7 @@ agent_status_box = "collapsed"  # "expanded", or "hidden": no box in the pane's 
 agent_waiting_glow = "corner"   # "edge": a waiting pane glows all round its edges
 agent_notifications = true   # false: agents never notify the desktop (they still show in the notification bar)
 agent_urgency = true         # flash the taskbar entry while an agent waits
+agent_statusline_offer = true  # false: never offer to set up Claude Code's or Copilot CLI's status line
 ```
 
 Claude Code 2.1+ and Codex need no setup. For others, and inside tmux, see [How erikterm knows](#how-erikterm-knows).
@@ -73,8 +74,28 @@ settles back, then pulses a little deeper, mostly at the edge.
 
 ### Cost and context
 
-To show the model, cost and context use, make `erikterm cli statusline` Claude Code's status line in
-`~/.claude/settings.json`. It also prints a compact line (*Opus 5.5 · $0.42 · 38% ctx*) for your status bar:
+The model, cost and context use come from `erikterm cli statusline` as Claude Code's (and
+[Copilot CLI's](#github-copilot-cli)) status line. erikterm sets it up for you:
+
+- When Claude Code or Copilot CLI runs in a pane without it, a bar offers to: *Set Up*, *Not Now* (not again until
+  erikterm quits) or *Don't Ask Again* (for that agent; kept in `preferences.json` in erikterm's state folder).
+  It never asks while the agent waits for you. `agent_statusline_offer = false` turns the offer off.
+- **Set Up Agent Status Lines…** in the palette (action `SetUpAgentStatusLines`) shows both agents' state and asks first.
+- `erikterm cli install-statusline` does it from a shell, without a running erikterm:
+
+```sh
+erikterm cli install-statusline                   # Claude Code and Copilot CLI
+erikterm cli install-statusline --agent claude --dry-run   # only say what would change
+erikterm cli install-statusline --uninstall       # take it out again, putting back your own
+```
+
+It changes `statusLine` in `~/.claude/settings.json` (or under `CLAUDE_CONFIG_DIR`) and leaves every other setting
+as it was. A status line of your own keeps working inside erikterm's, through `--passthrough` (below). The first time
+it changes a file it keeps a copy next to it, `settings.json.erikterm-backup`. A file with comments, or one that isn't
+valid JSON, is left alone with the reason. The command names `erikterm` when that is on your `PATH`, else erikterm's
+full path. A running agent may need a restart to pick the change up.
+
+By hand, the status line is this, and it also prints a compact line (*Opus 5.5 · $0.42 · 38% ctx*) for your status bar:
 
 ```json
 { "statusLine": { "type": "command", "command": "erikterm cli statusline" } }
@@ -83,6 +104,9 @@ To show the model, cost and context use, make `erikterm cli statusline` Claude C
 To keep your own script, use `erikterm cli statusline --passthrough 'bash ~/.claude/statusline-command.sh'`. It gets the
 same JSON, and what it prints (colours and glyphs included, so a prompt theme like oh-my-posh's looks as before) is the
 status line. The command runs under `/bin/sh`, on Windows under `cmd.exe`. Outside erikterm the command just prints.
+On Windows the agents run the whole status line under `cmd.exe` too, so the wrapped command goes in double quotes, with
+`\"` for a quote inside and a `^` before `&`, `|`, `<`, `>` and `^` where `cmd.exe` would see them outside quotes
+(set-up does this for you). `cmd.exe` expands `%VARIABLES%` in it twice: once for erikterm, once for your command.
 
 The status line also reports the session id that [Resuming coding agents](sessions.md#resuming-coding-agents) uses,
 and [Agent Sessions…](sessions.md#browsing-past-sessions) shows each session's recorded cost next to it.
@@ -145,7 +169,10 @@ totals, so the models of a day add up to that day's cost.
 
 ### GitHub Copilot CLI
 
-Copilot CLI has a status line of its own that takes the same command. In `~/.copilot/settings.json`:
+Copilot CLI has a status line of its own that takes the same command, and erikterm sets it up the same way: the bar
+when Copilot runs without it, **Set Up Agent Status Lines…**, or `erikterm cli install-statusline --agent copilot`. It
+goes in `~/.copilot/settings.json` (or under `COPILOT_HOME`), and Copilot CLI 1.0.121 needs no feature flag for it.
+By hand:
 
 ```json
 { "statusLine": { "type": "command", "command": "erikterm cli statusline" } }
@@ -153,7 +180,8 @@ Copilot CLI has a status line of its own that takes the same command. In `~/.cop
 
 To keep a status line script of your own, use
 `erikterm cli statusline --passthrough 'bash ~/.copilot/statusline.sh'`. Copilot runs the command when its state
-changes; `copilot help config` lists the other `statusLine` settings.
+changes, under `/bin/sh` and on Windows under `cmd.exe` (see the quoting [above](#cost-and-context)); `copilot help
+config` lists the other `statusLine` settings.
 
 The status box and Agent Usage show context use as for Claude Code, and Agent Usage the model too.
 Instead of a cost, Copilot reports AI credits (usage-based billing). erikterm shows them as an estimated cost, marked

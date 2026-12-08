@@ -605,6 +605,9 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
 
     // ---- Polling ----------------------------------------------------------------------------------
 
+    /// <summary>A coding agent runs in a pane of the tab you see (its id, its state), every poll: the status line offer (Agents/WindowStatusLines.cs).</summary>
+    public Action<string, AgentState>? AgentSeen { get; set; }
+
     private void Poll(int tabIndex, TPane pane, bool activeTab, long now)
     {
         var a = pane.Agent;
@@ -623,6 +626,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         var obs = new AgentObservation(def is not null, a.Heuristic, a.TitleState, a.LastOutputAt, a.LastInputAt, seen);
         var transition = a.Tracker.Update(obs, now);
         if (transition is { } t) OnTransition(tabIndex, pane, t, seen, now);
+        if (activeTab && def is not null) AgentSeen?.Invoke(def.Id, a.State);
         _sessions.Poll(a, transition is not null, now); // the session id for "Resume N agents", when the status line doesn't say
         if (_models.Poll(a, transition is not null, now)) ModelsChanged(a);
     }
@@ -1067,6 +1071,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         add(Agents, "Agent Status: Expand or Collapse", Icons.ChevronDown, "ToggleAgentStatus",
             () => (process.Settings.AgentStatus && window.Focused.Agent.Active) || window.Focused.Agent.Ci is { Shows: true });
         add(Agents, "Agent Status: Show or Hide", Icons.Eye, "ToggleAgentStatusShown", () => process.Settings.AgentStatus);
+        add(Agents, "Set Up Agent Status Lines…", Icons.Gear, "SetUpAgentStatusLines", null);
     }
 
     // ---- IPC ------------------------------------------------------------------------------------
