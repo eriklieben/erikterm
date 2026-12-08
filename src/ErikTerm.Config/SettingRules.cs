@@ -187,6 +187,18 @@ internal static class SettingRules
         return s with { Automations = Config.AutomationConfig.Read(value, message => c.Diagnostics.Add($"{ConfigOverrides.Where(c.Path, line)}: {message}")) };
     }
 
+    private static Settings ReadPrompt(ParseContext c, string key, Settings s)
+    {
+        c.Root.TryGet(key, out var value, out int line);
+        return s with { Prompt = PromptConfig.ReadPrompt(value, message => c.Diagnostics.Add($"{ConfigOverrides.Where(c.Path, line)}: {message}")) };
+    }
+
+    private static Settings ReadStatusline(ParseContext c, string key, Settings s)
+    {
+        c.Root.TryGet(key, out var value, out int line);
+        return s with { Statusline = PromptConfig.ReadStatusline(value, message => c.Diagnostics.Add($"{ConfigOverrides.Where(c.Path, line)}: {message}")) };
+    }
+
     private static Settings ReadInboxAzureDevOps(ParseContext c, string key, Settings s)
     {
         c.Root.TryGet(key, out var value, out int line);
@@ -267,6 +279,7 @@ internal static class SettingRules
         ("set_environment_variables", (c, key, s) => c.Reader.StringTable(key) is { } env ? s with { SetEnvironmentVariables = env } : s),
         ("term", Checked(IsTerminalName, term => $"\"{term}\" isn't a terminal name (use \"auto\", \"xterm-256color\" or \"xterm-erikterm\")", (s, v) => s with { Term = v })),
         ("exit_behavior", Named<ExitBehavior>("expected \"Close\", \"Hold\" or \"CloseOnCleanExit\"", (s, v) => s with { ExitBehavior = v })),
+        (PromptConfig.PromptKey, ReadPrompt),
         ("shell_integration", Named<ShellIntegrationMode>("expected \"auto\" or \"off\"", (s, v) => s with { ShellIntegration = v })),
         ("inactive_pane_hsb", (c, key, s) => c.Reader.Hsb(key) is { } hsb ? s with { InactivePaneHsb = hsb } : s),
         ("command_palette_bg_color", Color((s, v) => s with { CommandPaletteBgColor = v })),
@@ -304,6 +317,7 @@ internal static class SettingRules
         ("agent_status_box", Named<AgentStatusBox>("expected \"collapsed\", \"expanded\" or \"hidden\"", (s, v) => s with { AgentStatusBox = v })),
         ("agent_statusline_offer", Flag((s, v) => s with { AgentStatuslineOffer = v })),
         ("agent_waiting_glow", Named<AgentWaitingGlow>("expected \"corner\" or \"edge\"", (s, v) => s with { AgentWaitingGlow = v })),
+        (PromptConfig.StatuslineKey, ReadStatusline),
         ("agent_notifications", Flag((s, v) => s with { AgentNotifications = v })),
         ("agent_urgency", Flag((s, v) => s with { AgentUrgency = v })),
         ("os_notifications", Choice("expected \"ask\", \"on\" or \"off\"", (s, v) => s with { OsNotifications = v }, "ask", "on", "off")),

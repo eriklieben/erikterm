@@ -101,7 +101,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
         _accessibility = new AccessibilityWatcher(this);
         _config = new ProcessConfig(configPath, overrides, this, _accessibility);
         _panes = new ProcessPanes(Windows);
-        _socket = new ControlSocket(Wake);
+        _socket = new ControlSocket(Wake, () => _config.Settings);
         _ipc = new IpcRequests(this, _config, _panes, Inbox);
         _handleIpc = _ipc.Handle;
         _session = new SessionKeeper(SessionStore.DefaultPath(WindowClass), CaptureSession);

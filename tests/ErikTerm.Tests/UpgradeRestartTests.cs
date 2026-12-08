@@ -592,7 +592,7 @@ public class PtyHandoffTests
         var env = Pty.Pty.DefaultEnvironment();
         env["PS1"] = "$ ";
         env["ENV"] = "/dev/null";
-        var first = Pty.Pty.Spawn(new PtyOptions { Program = "/bin/sh", Arguments = ["sh"], Environment = env });
+        var first = PtyLeaks.Track(() => Pty.Pty.Spawn(new PtyOptions { Program = "/bin/sh", Arguments = ["sh"], Environment = env }));
         int pid = first.ProcessId;
         int fd = first.DuplicateForHandoff();
         first.Dispose();
@@ -618,7 +618,7 @@ public class PtyHandoffTests
         {
             using var stream = File.OpenRead(file);
             int fd = (int)stream.SafeFileHandle.DangerousGetHandle();
-            var pty = Pty.Pty.Spawn(new PtyOptions { Program = "/bin/sh", Arguments = ["sh", "-c", "exec sleep 30"] });
+            var pty = PtyLeaks.Track(() => Pty.Pty.Spawn(new PtyOptions { Program = "/bin/sh", Arguments = ["sh", "-c", "exec sleep 30"] }));
             int ptyFd = pty.DuplicateForHandoff();
 
             // Act

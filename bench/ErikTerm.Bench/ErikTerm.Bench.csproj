@@ -9,5 +9,11 @@
   <ItemGroup>
     <ProjectReference Include="../../src/ErikTerm.Core/ErikTerm.Core.csproj" />
     <ProjectReference Include="../../src/ErikTerm.Pty/ErikTerm.Pty.csproj" />
+    <ProjectReference Include="../../src/ErikTerm.Config/ErikTerm.Config.csproj" />
+    <ProjectReference Include="../../src/ErikTerm.Ui/ErikTerm.Ui.csproj" />
+  </ItemGroup>
+  <!-- The shell prompt's workloads: the app's sources compiled in, as the unit tests do (the app is an exe). -->
+  <ItemGroup>
+    <Compile Include="../../src/ErikTerm.App/**/*.cs" Exclude="../../src/ErikTerm.App/bin/**;../../src/ErikTerm.App/obj/**;../../src/ErikTerm.App/Program.cs" LinkBase="App" />
   </ItemGroup>
 </Project>

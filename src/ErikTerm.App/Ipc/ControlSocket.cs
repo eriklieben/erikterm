@@ -10,8 +10,10 @@ namespace ErikTerm.App.Ipc;
 /// shim directory lives and goes with it (<see cref="TmuxShimDirectory"/>).
 /// </summary>
 /// <param name="wake">Wakes the event loop when a request arrives (a pool thread).</param>
-internal sealed class ControlSocket(Action wake)
+/// <param name="settings">The current settings, for the prompt and status line answered off the main thread (null: none).</param>
+internal sealed class ControlSocket(Action wake, Func<ErikTerm.Config.Settings>? settings = null)
 {
+    private readonly Prompt.PromptService? _prompts = settings is null ? null : new Prompt.PromptService(settings);
     private readonly TmuxShimDirectory _tmuxShim = new();
     private IpcServer? _server;
     private RequestQueue<IpcRequest, IpcResponse>? _queue;
@@ -37,7 +39,7 @@ internal sealed class ControlSocket(Action wake)
             _dir = directory();
             string path = IpcPaths.SocketFor(_dir, Environment.ProcessId);
             var queue = new RequestQueue<IpcRequest, IpcResponse>(wake);
-            var server = new IpcServer(path, queue.Post);
+            var server = new IpcServer(path, r => Handle(queue, r));
             server.Start();
             (_server, _queue, _socket) = (server, queue, path);
             _tmuxShim.Start(_dir);
@@ -46,6 +48,18 @@ internal sealed class ControlSocket(Action wake)
         {
             Console.Error.WriteLine($"erikterm: no control socket ('erikterm cli' won't reach this instance): {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Where a request runs: a shell's prompt right here on the socket's thread (it needs nothing of the windows), everything
+    /// else on the main thread; report-usage that asks for the status line gets it drawn here once the main thread is done.
+    /// </summary>
+    private async Task<IpcResponse> Handle(RequestQueue<IpcRequest, IpcResponse> queue, IpcRequest r)
+    {
+        if (r.Command == "prompt") return _prompts?.Prompt(r) ?? IpcResponse.Failure("no prompt here");
+        var response = await queue.Post(r).ConfigureAwait(false);
+        if (r.Command == "report-usage" && _prompts is not null && r.ShellPrompt is not null && response.Ok) response.Output = _prompts.Statusline(r);
+        return response;
     }
 
     /// <summary>

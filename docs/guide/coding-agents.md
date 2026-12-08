@@ -108,6 +108,60 @@ On Windows the agents run the whole status line under `cmd.exe` too, so the wrap
 `\"` for a quote inside and a `^` before `&`, `|`, `<`, `>` and `^` where `cmd.exe` would see them outside quotes
 (set-up does this for you). `cmd.exe` expands `%VARIABLES%` in it twice: once for erikterm, once for your command.
 
+### Status line presets
+
+Without anything else set, `erikterm cli statusline` prints the plain line above. A `[statusline]` table in
+erikterm.toml draws it in one of the [shell prompt](prompt.md)'s presets instead, in the colour scheme's ANSI colours.
+
+**With the table and no `segments`**, the line is where the agent works, then the weekly limit as dim text:
+
+```
+ ~/Repository/erikterm   main  ~2  󰪮 11.0.100  󰎙 26.10.0   7d 55% · resets Fri
+```
+
+The weekly limit is there only for agents that report it (Claude Code on Pro and Max plans). With nothing to show, the
+line is the plain one.
+
+**Other presets:**
+
+- `compact`: that plain line, always.
+- `full`: adds the changes, the model with its effort, the context with a bar, and the prompt cache and weekly limit as
+  pills:
+
+```
+ ~/Repository/erikterm   main  ~2  +12 -3  󰪮 11.0.100  󰎙 26.10.0  Opus 5.5 · medium   210K/1M ▰▰▰▰▰▱▱▱▱▱ 53%    59m/1h · 99% hit    56% 
+```
+
+The segments, their order and their look are set as for the prompt:
+
+```toml
+[statusline]
+preset = "powerline"    # "powerline", "chevrons", "pills", "plain", "compact" or "full"
+segments = ["path", "git", "dotnet", "node", "weekly"]
+caps = "round"          # "round", "sharp" or "none"
+glyphs = "nerd"         # or "plain" for a font without powerline symbols
+
+[statusline.segment.weekly]
+style = "pill"          # "block", "plain" or "pill"
+color = "yellow"
+```
+
+| Segment | Shows |
+|---|---|
+| `model` | the model and the reasoning effort when the agent reports one (*Opus 5.5 · medium*) |
+| `context` | context use: tokens, a bar of 10 cells and the share (*210K/1M*, the bar, *53%*). Green below 50%, yellow below 80%, red from there |
+| `cost` | the session's cost (*$3.90*); for Copilot CLI the estimate and its AI credits (*~$0.42 · 42 credits*) |
+| `cache` | Claude Code's prompt cache: the time it has left of its lifetime, the share of the last answer's input read from it (*59m/1h · 99% hit*). Read from the end of the session's transcript; a figure that isn't known is left out. Red once it has expired |
+| `weekly` | the seven-day limit: *7d 55% · resets Fri* as text (the time when it resets within a day); *56%* in its level's colour as a pill |
+| `limits` | all usage windows Claude Code reports (*5h 42% · 7d 55%*) |
+| `path`, `git`, `diff`, `dotnet`, `node`, `az`, `angular`, `agents`, `aspire` | the agent's folder, as in the [shell prompt](prompt.md#what-it-shows) |
+
+Each segment takes `style` and `color`, as in the prompt (`align` is the prompt's only). The `cache` segment is a pill
+and `weekly` plain text unless set otherwise (in `full`, `weekly` is a pill).
+
+Inside erikterm the running instance draws the line, with the git state it keeps anyway. Elsewhere
+`erikterm cli statusline` draws it itself. `--passthrough` is unaffected: your own command's output is the line.
+
 The status line also reports the session id that [Resuming coding agents](sessions.md#resuming-coding-agents) uses,
 and [Agent Sessions…](sessions.md#browsing-past-sessions) shows each session's recorded cost next to it.
 Claude Code and GitHub Copilot CLI don't need it for that: erikterm finds their session on its own.

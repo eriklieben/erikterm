@@ -15,6 +15,8 @@ internal enum EntryKind
     HandoffFormat,
     /// <summary><c>erikterm cli …</c>: the control client.</summary>
     Cli,
+    /// <summary><c>erikterm prompt …</c>: the shell prompt (Prompt/PromptCli.cs).</summary>
+    Prompt,
     /// <summary><c>erikterm ssh …</c>: ssh with erikterm's terminfo installed on the remote (Cli/SshCommand.cs).</summary>
     Ssh,
     /// <summary><c>erikterm devcontainer …</c>: a shell in a folder's dev container, set up like erikterm's own (Cli/DevcontainerCommand.cs).</summary>
@@ -50,6 +52,7 @@ internal static class EntryCommand
         return (args.Length > 0 ? args[0] : "") switch
         {
             "cli" => EntryKind.Cli,
+            "prompt" => EntryKind.Prompt,
             "ssh" => EntryKind.Ssh,
             "devcontainer" => EntryKind.Devcontainer,
             "mergetool" => EntryKind.MergeTool,
