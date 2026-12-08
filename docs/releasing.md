@@ -228,11 +228,12 @@ a sandbox and merge it, and the first one is also reviewed by a moderator, which
   `wingetcreate submit`, which checks them against the manifest schema first.
 - **Once `manifests/e/ErikLieben/Terminal` exists in winget-pkgs** (looked up through the GitHub API on every run):
   `wingetcreate update ErikLieben.Terminal --version <version> --urls <setup.exe URL>|x64 --submit`, which takes
-  the latest manifest there and changes the version, URL, SHA-256, release date and release notes URL. A release
-  made while the first pull request is still open submits as a new package once more, with its own version folder;
-  close the older pull request if it's still open by then. If you change [`packaging/winget/`](../packaging/winget) after that (a description, tags), submit
+  the latest manifest there and changes the version, URL, SHA-256, release date and release notes URL.
+- **While the first pull request is still open:** a release submits nothing, with a notice linking the open pull
+  request, so the moderators don't get duplicates. Once it is merged, the next release updates the package. If you change [`packaging/winget/`](../packaging/winget) after that (a description, tags), submit
   it by hand (below), because `update` doesn't read these files.
-- **Skipped, with a notice:** without the secret `WINGET_TOKEN`, for a prerelease version (with a `-` suffix), when
+- **Skipped, with a notice:** when the repository variable `WINGET_SUBMIT` is `false` (**Settings → Secrets and
+  variables → Actions → Variables**; delete it or set it to `true` to submit again), without the secret `WINGET_TOKEN`, for a prerelease version (with a `-` suffix), when
   that version is already in winget-pkgs, and in a dry run (nothing is released).
 - **A failure is a warning**, not a failed release: the job runs after the GitHub release and the packages and has
   `continue-on-error`, so the run still counts as successful. To try again, re-run just this job (the re-run button

@@ -390,8 +390,12 @@ jobs:
         id: gate
         env:
           HAS_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}
+          # Repository variable: false switches submitting off (Settings > Secrets and variables > Actions > Variables).
+          WINGET_SUBMIT: ${{ vars.WINGET_SUBMIT }}
         run: |
-          if ($env:HAS_TOKEN -ne 'true') {
+          if ($env:WINGET_SUBMIT -eq 'false') {
+            $msg = "winget: the repository variable WINGET_SUBMIT is false, so $env:TAG is not submitted to winget (docs/releasing.md, winget)."
+          } elseif ($env:HAS_TOKEN -ne 'true') {
             $msg = "winget: no secret WINGET_TOKEN in the release environment, so $env:TAG is not submitted to winget (docs/releasing.md, winget)."
           } elseif ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') {
             $msg = "winget: $env:VERSION is a prerelease, which winget doesn't get."
@@ -414,6 +418,7 @@ jobs:
         if: steps.gate.outputs.submit == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
         run: |
           # The versions of the package in winget-pkgs (its master branch): none yet means a new package.
           $out = gh api "repos/microsoft/winget-pkgs/contents/$env:PACKAGE_PATH" --jq '.[].name' 2>&1
@@ -428,7 +433,20 @@ jobs:
             $msg >> $env:GITHUB_STEP_SUMMARY
             "mode=none" >> $env:GITHUB_OUTPUT
           } elseif ($versions.Count -eq 0) {
-            "mode=new" >> $env:GITHUB_OUTPUT
+            # Not in winget-pkgs yet: while a new-package pull request of ours is still open there, another one would
+            # only be a duplicate for the moderators. Wait until it is merged (later releases then update it).
+            $query = "repo:microsoft/winget-pkgs is:pr is:open author:$env:OWNER in:title `"New package: $env:PACKAGE_ID`""
+            $open = gh api -X GET search/issues -f q="$query" --jq '.items[].html_url' 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "Looking up open pull requests in microsoft/winget-pkgs failed: $open" }
+            $open = @($open | Where-Object { $_ })
+            if ($open.Count -gt 0) {
+              $msg = "winget: a new-package pull request for $env:PACKAGE_ID is still open ($($open -join ', ')), so $env:VERSION is not submitted. Once it is merged, the next release updates the package."
+              "::notice::$msg"
+              $msg >> $env:GITHUB_STEP_SUMMARY
+              "mode=none" >> $env:GITHUB_OUTPUT
+            } else {
+              "mode=new" >> $env:GITHUB_OUTPUT
+            }
           } else {
             "Versions in winget-pkgs: $($versions -join ', ')"
             "mode=update" >> $env:GITHUB_OUTPUT
