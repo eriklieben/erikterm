@@ -9,7 +9,6 @@ namespace ErikTerm.App;
 /// The URI is passed as a single argv entry — never through a shell — and only for schemes a
 /// terminal has business opening. A <c>file:</c> link is opened only when it names this machine and a file that
 /// wouldn't run as a program (<see cref="ProgramFiles"/>): the opener starts executables, scripts and shortcuts.
-/// <c>erikterm:</c> links never get here (<see cref="InternalLink"/>): the scheme is deliberately not allowed.
 /// </summary>
 internal static class LinkOpener
 {

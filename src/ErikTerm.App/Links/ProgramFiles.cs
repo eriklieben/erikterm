@@ -33,8 +33,14 @@ internal static class ProgramFiles
     ];
 
     /// <summary>The platform erikterm runs on.</summary>
-    public static LinkPlatform Current =>
-        OperatingSystem.IsWindows() ? LinkPlatform.Windows : OperatingSystem.IsMacOS() ? LinkPlatform.MacOS : LinkPlatform.Linux;
+    public static LinkPlatform Current
+    {
+        get
+        {
+            if (OperatingSystem.IsWindows()) return LinkPlatform.Windows;
+            return OperatingSystem.IsMacOS() ? LinkPlatform.MacOS : LinkPlatform.Linux;
+        }
+    }
 
     /// <summary>
     /// True when opening <paramref name="path"/> would start a program on <paramref name="platform"/>: its extension
@@ -71,16 +77,11 @@ internal static class ProgramFiles
     /// <summary>A regular file with any execute bit (never true on Windows, nor for a directory).</summary>
     public static bool HasExecuteBit(string path)
     {
-        if (OperatingSystem.IsWindows() || !File.Exists(path)) return false;
-        try
-        {
-            const UnixFileMode any = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
-            return (File.GetUnixFileMode(path) & any) != 0;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return true; // can't tell: don't open it
-        }
+        if (OperatingSystem.IsWindows()) return false;
+        var info = new FileInfo(path); // one stat: Exists and the mode come from the same one
+        if (!info.Exists) return false;
+        const UnixFileMode any = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+        return (info.UnixFileMode & any) != 0;
     }
 
     private static string? LinkTarget(string path)

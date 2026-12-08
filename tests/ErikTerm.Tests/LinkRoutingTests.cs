@@ -2,17 +2,13 @@ using ErikTerm.App;
 
 namespace ErikTerm.Tests;
 
-/// <summary>Where a clicked hyperlink goes: erikterm: verbs, local and remote file: links, the system opener.</summary>
+/// <summary>Where a clicked hyperlink goes: local and remote file: links, the system opener, and refused schemes.</summary>
 public class LinkRoutingTests
 {
     private static bool LocalOnly(string host) => host is "" or "localhost" or "mybox";
 
     [Test]
-    [Arguments("erikterm:worktrees", "Internal")]
-    [Arguments("ERIKTERM:worktrees", "Internal")]
-    [Arguments("erikterm:settings", "InternalUnknown")]
-    [Arguments("erikterm:SendString?text=rm", "InternalUnknown")]
-    [Arguments("erikterm://worktrees", "InternalUnknown")]
+    [Arguments("erikterm:worktrees", "Refused")]
     [Arguments("file:///home/me/global.json", "LocalFile")]
     [Arguments("file://localhost/home/me/global.json", "LocalFile")]
     [Arguments("file://mybox/home/me/global.json", "LocalFile")]
@@ -38,7 +34,7 @@ public class LinkRoutingTests
     [Test]
     [Arguments("erikterm:worktrees")]
     [Arguments("erikterm:anything")]
-    public async Task The_system_opener_never_takes_erikterm_links(string uri)
+    public async Task Unknown_schemes_like_erikterm_are_refused_by_the_opener(string uri)
     {
         // Arrange / Act
         string? normalized = LinkOpener.Normalize(uri);
@@ -47,86 +43,6 @@ public class LinkRoutingTests
         // Assert
         await Assert.That(normalized).IsNull();
         await Assert.That(error).IsEqualTo("Not a link erikterm opens");
-    }
-
-    // ---- erikterm: verbs --------------------------------------------------------------------------
-
-    [Test]
-    public async Task The_worktrees_verb_parses_without_a_path()
-    {
-        // Arrange / Act
-        var link = InternalLink.Parse("erikterm:worktrees");
-
-        // Assert
-        await Assert.That(link).IsNotNull();
-        await Assert.That(link!.Verb).IsEqualTo(InternalVerb.Worktrees);
-        await Assert.That(link.Path).IsNull();
-        await Assert.That(link.Label).IsEqualTo("Open worktrees");
-        await Assert.That(link.MenuLabel).IsEqualTo("Open Worktrees");
-    }
-
-    [Test]
-    public async Task The_worktrees_verb_takes_a_percent_encoded_absolute_path()
-    {
-        // Arrange
-        string path = Path.Combine(Path.GetTempPath(), "my repo", "a+b");
-        string uri = "erikterm:worktrees?path=" + Uri.EscapeDataString(path);
-
-        // Act
-        var link = InternalLink.Parse(uri);
-
-        // Assert
-        await Assert.That(link?.Path).IsEqualTo(path);
-    }
-
-    [Test]
-    [Arguments("erikterm:")]
-    [Arguments("erikterm:worktree")]
-    [Arguments("erikterm:Worktrees")]
-    [Arguments("erikterm:worktrees/")]
-    [Arguments("erikterm:worktrees?")]
-    [Arguments("erikterm:worktrees?cwd=%2Ftmp")]
-    [Arguments("erikterm:worktrees?path=relative")]
-    [Arguments("erikterm:worktrees?path=")]
-    [Arguments("erikterm:worktrees?path=%2Fa&path=%2Fb")]
-    [Arguments("erikterm:worktrees?path=%2Fa&run=x")]
-    [Arguments("erikterm:worktrees?path=%2Fa%00b")]
-    [Arguments("erikterm:worktrees#top")]
-    [Arguments("erikterm:worktrees\n")]
-    [Arguments("erikterm:SendString?text=ls")]
-    [Arguments("erikterm:NewAgentWorktree")]
-    [Arguments("erikterm:CleanUpWorktrees")]
-    [Arguments("erikterm://worktrees")]
-    [Arguments("erikterms:worktrees")]
-    [Arguments("https://erikterm/worktrees")]
-    public async Task The_verb_parser_rejects_everything_but_worktrees(string uri)
-    {
-        // Arrange / Act
-        var link = InternalLink.Parse(uri);
-
-        // Assert
-        await Assert.That(link).IsNull();
-    }
-
-    [Test]
-    [Arguments("/home/me/repo", "/home/me/repo", "/home/me/repo")]
-    [Arguments("/home/me/repo", "/home/me/repo/src/app", "/home/me/repo")]
-    [Arguments("/home/me/repo/", "/home/me/repo", "/home/me/repo")]
-    [Arguments("/home/me/other", "/home/me/repo", null)]
-    [Arguments("/home/me/repo/src", "/home/me/repo", null)]
-    [Arguments("/home/me/re", "/home/me/repo", null)]
-    [Arguments("/home/me/repo/../../../etc", "/home/me/repo", null)]
-    [Arguments("relative", "/home/me/repo", null)]
-    public async Task A_link_path_counts_only_when_the_pane_is_inside_it(string path, string cwd, string? expected)
-    {
-        // Arrange: Unix paths (the check is the same on Windows with its own separators).
-        if (OperatingSystem.IsWindows()) return;
-
-        // Act
-        string? dir = InternalLink.DirectoryFor(path, cwd, windows: false);
-
-        // Assert
-        await Assert.That(dir?.TrimEnd('/')).IsEqualTo(expected);
     }
 
     // ---- file: URLs -------------------------------------------------------------------------------
@@ -140,6 +56,7 @@ public class LinkRoutingTests
     [Arguments("FILE:///C:/x.cs", true, "C:/x.cs")]
     [Arguments("file:///C:/src/a.cs", false, "/C:/src/a.cs")]
     [Arguments("file:///home/me/a.cs?query=1", false, "/home/me/a.cs")]
+    [Arguments("file:///home/me/100%ZZ.txt", false, "/home/me/100%ZZ.txt")]
     public async Task File_urls_decode_to_local_paths(string uri, bool windows, string expected)
     {
         // Arrange / Act
@@ -187,6 +104,7 @@ public class LinkRoutingTests
     [Arguments("file:///src/a.cs#L12-L20", 12, 0)]
     [Arguments("file:///src/a.cs#readme", 0, 0)]
     [Arguments("file:///src/a.cs#L99999999999", 0, 0)]
+    [Arguments("file:///src/a.cs#L999999999", 0, 0)]
     [Arguments("file:///src/a.cs", 0, 0)]
     public async Task The_fragment_gives_the_line_and_column(string uri, int line, int col)
     {
@@ -205,6 +123,7 @@ public class LinkRoutingTests
     [Arguments("file:///src/a.cs:12#L3", "/src/a.cs", 3, 0)]
     [Arguments("file:///src/a.cs#L3", "/src/a.cs", 3, 0)]
     [Arguments("file:///src/b.cs:12", null, 0, 0)]
+    [Arguments("file:///src/b.cs", null, 0, 0)]
     public async Task A_line_suffix_on_the_path_is_used_when_the_file_has_none(string uri, string? path, int line, int col)
     {
         // Arrange
@@ -276,6 +195,21 @@ public class LinkRoutingTests
     }
 
     [Test]
+    [Arguments("x", null, false)]
+    [Arguments("C:/x/tool.xyz", null, false)]
+    [Arguments("C:/x/tool.xyz", "", false)]
+    [Arguments("1:/x/a.txt", null, true)]
+    [Arguments("C:/x/a.txt", " .TXT ; .exe", true)]
+    public async Task Windows_paths_without_a_drive_or_pathext_are_still_checked(string path, string? pathExt, bool expected)
+    {
+        // Arrange / Act
+        bool runs = ProgramFiles.RunsProgram(path, LinkPlatform.Windows, _ => true, pathExt);
+
+        // Assert: the execute bit means nothing on Windows; a colon past the drive names a stream.
+        await Assert.That(runs).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task The_opener_refuses_file_links_to_programs_and_other_computers()
     {
         // Arrange
@@ -307,18 +241,23 @@ public class LinkRoutingTests
             File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             File.WriteAllText(text, "hi\n");
             File.CreateSymbolicLink(link, tool);
+            string loopA = Path.Combine(dir, "a.txt"), loopB = Path.Combine(dir, "b.txt");
+            File.CreateSymbolicLink(loopA, loopB);
+            File.CreateSymbolicLink(loopB, loopA);
 
             // Act
             bool toolRuns = ProgramFiles.RunsProgram(tool);
             bool textRuns = ProgramFiles.RunsProgram(text);
             bool linkRuns = ProgramFiles.RunsProgram(link);
             bool dirRuns = ProgramFiles.RunsProgram(dir);
+            bool loopRuns = ProgramFiles.RunsProgram(loopA);
 
             // Assert
             await Assert.That(toolRuns).IsTrue();
             await Assert.That(textRuns).IsFalse();
             await Assert.That(linkRuns).IsTrue();
             await Assert.That(dirRuns).IsFalse();
+            await Assert.That(loopRuns).IsTrue(); // a link that can't be followed reads as the link itself (mode 777): refused
         }
         finally
         {

@@ -25,9 +25,7 @@ internal sealed partial record FileUrl(string Path, string Host, bool Local, int
         if (rest.IndexOf('#') is >= 0 and var hash) { fragment = rest[(hash + 1)..]; rest = rest[..hash]; }
         if (rest.IndexOf('?') is >= 0 and var query) rest = rest[..query];
         if (!SplitHost(rest, out string host, out string encoded)) return null;
-        string path;
-        try { path = Uri.UnescapeDataString(encoded); }
-        catch (UriFormatException) { return null; }
+        string path = Uri.UnescapeDataString(encoded); // a bad escape stays as it is
         if (path.AsSpan().ContainsAny('\0', '\n', '\r') || host.AsSpan().ContainsAny('\0', '\n', '\r')) return null;
         if (windows && path.Length >= 3 && path[0] == '/' && path[2] == ':' && char.IsAsciiLetter(path[1])) path = path[1..];
         var (line, col) = LineFromFragment(fragment);

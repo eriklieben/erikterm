@@ -3,10 +3,6 @@ namespace ErikTerm.App;
 /// <summary>Where a clicked hyperlink goes (<see cref="LinkRoute.Of"/>).</summary>
 internal enum LinkRouteKind
 {
-    /// <summary>An <c>erikterm:</c> link with an allowed verb: run inside erikterm.</summary>
-    Internal,
-    /// <summary>An <c>erikterm:</c> link erikterm doesn't know: ignored, with a dim toast.</summary>
-    InternalUnknown,
     /// <summary>A <c>file:</c> URL on this machine: the editor (or the system opener for a directory).</summary>
     LocalFile,
     /// <summary>A <c>file:</c> URL naming another computer: refused.</summary>
@@ -18,17 +14,15 @@ internal enum LinkRouteKind
 }
 
 /// <summary>
-/// The routing of a clicked link: <c>erikterm:</c> links stay inside erikterm, local <c>file:</c> links go to the
-/// editor like detected paths, links to another computer's files are refused, and the rest goes to
-/// <see cref="LinkOpener"/> (which also refuses files that would run as programs).
+/// The routing of a clicked link: local <c>file:</c> links go to the editor like detected paths, links to another
+/// computer's files are refused, and the rest goes to <see cref="LinkOpener"/> (which refuses schemes it doesn't
+/// allow, and files that would run as programs).
 /// </summary>
-internal sealed record LinkRoute(LinkRouteKind Kind, InternalLink? Internal = null, FileUrl? File = null)
+internal sealed record LinkRoute(LinkRouteKind Kind, FileUrl? File = null)
 {
     public static LinkRoute Of(string uri, Func<string, bool> isLocalHost, bool windows)
     {
         uri = uri.Trim();
-        if (InternalLink.IsInternal(uri))
-            return InternalLink.Parse(uri) is { } link ? new LinkRoute(LinkRouteKind.Internal, link) : new LinkRoute(LinkRouteKind.InternalUnknown);
         if (uri.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
         {
             if (FileUrl.Parse(uri, isLocalHost, windows) is not { } file) return new LinkRoute(LinkRouteKind.Refused);

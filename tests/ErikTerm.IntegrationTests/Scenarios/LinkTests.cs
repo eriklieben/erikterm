@@ -1,63 +1,14 @@
 namespace ErikTerm.IntegrationTests.Scenarios;
 
 /// <summary>
-/// Where Ctrl+click sends an OSC 8 hyperlink: <c>erikterm:worktrees</c> opens the worktree list inside erikterm, a
-/// local <c>file:</c> link opens in the editor, and a link to a program is never handed to the system opener (a
-/// stand-in here, like the editor).
+/// Where Ctrl+click sends an OSC 8 hyperlink: a local <c>file:</c> link opens in the editor, and a link to a program
+/// is never handed to the system opener (a stand-in here, like the editor).
 /// </summary>
 public class LinkTests
 {
     /// <summary>A printf command line that prints <paramref name="text"/> as an OSC 8 link to <paramref name="uri"/>.</summary>
     private static string PrintLink(string uri, string text) =>
         $"clear; printf '\\033]8;;{uri.Replace("%", "%%")}\\033\\\\{text}\\033]8;;\\033\\\\ end of link\\n'";
-
-    [Test]
-    public async Task Ctrl_click_on_an_erikterm_worktrees_link_opens_the_worktree_list()
-    {
-        // Arrange: a repository pane that prints the link the prompt puts on its worktree segment.
-        string dir = AppRun.NewDirectory();
-        var repo = GitRepo.Simple(Path.Combine(dir, "repo"));
-        await using var run = AppRun.Start(new Scenario
-        {
-            Directory = dir,
-            Cwd = repo.Path,
-            Script = """
-                wait-file:printed
-                sleep:300
-                shot:printed.bmp
-                mouse:2,0
-                ctrl:1
-                sleep:500
-                shot:hover.bmp
-                cellclick:2,0
-                ctrl:0
-                sleep:2500
-                shot:list.bmp
-                key:escape
-                sleep:600
-                shot:closed.bmp
-                wait-file:done
-                close-window
-                """,
-        });
-
-        // Act
-        await run.TypeAsync(PrintLink("erikterm:worktrees", "worktrees"));
-        await run.WaitForTextAsync("end of link");
-        run.Release("printed");
-
-        // Assert: the hint, then the list over the window, gone again after Escape; nothing reached the opener.
-        var printed = await Checks.RenderedAsync(run, "printed.bmp");
-        var hover = await Checks.RenderedAsync(run, "hover.bmp");
-        var list = await Checks.RenderedAsync(run, "list.bmp");
-        var closed = await Checks.RenderedAsync(run, "closed.bmp");
-        await Checks.DifferAsync(printed, hover, 0.0002, "the hovered link and its hint");
-        await Checks.DifferAsync(hover, list, 0.05, "the worktree list");
-        await Checks.DifferAsync(list, closed, 0.05, "the list closed");
-        await Assert.That(run.Calls.Any(c => c.StartsWith(Platform.Opener, StringComparison.Ordinal))).IsFalse();
-        run.Release("done");
-        await Checks.CleanExitAsync(run);
-    }
 
     [Test]
     public async Task Ctrl_click_on_a_file_link_opens_the_editor_at_its_line()
@@ -74,6 +25,15 @@ public class LinkTests
                 cellclick:2,0
                 ctrl:0
                 sleep:1200
+                wait-file:quick
+                action:QuickSelect
+                sleep:400
+                key:a
+                sleep:400
+                action:QuickSelect
+                sleep:400
+                ckey:a
+                sleep:1200
                 wait-file:done
                 close-window
                 """,
@@ -86,6 +46,10 @@ public class LinkTests
         await run.WaitForTextAsync("end of link");
         run.Release("printed");
         await Wait.UntilAsync(() => run.Calls.Any(c => c.StartsWith("editor", StringComparison.Ordinal)), "the editor started");
+
+        // Quick select: a label copies the link; Ctrl+label opens it like a click (the editor again).
+        run.Release("quick");
+        await Wait.UntilAsync(() => run.Calls.Count(c => c.StartsWith("editor", StringComparison.Ordinal)) >= 2, "the editor started from quick select");
 
         // Assert: the editor got the file and the line; the system opener never ran.
         string call = run.Calls.First(c => c.StartsWith("editor", StringComparison.Ordinal));

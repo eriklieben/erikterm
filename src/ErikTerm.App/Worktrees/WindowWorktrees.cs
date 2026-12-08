@@ -39,7 +39,6 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
     private readonly WorktreesOverlay _listOverlay = new();
     private readonly FinishWorktreeOverlay _finishOverlay = new();
     private WorktreeSession? _session;
-    private string? _listCwd; // the directory the open list is for (Clean Up keeps it)
     private long _rowsAt;
 
     private sealed class WorktreeSession
@@ -83,24 +82,11 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
     }
 
     /// <summary>The focused pane's directory, for the worktree commands.</summary>
-    public string? FocusedCwd() => CwdOf(window.Focused, "The focused pane doesn't report one");
-
-    private string? CwdOf(TPane pane, string why)
+    public string? FocusedCwd()
     {
-        if (pane.StartDirectory(process.Settings.DefaultCwd) is { Length: > 0 } cwd && Directory.Exists(cwd)) return cwd;
-        window.Toast(ToastKind.Error, "No directory to look for a repository in", why);
+        if (window.Focused.StartDirectory(process.Settings.DefaultCwd) is { Length: > 0 } cwd && Directory.Exists(cwd)) return cwd;
+        window.Toast(ToastKind.Error, "No directory to look for a repository in", "The focused pane doesn't report one");
         return null;
-    }
-
-    /// <summary>
-    /// The worktree list for <paramref name="pane"/>, not the focused one: an <c>erikterm:worktrees</c> link clicked in
-    /// it. <paramref name="path"/> (the link's, may be null) is used only when it is the pane's directory or one above
-    /// it (<see cref="InternalLink.DirectoryFor"/>), so a printed link can't point git at a directory the pane isn't in.
-    /// </summary>
-    public void ShowWorktreesFor(TPane pane, string? path)
-    {
-        if (CwdOf(pane, "The pane doesn't report one") is not { } cwd) return;
-        OpenWorktreeList(InternalLink.DirectoryFor(path, cwd, OperatingSystem.IsWindows()) ?? cwd, cleanup: false);
     }
 
     /// <summary>Hook from Execute: ShowWorktrees / CleanUpWorktrees / FinishWorktree.</summary>
@@ -203,12 +189,7 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
 
     private void OpenWorktreeList(bool cleanup)
     {
-        if (FocusedCwd() is { } cwd) OpenWorktreeList(cwd, cleanup);
-    }
-
-    private void OpenWorktreeList(string cwd, bool cleanup)
-    {
-        _listCwd = cwd;
+        if (FocusedCwd() is not { } cwd) return;
         long now = Now;
         window.CloseMenus(now);
         _listOverlay.Open(cleanup ? "Clean Up Worktrees" : "Worktrees", "", cleanup, window.Theme, now);
@@ -243,7 +224,7 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
         _listOverlay.FinishRequested = row => OpenFinish(row.Entry.Path);
         _listOverlay.DashboardRequested = OpenDashboard;
         _listOverlay.NewRequested = () => { _listOverlay.Close(Now); OpenAgentForm(); };
-        _listOverlay.CleanUpRequested = () => { if (_listCwd is { } cwd && Directory.Exists(cwd)) OpenWorktreeList(cwd, cleanup: true); else OpenWorktreeList(cleanup: true); };
+        _listOverlay.CleanUpRequested = () => OpenWorktreeList(cleanup: true);
         _listOverlay.RefreshRequested = () =>
         {
             if (_session is not { } s) return;
@@ -415,6 +396,7 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
         if (process.JumpToWorktree(row.Entry.Path, _session?.Inventory.Entries.Select(e => e.Path).ToList() ?? [row.Entry.Path])) return;
         window.OpenShellTab(row.Entry.Path, row.Entry.Branch);
     }
+
 
     // ---- Removal ---------------------------------------------------------------------------------
 
