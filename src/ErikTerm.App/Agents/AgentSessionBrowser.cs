@@ -235,13 +235,12 @@ internal static class AgentSessionText
     /// <summary>A full local date and time for the details: "2026-12-06 14:32".</summary>
     public static string Stamp(DateTime utc) => utc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
 
-    /// <summary>What erikterm recorded the session spending: dollars, else Copilot's premium requests; null when nothing was recorded.</summary>
-    public static string? Cost((double CostUsd, double PremiumRequests)? recorded)
-    {
-        if (recorded is not { } r) return null;
-        if (r.CostUsd > 0) return AgentUsage.Cost(r.CostUsd);
-        return r.PremiumRequests > 0 ? AgentUsage.Requests(r.PremiumRequests) : null;
-    }
+    /// <summary>
+    /// What erikterm recorded the session spending, with "~" when <paramref name="estimated"/> (GitHub Copilot CLI's,
+    /// worked out from its AI credits); null when nothing was recorded.
+    /// </summary>
+    public static string? Cost(double? recordedUsd, bool estimated = false) =>
+        recordedUsd is > 0 ? AgentUsage.Amount(recordedUsd, estimated) : null;
 }
 
 /// <summary>

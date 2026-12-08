@@ -514,7 +514,7 @@ public class AgentSessionBrowserTests : IDisposable
 
         public async Task OpenAsync(string? dir = null, bool loaded = true)
         {
-            Sut.Open(dir ?? App, OpenId is null ? [] : [OpenId], id => id.EndsWith('1') ? (2.5, 0) : null, 0);
+            Sut.Open(dir ?? App, OpenId is null ? [] : [OpenId], id => id.EndsWith('1') ? 2.5 : null, 0);
             if (!loaded) return;
             await Catalog.ScanAsync();
             Sut.Poll();

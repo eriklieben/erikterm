@@ -30,13 +30,18 @@ internal interface IAgentSessionsWindow : IWindowChrome
 /// the filter, then the browser. <see cref="WindowAgents{TPane}"/> forwards its overlay hooks here.
 /// </para>
 /// </summary>
-internal sealed class WindowAgentSessions(IAgentSessionsWindow window, AgentSessionCatalog catalog, ResumedSessions? resumed = null)
+internal sealed class WindowAgentSessions(IAgentSessionsWindow window, AgentSessionCatalog catalog, ResumedSessions? resumed = null,
+    AgentModelUsageCatalog? models = null)
 {
     private const ushort Shift = Sdl.KMOD_SHIFT;
     private const ushort Command = Sdl.KMOD_CTRL | Sdl.KMOD_LALT | Sdl.KMOD_GUI;
 
     private readonly AgentSessionsOverlay _overlay = new();
     private Task<IReadOnlyList<PastSession>>? _scan;
+    /// <summary>The details' session (its file) and the read of its models.</summary>
+    private string? _modelsFile;
+    private Task<ModelUsageSnapshot?>? _modelRead;
+    private Func<string, double?>? _recorded;
 
     /// <summary>Shows the pane that has the session open right now; false when none has.</summary>
     public Func<string, bool>? JumpToOpen { get; set; }
@@ -50,11 +55,13 @@ internal sealed class WindowAgentSessions(IAgentSessionsWindow window, AgentSess
     /// <paramref name="openIds"/> are the sessions running in panes now; <paramref name="recorded"/> looks up what
     /// erikterm recorded a session spending.
     /// </summary>
-    public void Open(string? directory, IEnumerable<string> openIds, Func<string, (double CostUsd, double PremiumRequests)?> recorded, long now)
+    public void Open(string? directory, IEnumerable<string> openIds, Func<string, double?> recorded, long now)
     {
         string? repo = directory is not null ? PastSessionFiles.RepoKey(directory) : null;
         Browser.Open(directory, repo, openIds);
         _overlay.Recorded = recorded;
+        _recorded = recorded;
+        ForgetModels();
         if (catalog.Last.Count > 0) Browser.Load(catalog.Last); // the last scan's list right away; this one refreshes it
         _scan = catalog.ScanAsync();
         _overlay.Loading = true;
@@ -67,6 +74,43 @@ internal sealed class WindowAgentSessions(IAgentSessionsWindow window, AgentSess
         _overlay.Close(now);
         _overlay.Loading = false;
         _scan = null;
+        ForgetModels();
+    }
+
+    private void ForgetModels()
+    {
+        _modelsFile = null;
+        _modelRead = null;
+        _overlay.DetailModels = null;
+        _overlay.DetailSwitches = null;
+        _overlay.ModelsLoading = false;
+    }
+
+    /// <summary>
+    /// The details' models: a read starts when the details show a session they haven't read yet, and its result is taken
+    /// once it is there. A Claude Code session's total (what erikterm recorded) is split over its models.
+    /// </summary>
+    private void PollModels()
+    {
+        if (models is null) return;
+        if (Browser.Details && Browser.Current is { } s && s.File != _modelsFile)
+        {
+            _modelsFile = s.File;
+            _overlay.DetailModels = null;
+            _overlay.DetailSwitches = null;
+            _overlay.ModelsLoading = true;
+            _modelRead = models.ReadAsync(s.Agent, s.Id, s.File);
+        }
+        if (_modelRead is not { IsCompleted: true } read) return;
+        _modelRead = null;
+        _overlay.ModelsLoading = false;
+        var current = Browser.Current;
+        if (read.IsCompletedSuccessfully && read.Result is { } usage && current is not null && current.File == _modelsFile)
+        {
+            _overlay.DetailModels = ModelCosts.Of(current.Agent, usage, _recorded?.Invoke(current.Id));
+            _overlay.DetailSwitches = ModelCosts.Switches(usage.Fusion, ModelCosts.Names(usage));
+        }
+        window.Redraw();
     }
 
     /// <summary>Takes the scan's result once it is there (called each frame while it runs: the spinner keeps frames coming).</summary>
@@ -83,6 +127,7 @@ internal sealed class WindowAgentSessions(IAgentSessionsWindow window, AgentSess
     public void Draw(DrawList dl, Theme th, RectF area, long now)
     {
         Poll();
+        PollModels();
         _overlay.Draw(dl, th, area, now);
     }
 

@@ -548,7 +548,7 @@ public class AgentSessionHistoryTests : IDisposable
         // Arrange
         var ledger = new AgentCostLedger();
         ledger.Record(IdA, new AgentCostReport(1.25, 1000, 500), new DateOnly(2026, 12, 1), 1, 1);
-        ledger.Record(IdB, new AgentCostReport(null, null, null, PremiumRequests: 3), new DateOnly(2026, 12, 1), 1, 1);
+        ledger.Record(IdB, new AgentCostReport(null, 1000, 500), new DateOnly(2026, 12, 1), 1, 1);
 
         // Act
         var a = ledger.Session(IdA);
@@ -557,8 +557,8 @@ public class AgentSessionHistoryTests : IDisposable
 
         // Assert
         await Assert.That(AgentSessionText.Cost(a)).IsEqualTo("$1.25");
-        await Assert.That(AgentSessionText.Cost(b)).IsEqualTo("3 req");
+        await Assert.That(AgentSessionText.Cost(a, estimated: true)).IsEqualTo("~$1.25"); // Copilot's, from its AI credits
+        await Assert.That(AgentSessionText.Cost(b)).IsNull(); // reported, but nothing spent
         await Assert.That(AgentSessionText.Cost(c)).IsNull();
-        await Assert.That(AgentSessionText.Cost((0, 0))).IsNull();
     }
 }

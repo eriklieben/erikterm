@@ -11,8 +11,9 @@ namespace ErikTerm.App.Agents;
 /// switches sessions and deletes the file when it exits. <c>procStart</c> is the process's start time (Linux: field 22
 /// of /proc/&lt;pid&gt;/stat) and <c>pidDomain</c> names its pid namespace ("linux:&lt;machine&gt;:pid:[&lt;inode&gt;]"), so a
 /// record from a reused pid or from a container sharing the folder can be told apart. <c>CLAUDE_CONFIG_DIR</c> moves
-/// <c>~/.claude</c>. (Transcripts, <c>~/.claude/projects/&lt;cwd&gt;/&lt;id&gt;.jsonl</c>, are never used: several agents
-/// in one folder can't be told apart by them.)</item>
+/// <c>~/.claude</c>. (Transcripts, <c>~/.claude/projects/&lt;cwd&gt;/&lt;id&gt;.jsonl</c>, are never used to find the
+/// session: several agents in one folder can't be told apart by them. Once the id is known, AgentModelUsage.cs reads
+/// its transcript's usage per model.)</item>
 /// <item>GitHub Copilot CLI (1.0.121): <c>~/.copilot/session-state/&lt;id&gt;/</c> per session; while a process has
 /// the session open it holds <c>inuse.&lt;pid&gt;.lock</c> there (gone when it exits or switches). <c>COPILOT_HOME</c>
 /// moves <c>~/.copilot</c>.</item>

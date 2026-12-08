@@ -1,3 +1,4 @@
+using ErikTerm.App.Agents;
 using ErikTerm.App.Integrations.Ci;
 using ErikTerm.App.Panes;
 using ErikTerm.App.Rendering;
@@ -17,15 +18,17 @@ internal enum AgentBoxShape
     Dot,
     /// <summary>The dot and the amount spent, one text row.</summary>
     Collapsed,
-    /// <summary>"Claude · working", what it's doing, and the amount with a context bar.</summary>
+    /// <summary>"Claude · working", what it's doing, the amount with a context bar, and a line per model.</summary>
     Expanded,
 }
 
 /// <summary>
 /// The measured widths of the box's texts, in pixels; 0 for a text that is empty. <see cref="Ci"/>: the collapsed CI
-/// part (Ui/CiBox.cs), 0 for none; <see cref="NoAgent"/>: the box has only the CI part.
+/// part (Ui/CiBox.cs), 0 for none; <see cref="NoAgent"/>: the box has only the CI part. <see cref="Models"/>: the widest
+/// of the expanded box's <see cref="ModelRows"/> lines per model.
 /// </summary>
-internal readonly record struct AgentBoxWidths(float Title, float Doing, float Amount, float Context, float Ci = 0, bool NoAgent = false);
+internal readonly record struct AgentBoxWidths(float Title, float Doing, float Amount, float Context, float Ci = 0, bool NoAgent = false,
+    float Models = 0, int ModelRows = 0);
 
 /// <summary>
 /// The rectangle a window lays its panes out in (<see cref="Content"/>), and that rectangle with the window padding
@@ -77,7 +80,9 @@ internal readonly record struct CellSpan(int Col0, int Col1, int Row0, int Row1)
 /// so it reads as part of the frame rather than as something floating over the terminal.
 /// <para>
 /// Collapsed (the default) it holds the status dot and the amount spent; expanded, three short lines: the state, what the
-/// agent is doing, and the amount with a context bar. A click folds or unfolds it (Agents/WindowAgents.cs). Over text in
+/// agent is doing, and the amount with a context bar; then, when the session used more than one model, a line per model
+/// with its swatch and what it cost, and after Copilot Fusion switched models its last switch (<see cref="AgentPane.ModelLines"/>).
+/// A click folds or unfolds it, or on "+2 more" shows every model (Agents/WindowAgents.cs). Over text in
 /// the cells it covers (a full-screen program, a long line, the cursor) its surface is fully opaque, so that text doesn't
 /// show through it on a translucent window.
 /// </para>
@@ -120,11 +125,14 @@ internal static class AgentCornerBox
         return expanded ? AgentBoxShape.Expanded : AgentBoxShape.Collapsed;
     }
 
-    /// <summary>Text rows the box holds: one, or for the expanded box the state, what it's doing (if known) and the usage (if known).</summary>
+    /// <summary>
+    /// Text rows the box holds: one, or for the expanded box the state, what it's doing (if known), the usage (if known)
+    /// and the lines per model.
+    /// </summary>
     public static int Rows(AgentBoxShape shape, in AgentBoxWidths w, bool bar)
     {
         if (shape != AgentBoxShape.Expanded) return shape == AgentBoxShape.None ? 0 : 1;
-        return 1 + (w.Doing > 0 ? 1 : 0) + (HasUsageRow(in w, bar) ? 1 : 0);
+        return 1 + (w.Doing > 0 ? 1 : 0) + (HasUsageRow(in w, bar) ? 1 : 0) + w.ModelRows;
     }
 
     private static bool HasUsageRow(in AgentBoxWidths w, bool bar) => w.Amount > 0 || w.Context > 0 || bar;
@@ -150,7 +158,8 @@ internal static class AgentCornerBox
         {
             AgentBoxShape.Dot => w.NoAgent ? CiBox.MarkWidth(th) : dot,
             AgentBoxShape.Collapsed => CollapsedWidth(in w, lead, dot, th),
-            _ => MathF.Max(lead + w.Title, MathF.Max(w.Doing > 0 ? lead + w.Doing : 0, HasUsageRow(in w, bar) ? lead + UsageRowWidth(in w, bar, th) : 0)),
+            _ => MathF.Max(MathF.Max(lead + w.Title, w.ModelRows > 0 ? lead + w.Models : 0),
+                MathF.Max(w.Doing > 0 ? lead + w.Doing : 0, HasUsageRow(in w, bar) ? lead + UsageRowWidth(in w, bar, th) : 0)),
         };
         int rows = Rows(shape, in w, bar);
         float h = p.T + rows * rowH + (rows - 1) * th.S(3) + p.B;
@@ -327,13 +336,28 @@ internal static class AgentCornerBox
         {
             AgentBoxShape.Collapsed => new AgentBoxWidths(0, 0, agent ? Measure(dl, a.AmountText, px) : 0, 0, ci, !agent),
             AgentBoxShape.Expanded => new AgentBoxWidths(Measure(dl, a.PillText, px), Measure(dl, a.DoingText, px),
-                Measure(dl, a.AmountText, px), Measure(dl, a.ContextText, px)),
+                Measure(dl, a.AmountText, px), Measure(dl, a.ContextText, px), Models: Widest(dl, th, a.ModelLines, px), ModelRows: a.ModelLines.Length),
             AgentBoxShape.Dot => new AgentBoxWidths(0, 0, 0, 0, 0, !agent),
             _ => default,
         };
     }
 
     private static float Measure(DrawList dl, string text, float px) => text.Length == 0 ? 0 : dl.Measure(text, px);
+
+    private static float Widest(DrawList dl, Theme th, BoxModelLine[] lines, float px)
+    {
+        float w = 0;
+        foreach (var line in lines) w = MathF.Max(w, ModelLineWidth(dl, th, in line, px));
+        return w;
+    }
+
+    /// <summary>A model line's width: the swatch (a model's), the text, and the detail after a gap.</summary>
+    private static float ModelLineWidth(DrawList dl, Theme th, in BoxModelLine line, float px)
+    {
+        float w = line.Kind == BoxLineKind.Model ? ModelSwatch.Width(th) : 0;
+        w += Measure(dl, line.Text, px);
+        return line.Detail.Length > 0 ? w + th.S(6) + Measure(dl, line.Detail, px) : w;
+    }
 
     /// <summary>
     /// Draws the box at <paramref name="box"/> (from <see cref="Bounds"/>) at <paramref name="opacity"/>, faded with the
@@ -352,6 +376,7 @@ internal static class AgentCornerBox
         dl.PushClip(f.Backing.Clip); // it slides in from the window's or the pane's top edge
         Frame(dl, f.Backing, r, ink.Fill, alpha * SurfaceAlpha(f.OverText)); // a waiting agent's glow lies behind it (AgentGlow)
         dl.PushClip(box);
+        a.ModelMoreRect = default; // drawn again below when it shows
         bool agent = AgentShown(a, now);
         if (f.Shape == AgentBoxShape.Expanded && CiShown(a) is { } t)
         {
@@ -494,8 +519,44 @@ internal static class AgentCornerBox
             y += m.Height + rowGap;
         }
 
-        // 3: the amount, the context bar and "46% ctx".
-        UsageRow(dl, th, a, new RectF(indent, y, box.Right - indent, m.Height), (s, ink.Fill, secondary), alpha);
+        // 3: the amount, the context bar and "46% ctx", when known.
+        if (a.AmountText.Length > 0 || a.ContextText.Length > 0 || UsageFill(a) is not null)
+        {
+            UsageRow(dl, th, a, new RectF(indent, y, box.Right - indent, m.Height), (s, ink.Fill, secondary), alpha);
+            y += m.Height + rowGap;
+        }
+
+        // 4: a line per model, "■ Opus 5.5 · ~$1.20 main", "+2 more", and Fusion's last switch.
+        foreach (var line in a.ModelLines)
+        {
+            ModelLine(dl, th, a, in line, new RectF(indent, y, box.Right - indent, m.Height), ink, alpha);
+            y += m.Height + rowGap;
+        }
+    }
+
+    /// <summary>
+    /// One model line: a model's swatch, its text and the detail dim after it; Fusion's line dim in the accent colour; the
+    /// "+2 more" line dim, where a click goes (<see cref="AgentPane.ModelMoreRect"/>).
+    /// </summary>
+    private static void ModelLine(DrawList dl, Theme th, AgentPane a, in BoxModelLine line, RectF row, in BoxInk ink, float alpha)
+    {
+        float px = Px(th), x = row.X;
+        float b = MathF.Round(row.Y + dl.MetricsFor(px).Ascender);
+        uint dim = Colors.Mix(ink.Secondary, ink.Fill, 0.35f);
+        if (line.Kind == BoxLineKind.Fusion)
+        {
+            dl.Text(line.Text, x, b, px, Colors.Mix(th.Accent, ink.Fill, 0.35f), alpha);
+            return;
+        }
+        if (line.Kind == BoxLineKind.More)
+        {
+            a.ModelMoreRect = row with { X = row.X - th.S(4), W = dl.Measure(line.Text, px) + th.S(8) };
+            dl.Text(line.Text, x, b, px, dim, alpha);
+            return;
+        }
+        x += ModelSwatch.Draw(dl, th, line.Model, x, row.Y + row.H / 2, alpha);
+        x += dl.Text(line.Text, x, b, px, ink.Secondary, alpha);
+        if (line.Detail.Length > 0) dl.Text(line.Detail, x + th.S(6), b, px, dim, alpha);
     }
 
     private static void UsageRow(DrawList dl, Theme th, AgentPane a, RectF row, (AgentState State, uint Fill, uint Secondary) c, float alpha)

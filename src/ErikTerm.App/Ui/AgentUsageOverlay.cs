@@ -10,20 +10,50 @@ namespace ErikTerm.App.Ui;
 internal sealed record AgentUsageLine(string Title, string Where, AgentUsage? Usage);
 
 /// <summary>
+/// One model of one agent in the Agent Usage panel: the agent's id (Agents/AgentSessionFiles.cs), the model's, and its
+/// estimated cost today, in the last 7 days and this month.
+/// </summary>
+internal sealed record AgentModelLine(string Agent, string Model, double Today, double Week, double Month)
+{
+    /// <summary>The model's name as its agent shows it ("GPT-5.4", "Claude Sonnet 5.5"); by default made from its id.</summary>
+    public string Name { get; init; } = ModelCosts.Name(Model);
+
+    /// <summary>What it cost in <paramref name="period"/>.</summary>
+    public double In(ModelPeriod period) => period switch
+    {
+        ModelPeriod.Today => Today,
+        ModelPeriod.Week => Week,
+        _ => Month,
+    };
+}
+
+/// <summary>The days Agent Usage's By model covers: this month (the default), today, or the last 7 days.</summary>
+internal enum ModelPeriod { Month, Today, Week }
+
+/// <summary>
+/// A row under By model: an agent's (<see cref="Agent"/>: "Claude Code" and its total), or one of its models: the model's
+/// id (its colour), its name, its share of what all agents' models cost in the period (0 to 1) and "~$1.20".
+/// </summary>
+internal readonly record struct AgentModelRow(string Model, string Name, double Share, string Cost, bool Agent = false);
+
+/// <summary>
 /// What the Agent Usage panel shows; <see cref="Days"/> is the last seven days' cost, oldest first, ending <see cref="Today"/>.
-/// <see cref="MonthTotals"/> is the calendar month to date, <see cref="LastMonthTotals"/> the whole month before it.
+/// <see cref="MonthTotals"/> is the calendar month to date, <see cref="LastMonthTotals"/> the whole month before it;
+/// <see cref="Models"/> the models recorded this month (null: none).
 /// </summary>
 internal sealed record AgentUsageView(List<AgentUsageLine> Agents, AgentCostTotals TodayTotals, AgentCostTotals WeekTotals, double[] Days, DateOnly Today,
-    List<UsageLimit> Limits, DateTimeOffset Now, AgentCostTotals MonthTotals = default, AgentCostTotals LastMonthTotals = default);
+    List<UsageLimit> Limits, DateTimeOffset Now, AgentCostTotals MonthTotals = default, AgentCostTotals LastMonthTotals = default,
+    List<AgentModelLine>? Models = null);
 
 /// <summary>One line under Cost: a label and its value; a dim one is shown muted.</summary>
 internal readonly record struct AgentCostLine(string Label, string Value, bool Dim = false);
 
 /// <summary>
 /// Agent Usage (palette, <c>AgentUsage</c>): the account's usage windows as bars with their reset times, what agents
-/// spent today, in the last seven days (a small bar per day), this month and (dim, when there was any) last month,
-/// GitHub Copilot CLI's premium requests when there were any, and each running agent's model, cost (or requests) and context use.
-/// Read-only: Esc, Enter, the action's key or a click closes it. Data comes from Agents/AgentUsageBook.cs.
+/// spent today, in the last seven days (a small bar per day), this month and (dim, when there was any) last month, what
+/// each agent's models cost (By model, grouped per agent, when any was recorded this month: Tab or a click on its title
+/// picks today, the last 7 days or this month) and each running agent's model, cost and context use.
+/// Esc, Enter, the action's key or a click elsewhere closes it. Data comes from Agents/AgentUsageBook.cs.
 /// </summary>
 internal sealed class AgentUsageOverlay
 {
@@ -31,17 +61,48 @@ internal sealed class AgentUsageOverlay
     private bool _open;
     private Tween _visible = new(0);
     private float _animMs = 160;
+    private RectF _periodTitle;
 
     public bool IsOpen => _open;
     public bool IsAnimating(long now) => _visible.IsAnimating(now);
+
+    /// <summary>The days By model shows; this month each time the panel opens.</summary>
+    public ModelPeriod Period { get; private set; }
 
     public void Open(Theme th, AgentUsageView view, long now)
     {
         _animMs = th.AnimationMs;
         _open = true;
         _view = view;
+        Period = ModelPeriod.Month;
         _visible.Set(1, now, _animMs);
     }
+
+    /// <summary>Tab: By model's next period, this month → today → the last 7 days → this month.</summary>
+    public void NextPeriod() => Period = Next(Period);
+
+    public static ModelPeriod Next(ModelPeriod p) => p switch
+    {
+        ModelPeriod.Month => ModelPeriod.Today,
+        ModelPeriod.Today => ModelPeriod.Week,
+        _ => ModelPeriod.Month,
+    };
+
+    /// <summary>A click: on By model's title it picks the next period (true); anywhere else the caller closes the panel.</summary>
+    public bool Click(float x, float y)
+    {
+        if (!_open || _periodTitle.W <= 0 || !_periodTitle.Contains(x, y)) return false;
+        NextPeriod();
+        return true;
+    }
+
+    /// <summary>By model's title: "By model · this month".</summary>
+    public static string PeriodTitle(ModelPeriod p) => "By model · " + p switch
+    {
+        ModelPeriod.Today => "today",
+        ModelPeriod.Week => "last 7 days",
+        _ => "this month",
+    };
 
     /// <summary>New numbers while open (about twice a second).</summary>
     public void Show(AgentUsageView view) => _view = view;
@@ -66,38 +127,65 @@ internal sealed class AgentUsageOverlay
     }
 
     /// <summary>
-    /// "14 today · 63 in the last 7 days · 210 this month": Copilot's premium requests; null when none were recorded in
-    /// those days. The month part only when given.
-    /// </summary>
-    public static string? PremiumRequestsText(AgentCostTotals today, AgentCostTotals week, AgentCostTotals? month = null)
-    {
-        double inMonth = month?.PremiumRequests ?? 0;
-        if (week.PremiumRequests <= 0 && today.PremiumRequests <= 0 && inMonth <= 0) return null;
-        string text = $"{AgentUsage.Count(today.PremiumRequests)} today · {AgentUsage.Count(week.PremiumRequests)} in the last 7 days";
-        return month is null ? text : $"{text} · {AgentUsage.Count(inMonth)} this month";
-    }
-
-    /// <summary>
-    /// The lines under Cost: today, the last 7 days, this month, last month (dim, only when something was spent or
-    /// requested then, with its premium requests) and Copilot's premium requests when there were any.
+    /// The lines under Cost: today, the last 7 days, this month and last month (dim, only when something was spent then).
     /// </summary>
     public static List<AgentCostLine> CostLines(AgentUsageView view)
     {
-        var lines = new List<AgentCostLine>(5)
+        var lines = new List<AgentCostLine>(4)
         {
             new("Today", TotalsText(view.TodayTotals, sessions: true)),
             new("Last 7 days", TotalsText(view.WeekTotals, sessions: false)),
             new("This month", TotalsText(view.MonthTotals, sessions: false)),
         };
         var last = view.LastMonthTotals;
-        if (last.CostUsd > 0 || last.PremiumRequests > 0)
-        {
-            string text = TotalsText(last, sessions: false);
-            if (last.PremiumRequests > 0) text += $" · {AgentUsage.Count(last.PremiumRequests)} premium requests";
-            lines.Add(new("Last month", text, Dim: true));
-        }
-        if (PremiumRequestsText(view.TodayTotals, view.WeekTotals, view.MonthTotals) is { } premium) lines.Add(new("Premium requests", premium));
+        if (last.CostUsd > 0) lines.Add(new("Last month", TotalsText(last, sessions: false), Dim: true));
         return lines;
+    }
+
+    /// <summary>By model shows at most this many models of each agent, the most expensive first.</summary>
+    public const int MaxModelLines = 5;
+
+    /// <summary>
+    /// The rows under By model for <paramref name="period"/>: per agent that spent anything then (the most first) a row
+    /// with its name and total ("Claude Code", "$12.00"; Copilot CLI's "~", an estimate from AI credits), then its models
+    /// that cost anything, the most expensive first, each with its share of what all agents' models cost together
+    /// (estimates, so "~$0.42"). At most <see cref="MaxModelLines"/> models an agent; <paramref name="more"/> the models left out.
+    /// </summary>
+    public static List<AgentModelRow> ModelRows(AgentUsageView view, ModelPeriod period, out int more)
+    {
+        var spent = (view.Models ?? []).Where(m => m.In(period) > 0).ToList();
+        double total = spent.Sum(m => m.In(period));
+        var rows = new List<AgentModelRow>();
+        more = 0;
+        var agents = spent.GroupBy(m => m.Agent, StringComparer.Ordinal)
+            .OrderByDescending(g => g.Sum(m => m.In(period))).ThenBy(g => g.Key, StringComparer.Ordinal);
+        foreach (var agent in agents)
+        {
+            double sum = agent.Sum(m => m.In(period));
+            string cost = AgentUsage.Amount(sum, estimated: agent.Key != AgentSessionFiles.ClaudeAgent) ?? "";
+            rows.Add(new AgentModelRow("", AgentTitle(agent.Key), sum / total, cost, Agent: true));
+            var models = agent.OrderByDescending(m => m.In(period)).ThenBy(m => m.Model, StringComparer.Ordinal).ToList();
+            rows.AddRange(models.Take(MaxModelLines).Select(m =>
+                new AgentModelRow(m.Model, m.Name, m.In(period) / total, ModelCosts.Cost(m.In(period)))));
+            more += Math.Max(0, models.Count - MaxModelLines);
+        }
+        return rows;
+    }
+
+    /// <summary>An agent's name over its models: "Claude Code", "Copilot CLI", else its id.</summary>
+    public static string AgentTitle(string agent) => agent switch
+    {
+        AgentSessionFiles.ClaudeAgent => "Claude Code",
+        AgentSessionFiles.CopilotAgent => "Copilot CLI",
+        _ => agent,
+    };
+
+    /// <summary>The dim line under the rows: "3 more models", or "Nothing recorded today" when there are no rows; null for neither.</summary>
+    public static string? ModelNote(int rows, int more, ModelPeriod period)
+    {
+        if (rows == 0) return period == ModelPeriod.Today ? "Nothing recorded today" : "Nothing recorded in the last 7 days";
+        if (more <= 0) return null;
+        return more == 1 ? "1 more model" : $"{more} more models";
     }
 
     /// <summary>A running agent's model, with Copilot's AI credits after it: "gpt-5.4 · 42 credits".</summary>
@@ -126,11 +214,16 @@ internal sealed class AgentUsageOverlay
         float lineH = MathF.Round(px * 1.9f), sectionH = MathF.Round(px * 2.0f), agentH = MathF.Round(px * 3.1f), chartH = MathF.Round(px * 5.2f);
         int limitRows = Math.Max(1, view.Limits.Count);
         var costLines = CostLines(view);
+        bool byModel = view.Models is { Count: > 0 };
+        int more = 0;
+        var modelRows = byModel ? ModelRows(view, Period, out more) : [];
+        string? modelNote = byModel ? ModelNote(modelRows.Count, more, Period) : null;
         int costRows = costLines.Count;
-        int maxAgents = Math.Max(1, (int)((window.H * 0.8f - headerH - footerH - 3 * sectionH - limitRows * lineH - costRows * lineH - chartH) / agentH));
+        float modelsH = byModel ? sectionH + (modelRows.Count + (modelNote is null ? 0 : 1)) * lineH : 0;
+        int maxAgents = Math.Max(1, (int)((window.H * 0.8f - headerH - footerH - 3 * sectionH - limitRows * lineH - costRows * lineH - chartH - modelsH) / agentH));
         int agentRows = Math.Clamp(view.Agents.Count, 1, maxAgents);
         float width = MathF.Round(Widgets.FitWidth(px * 46, th.S(420), window.W - th.S(48)));
-        float height = headerH + 3 * sectionH + limitRows * lineH + costRows * lineH + chartH + agentRows * agentH + th.S(10) + footerH;
+        float height = headerH + 3 * sectionH + limitRows * lineH + costRows * lineH + chartH + modelsH + agentRows * agentH + th.S(10) + footerH;
         float slide = (1 - Ease.OutCubic(v)) * th.S(-14);
         var panel = new RectF(MathF.Round(window.X + (window.W - width) / 2), MathF.Round(window.Y + MathF.Max(th.S(12), window.H * 0.1f) + slide), width, height);
         Widgets.FloatingPanel(dl, th, panel, th.S(14), v);
@@ -151,6 +244,17 @@ internal sealed class AgentUsageOverlay
         foreach (var line in costLines) y = Row(dl, th, line.Label, line.Value, new RectF(left, y, right - left, lineH), v, line.Dim);
         DrawDays(dl, th, view, new RectF(left, y + th.S(4), right - left, chartH - th.S(8)), v);
         y += chartH;
+        _periodTitle = default;
+        if (byModel)
+        {
+            _periodTitle = new RectF(left, y, right - left, sectionH);
+            y = Section(dl, th, PeriodTitle(Period), left, y, sectionH, v);
+            const string tabHint = "tab";
+            float hintPx = th.UiPx * 0.78f;
+            dl.Text(tabHint, right - dl.Measure(tabHint, hintPx), Widgets.Baseline(dl, hintPx, y - sectionH * 0.8f, sectionH), hintPx, th.Muted, v);
+            foreach (var row in modelRows) y = ModelRow(dl, th, row, new RectF(left, y, right - left, lineH), v);
+            if (modelNote is not null) y = Row(dl, th, "", modelNote, new RectF(left, y, right - left, lineH), v, dim: true);
+        }
         y = Section(dl, th, "Running agents", left, y, sectionH, v);
         DrawAgents(dl, th, view, new RectF(left, y, right - left, agentRows * agentH), agentH, v);
         dl.PopClip();
@@ -158,7 +262,31 @@ internal sealed class AgentUsageOverlay
         float fy = panel.Bottom - footerH;
         Divider(dl, th, panel, fy, v);
         var hints = new FooterHints(dl, th, left, fy + footerH / 2, Widgets.Baseline(dl, px * 0.82f, fy, footerH), v, th.S(18));
+        if (byModel) hints.Add(AgentSessionsKeys.Tab, "period");
         hints.Add(AgentsOverlayKeys.Esc, "close");
+    }
+
+    /// <summary>
+    /// A row under By model, returning the y under it: an agent's name and total in bold; a model's swatch and name
+    /// indented under it, its share as a bar in its colour, and what it cost.
+    /// </summary>
+    private static float ModelRow(DrawList dl, Theme th, AgentModelRow row, RectF r, float v)
+    {
+        float px = th.UiPx, small = px * 0.85f;
+        float b = Widgets.Baseline(dl, px, r.Y, r.H);
+        if (row.Agent)
+        {
+            dl.Text(dl.Ellipsize(row.Name, px, r.W * 0.6f, FontStyle.Bold), r.X, b, px, th.PanelFg, v, FontStyle.Bold);
+            dl.Text(row.Cost, r.Right - dl.Measure(row.Cost, small, FontStyle.Bold), b, small, th.PanelFg, v, FontStyle.Bold);
+            return r.Bottom;
+        }
+        float indent = th.S(14), lw = r.W * 0.3f, costW = dl.Measure("~$9,999", small);
+        float sw = ModelSwatch.Draw(dl, th, row.Model, r.X + indent, r.Y + r.H / 2, v);
+        dl.Text(dl.Ellipsize(row.Name, px, lw - indent - sw - th.S(8)), r.X + indent + sw, b, px, Colors.Mix(th.PanelFg, th.Muted, 0.2f), v);
+        float barH = MathF.Round(MathF.Max(th.S(4), px * 0.38f)), barW = MathF.Max(th.S(20), r.W - lw - costW - th.S(12));
+        ModelSwatch.Bar(dl, th, row.Model, new RectF(r.X + lw, MathF.Round(r.Y + (r.H - barH) / 2), barW, barH), row.Share, v);
+        dl.Text(row.Cost, r.Right - dl.Measure(row.Cost, small), b, small, th.PanelFg, v);
+        return r.Bottom;
     }
 
     private static void Divider(DrawList dl, Theme th, RectF panel, float y, float v) =>
@@ -177,8 +305,8 @@ internal sealed class AgentUsageOverlay
     {
         float px = th.UiPx;
         float b = Widgets.Baseline(dl, px, r.Y, r.H);
-        dl.Text(label, r.X, b, px, dim ? th.Muted : Colors.Mix(th.PanelFg, th.Muted, 0.2f), v);
         float lw = r.W * 0.3f;
+        dl.Text(dl.Ellipsize(label, px, lw - th.S(8)), r.X, b, px, dim ? th.Muted : Colors.Mix(th.PanelFg, th.Muted, 0.2f), v);
         dl.Text(dl.Ellipsize(value, px, r.W - lw), r.X + lw, b, px, dim ? th.Muted : th.PanelFg, v);
         return r.Bottom;
     }
@@ -249,7 +377,7 @@ internal sealed class AgentUsageOverlay
         return dl.Measure(cost, small) > w ? label : cost;
     }
 
-    /// <summary>Each running agent: title and where on the left, model and cost (or Copilot's requests) on the right, a context bar under them.</summary>
+    /// <summary>Each running agent: title and where on the left, model and cost on the right, a context bar under them.</summary>
     private static void DrawAgents(DrawList dl, Theme th, AgentUsageView view, RectF area, float rowH, float v)
     {
         float px = th.UiPx, small = px * 0.85f;

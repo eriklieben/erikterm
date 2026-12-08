@@ -48,12 +48,12 @@ internal static class AgentCli
         return 0;
     }
 
-    /// <summary>The compact default line: "Opus 5.5 · $0.42 · 38% ctx", for Copilot "gpt-5.4 · 12 req · 38% ctx".</summary>
+    /// <summary>The compact default line: "Opus 5.5 · $0.42 · 38% ctx", for Copilot "gpt-5.4 · ~$0.42 · 38% ctx".</summary>
     public static string FormatLine(UsageInfo? u) => u is null ? "" : ToAgentUsage(u).Line();
 
     /// <summary>A report as the pane keeps it.</summary>
     public static AgentUsage ToAgentUsage(UsageInfo u) =>
-        new(u.Model, u.CostUsd, u.ContextPercent, u.ContextTokens, u.ContextSize, u.SessionId, u.PremiumRequests, u.AiCredits, u.CostEstimated == true);
+        new(u.Model, u.CostUsd, u.ContextPercent, u.ContextTokens, u.ContextSize, u.SessionId, u.AiCredits, u.CostEstimated == true);
 
     /// <summary>
     /// Claude Code's statusLine JSON → the fields erikterm shows: <c>model.display_name</c>, <c>cost.total_cost_usd</c>,
@@ -96,20 +96,16 @@ internal static class AgentCli
 
     /// <summary>
     /// GitHub Copilot CLI's billing, which it reports instead of <c>cost.total_cost_usd</c> and <c>rate_limits</c>:
-    /// <c>cost.total_premium_requests</c> (legacy billing, still used by annual Pro / Pro+ plans) and
-    /// <c>ai_used.total_nano_aiu</c> (usage-based billing since June 2026; <c>ai_used</c> may be missing or null).
-    /// Premium requests stay a count, never dollars. AI credits give an estimated cost when the payload has none:
-    /// ASSUMPTION (no official schema says so): one AIU is one AI credit, and one AI credit is $0.01. Zero credits next
-    /// to premium requests mean the plan bills requests, so they don't become "$0.00". Leaves a Claude Code payload alone.
+    /// <c>ai_used.total_nano_aiu</c> (usage-based billing since June 2026). AI credits give an estimated cost when the
+    /// payload has none: ASSUMPTION (no official schema says so): one AIU is one AI credit, and one AI credit is $0.01.
+    /// Legacy premium-request billing isn't supported: <c>cost.total_premium_requests</c> only tells that the payload is
+    /// Copilot's. Leaves a payload without either (Claude Code's) alone.
     /// </summary>
     private static void CopilotBilling(JsonElement root, UsageInfo u)
     {
-        double? requests = Count(Get(root, "cost", "total_premium_requests"));
-        if (Get(root, "ai_used") is null && requests is null) return; // not Copilot
-        u.PremiumRequests = requests;
+        if (Get(root, "ai_used") is null && Get(root, "cost", "total_premium_requests") is null) return; // not Copilot
         if (Count(Get(root, "ai_used", "total_nano_aiu")) is { } nano) u.AiCredits = nano / NanoAiuPerCredit;
-        if (u.CostUsd is null && u.AiCredits is { } credits && (credits > 0 || requests is not > 0))
-            (u.CostUsd, u.CostEstimated) = (credits * UsdPerCredit, true);
+        if (u.CostUsd is null && u.AiCredits is { } credits) (u.CostUsd, u.CostEstimated) = (credits * UsdPerCredit, true);
         // Copilot's total_input_tokens adds up every call of the session: only current_context_tokens is what the context holds.
         u.ContextTokens = (long?)Count(Get(root, ContextWindow, "current_context_tokens"));
     }
@@ -227,7 +223,7 @@ internal static class AgentCli
         foreach (var a in agents)
             rows.Add([a.PaneId.ToString(CultureInfo.InvariantCulture), (a.TabIndex + 1).ToString(CultureInfo.InvariantCulture), a.Name,
                 AgentStateText.Describe(AgentStateText.Parse(a.State) ?? AgentState.None, a.Kind), Duration(a.SecondsInState),
-                a.Usage is { } u ? AgentUsage.Amount(u.CostUsd, u.CostEstimated == true, u.PremiumRequests) ?? "" : "", a.Usage?.ContextPercent is { } c ? $"{Math.Round(c):0}%" : "", a.Message ?? ""]);
+                a.Usage is { } u ? AgentUsage.Amount(u.CostUsd, u.CostEstimated == true) ?? "" : "", a.Usage?.ContextPercent is { } c ? $"{Math.Round(c):0}%" : "", a.Message ?? ""]);
         var sb = new StringBuilder();
         CliTable.Append(sb, rows, rightAligned: 2);
         double total = agents.Sum(a => a.Usage?.CostUsd ?? 0);

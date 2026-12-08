@@ -498,13 +498,13 @@ public class WindowAgentsTests
     }
 
     [Test]
-    public async Task A_Copilot_report_shows_its_requests_and_reaches_cli_agents()
+    public async Task A_Copilot_report_shows_its_estimated_cost_and_reaches_cli_agents()
     {
         // Arrange
         _pane.Agent.Definition = AgentCatalog.ByStatusApp("claude-code");
         Report(_pane, "working");
         _sut.Tick(T0);
-        var usage = new UsageInfo { Model = "gpt-5.4", ContextPercent = 38, SessionId = "c1", PremiumRequests = 12, AiCredits = 0 };
+        var usage = new UsageInfo { Model = "gpt-5.4", CostUsd = 0.42, ContextPercent = 38, SessionId = "c1", AiCredits = 42, CostEstimated = true };
 
         // Act
         _sut.IpcReportUsage(_pane, new IpcRequest { Usage = usage });
@@ -513,8 +513,8 @@ public class WindowAgentsTests
         var info = WindowAgents<FakePane>.ToAgentInfo(rows[0], T0);
 
         // Assert
-        await Assert.That(_pane.Agent.UsageText).IsEqualTo("12 req · 38% ctx");
-        await Assert.That((info.Usage!.PremiumRequests, info.Usage.AiCredits, info.Usage.CostEstimated)).IsEqualTo(((double?)12, (double?)0, (bool?)null));
+        await Assert.That(_pane.Agent.UsageText).IsEqualTo("~$0.42 · 38% ctx");
+        await Assert.That((info.Usage!.AiCredits, info.Usage.CostEstimated)).IsEqualTo(((double?)42, (bool?)true));
     }
 
     [Test]

@@ -40,6 +40,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     private readonly AgentsOverlay<TPane> _overlay = new();
     private readonly AgentUsageOverlay _usage = new();
     private readonly AgentSessionTracker _sessions = new(AgentSessionLookup.ForThisMachine().Find);
+    private readonly AgentModelTracker _models = new((agent, id) => AgentModelUsageCatalog.Process.ReadAsync(agent, id));
     private readonly List<TerminalNotification> _notifyScratch = [];
     private readonly GlowTexture _cornerGlow = new(AgentGlow.FillCorner);
     private readonly GlowTexture _edgeSheen = new(AgentEdgeGlow.FillSheen), _edgeWash = new(AgentEdgeGlow.FillWash);
@@ -77,7 +78,11 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     public void OverlayMouseDown(float x, float y, long now)
     {
         if (HistoryOpen) history!.MouseDown(x, y, now);
-        else if (_usage.IsOpen) _usage.Close(now); // read-only: a click anywhere closes it
+        else if (_usage.IsOpen)
+        {
+            if (_usage.Click(x, y)) window.Redraw(); // By model's title: the next period
+            else _usage.Close(now); // a click anywhere else closes it
+        }
         else _overlay.HandleMouseDown(x, y, now);
     }
 
@@ -416,11 +421,18 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
 
     /// <summary>
     /// A click on the box: on an expanded CI box's tab, that tab; on one of its rows, selects it (the selected one opens
-    /// its log); elsewhere folds or unfolds the box.
+    /// its log); on the models' "+2 more" or "show fewer", shows every model or the first few; elsewhere folds or unfolds the box.
     /// </summary>
     public void BoxClick(TPane pane, float x, float y)
     {
         var a = pane.Agent;
+        if (a.ModelMoreRect.W > 0 && a.ModelMoreRect.Contains(x, y))
+        {
+            a.ModelsUnfolded = !a.ModelsUnfolded;
+            a.RefreshModelText();
+            window.Redraw();
+            return;
+        }
         if (a.BoxExpanded == true && AgentCornerBox.CiShown(a) is { } t)
         {
             if (a.CiHits.TabAt(x, y) is >= 0 and var tab)
@@ -612,6 +624,15 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         var transition = a.Tracker.Update(obs, now);
         if (transition is { } t) OnTransition(tabIndex, pane, t, seen, now);
         _sessions.Poll(a, transition is not null, now); // the session id for "Resume N agents", when the status line doesn't say
+        if (_models.Poll(a, transition is not null, now)) ModelsChanged(a);
+    }
+
+    /// <summary>The pane's use per model or the status line's total changed: the box's lines and the ledger's per-model days follow.</summary>
+    private void ModelsChanged(AgentPane a)
+    {
+        a.RefreshModelText();
+        if (a.Models is not null && a.Definition?.Id is { } agent) process.Usage.RecordModels(a.SessionId, agent, a.ModelCostList, Now);
+        window.Redraw();
     }
 
     /// <summary>Picks up what changed on the terminal since the last poll (under the terminal lock). True when agent signals arrived.</summary>
@@ -697,6 +718,8 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             a.Heuristic = default;
             a.Usage = null;
             AgentSessionTracker.Forget(a);
+            AgentModelTracker.Forget(a);
+            a.RefreshModelText();
         }
         a.Definition = def;
         a.ContentVersion = -1; // classify the screen with the new rules
@@ -901,7 +924,23 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         var days = new double[7];
         for (int i = 0; i < days.Length; i++) days[i] = book.Ledger.Day(today.AddDays(i - days.Length + 1)).CostUsd;
         return new AgentUsageView(agents, book.Ledger.Day(today), book.Ledger.LastDays(today, 7), days, today,
-            book.Limits.Current(at.ToUnixTimeSeconds()), at, book.Ledger.MonthToDate(today), book.Ledger.LastMonth(today));
+            book.Limits.Current(at.ToUnixTimeSeconds()), at, book.Ledger.MonthToDate(today), book.Ledger.LastMonth(today), ModelLines(book.Ledger, today));
+    }
+
+    /// <summary>Each agent's models recorded this month: what each cost today, in the last 7 days and this month.</summary>
+    private static List<AgentModelLine> ModelLines(AgentCostLedger ledger, DateOnly today)
+    {
+        var day = ledger.ModelsBetween(today, today);
+        var week = ledger.ModelsBetween(today.AddDays(-6), today);
+        var month = ledger.ModelsBetween(new DateOnly(today.Year, today.Month, 1), today);
+        var lines = new List<AgentModelLine>(month.Count);
+        foreach (var (key, cost) in month)
+            if (AgentCostLedger.SplitKey(key) is var (agent, model))
+                lines.Add(new AgentModelLine(agent, model, day.GetValueOrDefault(key), week.GetValueOrDefault(key), cost)
+                {
+                    Name = ledger.ModelName(key) ?? ModelCosts.Name(model),
+                });
+        return lines;
     }
 
     /// <summary>Hook from OnKeyDown. True: the overview or the usage panel is open and took the key.</summary>
@@ -918,6 +957,11 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         if (_usage.IsOpen)
         {
             if (action == "AgentUsage" || key == Sdl.K_ESCAPE || key is Sdl.K_RETURN or Sdl.K_KP_ENTER) _usage.Close(now);
+            else if (key == Sdl.K_TAB && (mod & AnyModifier) == 0)
+            {
+                _usage.NextPeriod();
+                window.Redraw();
+            }
         }
         else if (action == "AgentsOverview")
             _overlay.Close(now);
@@ -1046,6 +1090,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             pane.Agent.UsageCwd = u.Cwd is { } c && Directory.Exists(c) ? c : null;
             pane.Agent.RefreshText();
             foreach (var w in process.Usage.Report(u, Now)) WarnLimit(pane, w);
+            ModelsChanged(pane.Agent); // a Claude Code session's new total is split over its models
             window.Redraw();
         }
         return IpcResponse.Success();
@@ -1113,7 +1158,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             {
                 Model = u.Model, CostUsd = u.CostUsd, ContextPercent = u.ContextPercent, ContextTokens = u.ContextTokens,
                 ContextSize = u.ContextSize, SessionId = u.SessionId,
-                PremiumRequests = u.PremiumRequests, AiCredits = u.AiCredits, CostEstimated = EstimatedFlag(u.CostEstimated),
+                AiCredits = u.AiCredits, CostEstimated = EstimatedFlag(u.CostEstimated),
             } : null,
         };
     }
