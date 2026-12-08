@@ -90,11 +90,33 @@ remember_commands = true   # false: record, show and save nothing
 ## Links
 
 Hovering a URL underlines it. Hold `Ctrl` and click to open it with `xdg-open` (`open` on macOS, `explorer` on
-Windows). Only http(s), ftp, file, mailto and ssh links open. Right-click a link for *Open Link* and *Copy Link
-Address*. In programs that use the mouse (vim, tmux), use `Ctrl+Shift+click`. Links a program prints with OSC 8 show
-their target at the bottom of the pane.
+Windows). Only http(s), ftp, sftp, ssh, git, mailto and file links open. Right-click a link for *Open Link* and *Copy
+Link Address*. In programs that use the mouse (vim, tmux), use `Ctrl+Shift+click`. Links a program prints with OSC 8
+show their target at the bottom of the pane. `Ctrl+click` is the only way to open a link: a plain click never does.
 
 For file paths, commit hashes and issue numbers, see [Developer tools](developer-tools.md).
+
+### Hyperlinks (OSC 8)
+
+Programs can print text that links somewhere else, the way `ls --hyperlink`, `rg --hyperlink-format`, eza, delta and
+the erikterm prompt do. erikterm opens them by what they point at:
+
+- **`file://` links to this machine** open in your editor, like a detected file path: the Neovim running in the tab,
+  else a split, as `editor_open` says (see [File links](developer-tools.md#file-links)). A line in the fragment
+  (`#L12`, `#L12C5`, `#12`) or at the end of the path (`file:///src/app.c:12:5`) opens the file at that line. A link to
+  a directory opens your file manager. With `editor_open = "none"`, files go to the system opener.
+- **`file://` links that name another computer** (`file://buildhost/…`) are never opened: the file isn't here.
+
+### Link security
+
+Anything can print a link: a program, a file you `cat`, a remote host over `ssh`, an agent's output. So:
+
+- **Programs never start from a link.** erikterm won't hand the system opener a file that would run: executables,
+  scripts and installers on Windows (`.exe`, `.bat`, `.cmd`, `.ps1`, `.com`, `.scr`, `.msi`, `.lnk`, … and everything
+  in `PATHEXT`); on Linux and macOS, files with an execute bit, `.desktop` entries, app bundles and Terminal scripts.
+  A toast says why instead. This holds for `editor_open = "system"` too.
+- **Hover shows the real target** of `https` and `file` links, so text that looks like a prompt can't hide where a
+  link goes.
 
 ## Clipboard from programs
 

@@ -2429,7 +2429,7 @@ internal sealed unsafe class TermWindow
     bool IVimOpeners<Pane>.FindLinkAt(Pane pane, long line, int col, out string uri, out SmartLink? smart) =>
         _links.FindLinkAt(pane, line, col, out uri, out smart);
     void IVimOpeners<Pane>.OpenSmartLink(Pane pane, SmartLink link) => _editor.OpenSmartLink(pane, link);
-    void IVimOpeners<Pane>.OpenLink(string uri) => Clipboard.OpenLink(this, uri);
+    void IVimOpeners<Pane>.OpenLink(string uri) => _links.OpenLink(_focused, uri); // file: links to the editor too (WindowFeatures/WindowLinks.cs)
     string? IVimOpeners<Pane>.PreferredEditor() => _editor.PreferredEditor();
     (Pane Pane, string Server)? IVimOpeners<Pane>.RunningNvim() => _editor.RunningNvim();
     void IVimOpeners<Pane>.RunInBackground(Func<string?> work, Action<string?> then) => _jobs.Run(work, then, wakeLoop: true);

@@ -23,6 +23,10 @@ internal interface ILinkWindow : IFeatureWindow, IPointerWindow
 /// smart links of <see cref="WindowEditor"/>), the prompt gutter (a click selects a command's output,
 /// <see cref="WindowPrompts"/>), quick select (labels on everything selectable on screen), and their context-menu
 /// entries. Hooked into TermWindow at a handful of clearly marked call sites; the per-frame ones take what they need.
+/// <para>
+/// A clicked link goes where <see cref="LinkRoute"/> says: a local <c>file:</c> link opens in the editor like a
+/// detected path, one to another computer is refused, and the rest goes to the system opener.
+/// </para>
 /// </summary>
 internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSelect quickSelect, WindowEditor editor, WindowPrompts prompts, Lock gate)
 {
@@ -224,6 +228,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
             segments.Clear();
             uri = link.Uri;
             isExplicit = true;
+            smart = LocalFileLink(uri);
             AddOsc8Segments(t, line, col, id, segments);
             return true;
         }
@@ -252,6 +257,17 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         }
         segments.Clear();
         return false;
+    }
+
+    /// <summary>
+    /// An OSC 8 <c>file:</c> link to an existing file on this machine, as the smart link a detected <c>path:line</c>
+    /// would be, so it opens in the same editor (editor_open). Null for anything else, and when editor_open is none.
+    /// </summary>
+    private SmartLink? LocalFileLink(string uri)
+    {
+        if (editor.Mode == EditorOpenMode.None || !uri.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return null;
+        if (LinkRoute.Of(uri) is not { Kind: LinkRouteKind.LocalFile, File: { } file } || file.Resolve(FileRefResolver.IsRegularFile) is not { } at) return null;
+        return SmartLink.File(at.Path, at.Line, at.Column, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
     }
 
     private static void AddOsc8Segments(Terminal t, long line, int col, int id, List<LineSegment> segments)
@@ -313,8 +329,32 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         if (pane.Term.MouseTracking != MouseTracking.None && !ShiftHeld) return false;
         if (LinkUnder(pane, x, y) is not { } link) return false;
         if (link.Smart is { } smart) editor.OpenSmartLink(pane, smart);
-        else Clipboard.OpenLink(window, link.Uri);
+        else OpenLink(pane, link.Uri);
         return true;
+    }
+
+    /// <summary>Opens a hyperlink clicked in <paramref name="pane"/>, wherever <see cref="LinkRoute"/> sends it.</summary>
+    public void OpenLink(Pane pane, string uri)
+    {
+        var route = LinkRoute.Of(uri);
+        switch (route.Kind)
+        {
+            case LinkRouteKind.RemoteFile: window.Toast(ToastKind.Error, "Couldn't open link", $"The file is on another computer ({route.File!.Host})"); break;
+            case LinkRouteKind.LocalFile: OpenFileLink(pane, uri, route.File!); break;
+            default: Clipboard.OpenLink(window, uri); break;
+        }
+    }
+
+    /// <summary>A local file in the editor (editor_open), else the system opener (a directory, editor_open = none).</summary>
+    private void OpenFileLink(Pane pane, string uri, FileUrl file)
+    {
+        if (editor.Mode != EditorOpenMode.None && file.Resolve(FileRefResolver.IsRegularFile) is { } at)
+        {
+            editor.OpenSmartLink(pane, SmartLink.File(at.Path, at.Line, at.Column));
+            return;
+        }
+        if (!File.Exists(file.Path) && !Directory.Exists(file.Path)) { window.Toast(ToastKind.Error, "No such file", file.Path); return; }
+        Clipboard.OpenLink(window, uri); // LinkOpener refuses programs
     }
 
     private (string Uri, SmartLink? Smart)? LinkUnder(Pane pane, float x, float y)
@@ -490,6 +530,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
     private void QuickSelectChosen(QuickSelect.Item item, bool paste)
     {
         if (quickSelect.Purpose == QuickSelectPurpose.VimHints) { window.VimHintChosen(item, yank: paste, open: quickSelect.ChosenToOpen); return; } // TermWindow.cs
+        if (quickSelect.ChosenToOpen && quickSelect.Pane is { } linkPane && item.Kind == MatchKind.Url) { OpenLink(linkPane, item.Text); return; } // Ctrl+label on a link
         if (quickSelect.ChosenToOpen && quickSelect.Pane is { } from && editor.OpenQuickSelectItem(from, item)) return; // Ctrl+label (WindowEditor)
         Sdl.SetClipboardText(item.Text);
         Sdl.SetPrimarySelectionText(item.Text);
@@ -508,10 +549,11 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         if (link?.Smart is { } smart) editor.AddMenuItems(items, pane, smart); // Open in Neovim, Show Commit, … (WindowEditor)
         else if (link?.Uri is { } uri)
         {
-            bool opens = LinkOpener.Normalize(uri) is not null;
+            var route = LinkRoute.Of(uri);
+            bool opens = route.Kind is LinkRouteKind.System or LinkRouteKind.LocalFile;
             items.InsertRange(0,
             [
-                new ContextMenu.Item("Open Link", ShellIcons.LinkExternal, null, () => Clipboard.OpenLink(window, uri), opens),
+                new ContextMenu.Item("Open Link", ShellIcons.LinkExternal, null, () => OpenLink(pane, uri), opens),
                 new ContextMenu.Item("Copy Link Address", ShellIcons.Link, null, () =>
                 {
                     Sdl.SetClipboardText(uri);
