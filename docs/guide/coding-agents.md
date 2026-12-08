@@ -74,8 +74,9 @@ To show the model, cost and context use, make `erikterm cli statusline` Claude C
 { "statusLine": { "type": "command", "command": "erikterm cli statusline" } }
 ```
 
-To keep your own script, use `erikterm cli statusline --passthrough 'bash ~/.claude/statusline-command.sh'`. Outside
-erikterm the command just prints.
+To keep your own script, use `erikterm cli statusline --passthrough 'bash ~/.claude/statusline-command.sh'`. It gets the
+same JSON, and what it prints (colours and glyphs included, so a prompt theme like oh-my-posh's looks as before) is the
+status line. The command runs under `/bin/sh`, on Windows under `cmd.exe`. Outside erikterm the command just prints.
 
 The status line also reports the session id that [Resuming coding agents](sessions.md#resuming-coding-agents) uses,
 and [Agent Sessions…](sessions.md#browsing-past-sessions) shows each session's recorded cost next to it.

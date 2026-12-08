@@ -175,29 +175,47 @@ internal static class AgentCli
         catch (JsonException) { return null; }
     }
 
-    /// <summary>Runs the user's own status line command (through /bin/sh, as Claude Code does) with the same stdin.</summary>
+    /// <summary>
+    /// Runs the user's own status line command with the same stdin, through the shell the agents use: /bin/sh, and on
+    /// Windows cmd.exe (as GitHub Copilot CLI does). Both ways are UTF-8, so a prompt theme's glyphs come through.
+    /// </summary>
     private static string? RunPassthrough(string command, string stdin)
     {
         try
         {
-            var psi = new ProcessStartInfo("/bin/sh")
-            {
-                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = false, UseShellExecute = false,
-            };
-            psi.ArgumentList.Add("-c");
-            psi.ArgumentList.Add(command);
-            using var p = Process.Start(psi);
+            using var p = Process.Start(PassthroughStart(command, OperatingSystem.IsWindows(), Environment.GetEnvironmentVariable("ComSpec")));
             if (p is null) return null;
             var output = p.StandardOutput.ReadToEndAsync();
             p.StandardInput.Write(stdin);
             p.StandardInput.Close();
             if (!output.Wait(PassthroughTimeout)) { try { p.Kill(entireProcessTree: true); } catch (InvalidOperationException) { /* it exited on its own */ } return null; }
-            return output.Result.TrimEnd('\n');
+            return output.Result.TrimEnd('\r', '\n');
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// How <see cref="RunPassthrough"/> starts the command: <c>/bin/sh -c CMD</c>, on Windows <c>%ComSpec% /d /s /c "CMD"</c>
+    /// (the command line as typed: /s strips the outer quotes and leaves the command's own quoting alone).
+    /// </summary>
+    public static ProcessStartInfo PassthroughStart(string command, bool windows, string? comSpec)
+    {
+        var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        var psi = new ProcessStartInfo(windows ? (comSpec is { Length: > 0 } c ? c : "cmd.exe") : "/bin/sh")
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = false, UseShellExecute = false,
+            StandardInputEncoding = utf8, StandardOutputEncoding = utf8,
+        };
+        if (windows) psi.Arguments = $"/d /s /c \"{command}\"";
+        else
+        {
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add(command);
+        }
+        return psi;
     }
 
     /// <summary>The <c>agents</c> table: PANE TAB AGENT STATE FOR COST CTX MESSAGE.</summary>
