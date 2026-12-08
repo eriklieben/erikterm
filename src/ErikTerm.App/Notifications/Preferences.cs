@@ -21,6 +21,8 @@ internal sealed class PreferencesFile
     [JsonPropertyName("worktree_agent_efforts")] public Dictionary<string, string>? WorktreeAgentEfforts { get; set; }
     /// <summary>Per repository (its main worktree): how Finish Worktree was last done.</summary>
     [JsonPropertyName("worktree_finish_options")] public Dictionary<string, string>? WorktreeFinishOptions { get; set; }
+    /// <summary>The agents ("claude-code", "copilot-cli") whose status line set-up was answered with Don't Ask Again.</summary>
+    [JsonPropertyName("statusline_offer_declined")] public List<string>? StatuslineOfferDeclined { get; set; }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

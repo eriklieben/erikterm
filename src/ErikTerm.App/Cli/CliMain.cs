@@ -53,6 +53,7 @@ internal static class CliMain
             return 0;
         }
         if (inv.Request.Command == "report-usage") return AgentCli.Statusline(inv, stdin, stdout, env); // never fails loudly
+        if (inv.Request.Command == CliParser.InstallStatusline) return StatusLineCli.Run(inv, stdout, env, Environment.ProcessPath);
 
         string? socket = ResolveSocket(inv, env, out bool ownInstance);
         if (socket is null) return ReportNoInstance(stderr, env);

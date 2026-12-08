@@ -95,6 +95,7 @@ internal sealed class AppRun : IAsyncDisposable
         remote_control = "full"
         os_notifications = "off"
         window_close_confirmation = "NeverPrompt"
+        agent_statusline_offer = false
         """;
 
     private static readonly string AppDirectory = Metadata("AppDirectory");
@@ -238,7 +239,8 @@ internal sealed class AppRun : IAsyncDisposable
         foreach (var name in env.Keys.ToList())
             if (name.StartsWith("ERIKTERM_", StringComparison.Ordinal) || name.StartsWith("SDL_", StringComparison.Ordinal)
                 || name is "DISPLAY" or "WAYLAND_DISPLAY" or "WAYLAND_SOCKET" or "TMUX" or "TMUX_PANE" or "TERM_PROGRAM"
-                    or "HYPRLAND_INSTANCE_SIGNATURE" or "SWAYSOCK" or "DBUS_SESSION_BUS_ADDRESS" or "ENV" or "BASH_ENV")
+                    or "HYPRLAND_INSTANCE_SIGNATURE" or "SWAYSOCK" or "DBUS_SESSION_BUS_ADDRESS" or "ENV" or "BASH_ENV"
+                    or "CLAUDE_CONFIG_DIR" or "COPILOT_HOME")
                 env.Remove(name);
         env["SDL_VIDEODRIVER"] = "offscreen";
         env["SDL_RENDER_DRIVER"] = "software";

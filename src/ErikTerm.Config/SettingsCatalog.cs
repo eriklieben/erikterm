@@ -242,6 +242,8 @@ public static class SettingsCatalog
             "Notices Claude Code, Codex and other coding agents in a pane, and marks its tab and pane as waiting, working or done."),
         Choice(Agents, "agent_status_box", "Status box in the pane", "collapsed", ["collapsed", "expanded", "hidden"],
             "The box in an agent pane's top-right corner. collapsed: the status dot and the cost. expanded: also the state, what the agent is doing and its context use. hidden: no box. Click the box to fold or unfold it."),
+        Toggle(Agents, "agent_statusline_offer", "Offer to set up status lines", true,
+            "When Claude Code or GitHub Copilot CLI runs without erikterm's status line, a bar offers to add it to the agent's settings (your own status line keeps working inside it). Don't Ask Again there stops it for that agent."),
         Choice(Agents, "agent_waiting_glow", "Glow of a waiting pane", "corner", ["corner", "edge"],
             "While an agent waits for you its status box turns red and the pane glows. corner: a soft glow behind the box. edge: a soft glow all round the pane's edges."),
         Toggle(Agents, "agent_notifications", "Desktop notifications from agents", true,

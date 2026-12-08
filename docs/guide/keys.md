@@ -160,7 +160,8 @@ Bind keys in `[keys]` with wezterm's action names. *Show Key Bindings* in the pa
 have no default keys. [Shell profiles](profiles.md) have `NewTabWithProfile`, `SplitHorizontalWithProfile`, `SplitVerticalWithProfile` and
 `SwitchPaneProfile`, each with a profile's name (`NewTabWithProfile(WSL: Ubuntu)`) or none for the list.
 The [agent status box](coding-agents.md#the-status-box) has `ToggleAgentStatus` (expand or collapse the focused
-pane's box) and `ToggleAgentStatusShown` (show or hide every box), also without default keys, as are `AgentUsage` and
+pane's box) and `ToggleAgentStatusShown` (show or hide every box), also without default keys, as are
+`SetUpAgentStatusLines` ([set up the agents' status lines](coding-agents.md#cost-and-context)), `AgentUsage` and
 `AgentSessions` (the [past sessions](sessions.md#browsing-past-sessions) list: `Enter` resumes in a split,
 `Shift+Enter` in a new tab, typing filters, `d` shows details, `Tab` switches between this repository and all; in
 Agent Usage `Tab` switches *By model* between this month, today and the last 7 days). While

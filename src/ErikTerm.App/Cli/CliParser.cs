@@ -20,6 +20,12 @@ internal sealed class CliInvocation
     public bool HookInput { get; init; }
     /// <summary>statusline --passthrough CMD: run the user's own status line command and print its output.</summary>
     public string? Passthrough { get; init; }
+    /// <summary>install-statusline --agent: claude, copilot or all (the default).</summary>
+    public string? Agent { get; init; }
+    /// <summary>install-statusline --uninstall: take erikterm's status line out again.</summary>
+    public bool Uninstall { get; init; }
+    /// <summary>install-statusline --dry-run: only say what would change.</summary>
+    public bool DryRun { get; init; }
 }
 
 /// <summary>
@@ -108,6 +114,10 @@ internal static class CliParser
           statusline [--pane-id ID] [--passthrough CMD]
                                                       Claude Code status line: reads its JSON on stdin, tells erikterm
                                                       the model, cost and context use, prints a status line
+          install-statusline [--agent claude|copilot|all] [--uninstall] [--dry-run]
+                                                      set up erikterm's status line in Claude Code's and GitHub Copilot
+                                                      CLI's settings.json (another one keeps working inside it), or take
+                                                      it out again; needs no running erikterm
 
         Exit status: 0 on success, 1 on any error (with a message on stderr). wait-for-state also exits 2 on
         timeout and 3 when the pane is unknown or closed.
@@ -119,7 +129,7 @@ internal static class CliParser
 
     private static readonly HashSet<string> BoolFlags =
         ["left", RightOption, "top", "bottom", HorizontalOption, "no-paste", "escapes", "zoom", "unzoom", "toggle", "help", "new-window", "hook-input",
-         PreviousOption, "counter-clockwise", "tab", SplitOption, "background"];
+         PreviousOption, "counter-clockwise", "tab", SplitOption, "background", "uninstall", "dry-run"];
 
     /// <summary>What a subcommand adds to the request once its arguments have passed <see cref="CheckAgainstSpec"/>.</summary>
     private delegate void FillRequest(CommandLine line, IpcRequest request);
@@ -173,6 +183,7 @@ internal static class CliParser
         ["inbox"] = new([FormatOption], 0, 0, false, FillInboxFormat),
         ["set-agent-status"] = new([PaneIdOption, StateOption, "message", "kind", "hook-input"], 0, 1, false, FillAgentStatus),
         ["statusline"] = new([PaneIdOption, "passthrough"], 0, 0, false, FillStatusline),
+        ["install-statusline"] = new(["agent", "uninstall", "dry-run"], 0, 0, false, FillInstallStatusline),
         ["swap-pane"] = new([PaneIdOption, "with", PreviousOption], 0, 0, false, FillSwap),
         ["rotate-panes"] = new([PaneIdOption, TabIdOption, "counter-clockwise"], 0, 0, false, FillRotate),
         ["select-layout"] = new([PaneIdOption, TabIdOption], 1, 1, false, FillLayout),
@@ -203,6 +214,7 @@ internal static class CliParser
         {
             Request = r, Socket = socket, Format = line.Format, ReadStdin = line.ReadStdin,
             HookInput = line.Has("hook-input"), Passthrough = line.Value("passthrough"),
+            Agent = sub == InstallStatusline ? line.Value("agent") : null, Uninstall = line.Has("uninstall"), DryRun = line.Has("dry-run"),
         };
     }
 
@@ -301,6 +313,18 @@ internal static class CliParser
     }
 
     private static void FillStatusline(CommandLine _, IpcRequest r) => r.Command = "report-usage";
+
+    /// <summary>The subcommand that sets up the agents' status lines (local: no request goes to erikterm).</summary>
+    public const string InstallStatusline = "install-statusline";
+
+    /// <summary>The agents install-statusline --agent names: claude, copilot or all.</summary>
+    public static readonly string[] StatuslineAgents = ["claude", "copilot", "all"];
+
+    private static void FillInstallStatusline(CommandLine line, IpcRequest _)
+    {
+        if (line.Value("agent") is { } agent && !StatuslineAgents.Contains(agent))
+            throw new CliUsageException($"--agent: expected claude, copilot or all, got '{agent}'");
+    }
 
     private static void FillSplit(CommandLine line, IpcRequest r)
     {
