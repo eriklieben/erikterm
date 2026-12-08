@@ -995,7 +995,7 @@ public class AgentCliTests
         await Assert.That(printed).IsEqualTo("custom 7\n");
     }
 
-    // A prompt theme's colours and powerline glyphs (oh-my-posh, Starship) must come through unchanged.
+    // A prompt theme's colours and powerline glyphs must come through unchanged.
     private const string ThemedLine = "\u001b[38;2;240;118;35m\ue0b6\u001b[0m gpt-5.4 \u2500 ~/src";
 
     [Test]
@@ -1031,13 +1031,13 @@ public class AgentCliTests
     }
 
     [Test]
-    [Arguments("true", "C:\\Windows\\system32\\cmd.exe", "C:\\Windows\\system32\\cmd.exe", "/d /s /c \"oh-my-posh copilot --config \"C:\\a b\\copilot.toml\"\"")]
-    [Arguments("true", null, "cmd.exe", "/d /s /c \"oh-my-posh copilot --config \"C:\\a b\\copilot.toml\"\"")]
+    [Arguments("true", "C:\\Windows\\system32\\cmd.exe", "C:\\Windows\\system32\\cmd.exe", "/d /s /c \"my-prompt copilot --config \"C:\\a b\\copilot.toml\"\"")]
+    [Arguments("true", null, "cmd.exe", "/d /s /c \"my-prompt copilot --config \"C:\\a b\\copilot.toml\"\"")]
     [Arguments("false", null, "/bin/sh", "")]
     public async Task PassthroughStartsTheAgentsShell(string windows, string? comSpec, string shell, string arguments)
     {
         // Act
-        var psi = AgentCli.PassthroughStart("oh-my-posh copilot --config \"C:\\a b\\copilot.toml\"", bool.Parse(windows), comSpec);
+        var psi = AgentCli.PassthroughStart("my-prompt copilot --config \"C:\\a b\\copilot.toml\"", bool.Parse(windows), comSpec);
 
         // Assert
         await Assert.That(psi.FileName).IsEqualTo(shell);

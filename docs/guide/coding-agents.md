@@ -102,7 +102,7 @@ By hand, the status line is this, and it also prints a compact line (*Opus 5.5 Â
 ```
 
 To keep your own script, use `erikterm cli statusline --passthrough 'bash ~/.claude/statusline-command.sh'`. It gets the
-same JSON, and what it prints (colours and glyphs included, so a prompt theme like oh-my-posh's looks as before) is the
+same JSON, and what it prints (colours and glyphs included, so a prompt theme looks as before) is the
 status line. The command runs under `/bin/sh`, on Windows under `cmd.exe`. Outside erikterm the command just prints.
 On Windows the agents run the whole status line under `cmd.exe` too, so the wrapped command goes in double quotes, with
 `\"` for a quote inside and a `^` before `&`, `|`, `<`, `>` and `^` where `cmd.exe` would see them outside quotes

@@ -13,7 +13,7 @@ namespace ErikTerm.Tests;
 public class StatusLineSetupTests : IDisposable
 {
     private const string Erikterm = "erikterm";
-    private const string OhMyPosh = "oh-my-posh print primary --config \"/home/me/my theme.omp.json\" --shell uni";
+    private const string ThemeCommand = "my-prompt print --config \"/home/me/my theme.json\" --shell uni";
 
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("erikterm-statusline-");
 
@@ -41,8 +41,8 @@ public class StatusLineSetupTests : IDisposable
     [Test]
     [Arguments("erikterm cli statusline")]
     [Arguments("/usr/local/bin/erikterm cli statusline")]
-    [Arguments("'/home/me/my apps/erikterm' cli statusline --passthrough 'starship prompt'")]
-    [Arguments("\"C:\\Program Files\\erikterm\\erikterm.exe\" cli statusline --passthrough \"oh-my-posh print primary\"")]
+    [Arguments("'/home/me/my apps/erikterm' cli statusline --passthrough 'my-prompt print'")]
+    [Arguments("\"C:\\Program Files\\erikterm\\erikterm.exe\" cli statusline --passthrough \"my-prompt print\"")]
     [Arguments("erikterm cli --socket /run/user/1000/erikterm/x.sock statusline")]
     [Arguments("/home/me/Apps/erikterm-x86_64.AppImage cli statusline")]
     public async Task A_command_running_eriktermss_status_line_is_ours_in_any_form(string command)
@@ -55,7 +55,7 @@ public class StatusLineSetupTests : IDisposable
     }
 
     [Test]
-    [Arguments("oh-my-posh print primary")]
+    [Arguments("my-prompt print")]
     [Arguments("~/.claude/statusline.sh")]
     [Arguments("erikterm-statusline.sh")]
     [Arguments("echo erikterm cli")]
@@ -73,8 +73,8 @@ public class StatusLineSetupTests : IDisposable
     [Arguments("", "NotSetUp")]
     [Arguments("{ \"model\": \"opus\" }", "NotSetUp")]
     [Arguments("{ \"statusLine\": { \"type\": \"command\", \"command\": \"erikterm cli statusline\" } }", "SetUp")]
-    [Arguments("{ \"statusLine\": { \"type\": \"command\", \"command\": \"oh-my-posh print primary\" } }", "Other")]
-    [Arguments("{ \"statusLine\": \"oh-my-posh\" }", "Unusable")]
+    [Arguments("{ \"statusLine\": { \"type\": \"command\", \"command\": \"my-prompt print\" } }", "Other")]
+    [Arguments("{ \"statusLine\": \"my-prompt\" }", "Unusable")]
     [Arguments("{ \"model\": ", "Unusable")]
     [Arguments("[1, 2]", "Unusable")]
     [Arguments("{ // mine\n \"model\": \"opus\" }", "Unusable")]
@@ -159,7 +159,7 @@ public class StatusLineSetupTests : IDisposable
     public async Task Another_status_line_keeps_working_inside_erikterms_and_comes_back_on_uninstall()
     {
         // Arrange
-        string original = StatusLine(OhMyPosh);
+        string original = StatusLine(ThemeCommand);
         string path = Settings(original);
 
         // Act
@@ -170,7 +170,7 @@ public class StatusLineSetupTests : IDisposable
 
         // Assert
         await Assert.That(install.Message).StartsWith("wrapped your status line");
-        await Assert.That(wrapped).IsEqualTo("erikterm cli statusline --passthrough 'oh-my-posh print primary --config \"/home/me/my theme.omp.json\" --shell uni'");
+        await Assert.That(wrapped).IsEqualTo("erikterm cli statusline --passthrough 'my-prompt print --config \"/home/me/my theme.json\" --shell uni'");
         await Assert.That(padding).IsEqualTo(2); // the statusLine's other keys stay
         await Assert.That(uninstall.Changed).IsTrue();
         await Assert.That(File.ReadAllText(path)).IsEqualTo(original);
@@ -196,7 +196,7 @@ public class StatusLineSetupTests : IDisposable
     public async Task Set_up_twice_changes_nothing_the_second_time_and_the_first_backup_stays()
     {
         // Arrange
-        string original = StatusLine("oh-my-posh print primary");
+        string original = StatusLine("my-prompt print");
         string path = Settings(original);
         StatusLineSetup.Apply(StatusLineAgent.Claude, path, Erikterm, windows: false, uninstall: false, dryRun: false);
         string once = File.ReadAllText(path);
@@ -266,23 +266,23 @@ public class StatusLineSetupTests : IDisposable
     public async Task On_windows_the_wrapped_command_is_quoted_for_cmd()
     {
         // Arrange
-        string path = Settings(StatusLine("oh-my-posh print primary --config \"C:\\Users\\me\\my theme.json\""));
+        string path = Settings(StatusLine("my-prompt print --config \"C:\\Users\\me\\my theme.json\""));
 
         // Act
         StatusLineSetup.Apply(StatusLineAgent.Copilot, path, "\"C:\\Program Files\\erikterm\\erikterm.exe\"", windows: true, uninstall: false, dryRun: false);
         string? wrapped = CommandIn(path);
 
         // Assert
-        await Assert.That(wrapped).IsEqualTo("\"C:\\Program Files\\erikterm\\erikterm.exe\" cli statusline --passthrough \"oh-my-posh print primary --config \\\"C:\\Users\\me\\my theme.json\\\"\"");
-        await Assert.That(StatusLineSetup.Unwrap(wrapped!, windows: true)).IsEqualTo("oh-my-posh print primary --config \"C:\\Users\\me\\my theme.json\"");
+        await Assert.That(wrapped).IsEqualTo("\"C:\\Program Files\\erikterm\\erikterm.exe\" cli statusline --passthrough \"my-prompt print --config \\\"C:\\Users\\me\\my theme.json\\\"\"");
+        await Assert.That(StatusLineSetup.Unwrap(wrapped!, windows: true)).IsEqualTo("my-prompt print --config \"C:\\Users\\me\\my theme.json\"");
     }
 
     // ---- Quoting ----------------------------------------------------------------------------------
 
     public static IEnumerable<string> Commands() =>
     [
-        "oh-my-posh print primary",
-        OhMyPosh,
+        "my-prompt print",
+        ThemeCommand,
         "it's \"quoted\" & piped | more > out.txt",
         "C:\\tools\\status.cmd \"C:\\dir with space\\\\\"",
         "printf '%s' \"$HOME\" `date` \\back\\slash",
@@ -379,7 +379,7 @@ public class StatusLineSetupTests : IDisposable
         // Arrange
         string home = _root.FullName;
         Directory.CreateDirectory(Path.Combine(home, ".copilot"));
-        File.WriteAllText(Path.Combine(home, ".copilot", "settings.json"), StatusLine("oh-my-posh print primary"));
+        File.WriteAllText(Path.Combine(home, ".copilot", "settings.json"), StatusLine("my-prompt print"));
         Func<string, string?> env = name => name is "HOME" or "USERPROFILE" ? home : null;
         var stdout = new StringWriter();
         char sep = Path.DirectorySeparatorChar;
@@ -435,7 +435,7 @@ public class StatusLineSetupTests : IDisposable
     // ---- The offer --------------------------------------------------------------------------------
 
     private static StatusLineCheck Check(string state) =>
-        new(StatusLineAgent.Claude, "/home/me/.claude/settings.json", Enum.Parse<StatusLineState>(state), state == "Other" ? "oh-my-posh" : null);
+        new(StatusLineAgent.Claude, "/home/me/.claude/settings.json", Enum.Parse<StatusLineState>(state), state == "Other" ? "my-prompt" : null);
 
     [Test]
     public async Task An_agent_is_checked_once_and_offered_once_not_while_it_waits()

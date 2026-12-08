@@ -1,5 +1,5 @@
-# erikterm shell integration for PowerShell (pwsh 7 and Windows PowerShell 5.1) — works with oh-my-posh,
-# starship and plain prompts.
+# erikterm shell integration for PowerShell (pwsh 7 and Windows PowerShell 5.1) — works with themed
+# and plain prompts.
 #
 #   OSC 133 (semantic prompts): A prompt start · B command start · C output start · D;status end.
 #     Enables ScrollToPrompt (Shift+Up/Down), Select/Copy Command Output, failed-command markers.
@@ -15,7 +15,7 @@
 # unchanged, so a prompt theme still sees whether the last command failed. The command line goes with C
 # from PSReadLine's AddToHistoryHandler, which runs after Enter, before the command; an existing handler is
 # called first, and a line it keeps out of history (or out of the history file) is marked without its text.
-# A prompt that emits OSC 133 itself (oh-my-posh with shell_integration = true) keeps its own marks; then
+# A prompt that emits OSC 133 itself (a prompt theme with its own OSC 133 support) keeps its own marks; then
 # this script only reports the directory.
 
 if ($Host.Name -ne 'ConsoleHost') { return }

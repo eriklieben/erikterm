@@ -237,7 +237,7 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
     private const int MaxCommandLine = 4096;
 
     /// <summary>
-    /// <c>cmdline_url=</c> (percent-encoded UTF-8; kitty, oh-my-posh, erikterm's scripts) or <c>cmdline=</c> (raw)
+    /// <c>cmdline_url=</c> (percent-encoded UTF-8; kitty, prompt themes, erikterm's scripts) or <c>cmdline=</c> (raw)
     /// from an OSC 133;C, or null.
     /// </summary>
     internal static string? CommandLineParam(ReadOnlySpan<byte> arg) => CommandLineParam(arg, out _, out _);

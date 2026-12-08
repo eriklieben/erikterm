@@ -2,7 +2,7 @@
 #
 # fish 4.0+ emits OSC 133 by itself, and fish has always reported its directory (OSC 7) to
 # terminals it recognises; this file adds both for older versions. Source it from
-# ~/.config/fish/config.fish after your prompt is set up (e.g. after `starship init fish | source`):
+# ~/.config/fish/config.fish after your prompt is set up:
 #
 #   test "$TERM_PROGRAM" = erikterm; and source /path/to/erikterm/contrib/shell/erikterm.fish
 #
@@ -32,7 +32,7 @@ if status is-interactive
             printf '\e]133;D;%d\e\\' $status
         end
 
-        # Wrap the prompt function (starship's or fish's own) with A … B. The original runs first thing, before any
+        # Wrap the prompt function (a prompt theme's or fish's own) with A … B. The original runs first thing, before any
         # other command, so it sees the command's $status and $pipestatus untouched; its output is captured as is.
         functions -q fish_prompt; and functions -c fish_prompt __erikterm_original_prompt
 
