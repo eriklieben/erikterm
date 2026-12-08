@@ -9,7 +9,7 @@ namespace ErikTerm.IntegrationTests.Scenarios;
 /// </summary>
 public class StatusLineOfferTests
 {
-    private const string Theirs = "oh-my-posh print primary --config \"/made/up/my theme.omp.json\"";
+    private const string Theirs = "my-prompt print --config \"/made/up/my theme.json\"";
 
     [Test]
     public async Task Claude_code_without_erikterms_status_line_gets_the_offer_and_set_up_wraps_its_own()

@@ -41,7 +41,7 @@ fi
         if ! __erikterm_prompt_marks_by_framework; then
           if (( others )); then
             # We run before the other hooks of this first prompt, so a framework that rebuilds PS1 in its
-            # precmd (oh-my-posh, pure, p10k) would erase anything added to PS1 now. Mark the start directly
+            # precmd would erase anything added to PS1 now. Mark the start directly
             # (idempotent if PS1 turns out to keep it) and leave only B to PS1, which is lost only then;
             # from the second prompt on __erikterm_precmd_last wraps PS1 after all of them.
             printf '\e]133;A\e\\'

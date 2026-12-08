@@ -240,7 +240,7 @@ public class WindowsProcessTreeTests
     public async Task ProcessYoungerThanTheSettleTimeDoesNotCountYet()
     {
         // Arrange: a prompt helper that lives for a moment at every prompt
-        var helper = new ProcessEntry(200, Root, "oh-my-posh.exe", Now - WindowsProcessTree.SettleTicks / 2);
+        var helper = new ProcessEntry(200, Root, "prompt-helper.exe", Now - WindowsProcessTree.SettleTicks / 2);
 
         // Act
         var fg = Pick(Shell, helper);

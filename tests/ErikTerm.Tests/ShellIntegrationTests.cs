@@ -376,7 +376,7 @@ public class ShellIntegrationTests
     }
 
     [Test]
-    // A transient prompt (oh-my-posh) redraws the prompt shorter and erases the row that had the B mark;
+    // A transient prompt redraws the prompt shorter and erases the row that had the B mark;
     // the shell's cmdline_url still names the command.
     [Arguments($"{A}\r\n~/src\r\n> {B}\e[2A\r\e[J> git log | head\r\n\e]133;C;cmdline_url=git%20log%20%7C%20head%20%C3%A9\e\\x\r\n{D0}{A}$ {B}", "git log | head é")]
     // Raw kitty form, which may contain ';'.

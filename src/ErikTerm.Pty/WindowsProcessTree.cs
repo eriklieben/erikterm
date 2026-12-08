@@ -17,8 +17,8 @@ internal readonly record struct ProcessEntry(int Pid, int ParentPid, string ExeN
 /// <item>The tree: a process is a child of its parent pid only if it was created no earlier than that parent — pids
 /// are reused quickly on Windows, and an orphan whose parent exited would otherwise look like the child of whatever
 /// process got that pid next. Console hosts (conhost.exe, OpenConsole.exe), GUI programs and anything they started
-/// are left out, and so are processes younger than <see cref="SettleTicks"/>: prompt helpers (oh-my-posh, starship,
-/// posh-git's <c>git status</c>) that live for a moment at every prompt would otherwise flash through tab titles.</item>
+/// are left out, and so are processes younger than <see cref="SettleTicks"/>: prompt helpers (a prompt theme's
+/// renderer, a <c>git status</c> for the prompt) that live for a moment at every prompt would otherwise flash through tab titles.</item>
 /// <item>Adopted into it, as children of the root: processes attached to the pane's console (their console host is the
 /// root's) whose parent is gone. MSYS2 and Cygwin emulate fork: a program Git Bash's sh starts the usual way (fork, then
 /// exec) is a Windows process created by the forked sh, which exits once it has handed over, so <c>sleep</c>,

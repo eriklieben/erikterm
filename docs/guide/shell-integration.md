@@ -27,13 +27,13 @@ With it you can:
 
 It only applies to an interactive shell erikterm starts itself, not to `-e`, agent panes, or a shell given `-c`, a
 script, `--norc`, `--rcfile`, or PowerShell's `-NoProfile`, `-Command` or `-File`. On Windows only PowerShell is
-supported, not cmd. Your prompt (oh-my-posh, starship or your own) keeps working, and if it already sends the marks
-itself (oh-my-posh with `shell_integration = true`, fish 4), nothing is marked twice.
+supported, not cmd. Your prompt, themed or your own, keeps working, and if it already sends the marks itself (a
+prompt theme with its own OSC 133 support, fish 4), nothing is marked twice.
 
 ### Sourcing the scripts by hand
 
-For a shell erikterm doesn't start, source the script **after** your prompt setup (for example after
-`eval "$(starship init zsh)"`). In `~/.zshrc`:
+For a shell erikterm doesn't start, source the script **after** your prompt setup (after whatever line in
+your startup file sets up your prompt). In `~/.zshrc`:
 
 ```sh
 [[ $TERM_PROGRAM == erikterm ]] && source ~/path/to/erikterm/contrib/shell/erikterm.zsh
