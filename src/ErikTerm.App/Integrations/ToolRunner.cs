@@ -49,8 +49,12 @@ internal static class ToolRunner
         ("GIT_ASKPASS", ""), ("SSH_ASKPASS", ""),
     ];
 
-    /// <summary>Runs <paramref name="argv"/> to completion or <paramref name="timeoutMs"/>, whichever comes first (the process tree is killed then).</summary>
-    public static ToolResult Run(IReadOnlyList<string> argv, string? cwd, int timeoutMs, int maxOutputChars = 1 << 20)
+    /// <summary>
+    /// Runs <paramref name="argv"/> to completion or <paramref name="timeoutMs"/>, whichever comes first (the process tree is
+    /// killed then). <paramref name="optionalLocks"/>: let git take its optional locks (git status then writes the refreshed
+    /// index back, which keeps the next run fast; the prompt wants that).
+    /// </summary>
+    public static ToolResult Run(IReadOnlyList<string> argv, string? cwd, int timeoutMs, int maxOutputChars = 1 << 20, bool optionalLocks = false)
     {
         if (ProgramPath(argv[0]) is not { } program) return new ToolResult(-1, "", "", false, $"{argv[0]} isn't on PATH");
         var psi = new ProcessStartInfo(program)
@@ -66,6 +70,7 @@ internal static class ToolRunner
         for (int i = 1; i < argv.Count; i++) psi.ArgumentList.Add(argv[i]);
         if (cwd is not null && Directory.Exists(cwd)) psi.WorkingDirectory = cwd;
         foreach (var (k, v) in QuietEnvironment) psi.Environment[k] = v;
+        if (optionalLocks) psi.Environment.Remove("GIT_OPTIONAL_LOCKS");
 
         Process process;
         try { process = Process.Start(psi) ?? throw new InvalidOperationException("not started"); }

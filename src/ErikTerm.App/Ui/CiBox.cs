@@ -65,7 +65,15 @@ internal sealed record CiBoxModel(IReadOnlyList<CiLine> Lines, string PrTab, CiM
         string open = t.Provider.Host == CiHost.GitHub ? "log in a split" : "open in browser";
         string sendKey = agentName is not null && CiFailures.Rows(t, tab, null).Count > 0 ? "|s|send to " + agentName : "";
         string stop = t.Following ? "|x|stop following" : "";
-        return new CiLine(CiLineKind.Hint, "←→|tab|Enter|" + open + "|o|browser" + sendKey + stop + "|Esc|collapse");
+        string watch = WatchKey(t);
+        return new CiLine(CiLineKind.Hint, "←→|tab|Enter|" + open + "|o|browser" + sendKey + watch + stop + "|Esc|collapse");
+    }
+
+    /// <summary>w: watch an open PR until it merges, or stop watching it.</summary>
+    private static string WatchKey(CiTrack t)
+    {
+        if (t.Watch is not null) return "|w|stop watching";
+        return t.Phase == CiPhase.Open ? "|w|watch until merged" : "";
     }
 
     /// <summary>
@@ -101,6 +109,11 @@ internal sealed record CiBoxModel(IReadOnlyList<CiLine> Lines, string PrTab, CiM
             new(CiLineKind.Title, number + " " + pr.Title, host),
             new(CiLineKind.Sub, $"{pr.Head} → {pr.Base} · {Updated(t, now)}"),
         };
+        if (t.Watch is { } w)
+        {
+            lines.Add(new CiLine(CiLineKind.Header, "WATCHING UNTIL MERGED"));
+            lines.Add(new CiLine(CiLineKind.Sub, w.Status, w.MaxRounds > 0 ? $"{w.Rounds} of {Counted.Of(w.MaxRounds, "fix", "fixes")}" : ""));
+        }
         if (agent)
         {
             lines.Add(new CiLine(CiLineKind.Header, "AGENT"));

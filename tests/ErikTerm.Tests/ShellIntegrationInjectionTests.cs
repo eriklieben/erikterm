@@ -430,10 +430,10 @@ public class ShellIntegrationInjectionTests
 
         public Session(string[] argv, Dictionary<string, string> env, string cwd)
         {
-            Pty = global::ErikTerm.Pty.Pty.Spawn(new global::ErikTerm.Pty.PtyOptions
+            Pty = PtyLeaks.Track(() => global::ErikTerm.Pty.Pty.Spawn(new global::ErikTerm.Pty.PtyOptions
             {
                 Program = argv[0], Arguments = argv, Environment = env, WorkingDirectory = cwd, Columns = 200, Rows = 40,
-            });
+            }));
             _reader = new Thread(ReadLoop) { IsBackground = true };
             _reader.Start();
         }
@@ -750,31 +750,23 @@ public class ShellIntegrationInjectionTests
 
     [Test]
     [RunOn(OS.Linux)]
-    public async Task RealZsh_OhMyPoshWithShellIntegrationLeavesTheMarksToIt()
+    public async Task RealZsh_APromptWithItsOwnMarksKeepsThem()
     {
-        // Arrange
+        // Arrange: a prompt theme that sends its own BEL-terminated marks from its hooks (D and A before each prompt,
+        // C before each command) rather than from PS1, and says so in _omp_ftcs_marks.
         string zsh = RequireShell("zsh");
-        string omp = RequireShell("oh-my-posh");
         string state = NewTempDir(), home = NewTempDir();
         try
         {
-            string config = Path.Combine(home, "omp.toml");
-            File.WriteAllText(config, """
-                version = 3
-                final_space = true
-                shell_integration = true
-                [[blocks]]
-                type = 'prompt'
-                alignment = 'left'
-                [[blocks.segments]]
-                type = 'text'
-                style = 'plain'
-                template = 'omp'
+            File.WriteAllText(Path.Combine(home, ".zshrc"), """
+                _omp_ftcs_marks=1
+                PS1='theme> '
+                theme_precmd() { local ret=$?; printf '\e]133;D;%d\a\e]133;A\a' "$ret" }
+                theme_preexec() { printf '\e]133;C\a' }
+                precmd_functions+=(theme_precmd)
+                preexec_functions+=(theme_preexec)
                 """);
-            File.WriteAllText(Path.Combine(home, ".zshrc"), $"eval \"$({omp} init zsh --config {config})\"\n");
-            var env = CleanEnv(home);
-            env["PATH"] = Path.GetDirectoryName(omp)! + ":" + env["PATH"];
-            using var s = StartInjected(ShellKind.Zsh, zsh, state, home, env);
+            using var s = StartInjected(ShellKind.Zsh, zsh, state, home, CleanEnv(home));
 
             // Act
             await Assert.That(await s.WaitFor(PromptMark, 30_000)).IsTrue();
@@ -784,7 +776,7 @@ public class ShellIntegrationInjectionTests
             int before = s.Output.Length;
             int code = await ExitCleanly(s);
 
-            // Assert: oh-my-posh's marks (BEL-terminated) alone, one A per prompt and one C per command; ours end in ST.
+            // Assert: the theme's marks (BEL-terminated) alone, one A per prompt and one C per command; ours end in ST.
             string output = s.Output[..before];
             await Assert.That(Count(output, "\e]133;A")).IsEqualTo(2);
             await Assert.That(Count(output, "\e]133;C")).IsEqualTo(1);

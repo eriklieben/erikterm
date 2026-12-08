@@ -21,6 +21,8 @@ internal sealed class AdoPr
     public AdoCommitRef? LastMergeCommit { get; set; }
     public List<AdoReviewer>? Reviewers { get; set; }
     public List<AdoWorkItemRef>? WorkItemRefs { get; set; } // pr show only
+    public string? MergeStatus { get; set; }          // notSet, queued, conflicts, succeeded, rejectedByPolicy, failure
+    public AdoCommitRef? LastMergeSourceCommit { get; set; }
 }
 
 internal sealed class AdoCommitRef
@@ -158,15 +160,18 @@ internal sealed partial class AzureDevOpsCi(CiRun run) : ICiProvider
     public string LoginHint => "az login";
     public string PrPrefix => "!";
 
+    private const string Az = "az";
+    private const string Repos = "repos";
+
     private static string[] Common(CiRemote r) => ["--org", r.OrgUrl, "--detect", "false", "--only-show-errors", "--output", "json"];
 
     /// <summary>The argv for the PR: <c>pr show</c> by number (it takes no project or repository), else the branch's open one.</summary>
     public static string[] PrArgv(in CiQuery q) => q.Pr > 0
-        ? ["az", "repos", "pr", "show", "--id", q.Pr.ToString(CultureInfo.InvariantCulture), .. Common(q.Remote)]
-        : ["az", "repos", "pr", "list", "--source-branch", q.Branch, "--status", "active", "--top", "1",
+        ? [Az, Repos, "pr", "show", "--id", q.Pr.ToString(CultureInfo.InvariantCulture), .. Common(q.Remote)]
+        : [Az, Repos, "pr", "list", "--source-branch", q.Branch, "--status", "active", "--top", "1",
             "--project", q.Remote.Project, "--repository", q.Remote.Repo, .. Common(q.Remote)];
 
-    public static string[] PolicyArgv(CiRemote r, int pr) => ["az", "repos", "pr", "policy", "list", "--id", pr.ToString(CultureInfo.InvariantCulture), .. Common(r)];
+    public static string[] PolicyArgv(CiRemote r, int pr) => [Az, Repos, "pr", "policy", "list", "--id", pr.ToString(CultureInfo.InvariantCulture), .. Common(r)];
 
     public static string[] RunsArgv(CiRemote r, string branchRef, int top) =>
         ["az", "pipelines", "runs", "list", "--branch", branchRef, "--top", top.ToString(CultureInfo.InvariantCulture), "--project", r.Project, .. Common(r)];
@@ -194,6 +199,34 @@ internal sealed partial class AzureDevOpsCi(CiRun run) : ICiProvider
         return CiResult<CiPr>.Of(FromPr(pr, q.Remote, builds, evaluations));
     }
 
+    public CiMergeHow? MergeHow(in CiQuery q, ErikTerm.Config.PrMergeMethod setting, out string? error)
+    {
+        error = null;
+        switch (setting)
+        {
+            case ErikTerm.Config.PrMergeMethod.Squash: return CiMergeHow.Squash;
+            case ErikTerm.Config.PrMergeMethod.Merge: return CiMergeHow.Merge;
+            case ErikTerm.Config.PrMergeMethod.Rebase:
+                error = "az completes a pull request as a merge or a squash; pr_merge_method = \"rebase\" is for GitHub";
+                return null;
+            default: return CiMergeHow.Default;
+        }
+    }
+
+    /// <summary><c>az repos pr update --id N --status completed</c>, with <c>--squash true|false</c> unless the default.</summary>
+    public string? Merge(in CiQuery q, string[] argv)
+    {
+        var r = run(argv, q.Root, CiText.MergeTimeoutMs);
+        return CiText.MergeError(in r);
+    }
+
+    public string[] MergeArgv(in CiQuery q, int pr, CiMergeHow how, string? head)
+    {
+        string[] argv = [Az, Repos, "pr", "update", "--id", pr.ToString(CultureInfo.InvariantCulture), "--status", "completed"];
+        if (how is CiMergeHow.Squash or CiMergeHow.Merge) argv = [.. argv, "--squash", how == CiMergeHow.Squash ? "true" : "false"];
+        return [.. argv, .. Common(q.Remote)];
+    }
+
     private static bool IsNotFound(string stderr) => stderr.Contains("TF401180", StringComparison.Ordinal) // pull request not found
         || stderr.Contains("could not be found", StringComparison.OrdinalIgnoreCase);
 
@@ -219,7 +252,37 @@ internal sealed partial class AzureDevOpsCi(CiRun run) : ICiProvider
         Draft = pr.IsDraft == true,
         Checks = [.. Latest(builds).Select(b => Run(b, remote))],
         Policies = [.. policies.Where(p => p.Configuration?.IsEnabled != false).Select(p => Policy(p, pr))],
+        HeadCommit = CiText.IsCommit(pr.LastMergeSourceCommit?.CommitId) ? pr.LastMergeSourceCommit!.CommitId : null,
+        Mergeable = Mergeable(pr, policies, out string? blockedBy),
+        BlockedBy = blockedBy,
     };
+
+    /// <summary>
+    /// Whether completing the PR would work now: not with conflicts, as a draft, with a reviewer's rejection or "waiting
+    /// for the author", or while a blocking policy isn't approved (<paramref name="blockedBy"/> names it); else what the
+    /// trial merge says (<c>mergeStatus</c>: succeeded, or still queued).
+    /// </summary>
+    public static CiMergeable Mergeable(AdoPr pr, List<AdoPolicy> policies, out string? blockedBy)
+    {
+        blockedBy = null;
+        string status = pr.MergeStatus?.ToLowerInvariant() ?? "";
+        if (status == "conflicts") return CiMergeable.Conflicts;
+        if (pr.IsDraft == true) { blockedBy = "draft"; return CiMergeable.Blocked; }
+        if (pr.Reviewers?.FirstOrDefault(r => r.Vote is -10 or -5) is { } no)
+        {
+            blockedBy = (no.Vote == -10 ? "rejected by " : "waiting for the author: ") + (no.DisplayName ?? "a reviewer");
+            return CiMergeable.Blocked;
+        }
+        var unmet = policies.FirstOrDefault(p => p.Configuration is { IsEnabled: not false, IsBlocking: not false }
+            && PolicyMark(p.Status) is not (CiMark.Pass or CiMark.Skipped));
+        if (unmet is not null) { blockedBy = Policy(unmet, pr).Name; return CiMergeable.Blocked; }
+        switch (status)
+        {
+            case "succeeded": return CiMergeable.Clean;
+            case "rejectedbypolicy" or "failure": blockedBy = "the trial merge failed"; return CiMergeable.Blocked;
+            default: return CiMergeable.Unknown;
+        }
+    }
 
     /// <summary>The newest run of each pipeline (by id: ids only grow).</summary>
     public static IEnumerable<AdoBuild> Latest(List<AdoBuild> builds) =>

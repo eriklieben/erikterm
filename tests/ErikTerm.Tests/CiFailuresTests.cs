@@ -456,7 +456,7 @@ public class CiSendWindowTests : IDisposable
         var tracks = new PaneTracks();
         var launches = new WindowLaunches(_window, _window, null!);
         _github = new WindowGitHub(_window, _jobs, tracks, launches, new Lock());
-        _ci = new WindowCi(_window, _window, _jobs, tracks, launches, _github, new Lock())
+        _ci = new WindowCi(_window, _window, _jobs, new CiSources(tracks, _github), launches, new InfoBar(), new Lock())
         {
             ExpandBox = p => { _calls.Add("expand"); p.Agent.BoxExpanded = true; },
             JumpTo = p => { _calls.Add("jump"); _window.Focus(p); return true; },

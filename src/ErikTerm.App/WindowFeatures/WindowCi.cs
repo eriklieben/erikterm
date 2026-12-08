@@ -4,8 +4,12 @@ using ErikTerm.App.Panes;
 using ErikTerm.App.Ui;
 using ErikTerm.Core;
 using ErikTerm.Ui;
+using ErikTerm.Ui.AgentStatus;
 
 namespace ErikTerm.App.WindowFeatures;
+
+/// <summary>Where <see cref="WindowCi"/> learns what to follow: each pane's repository and branch, and GitHub's PR badge poll.</summary>
+internal sealed record CiSources(PaneTracks Tracks, WindowGitHub GitHub);
 
 /// <summary>
 /// The corner box's CI part: for each pane whose repository and branch has a pull request, the PR's checks (GitHub
@@ -21,9 +25,13 @@ namespace ErikTerm.App.WindowFeatures;
 /// out drops the part and says once how to sign in.
 /// </para>
 /// </summary>
-internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, BackgroundJobs jobs, PaneTracks tracks, WindowLaunches launches, WindowGitHub github, Lock gate)
+internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, BackgroundJobs jobs, CiSources sources, WindowLaunches launches, InfoBar infoBar, Lock gate)
     : ICiActions
 {
+    // Named as the constructor's parameters were before they became CiSources.
+    private readonly PaneTracks tracks = sources.Tracks;
+    private readonly WindowGitHub github = sources.GitHub;
+
     private sealed class Fetch
     {
         public CiResult<CiPr> Pr;
@@ -86,6 +94,8 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
         if (items.Count == 0) foreach (var p in window.Layout.LeafList) Attach(p, now, true);
 
         foreach (var t in _tracks.Values) TickTrack(t, now, elapsed, visible);
+        PublishToPrompt();
+        foreach (var t in _tracks.Values.Where(t => t.Watch is not null).ToList()) Drive(t, now);
         Schedule(now, visible);
         if (now >= _pruneAt) { _pruneAt = now + 10_000; Prune(); }
     }
@@ -101,6 +111,29 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
         if (!ReferenceEquals(a.Ci, want)) Show(a, want, visible);
         Appear(a, want, now, visible);
         if (want is not null) NoticePush(pane, want, now);
+    }
+
+    /// <summary>
+    /// Hands each branch's pull request checks to the shell prompt (<see cref="Prompt.PromptCiBoard"/>): ✓ ✗ ● for an open
+    /// pull request with checks, nothing when it has none, isn't open, or the last fetch failed (stale).
+    /// </summary>
+    private void PublishToPrompt()
+    {
+        long at = Environment.TickCount64;
+        foreach (var t in _tracks.Values)
+            Prompt.PromptCiBoard.Shared.Publish(t.Root, t.Branch, PromptMark(t), at);
+    }
+
+    /// <summary>The checks of the track's open pull request as the prompt shows them; null without checks or when stale.</summary>
+    private static Prompt.PromptCiMark? PromptMark(CiTrack t)
+    {
+        if (t.Pr is not { State: CiPrState.Open } pr || t.Stale || CiSummary.Of(pr.Checks) is not { Any: true } summary) return null;
+        return summary.Mark switch
+        {
+            CiMark.Fail => Prompt.PromptCiMark.Fail,
+            CiMark.Pass or CiMark.Skipped => Prompt.PromptCiMark.Pass,
+            _ => Prompt.PromptCiMark.Running,
+        };
     }
 
     /// <summary>A track a pane keeps when its branch changes: a made-up one, or a merge's build it follows.</summary>
@@ -194,7 +227,7 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
             // Finished with (closed, or its build followed to the end): only a push looks again.
             if (t.Phase == CiPhase.Done && !t.State.Wanted && t.State.DueAt == 0) continue;
             bool foreground = window.IsFocused && visible.Any(p => ReferenceEquals(p.Agent.Ci, t));
-            var timing = CiFollow.Timing(CiFollow.Pending(t) || CiFollow.AwaitingPush(t, now), foreground, FeedsBadge(t, attached: true) && Enabled(CiHost.GitHub));
+            var timing = CiFollow.Timing(CiFollow.Pending(t) || CiFollow.AwaitingPush(t, now) || CiWatchRules.Pending(t), foreground, FeedsBadge(t, attached: true) && Enabled(CiHost.GitHub));
             if (RefreshPolicy.Due(t.State, now, timing, periodic: true)) Start(t, now, visible);
         }
     }
@@ -237,6 +270,7 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
         if (r.Pr.Value?.Badge is { } badge) github.Feed(t.Root, t.Branch, t.Remote.Slug ?? "", badge); // the tab badge's status, from the same gh call
         var ev = CiFollow.Apply(t, r.Pr, r.Build, now, DateTimeOffset.UtcNow);
         if (ev != CiEvent.None) Announce(t, ev);
+        Drive(t, now);
         if (t.Version != version) window.Redraw();
     }
 
@@ -271,7 +305,7 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
     /// <summary>"main passed" / "main failed" (and an Azure DevOps PR's checks ending; gh's have WindowGitHub's toast), when you're looking elsewhere.</summary>
     private void Announce(CiTrack t, CiEvent ev)
     {
-        if (ev is CiEvent.ChecksPassed or CiEvent.ChecksFailed && t.Provider.Host == CiHost.GitHub) return;
+        if (ev is CiEvent.ChecksPassed or CiEvent.ChecksFailed && (t.Provider.Host == CiHost.GitHub || t.Watch is not null)) return;
         if (!LookingElsewhere(t)) return;
         var pr = t.Pr!;
         string number = t.Provider.PrPrefix + pr.Number;
@@ -474,6 +508,209 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
     private static string[] Held(string[] argv) =>
         ["sh", "-c", "\"$@\"; s=$?; printf '\\n\\033[2m[exit %s · press Enter to close]\\033[0m' \"$s\"; read -r _", "sh", .. argv];
 
+    // ==== Watch PR Until Merged ===================================================================
+
+    /// <summary>The key of the watch's question in the info bar.</summary>
+    public const string WatchKey = "ci-watch";
+
+    /// <summary>How a PR will merge, or why it can't be watched (<see cref="ICiProvider.MergeHow"/>).</summary>
+    private sealed record MergePlan(CiMergeHow? How, string? Error);
+
+    public void ToggleWatch(CiTrack track, AgentPane agent)
+    {
+        if (track.Watch is not null) StopWatch(track, $"Stopped watching {track.Provider.PrPrefix}{track.Pr?.Number}", null);
+        else if (PaneOf(agent) is { } pane) StartWatch(pane);
+    }
+
+    /// <summary>
+    /// The palette's and w's way in: works out how the PR merges (GitHub's <c>auto</c> asks gh), then asks in the info
+    /// bar, showing the merge command. False when the pane's PR isn't open or is watched already.
+    /// </summary>
+    public bool StartWatch(Pane pane)
+    {
+        if (pane.Agent.Ci is not { Shows: true, Phase: CiPhase.Open, Pr: { } pr, Watch: null } t) return false;
+        var provider = t.Provider;
+        var q = new CiQuery(t.Root, t.Branch, t.Remote, pr.Number);
+        var setting = window.Settings.PrMergeMethod;
+        jobs.Run(() => new MergePlan(provider.MergeHow(in q, setting, out string? error), error), plan => AskWatch(pane, t, plan), wakeLoop: true);
+        return true;
+    }
+
+    /// <summary>The question: the merge command, who fixes failures and how often, and that it runs only while erikterm does.</summary>
+    private void AskWatch(Pane pane, CiTrack t, MergePlan? plan)
+    {
+        if (t.Pr is not { } pr || t.Phase != CiPhase.Open || t.Watch is not null) return;
+        string number = t.Provider.PrPrefix + pr.Number;
+        if (plan?.How is not { } how)
+        {
+            window.Toast(ToastKind.Error, $"Can't watch {number}", plan?.Error ?? "The merge method couldn't be worked out");
+            return;
+        }
+        var q = new CiQuery(t.Root, t.Branch, t.Remote, pr.Number);
+        string command = CiWatchRules.CommandText(t.Provider.MergeArgv(in q, pr.Number, how, "0000000"));
+        string? agentName = pane.Exited ? null : pane.Agent.Definition?.Name;
+        int rounds = window.Settings.PrWatchFixRounds;
+        string host = t.Provider.Host == CiHost.GitHub ? "GitHub" : "Azure DevOps";
+        string fixes = agentName is null || rounds == 0
+            ? "Failed checks stop the watch."
+            : $"Failed checks and merge conflicts go to {agentName}, up to {Counted.Of(rounds, "time")}.";
+        infoBar.Show(new InfoBarMessage
+        {
+            Key = WatchKey,
+            Priority = 5,
+            Tone = InfoBarTone.Accent,
+            Icon = RepoBadge.PullRequestIcon,
+            Label = number,
+            Text = $"Watch {number} until it merges?",
+            Detail = $"{fixes} When the checks pass and {host} allows the merge, erikterm runs: {command}. Only while erikterm runs.",
+            Buttons =
+            [
+                new InfoBarButton("Watch and Merge", () => Arm(pane, t, how), primary: true),
+                new InfoBarButton("Cancel", () => infoBar.Remove(WatchKey, Now)),
+            ],
+            Dismissed = () => infoBar.Remove(WatchKey, Now),
+        }, window.Theme, Now);
+        window.Redraw();
+    }
+
+    private void Arm(Pane pane, CiTrack t, CiMergeHow how)
+    {
+        long now = Now;
+        infoBar.Remove(WatchKey, now);
+        if (t.Pr is not { } pr || t.Phase != CiPhase.Open || t.Watch is not null) return;
+        var w = new CiWatch
+        {
+            PaneId = pane.Id,
+            AgentName = pane.Agent.Definition?.Name ?? "the agent",
+            How = how,
+            MaxRounds = Math.Max(0, window.Settings.PrWatchFixRounds), // without an agent, a failure stops it and says so
+        };
+        CiWatchRules.Started(w, pr, now);
+        t.Watch = w;
+        t.Version++;
+        t.State.BlockedUntil = 0;
+        RefreshPolicy.RequestAt(ref t.State, now);
+        tracks.ScanSoon();
+        window.Redraw();
+    }
+
+    /// <summary>Stops the watch: <paramref name="reason"/> null when you stopped it, else why it stopped (an error toast).</summary>
+    public void StopWatch(CiTrack t, string title, string? reason)
+    {
+        if (t.Watch is null) return;
+        t.Watch = null;
+        t.Version++;
+        if (reason is null) window.Toast(ToastKind.Info, title, null);
+        else window.ToastWithAction(ToastKind.Error, title, reason, "Open", t.Pr?.Url is { } url ? () => OpenUrl(url) : null);
+        window.Redraw();
+    }
+
+    /// <summary>The pane's agent as the watch sees it: there, and between turns with no question open and no send pending.</summary>
+    private CiWatchAgent AgentOf(CiWatch w, out Pane? pane)
+    {
+        pane = window.FindPane(w.PaneId);
+        if (pane is not { Exited: false, Agent: { Definition: not null } a }) return new CiWatchAgent(false, false);
+        bool idle = a.State is not (AgentState.Working or AgentState.Waiting) && a.CiSending is null
+            && !AgentSend.AwaitsAnswer(a.Tracker.State, a.Tracker.Source, a.Heuristic.State);
+        return new CiWatchAgent(true, idle);
+    }
+
+    /// <summary>One step of the watch: the rules say what's next (<see cref="CiWatchRules.Next"/>), this does it.</summary>
+    private void Drive(CiTrack t, long now)
+    {
+        if (t.Watch is not { } w) return;
+        var step = CiWatchRules.Next(t, w, AgentOf(w, out var pane), now);
+        if (w.Status != step.Text)
+        {
+            w.Status = step.Text;
+            t.Version++;
+            window.Redraw();
+        }
+        string number = t.Provider.PrPrefix + (t.Pr?.Number ?? 0);
+        switch (step.Action)
+        {
+            case CiWatchAction.SendFailures: SendRound(t, w, pane!, update: false); break;
+            case CiWatchAction.SendUpdate: SendRound(t, w, pane!, update: true); break;
+            case CiWatchAction.Merge: RunMerge(t, w); break;
+            case CiWatchAction.Merged:
+                t.Watch = null;
+                t.Version++;
+                window.Toast(ToastKind.Success, $"Merged {number}", t.Pr?.Title);
+                window.Redraw();
+                break;
+            case CiWatchAction.Stop: StopWatch(t, $"Stopped watching {number}", step.Text); break;
+        }
+    }
+
+    /// <summary>A fix round: the failed checks' logs (read first, in the background) or the update request, to the agent.</summary>
+    private void SendRound(CiTrack t, CiWatch w, Pane pane, bool update)
+    {
+        if (update)
+        {
+            Deliver(t, w, pane, CiWatchRules.UpdateMessage(t), "the update request");
+            return;
+        }
+        var rows = CiFailures.Rows(t, 0, null);
+        var provider = t.Provider;
+        var q = new CiQuery(t.Root, t.Branch, t.Remote, t.Pr?.Number ?? 0);
+        w.Busy = true;
+        w.Status = "reading the failed logs";
+        t.Version++;
+        jobs.Run(() => provider.FailureLogs(in q, rows), logs =>
+        {
+            w.Busy = false;
+            if (!ReferenceEquals(t.Watch, w)) return;
+            logs ??= CiFailureLogs.LinksOnly(rows, "The logs couldn't be read: those are names and links only.");
+            Deliver(t, w, pane, CiFailures.Message(t, 0, rows, logs), "CI failures");
+        }, wakeLoop: true);
+    }
+
+    /// <summary>Types the message into the agent and submits it, unless it got busy meanwhile (the next step tries again).</summary>
+    private void Deliver(CiTrack t, CiWatch w, Pane pane, string message, string what)
+    {
+        if (t.Pr is not { } pr || !AgentOf(w, out var current).Idle || !ReferenceEquals(current, pane)) return;
+        bool bracketed;
+        lock (gate) bracketed = pane.Term.BracketedPaste;
+        var (payload, _) = AgentSend.Payload(message, bracketed, window.Settings.PasteSanitize, submit: true);
+        if (payload.Length == 0) return;
+        input.SendInput(pane, payload);
+        long at = Now;
+        CiWatchRules.Sent(w, pr, at);
+        t.AwaitPushUntil = at + CiFailures.AwaitPushMs;
+        w.Status = $"{w.AgentName} is fixing · {CiWatchRules.Round(w)}";
+        t.Version++;
+        window.Toast(ToastKind.Info, $"Sent {what} to {w.AgentName}", $"{t.Provider.PrPrefix}{pr.Number}, {CiWatchRules.Round(w)}");
+        window.Redraw();
+    }
+
+    /// <summary>Runs the merge command in the background; when it worked, looks again soon so the box follows the build.</summary>
+    private void RunMerge(CiTrack t, CiWatch w)
+    {
+        if (t.Pr is not { } pr) return;
+        var provider = t.Provider;
+        var q = new CiQuery(t.Root, t.Branch, t.Remote, pr.Number);
+        var argv = provider.MergeArgv(in q, pr.Number, w.How, pr.HeadCommit);
+        string number = provider.PrPrefix + pr.Number;
+        w.Busy = true;
+        w.Status = "merging…";
+        t.Version++;
+        jobs.Run(() => new MergePlan(null, provider.Merge(in q, argv)), r =>
+        {
+            w.Busy = false;
+            if (!ReferenceEquals(t.Watch, w)) return;
+            if (r?.Error is { } error)
+            {
+                StopWatch(t, $"{number} didn't merge", error);
+                return;
+            }
+            w.MergeSent = true;
+            t.Version++;
+            RefreshPolicy.RequestAt(ref t.State, Now + AfterPushMs);
+            tracks.ScanSoon();
+            window.Redraw();
+        }, wakeLoop: true);
+    }
+
     // ==== Palette ================================================================================
 
     /// <summary>Palette hook: CI entries for the focused pane's PR.</summary>
@@ -490,6 +727,8 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
         var focused = window.Focused;
         if (focused.Agent.Definition is not null && !focused.Exited && CiFailures.FailedTab(t) >= 0)
             Add("send-failures", "Send Failures to Agent", Icons.Send, () => StartSend(focused));
+        if (t.Watch is not null) Add("unwatch", $"Stop Watching PR {number}", Icons.Eye, () => StopWatch(t, $"Stopped watching {number}", null));
+        else if (t.Phase == CiPhase.Open) Add("watch", $"Watch PR {number} Until Merged…", Icons.Eye, () => StartWatch(focused));
         Add("refresh", "Refresh CI", Icons.Refresh, () => { t.State.BlockedUntil = 0; RefreshPolicy.RequestAt(ref t.State, Now); tracks.ScanSoon(); });
     }
 

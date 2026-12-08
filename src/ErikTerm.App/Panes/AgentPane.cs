@@ -34,6 +34,19 @@ internal sealed class AgentPane
     /// <summary>The agent's session id: the status line's, else the one found on disk for the process in front; null when unknown.</summary>
     public string? SessionId => Usage?.SessionId ?? (SessionPid == Pgid ? FoundSessionId : null);
 
+    // The session's use per model, read from the agent's files (Agents/AgentModelTracker.cs).
+    public ModelUsageSnapshot? Models;
+    /// <summary>The session <see cref="Models"/> and the running read are about.</summary>
+    public string? ModelSession;
+    public long ModelCheckAt, ModelCheckedAt;
+    public Task<ModelUsageSnapshot?>? ModelRead;
+    /// <summary>The expanded box shows every model, not just the first few (a click on "+2 more"); where that line is drawn.</summary>
+    public bool ModelsUnfolded;
+    public RectF ModelMoreRect;
+    /// <summary>What each model cost (<see cref="ModelCosts.Of"/>) and the expanded box's lines for them; rebuilt by <see cref="RefreshModelText"/>.</summary>
+    public List<ModelCost> ModelCostList = [];
+    public BoxModelLine[] ModelLines = [];
+
     // Process identification: re-read /proc only when the foreground process group changes.
     public int Pgid = -2;
     public long IdentifiedAt;
@@ -103,7 +116,7 @@ internal sealed class AgentPane
     public string PillText = "", UsageText = "";
     /// <summary><see cref="PillText"/> in two parts, "Claude · " and "needs permission": the box colours the state.</summary>
     public string PillLead = "", PillStateText = "";
-    /// <summary>The box's texts: "$1,732" (or "~$0.42", "12 req"), "46% ctx", and what the agent is doing; "" when unknown.</summary>
+    /// <summary>The box's texts: "$1,732" (or "~$0.42"), "46% ctx", and what the agent is doing; "" when unknown.</summary>
     public string AmountText = "", ContextText = "", DoingText = "";
     public AgentState PillState;
     public string? PillKind;
@@ -135,6 +148,16 @@ internal sealed class AgentPane
         ContextText = Usage is null ? "" : AgentUsage.Context(Usage.ContextPercent ?? Usage.ContextFraction * 100) ?? "";
         UsageText = AmountText.Length > 0 && ContextText.Length > 0 ? $"{AmountText} · {ContextText}" : AmountText + ContextText;
         DoingText = Shorten(Tracker.Message ?? (Definition is { } def ? TitleTask(Title, def) : null), DoingMaxChars);
+    }
+
+    /// <summary>
+    /// Rebuilds <see cref="ModelCostList"/> and <see cref="ModelLines"/> from the models and the status line's total (a
+    /// Claude Code session's total is split over its models); when either changed, never per frame.
+    /// </summary>
+    public void RefreshModelText()
+    {
+        ModelCostList = Models is { } m && Definition?.Id is { } agent ? ModelCosts.Of(agent, m, Usage?.CostUsd) : [];
+        ModelLines = Models is { } u ? AgentModelTracker.BoxLines(ModelCostList, u.Fusion, ModelCosts.Names(u), ModelsUnfolded) : [];
     }
 
     /// <summary>

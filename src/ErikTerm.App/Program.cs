@@ -49,7 +49,7 @@ internal static class Program
         // tmux emulation: run as `tmux` (the pane's shim symlink, a hard-linked tmux.exe on Windows) or
         // `erikterm tmux-shim ...` (Tmux/TmuxShim.cs). Decided before the console is touched, since the shim is a
         // short-lived command-line program like `cli`, not the window.
-        WindowsConsole.AttachToParent(args, entry is EntryKind.TmuxShim or EntryKind.Ssh or EntryKind.Devcontainer or EntryKind.MergeTool or EntryKind.Compare or EntryKind.Review or EntryKind.Settings or EntryKind.Play); // Windows: GUI-subsystem exe; reuse the launching console
+        WindowsConsole.AttachToParent(args, entry is EntryKind.TmuxShim or EntryKind.Prompt or EntryKind.Ssh or EntryKind.Devcontainer or EntryKind.MergeTool or EntryKind.Compare or EntryKind.Review or EntryKind.Settings or EntryKind.Play); // Windows: GUI-subsystem exe; reuse the launching console
         if (RunWithoutWindow(entry, args) is { } exitCode) return exitCode;
 
         NativeLibraries.Register();
@@ -91,6 +91,7 @@ internal static class Program
             case EntryKind.Terminfo: Console.Out.Write(Core.TermCapabilities.TerminfoSource()); return 0;
             case EntryKind.HandoffFormat: Console.WriteLine(Upgrade.HandoffFile.CurrentVersion); return 0; // Upgrade/UpgradeProbe.cs
             case EntryKind.Cli: return Cli.CliMain.Run(args[1..]); // the control client: no SDL, no window
+            case EntryKind.Prompt: return Prompt.PromptCli.Run(args[1..]); // the shell prompt: no SDL, no window
             case EntryKind.Ssh: return Cli.SshCommand.Run(args[1..]); // ssh with the terminfo entry on the remote
             case EntryKind.Devcontainer: return Cli.DevcontainerCommand.Run(args[1..]); // a shell in a dev container, set up the same way
             case EntryKind.MergeTool: return Compare.MergeTool.Start(args[1..]); // the conflict resolver: no SDL, no window

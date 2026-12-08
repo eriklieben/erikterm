@@ -54,5 +54,67 @@
       "allocPerMB": 0,
       "gen0": 0
     }
+  ],
+  "prompt": [
+    {
+      "name": "render-powerline",
+      "medianUs": 1.61,
+      "allocBytes": 3048
+    },
+    {
+      "name": "render-chevrons",
+      "medianUs": 1.71,
+      "allocBytes": 3216
+    },
+    {
+      "name": "render-pills",
+      "medianUs": 2.07,
+      "allocBytes": 4632
+    },
+    {
+      "name": "render-plain",
+      "medianUs": 1.29,
+      "allocBytes": 2544
+    },
+    {
+      "name": "render-compact",
+      "medianUs": 1.28,
+      "allocBytes": 2544
+    },
+    {
+      "name": "git-facts",
+      "medianUs": 6.58,
+      "allocBytes": 1512
+    },
+    {
+      "name": "git-status",
+      "medianUs": 0.15,
+      "allocBytes": 256
+    },
+    {
+      "name": "detect",
+      "medianUs": 57.27,
+      "allocBytes": 22720
+    },
+    {
+      "name": "where",
+      "medianUs": 22.8,
+      "allocBytes": 16077
+    },
+    {
+      "name": "prompt-warm",
+      "medianUs": 58.93,
+      "allocBytes": 56072
+    },
+    {
+      "name": "statusline",
+      "medianUs": 50.67,
+      "allocBytes": 26792
+    },
+    {
+      "name": "print-local",
+      "medianUs": 6673.45,
+      "allocBytes": 122190
+    }
   ]
 }

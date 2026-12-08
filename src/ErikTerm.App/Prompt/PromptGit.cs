@@ -1,0 +1,289 @@
+using System.Collections.Concurrent;
+using ErikTerm.App.Integrations;
+
+namespace ErikTerm.App.Prompt;
+
+/// <summary>Files in one state: untracked, added, modified (renamed and copied count as modified), deleted, unmerged.</summary>
+internal struct GitCounts
+{
+    public int Untracked, Added, Modified, Deleted, Unmerged;
+
+    public readonly bool Changed => Untracked + Added + Modified + Deleted + Unmerged > 0;
+
+    /// <summary>One status letter of porcelain v2 (X for the index, Y for the work tree).</summary>
+    public void Add(char code)
+    {
+        switch (code)
+        {
+            case 'D': Deleted++; break;
+            case 'A': Added++; break;
+            case '?': Untracked++; break;
+            case 'U': Unmerged++; break;
+            case 'M' or 'R' or 'C' or 'm': Modified++; break;
+        }
+    }
+}
+
+/// <summary>
+/// What git said about a work tree: <c>git status --porcelain=v2 --branch --show-stash</c> (upstream, ahead/behind, the
+/// work tree's and the index's changes, the stash) and <c>git diff --numstat HEAD</c> (lines added and deleted).
+/// </summary>
+internal sealed record GitStatusInfo
+{
+    public string? Upstream { get; init; }
+    /// <summary>There is an upstream, and git didn't compare with it: the branch it tracked is gone.</summary>
+    public bool UpstreamGone { get; init; }
+    public int Ahead { get; init; }
+    public int Behind { get; init; }
+    public GitCounts Working { get; init; }
+    public GitCounts Staging { get; init; }
+    /// <summary>Entries in the stash; null when git didn't say (before 2.35).</summary>
+    public int? Stash { get; init; }
+
+    /// <summary>
+    /// Porcelain v2 with --branch (and --show-stash) headers. X counts in <see cref="Staging"/>, Y in <see cref="Working"/>,
+    /// untracked files in the work tree; during a merge or rebase a file both sides added (AA) is one conflict in the index.
+    /// Null when the output isn't porcelain v2 (no branch.head).
+    /// </summary>
+    public static GitStatusInfo? Parse(string output, bool merging = false)
+    {
+        var h = new Headers();
+        GitCounts working = default, staging = default;
+        foreach (var line in output.AsSpan().EnumerateLines())
+        {
+            if (line.StartsWith("# ")) h.Read(line[2..]);
+            else if (line.Length >= 4 && line[0] is '1' or '2' or 'u' && line[1] == ' ') Entry(line, merging, ref working, ref staging);
+            else if (line.Length > 1 && line[0] == '?') working.Untracked++;
+        }
+        if (h.Head is null) return null;
+        return new GitStatusInfo
+        {
+            Upstream = h.Upstream, UpstreamGone = h.Upstream is not null && !h.Compared, Ahead = h.Ahead, Behind = h.Behind,
+            Working = working, Staging = staging, Stash = h.Stash,
+        };
+    }
+
+    /// <summary>The "# branch.*" and "# stash" header lines.</summary>
+    private sealed class Headers
+    {
+        public string? Head, Upstream;
+        public int Ahead, Behind;
+        public int? Stash;
+        public bool Compared;
+
+        public void Read(ReadOnlySpan<char> h)
+        {
+            if (h.StartsWith("branch.head ")) Head = h["branch.head ".Length..].ToString();
+            else if (h.StartsWith("branch.upstream ")) Upstream = h["branch.upstream ".Length..].ToString();
+            else if (h.StartsWith("branch.ab ")) Compared = AheadBehind(h["branch.ab ".Length..], ref Ahead, ref Behind);
+            else if (h.StartsWith("stash ") && int.TryParse(h["stash ".Length..], out int n)) Stash = n;
+        }
+    }
+
+    /// <summary>A changed entry: its index (staging) and work tree letters; with <paramref name="merging"/>, AA is a conflict.</summary>
+    private static void Entry(ReadOnlySpan<char> line, bool merging, ref GitCounts working, ref GitCounts staging)
+    {
+        if (merging && line[2] == 'A' && line[3] == 'A')
+        {
+            staging.Unmerged++;
+            return;
+        }
+        staging.Add(line[2]);
+        working.Add(line[3]);
+    }
+
+    private static bool AheadBehind(ReadOnlySpan<char> ab, ref int ahead, ref int behind)
+    {
+        int space = ab.IndexOf(' ');
+        if (space <= 0) return false;
+        int.TryParse(ab[..space].TrimStart('+'), out ahead);
+        int.TryParse(ab[(space + 1)..].TrimStart('-'), out behind);
+        return true;
+    }
+}
+
+/// <summary>What the git segment and the diff segment show. <see cref="Status"/> null: only the branch is known.</summary>
+internal sealed record GitPromptInfo(string Branch, bool Detached, GitStatusInfo? Status, int Added, int Deleted)
+{
+    /// <summary>origin's default branch ("main"), when the branch isn't it; null otherwise or when unknown.</summary>
+    public string? DefaultBranch { get; init; }
+    /// <summary>Commits on origin's default branch that this branch doesn't have.</summary>
+    public int BehindDefault { get; init; }
+    /// <summary>Commits on this branch that origin's default branch doesn't have.</summary>
+    public int AheadOfDefault { get; init; }
+
+    public static GitPromptInfo BranchOnly(GitHead head) => new(head.Branch, head.Detached, null, 0, 0);
+}
+
+/// <summary>Where the prompt's git data comes from: run now (outside erikterm) or the instance's cache.</summary>
+internal interface IGitSource
+{
+    GitPromptInfo? Get(GitHead head);
+}
+
+/// <summary>
+/// Runs git for the prompt: <c>git status --porcelain=v2 --branch --show-stash</c> (upstream, ahead/behind, change counts and
+/// the stash in one call) next to <c>git diff --numstat HEAD</c> (the +/- lines). Plain <c>git status</c>, not
+/// <c>--no-optional-locks</c>: it writes the refreshed index back, so a checkout or build doesn't leave every later run
+/// slow. A repository's own fsmonitor hook is never run (<c>-c core.fsmonitor=</c>), as elsewhere in erikterm. git before
+/// 2.35 has no --show-stash: then the stash is counted from its reflog.
+/// </summary>
+internal static class PromptGit
+{
+    /// <summary>Set once a git refused --show-stash (exit 129, usage): later runs leave it out.</summary>
+    private static volatile bool s_noShowStash;
+
+    /// <summary>Both commands, side by side, within <paramref name="timeoutMs"/>; null when git failed or ran out of time.</summary>
+    public static GitPromptInfo? Run(GitHead head, int timeoutMs)
+    {
+        var diff = Task.Run(() => ToolRunner.Run(["git", "-C", head.Root, "-c", "core.fsmonitor=", "diff", "--numstat", "--no-renames", "HEAD"], null, timeoutMs, optionalLocks: true));
+        string? defaultBranch = head.Detached ? null : GitFacts.DefaultBranch(head.CommonDir);
+        if (defaultBranch == head.Branch) defaultBranch = null;
+        var drift = defaultBranch is null ? null : Task.Run(() => ToolRunner.Run(
+            ["git", "-C", head.Root, "rev-list", "--left-right", "--count", "HEAD...refs/remotes/origin/" + defaultBranch], null, timeoutMs, optionalLocks: true));
+        var st = Status(head, timeoutMs, withStash: !s_noShowStash);
+        if (!st.Ok && st.ExitCode == 129 && !s_noShowStash)
+        {
+            s_noShowStash = true;
+            st = Status(head, timeoutMs, withStash: false);
+        }
+        bool merging = File.Exists(Path.Combine(head.GitDir, "MERGE_HEAD")) || Directory.Exists(Path.Combine(head.GitDir, "rebase-merge"))
+            || Directory.Exists(Path.Combine(head.GitDir, "rebase-apply"));
+        if (!st.Ok || GitStatusInfo.Parse(st.Stdout, merging) is not { } parsed) return null;
+        if (parsed.Stash is null) parsed = parsed with { Stash = StashFromReflog(head.CommonDir) };
+        var d = diff.GetAwaiter().GetResult();
+        (int added, int deleted) = d.Ok ? Numstat(d.Stdout) : (0, 0);
+        var info = new GitPromptInfo(head.Branch, head.Detached, parsed, added, deleted);
+        if (drift?.GetAwaiter().GetResult() is { Ok: true } r && LeftRight(r.Stdout) is var (ahead, behind))
+            info = info with { DefaultBranch = defaultBranch, AheadOfDefault = ahead, BehindDefault = behind };
+        return info;
+    }
+
+    private static ToolResult Status(GitHead head, int timeoutMs, bool withStash) =>
+        ToolRunner.Run(withStash
+            ? ["git", "-C", head.Root, "-c", "core.fsmonitor=", "status", "--porcelain=v2", "--branch", "--show-stash"]
+            : ["git", "-C", head.Root, "-c", "core.fsmonitor=", "status", "--porcelain=v2", "--branch"], null, timeoutMs, optionalLocks: true);
+
+    /// <summary>The stash's entries: the lines of <c>logs/refs/stash</c> (what <c>git stash list</c> shows).</summary>
+    internal static int StashFromReflog(string commonDir)
+    {
+        string path = Path.Combine(commonDir, "logs", "refs", "stash");
+        try
+        {
+            if (!File.Exists(path)) return 0;
+            int n = 0;
+            foreach (string line in File.ReadLines(path)) if (line.Length > 0) n++;
+            return n;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return 0; }
+    }
+
+    /// <summary>"3\t12" from <c>git rev-list --left-right --count</c>: commits only on the left, only on the right.</summary>
+    internal static (int Left, int Right)? LeftRight(string output)
+    {
+        var parts = output.Trim().Split('\t', ' ');
+        return parts.Length == 2 && int.TryParse(parts[0], out int left) && int.TryParse(parts[1], out int right) ? (left, right) : null;
+    }
+
+    /// <summary>Lines added and deleted in <c>git diff --numstat</c> output (binary files, "-\t-", count as none).</summary>
+    internal static (int Added, int Deleted) Numstat(string output)
+    {
+        long added = 0, deleted = 0;
+        foreach (var line in output.AsSpan().EnumerateLines())
+        {
+            int tab = line.IndexOf('\t');
+            if (tab <= 0) continue;
+            var rest = line[(tab + 1)..];
+            int tab2 = rest.IndexOf('\t');
+            if (tab2 <= 0) continue;
+            if (int.TryParse(line[..tab], out int a)) added += a;
+            if (int.TryParse(rest[..tab2], out int r)) deleted += r;
+        }
+        return ((int)Math.Min(added, int.MaxValue), (int)Math.Min(deleted, int.MaxValue));
+    }
+}
+
+/// <summary>Outside erikterm: git runs on every prompt, with a time limit; past it only the branch (from HEAD) shows.</summary>
+internal sealed class LocalGitSource(int timeoutMs) : IGitSource
+{
+    public GitPromptInfo? Get(GitHead head) => PromptGit.Run(head, timeoutMs) ?? GitPromptInfo.BranchOnly(head);
+}
+
+/// <summary>
+/// Inside erikterm: the instance answers from what git said last time and runs git again in the background after each
+/// prompt, at most one run per repository at a time (a prompt during a run asks for one more after it). When the files
+/// in .git moved since (a commit, checkout, add, fetch or stash: <see cref="GitHead.Stamp"/>) or the repository is new, the
+/// answer waits for the run up to <c>waitMs</c>, so the prompt after such a command is current; edits in the work tree
+/// show from the prompt after next.
+/// </summary>
+internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<GitHead, int, GitPromptInfo?>? run = null) : IGitSource
+{
+    private sealed class Entry
+    {
+        public GitPromptInfo? Info;
+        public long InfoStamp;
+        public Task? Running;
+        public bool Again;
+        public long UsedAt;
+    }
+
+    private const int MaxRepos = 64;
+    private readonly ConcurrentDictionary<string, Entry> _repos = new(StringComparer.Ordinal);
+    private readonly Func<GitHead, int, GitPromptInfo?> _run = run ?? PromptGit.Run;
+
+    public GitPromptInfo? Get(GitHead head)
+    {
+        var e = _repos.GetOrAdd(head.Root, _ => new Entry());
+        Task running;
+        bool current;
+        lock (e)
+        {
+            e.UsedAt = Environment.TickCount64;
+            current = e.Info is not null && e.InfoStamp == head.Stamp;
+            running = Refresh(e, head);
+        }
+        if (!current) running.Wait(waitMs);
+        Prune();
+        lock (e)
+        {
+            if (e.Info is null) return GitPromptInfo.BranchOnly(head);
+            if (e.InfoStamp == head.Stamp || e.Info.Branch == head.Branch) return e.Info;
+            return GitPromptInfo.BranchOnly(head); // another branch since: no counts rather than the old branch's
+        }
+    }
+
+    /// <summary>Starts a run unless one is going (then asks it to go once more); the run to wait for. Called under the entry's lock.</summary>
+    private Task Refresh(Entry e, GitHead head)
+    {
+        if (e.Running is { IsCompleted: false } busy)
+        {
+            e.Again = true;
+            return busy;
+        }
+        return e.Running = Task.Run(() => RunLoop(e, head));
+    }
+
+    private void RunLoop(Entry e, GitHead head)
+    {
+        while (true)
+        {
+            long stamp = head.Stamp;
+            var info = _run(head, gitTimeoutMs);
+            lock (e)
+            {
+                if (info is not null) (e.Info, e.InfoStamp) = (info, stamp);
+                if (!e.Again) return;
+                e.Again = false;
+            }
+            head = GitHead.Find(head.Root) ?? head; // the run asked for after this one sees the files as they are now
+        }
+    }
+
+    /// <summary>Forgets the least recently used repositories past <see cref="MaxRepos"/>.</summary>
+    private void Prune()
+    {
+        if (_repos.Count <= MaxRepos) return;
+        foreach (var kv in _repos.OrderBy(kv => kv.Value.UsedAt).Take(_repos.Count - MaxRepos).ToList())
+            if (kv.Value.Running is null or { IsCompleted: true }) _repos.TryRemove(kv);
+    }
+}

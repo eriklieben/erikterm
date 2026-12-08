@@ -118,6 +118,23 @@ scripts/bench.sh --only ascii --reflow              # also time Resize() reflowi
 scripts/bench.sh --memory out.txt --scrollback 100000 --cols 140   # heap + RSS of the scrollback for that output
 ```
 
+**The shell prompt.** `scripts/bench.sh --prompt` runs the prompt's workloads instead (`PromptWorkloads.cs`), in
+microseconds and bytes allocated per call, compared against the `prompt` list in `bench/baseline.json` with
+`--baseline` (more than 10% slower is flagged):
+
+| Workload | What it times |
+|---|---|
+| `render-powerline` … `render-compact` | drawing a fixed set of segments (path, git, diff, duration, .NET, node) in each preset: no file or git access |
+| `git-facts` | the rebase or merge state, worktrees, tag and upstream host read from a git directory |
+| `git-status` | parsing `git status --porcelain=v2` output |
+| `detect` | the .NET SDK, target framework and restore check, the Node.js version and install check, caches warm |
+| `where` | where the shell runs, read from its environment and files, and a prompt with the path's context and the `aspire`, `elevated`, `session` and `shell` segments |
+| `prompt-warm` | a prompt request the running instance answers, git from its cache (the cost of each prompt inside erikterm) |
+| `statusline` | an agent's status line JSON parsed and drawn in the `full` preset |
+| `print-local` | a whole prompt drawn outside erikterm, `git status` run each time (run from the repository) |
+
+The bench compiles the app's sources in, as the unit tests do, so these call the same code the app runs.
+
 Each workload reuses one `Terminal`, so after warm-up the scrollback is full and the numbers are
 steady state. **`alloc/MB` must stay at 0** — any allocation in the hot path shows up there. Allocations and the
 `gc0/1/2` counts cover only the measured feed (for `--pty` rows: the read + parse loop, not spawning `cat` or the

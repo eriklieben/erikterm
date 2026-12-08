@@ -42,7 +42,8 @@ public class CiBadgeFeedTests
     {
         // Arrange
         var tools = new RecordedTools().Answer("gh pr view", CiRecordedJson.GhPrOpen);
-        var (github, _) = NewGitHub();
+        var (github, window) = NewGitHub();
+        using var _ = window;
         var expected = GitHubParser.FromPr(GitHubParser.ParsePr(CiRecordedJson.GhPrOpen)!);
 
         // Act
@@ -61,6 +62,7 @@ public class CiBadgeFeedTests
     {
         // Arrange
         var (github, window) = NewGitHub();
+        using var _ = window;
         window.IsFocused = false;
         var pending = new GitHubStatus { PrNumber = 44, PrTitle = "Fix", PrUrl = "https://github.com/you/erikterm/pull/44", Checks = CheckState.Pending, ChecksPending = 1 };
 

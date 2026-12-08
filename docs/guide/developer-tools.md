@@ -17,6 +17,10 @@ path:line*.
 editor_open = "nvim"   # or "split", "system", "none"
 ```
 
+`file://` hyperlinks a program prints (OSC 8) open the same way, at the line their fragment gives (`#L12`). See
+[Hyperlinks](shell-integration.md#hyperlinks-osc-8). With `"system"`, files that would run as programs are never
+opened.
+
 For the running Neovim to be found, load `contrib/nvim/erikterm.lua` (see
 [Scripting](scripting.md#neovim-smart-splitsnvim-across-neovim-splits-and-erikterm-panes)).
 
@@ -166,6 +170,7 @@ expanded it has the keyboard:
 | `Enter` | the selected check's log in a split (`gh run view --log-failed` for a failed one); Azure DevOps opens it in the browser |
 | `o` | open it (or the pull request) in the browser |
 | `s` | send the failures to the pane's agent (see [below](#sending-ci-failures-to-the-agent)); only when an agent runs in the pane |
+| `w` | watch the pull request until it merges, or stop watching it (see [below](#watching-a-pull-request-until-it-merges)) |
 | `x` | stop following a merge's build |
 | `Esc` | collapse the box and give the keyboard back to the pane |
 
@@ -219,6 +224,55 @@ beside **Open** if the pane runs an agent.
 An agent's own `git push` isn't a command the pane sees finish, so after a send the box polls every 30 seconds for
 twenty minutes while the failure still shows. The new run's checks then show up as running, and the box follows them
 as usual.
+
+### Watching a pull request until it merges
+
+**Watch PR Until Merged** (`w` in the expanded box, or **CI: Watch PR #44 Until Merged…** in the palette) takes a pull
+request the rest of the way: it sends failed checks to the pane's agent, waits for the fix, and merges once the checks
+pass and the host allows it. First it asks in the notification bar, showing the exact merge command:
+
+```text
+Watch #44 until it merges?  Failed checks and merge conflicts go to Claude Code, up to 3 times. When the checks
+pass and GitHub allows the merge, erikterm runs: gh pr merge 44 --squash --match-head-commit <the commit that passed>.
+```
+
+Nothing merges until you click **Watch and Merge**. While it watches, the collapsed box says *watch* (*watch 1/3* after
+a fix round) and the expanded box has a *Watching until merged* line with what it's doing:
+
+- **Checks running**: it waits. After a push it first waits for the new checks to start (up to five minutes), so the
+  old commit's results don't count.
+- **Checks failed**: once the agent is between turns (not working, no question open) erikterm sends the failures
+  by itself, the same message as [`s`](#sending-ci-failures-to-the-agent), and waits for the push. Each failing
+  commit gets one round, up to `pr_watch_fix_rounds` (3) in all.
+- **Merge conflicts**, or a branch that must be **up to date** with the base branch: the agent is asked to bring it
+  up to date with the base branch, check the build and tests, and push. This counts as a round too.
+- **Checks passed, waiting for a review** or another rule (a draft, branch protection, an Azure DevOps policy): it
+  waits and says what for. It never approves anything.
+- **Checks passed and the host allows the merge**: it runs the merge command in the background. On GitHub,
+  `--match-head-commit` makes gh refuse when the head moved on since the checks passed. When the merge goes
+  through, a *Merged #44* toast shows and the box follows the base branch's build, as after any merge.
+
+The watch stops, with a toast that says why, when the rounds run out, when no agent runs in the pane to fix a
+failure, when the agent finishes its turn without pushing (after three minutes) or doesn't push within twenty
+minutes, when the merge command fails, or when the pull request is closed. `w` again, or **CI: Stop Watching PR #44**,
+stops it yourself.
+
+How it merges is `pr_merge_method`:
+
+```toml
+pr_merge_method = "auto"     # auto, squash, merge or rebase
+pr_watch_fix_rounds = 3      # 0: never send to the agent; failures stop the watch
+```
+
+- **GitHub**: `gh pr merge N --squash` (or `--merge`, `--rebase`) with `--match-head-commit`. `auto` asks gh which
+  methods the repository allows (`gh repo view`) and takes squash, else a merge commit, else rebase. The branch isn't
+  deleted: `--delete-branch` would switch your checkout to the base branch. Turn on *Automatically delete head
+  branches* in the repository's settings for that.
+- **Azure DevOps**: `az repos pr update --id N --status completed`, with `--squash true` or `--squash false`
+  unless `auto` (the project's default). `rebase` isn't offered by az.
+
+A watch lasts only while erikterm runs and isn't saved: after a restart, start it again. It belongs to the pane that
+started it, whose agent gets the fixes.
 
 ## Commits and issues
 

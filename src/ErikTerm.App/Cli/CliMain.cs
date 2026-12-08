@@ -13,8 +13,16 @@ internal static class CliMain
 {
     private const string WaitForState = "wait-for-state";
 
-    public static int Run(IReadOnlyList<string> args) =>
-        Run(args, Console.In, Console.Out, Console.Error, Environment.GetEnvironmentVariable);
+    public static int Run(IReadOnlyList<string> args)
+    {
+        if (!OperatingSystem.IsWindows() || !IsStatusline(args))
+            return Run(args, Console.In, Console.Out, Console.Error, Environment.GetEnvironmentVariable);
+        // An agent reads the status line as UTF-8; Windows' console streams use the code page, which garbles a prompt theme's glyphs.
+        var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        using var stdin = new StreamReader(Console.OpenStandardInput(), utf8);
+        using var stdout = new StreamWriter(Console.OpenStandardOutput(), utf8);
+        return Run(args, stdin, stdout, Console.Error, Environment.GetEnvironmentVariable);
+    }
 
     public static int Run(IReadOnlyList<string> args, TextReader stdin, TextWriter stdout, TextWriter stderr,
         Func<string, string?> env, TimeSpan? timeout = null)
@@ -36,6 +44,7 @@ internal static class CliMain
             return 0;
         }
         if (inv.Request.Command == "report-usage") return AgentCli.Statusline(inv, stdin, stdout, env); // never fails loudly
+        if (inv.Request.Command == CliParser.InstallStatusline) return StatusLineCli.Run(inv, stdout, env, Environment.ProcessPath);
 
         string? socket = ResolveSocket(inv, env, out bool ownInstance);
         if (socket is null) return ReportNoInstance(stderr, env);
@@ -60,6 +69,15 @@ internal static class CliMain
 
         WriteResult(inv, response, stdout);
         return CliExit.Ok;
+    }
+
+    /// <summary>Whether the subcommand is <c>statusline</c> (after an optional <c>--socket PATH</c>).</summary>
+    public static bool IsStatusline(IReadOnlyList<string> args)
+    {
+        int i = 0;
+        if (args.Count > 0 && args[0] == "--socket") i = 2;
+        else if (args.Count > 0 && args[0].StartsWith("--socket=", StringComparison.Ordinal)) i = 1;
+        return i < args.Count && args[i] == "statusline";
     }
 
     /// <summary>How long to wait for the reply: the commands that are answered late wait for what they asked for.</summary>

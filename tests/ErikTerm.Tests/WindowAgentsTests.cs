@@ -498,13 +498,13 @@ public class WindowAgentsTests
     }
 
     [Test]
-    public async Task A_Copilot_report_shows_its_requests_and_reaches_cli_agents()
+    public async Task A_Copilot_report_shows_its_estimated_cost_and_reaches_cli_agents()
     {
         // Arrange
         _pane.Agent.Definition = AgentCatalog.ByStatusApp("claude-code");
         Report(_pane, "working");
         _sut.Tick(T0);
-        var usage = new UsageInfo { Model = "gpt-5.4", ContextPercent = 38, SessionId = "c1", PremiumRequests = 12, AiCredits = 0 };
+        var usage = new UsageInfo { Model = "gpt-5.4", CostUsd = 0.42, ContextPercent = 38, SessionId = "c1", AiCredits = 42, CostEstimated = true };
 
         // Act
         _sut.IpcReportUsage(_pane, new IpcRequest { Usage = usage });
@@ -513,8 +513,8 @@ public class WindowAgentsTests
         var info = WindowAgents<FakePane>.ToAgentInfo(rows[0], T0);
 
         // Assert
-        await Assert.That(_pane.Agent.UsageText).IsEqualTo("12 req · 38% ctx");
-        await Assert.That((info.Usage!.PremiumRequests, info.Usage.AiCredits, info.Usage.CostEstimated)).IsEqualTo(((double?)12, (double?)0, (bool?)null));
+        await Assert.That(_pane.Agent.UsageText).IsEqualTo("~$0.42 · 38% ctx");
+        await Assert.That((info.Usage!.AiCredits, info.Usage.CostEstimated)).IsEqualTo(((double?)42, (bool?)true));
     }
 
     [Test]
@@ -1025,6 +1025,7 @@ public class WindowAgentsTests
             agent.SetCiSending(new CiSend { Track = track, Rows = rows, Tab = tab });
         }
         public void ConfirmSend(CiTrack track, AgentPane agent) => Calls.Add("confirm");
+        public void ToggleWatch(CiTrack track, AgentPane agent) => Calls.Add("watch");
     }
 
     private RecordedCiActions GiveCi(string state)
@@ -1179,6 +1180,106 @@ public class WindowAgentsTests
         await Assert.That(all && one && keptOpen).IsTrue();
         await Assert.That(actions.Calls).IsEquivalentTo(
             ["seen", "send 0: test (windows), SonarCloud quality gate", "send 0: SonarCloud quality gate"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task W_asks_to_watch_an_open_PR_and_does_nothing_on_a_merged_one()
+    {
+        // Arrange
+        var open = GiveCi("failed");
+        _sut.ToggleBox(_pane);
+        bool openTaken = _sut.BoxKey('w', 0);
+        _pane.Agent.BoxExpanded = null;
+        _pane.Agent.BoxFocused = false;
+        var merged = GiveCi("merged");
+        _sut.ToggleBox(_pane);
+
+        // Act
+        bool mergedTaken = _sut.BoxKey('w', 0);
+
+        // Assert
+        await Assert.That(openTaken).IsTrue();
+        await Assert.That(open.Calls).Contains("watch");
+        await Assert.That(mergedTaken).IsTrue();
+        await Assert.That(merged.Calls).DoesNotContain("watch");
+    }
+
+    [Test]
+    public async Task An_agent_in_the_tab_you_see_is_reported_every_poll()
+    {
+        // Arrange
+        var seen = new List<(string Id, AgentState State)>();
+        _sut.AgentSeen = (id, state) => seen.Add((id, state));
+        _pane.Agent.Definition = AgentCatalog.ByStatusApp("claude-code");
+        Report(_pane, "idle");
+
+        // Act
+        _sut.Tick(T0);
+
+        // Assert
+        await Assert.That(seen).Contains(("claude-code", AgentState.Idle));
+    }
+
+    [Test]
+    public async Task A_click_on_the_CI_boxs_tab_switches_to_it_and_a_second_click_on_a_row_opens_its_log()
+    {
+        // Arrange
+        var actions = GiveCi("failed");
+        _sut.ToggleBox(_pane);
+        var hits = _pane.Agent.CiHits;
+        hits.PrTab = new RectF(0, 0, 50, 10);
+        hits.BaseTab = new RectF(50, 0, 50, 10);
+        hits.RowRects[0] = new RectF(0, 20, 100, 10);
+        hits.RowRects[1] = new RectF(0, 30, 100, 10);
+        _pane.Agent.SetCiSending(new CiSend { Track = _pane.Agent.Ci!, Rows = [], Tab = 0 });
+
+        // Act
+        _sut.BoxClick(_pane, 60, 5);
+        int tab = AgentCornerBox.CiTab(_pane.Agent, _pane.Agent.Ci!);
+        var sending = _pane.Agent.CiSending;
+        _sut.BoxClick(_pane, 10, 5);
+        _sut.BoxClick(_pane, 10, 35);
+        int selected = _pane.Agent.CiRow;
+        _sut.BoxClick(_pane, 10, 35);
+
+        // Assert
+        await Assert.That(tab).IsEqualTo(1);
+        await Assert.That(sending).IsNull();
+        await Assert.That(selected).IsEqualTo(1);
+        await Assert.That(actions.Calls).IsEquivalentTo(["seen", "log " + _pane.Agent.CiHits.RowValues[1]!.Name], CollectionOrdering.Matching);
+        await Assert.That(_pane.Agent.BoxExpanded == true).IsTrue();
+    }
+
+    [Test]
+    public async Task A_click_on_the_CI_box_outside_its_tabs_and_rows_folds_it()
+    {
+        // Arrange
+        GiveCi("failed");
+        _sut.ToggleBox(_pane);
+
+        // Act
+        _sut.BoxClick(_pane, 500, 500);
+
+        // Assert
+        await Assert.That(_pane.Agent.BoxExpanded == false).IsTrue();
+    }
+
+    [Test]
+    [Arguments(Sdl.K_ESCAPE, false)]
+    [Arguments(Sdl.K_RETURN, false)]
+    [Arguments(Sdl.K_TAB, true)]
+    [Arguments((uint)'q', true)]
+    public async Task The_usage_panel_closes_on_Esc_or_Enter_and_Tab_shows_the_next_period(uint key, bool open)
+    {
+        // Arrange
+        _sut.OpenUsage();
+
+        // Act
+        bool took = _sut.OverlayKey(key, 0, T0);
+
+        // Assert
+        await Assert.That(took).IsTrue();
+        await Assert.That(_sut.OverlayOpen).IsEqualTo(open);
     }
 
     [Test]

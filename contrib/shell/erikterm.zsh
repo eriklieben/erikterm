@@ -1,22 +1,23 @@
-# erikterm shell integration for zsh — works with starship, powerlevel10k, pure and plain prompts.
+# erikterm shell integration for zsh — works with themed prompts, prompt frameworks and plain
+# prompts.
 #
 #   OSC 133 (semantic prompts): A prompt start · B command start · C output start · D;status end.
 #     Enables ScrollToPrompt (Shift+Up/Down), Select/Copy Command Output, failed-command markers.
 #   OSC 7: the working directory, so new splits open where you are.
 #
-# Source it from ~/.zshrc *after* your prompt is set up (e.g. after `eval "$(starship init zsh)"`):
+# Source it from ~/.zshrc *after* your prompt is set up (after the line that sets up your prompt):
 #
 #   [[ $TERM_PROGRAM == erikterm ]] && source /path/to/erikterm/contrib/shell/erikterm.zsh
 #
 # Inside real tmux the sequences wouldn't reach erikterm, so nothing is done there. erikterm's tmux
 # emulation ($TMUX naming $ERIKTERM_SOCKET) isn't real tmux, so the script runs there.
 #
-# $? and $pipestatus: zsh restores both after every precmd hook, so the prompt (starship's
-# --status/--pipestatus, oh-my-posh's) sees the last command's values whatever order the hooks run in.
+# $? and $pipestatus: zsh restores both after every precmd hook, so the prompt (one that shows
+# the last status or pipestatus) sees the last command's values whatever order the hooks run in.
 #
-# Transient prompts (oh-my-posh's transient_prompt) redraw the prompt shorter after Enter, which erases the
+# Transient prompts redraw the prompt shorter after Enter, which erases the
 # row that had the 133;B mark; the command line is also sent with 133;C (cmdline_url=) so erikterm still
-# knows it. oh-my-posh with `shell_integration = true` emits the 133 marks itself (in the transient prompt
+# knows it. A prompt theme with its own OSC 133 support emits the 133 marks itself (in the transient prompt
 # too), and then this script only reports the directory.
 
 [[ -o interactive ]] || return 0
@@ -44,7 +45,7 @@ __erikterm_osc7() {
 
 typeset -g __erikterm_A=$'%{\e]133;A\e\\%}' __erikterm_B=$'%{\e]133;B\e\\%}'
 
-# oh-my-posh with shell_integration = true marks prompts and commands itself, and so does a prompt with
+# A prompt theme with its own OSC 133 support marks prompts and commands itself, and so does a prompt with
 # OSC 133 of its own in PS1 (ours are stripped first).
 __erikterm_prompt_marks_by_framework() {
   [[ ${_omp_ftcs_marks:-0} == 1 ]] && return 0
@@ -61,7 +62,7 @@ __erikterm_wrap_prompt() {
 }
 
 # First precmd hook: report how the last command ended while $? is still its status, and hand
-# the same status on to the hooks after us (starship reads it).
+# the same status on to the hooks after us (a prompt that shows it reads it).
 __erikterm_precmd_first() {
   local ret=$?
   if (( __erikterm_running )); then
@@ -72,7 +73,7 @@ __erikterm_precmd_first() {
   return $ret
 }
 
-# Last precmd hook: frameworks that rebuild PS1 in their own precmd (pure, p10k) have run by now.
+# Last precmd hook: frameworks that rebuild PS1 in their own precmd have run by now.
 __erikterm_precmd_last() {
   local ret=$?
   __erikterm_wrap_prompt

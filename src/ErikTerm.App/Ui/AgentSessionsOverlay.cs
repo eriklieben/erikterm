@@ -26,14 +26,26 @@ internal sealed class AgentSessionsOverlay
     public bool Loading { get; set; }
 
     /// <summary>What erikterm recorded a session spending (the agent-usage ledger), or null.</summary>
-    public Func<string, (double CostUsd, double PremiumRequests)?>? Recorded { get; set; }
+    public Func<string, double?>? Recorded { get; set; }
+
+    /// <summary>What each model of the session in the details cost (<see cref="WindowAgentSessions"/> reads it), or null while unknown.</summary>
+    public IReadOnlyList<ModelCost>? DetailModels { get; set; }
+
+    /// <summary>The details' Switches line: Copilot Fusion's last switches (<see cref="ModelCosts.Switches"/>), or null.</summary>
+    public string? DetailSwitches { get; set; }
+
+    /// <summary>The details' models are being read: "Reading…" shows, and frames keep coming.</summary>
+    public bool ModelsLoading { get; set; }
+
+    /// <summary>The details show at most this many models.</summary>
+    public const int MaxDetailModels = 6;
 
     /// <summary>The user's home folder, written as ~.</summary>
     public string Home { get; set; } = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     public bool IsOpen => _open;
 
-    public bool IsAnimating(long now) => (_open && Loading) || _visible.IsAnimating(now) || _highlight.IsAnimating(now);
+    public bool IsAnimating(long now) => (_open && (Loading || ModelsLoading)) || _visible.IsAnimating(now) || _highlight.IsAnimating(now);
 
     public void Open(Theme th, long now)
     {
@@ -64,7 +76,8 @@ internal sealed class AgentSessionsOverlay
 
     public bool InPanel(float x, float y) => _panel.Contains(x, y);
 
-    private string CostText(PastSession s) => AgentSessionText.Cost(Recorded?.Invoke(s.Id)) ?? "";
+    private string CostText(PastSession s) =>
+        AgentSessionText.Cost(Recorded?.Invoke(s.Id), s.Agent == AgentSessionFiles.CopilotAgent) ?? "";
 
     public void Draw(DrawList dl, Theme th, RectF window, long now)
     {
@@ -205,37 +218,90 @@ internal sealed class AgentSessionsOverlay
         dl.Text(dl.Ellipsize(detail, small, right - costW - th.S(14) - left), left, l2, small, th.Muted, alpha);
     }
 
-    /// <summary>The selected session's id, folder, times, model and cost, one per line.</summary>
-    private List<(string Label, string Value)> DetailLines(PastSession s)
+    /// <summary>The selected session's id, folder, times, model, cost and what each model cost, one per line.</summary>
+    private List<SessionDetailLine> DetailLines(PastSession s)
     {
-        var lines = new List<(string Label, string Value)>
+        var lines = new List<SessionDetailLine>
         {
-            ("Title", s.Title ?? "(none stored)"),
-            ("Agent", AgentSessionText.Agent(s.Agent)),
-            ("Session", s.Id),
-            ("Folder", s.Directory + (s.DirectoryGone ? " (gone)" : "")),
-            ("Started", AgentSessionText.Stamp(s.StartedUtc)),
-            ("Last active", AgentSessionText.Stamp(s.UpdatedUtc)),
+            new("Title", s.Title ?? "(none stored)"),
+            new("Agent", AgentSessionText.Agent(s.Agent)),
+            new("Session", s.Id),
+            new("Folder", s.Directory + (s.DirectoryGone ? " (gone)" : "")),
+            new("Started", AgentSessionText.Stamp(s.StartedUtc)),
+            new("Last active", AgentSessionText.Stamp(s.UpdatedUtc)),
         };
-        if (s.Model is { } model) lines.Add(("Model", model));
-        if (CostText(s) is { Length: > 0 } cost) lines.Add(("Cost", cost + " (recorded by erikterm)"));
-        lines.Add(("File", s.File));
+        if (s.Model is { } model) lines.Add(new("Model", model));
+        if (CostText(s) is { Length: > 0 } cost) lines.Add(new("Cost", cost + " (recorded by erikterm)"));
+        if (ModelsLoading && DetailModels is null) lines.Add(new("By model", "Reading…"));
+        else lines.AddRange(ModelLines(DetailModels ?? [], DetailSwitches));
+        lines.Add(new("File", s.File));
         return lines;
     }
 
-    private static void DrawDetails(DrawList dl, Theme th, List<(string Label, string Value)> lines, RectF list, float lineH, float pad, float v)
+    /// <summary>
+    /// "By model": a line per model, the most expensive first, with its share of what they cost together, its cost and
+    /// how it was used (<see cref="ModelCosts.Usage"/>); past <see cref="MaxDetailModels"/> a "+2 more" line. Then the
+    /// Switches line when Copilot Fusion switched models. Nothing when no model is known.
+    /// </summary>
+    public static List<SessionDetailLine> ModelLines(IReadOnlyList<ModelCost> models, string? switches)
+    {
+        var lines = new List<SessionDetailLine>(Math.Min(models.Count, MaxDetailModels) + 2);
+        double total = models.Sum(m => m.CostUsd ?? 0);
+        for (int i = 0; i < Math.Min(models.Count, MaxDetailModels); i++)
+        {
+            var m = models[i];
+            double share = total > 0 ? (m.CostUsd ?? 0) / total : 0;
+            lines.Add(new(i == 0 ? "By model" : "", m.Name, ModelCosts.Usage(m), m.Model, share, ModelCosts.Cost(m.CostUsd)));
+        }
+        if (models.Count > MaxDetailModels) lines.Add(new("", $"+{models.Count - MaxDetailModels} more"));
+        if (switches is not null) lines.Add(new("Switches", switches));
+        return lines;
+    }
+
+    private static void DrawDetails(DrawList dl, Theme th, List<SessionDetailLine> lines, RectF list, float lineH, float pad, float v)
     {
         float px = th.UiPx * 0.9f;
         float labelW = th.S(96), x = list.X + pad, y = list.Y + th.S(4);
-        foreach (var (label, value) in lines)
+        float valueW = list.Right - pad - x - labelW;
+        float names = lines.Where(l => l.Model is not null).Select(l => dl.Measure(l.Value, px)).DefaultIfEmpty(0).Max();
+        float nameW = Math.Clamp(names + th.S(14), th.S(80), MathF.Max(th.S(80), valueW * 0.35f));
+        foreach (var line in lines)
         {
             float baseline = Widgets.Baseline(dl, px, y, lineH);
-            dl.Text(label, x, baseline, px, th.Muted, v);
-            dl.Text(dl.Ellipsize(value, px, list.Right - pad - x - labelW), x + labelW, baseline, px, th.PanelFg, v);
+            dl.Text(line.Label, x, baseline, px, th.Muted, v);
+            var value = new RectF(x + labelW, y, valueW, lineH);
+            if (line.Model is { } model) DrawModelLine(dl, th, line, model, value, nameW, v);
+            else dl.Text(dl.Ellipsize(line.Value, px, value.W), value.X, baseline, px, th.PanelFg, v);
             y += lineH;
         }
     }
+
+    /// <summary>
+    /// A model's line: swatch, name (in a column <paramref name="nameW"/> wide), its share as a bar in its colour, its
+    /// cost, then how it was used, dim.
+    /// </summary>
+    private static void DrawModelLine(DrawList dl, Theme th, SessionDetailLine line, string model, RectF r, float nameW, float v)
+    {
+        float px = th.UiPx * 0.9f, gap = th.S(10);
+        float baseline = Widgets.Baseline(dl, px, r.Y, r.H);
+        float x = r.X + ModelSwatch.Draw(dl, th, model, r.X, r.Y + r.H / 2, v);
+        float barW = th.S(64), costW = dl.Measure("~$999.99", px);
+        dl.Text(dl.Ellipsize(line.Value, px, nameW - gap), x, baseline, px, th.PanelFg, v);
+        x += nameW;
+        float barH = MathF.Round(MathF.Max(th.S(4), px * 0.38f));
+        ModelSwatch.Bar(dl, th, model, new RectF(x, MathF.Round(r.Y + (r.H - barH) / 2), barW, barH), line.Share, v);
+        x += barW + gap;
+        dl.Text(line.Cost, x, baseline, px, th.PanelFg, v);
+        x += costW + gap;
+        if (line.Detail.Length > 0 && r.Right - x > th.S(24)) dl.Text(dl.Ellipsize(line.Detail, px, r.Right - x), x, baseline, px, th.Muted, v);
+    }
 }
+
+/// <summary>
+/// One line of the session details: a label and its value. A model's line (<see cref="Model"/>, its id) draws its swatch,
+/// its name (<see cref="Value"/>), <see cref="Share"/> as a bar, <see cref="Cost"/> and <see cref="Detail"/> dim.
+/// </summary>
+internal readonly record struct SessionDetailLine(string Label, string Value, string Detail = "", string? Model = null, double Share = 0, string Cost = "");
 
 /// <summary>Key names of the footer hints.</summary>
 internal static class AgentSessionsKeys

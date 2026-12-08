@@ -1,23 +1,23 @@
-# erikterm shell integration for bash (4.4+, and 3.2 as macOS ships it) — works with starship, bash-preexec and
-# plain prompts.
+# erikterm shell integration for bash (4.4+, and 3.2 as macOS ships it) — works with themed prompts, bash-preexec
+# and plain prompts.
 #
 #   OSC 133 semantic prompts: A prompt start · B command start · C;cmdline_url=… output start (with the
 #   command line, as erikterm.zsh sends it) · D;status end.  OSC 7: the working directory.
 #
-# Source it from ~/.bashrc *after* your prompt is set up (e.g. after `eval "$(starship init bash)"`):
+# Source it from ~/.bashrc *after* your prompt is set up (after the line that sets up your prompt):
 #
 #   [[ $TERM_PROGRAM == erikterm ]] && source /path/to/erikterm/contrib/shell/erikterm.bash
 #
 # How: PROMPT_COMMAND gets a hook in front (D + OSC 7, while $? is still the command's) and one at the end
-# (wraps PS1 in A … B, after starship has rebuilt it). The C mark comes from PS0, which bash prints after reading
+# (wraps PS1 in A … B, after a prompt that rebuilds it has done so). The C mark comes from PS0, which bash prints after reading
 # a command line and before running it; the command line is taken from history there, and only when the
 # command was added to history (so ignorespace / ignoredups / HISTIGNORE / `set +o history` send a plain C).
-# No DEBUG trap is used, so bash-preexec (and starship or atuin on top of it) keep working. bash before 4.4 (macOS's
+# No DEBUG trap is used, so bash-preexec (and anything built on top of it) keeps working. bash before 4.4 (macOS's
 # /bin/bash is 3.2) has no PS0: there the C mark comes from bash-preexec's preexec_functions when it is loaded, else
 # from a DEBUG trap — only when no other DEBUG trap is set — that sends it once, for the first command after a prompt.
 #
 # $? and PIPESTATUS: after our first hook, a pipeline of the same length re-creates both, so hooks after it
-# (starship's --status / --pipestatus) see the command's values.
+# (a prompt that shows the last status or pipestatus) see the command's values.
 
 [[ $- == *i* ]] || return 0
 [[ -n $TMUX && $TMUX != "$ERIKTERM_SOCKET",* ]] && return 0  # real tmux (not erikterm's emulation)
@@ -49,8 +49,8 @@ __erikterm_osc7() {
 # The marks as they appear in PS1 (\[ \] so bash doesn't count them in the prompt's width).
 __erikterm_A=$'\\[\e]133;A\e\\\\\\]' __erikterm_B=$'\\[\e]133;B\e\\\\\\]'
 
-# oh-my-posh with shell_integration marks prompts and commands itself, and so does a prompt with OSC 133 of
-# its own in PS1 (as an escape or spelled out for bash; ours are stripped first).
+# A prompt theme with its own OSC 133 support marks prompts and commands itself, and so does a prompt with OSC 133
+# of its own in PS1 (as an escape or spelled out for bash; ours are stripped first).
 __erikterm_prompt_marks_by_framework() {
   [[ ${_omp_ftcs_marks:-0} == 1 ]] && return 0
   local p=${PS1//"$__erikterm_A"/}
@@ -87,7 +87,7 @@ __erikterm_restore='case ${#__erikterm_ps[@]} in
   *) __erikterm_status "${__erikterm_ps[${#__erikterm_ps[@]}-1]}" ;;
 esac'
 
-# Last in PROMPT_COMMAND: starship rebuilds PS1 in its own hook, so mark it afterwards.
+# Last in PROMPT_COMMAND: a prompt framework may rebuild PS1 in its own hook, so mark it afterwards.
 __erikterm_prompt_last() {
   local ret=$?
   if ! __erikterm_prompt_marks_by_framework; then

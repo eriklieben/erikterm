@@ -157,6 +157,8 @@ internal sealed class WindowEditor(
         if (mode == EditorOpenMode.None && !forceSplit) return;
         if (mode == EditorOpenMode.System && !forceSplit)
         {
+            // The opener runs programs (an .exe, a script with its execute bit): never from a link.
+            if (ProgramFiles.RunsProgram(path)) { window.Toast(ToastKind.Error, "Couldn't open the file", LinkOpener.RunsProgramMessage(path)); return; }
             if (ToolRunner.Launch([LinkOpener.SystemOpener(), path]) is { } error) window.Toast(ToastKind.Error, "Couldn't open the file", error);
             return;
         }

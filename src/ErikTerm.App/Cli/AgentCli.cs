@@ -30,30 +30,45 @@ internal static class AgentCli
         catch (IOException) { json = ""; }
         var usage = ParseStatusline(json);
 
-        string? socket = CliMain.ResolveSocket(inv, env, out bool own);
-        if (socket is not null && usage is not null)
-        {
-            var request = new IpcRequest { Command = "report-usage", PaneId = inv.Request.PaneId, Usage = usage };
-            if (own && request.PaneId is null && int.TryParse(env(IpcPaths.PaneVariable), out int pane)) request.PaneId = pane;
-            if (request.PaneId is not null || own) // never attribute usage to some other window's focused pane
-            {
-                try { IpcClient.Send(socket, request, timeout ?? StatuslineTimeout); }
-                catch (Exception ex) when (ex is System.Net.Sockets.SocketException or IOException or TimeoutException) { /* usage is best effort: the status line still prints */ }
-            }
-        }
-
-        string line = inv.Passthrough is { Length: > 0 } cmd ? RunPassthrough(cmd, json) ?? FormatLine(usage) : FormatLine(usage);
+        bool passthrough = inv.Passthrough is { Length: > 0 };
+        string? drawn = usage is null ? null : Report(inv, usage, env, askForLine: !passthrough, timeout ?? StatuslineTimeout);
+        string line = passthrough ? RunPassthrough(inv.Passthrough!, json) ?? FormatLine(usage) : drawn ?? DrawLine(usage, env);
         stdout.Write(line.EndsWith('\n') ? line : line + "\n");
         stdout.Flush();
         return 0;
     }
 
-    /// <summary>The compact default line: "Opus 5.5 · $0.42 · 38% ctx", for Copilot "gpt-5.4 · 12 req · 38% ctx".</summary>
+    /// <summary>
+    /// Reports the usage to the erikterm the pane runs in, if any; returns the line it drew (with its config and caches)
+    /// when <paramref name="askForLine"/>, else null.
+    /// </summary>
+    private static string? Report(CliInvocation inv, UsageInfo usage, Func<string, string?> env, bool askForLine, TimeSpan timeout)
+    {
+        if (CliMain.ResolveSocket(inv, env, out bool own) is not { } socket) return null;
+        var request = new IpcRequest { Command = "report-usage", PaneId = inv.Request.PaneId, Usage = usage };
+        if (askForLine) request.ShellPrompt = new PromptQuery { Shell = "statusline", Cwd = usage.Cwd, Path = env("PATH") };
+        if (own && request.PaneId is null && int.TryParse(env(IpcPaths.PaneVariable), out int pane)) request.PaneId = pane;
+        if (request.PaneId is null && !own) return null; // never attribute usage to some other window's focused pane
+        try { return IpcClient.Send(socket, request, timeout) is { Ok: true } r ? r.Output : null; }
+        catch (Exception ex) when (ex is System.Net.Sockets.SocketException or IOException or TimeoutException) { return null; /* usage is best effort: the status line still prints */ }
+    }
+
+    /// <summary>The line drawn here (outside erikterm, or an erikterm too old to draw it): the plain line, or with a [statusline] table its preset.</summary>
+    internal static string DrawLine(UsageInfo? usage, Func<string, string?> env)
+    {
+        if (usage is null) return "";
+        var settings = Prompt.PromptCli.LoadStatusline(null, env);
+        if (!settings.Configured) return FormatLine(usage); // no [statusline] table: the plain line, as always
+        var builder = new Prompt.PromptBuilder(new Prompt.LocalGitSource(Prompt.PromptCli.LocalGitTimeoutMs), env);
+        return builder.Statusline(usage, settings, env("PATH"));
+    }
+
+    /// <summary>The compact default line: "Opus 5.5 · $0.42 · 38% ctx", for Copilot "gpt-5.4 · ~$0.42 · 38% ctx".</summary>
     public static string FormatLine(UsageInfo? u) => u is null ? "" : ToAgentUsage(u).Line();
 
     /// <summary>A report as the pane keeps it.</summary>
     public static AgentUsage ToAgentUsage(UsageInfo u) =>
-        new(u.Model, u.CostUsd, u.ContextPercent, u.ContextTokens, u.ContextSize, u.SessionId, u.PremiumRequests, u.AiCredits, u.CostEstimated == true);
+        new(u.Model, u.CostUsd, u.ContextPercent, u.ContextTokens, u.ContextSize, u.SessionId, u.AiCredits, u.CostEstimated == true);
 
     /// <summary>
     /// Claude Code's statusLine JSON → the fields erikterm shows: <c>model.display_name</c>, <c>cost.total_cost_usd</c>,
@@ -81,8 +96,11 @@ internal static class AgentCli
                 DurationMs = (long?)Num(Get(root, "cost", "total_duration_ms")),
                 ApiDurationMs = (long?)Num(Get(root, "cost", "total_api_duration_ms")),
                 Limits = Limits(root),
+                Effort = Effort(root),
             };
             CopilotBilling(root, u);
+            if (Prompt.TranscriptCache.Read(Str(Get(root, "transcript_path"))) is { } cache)
+                (u.CacheHitPercent, u.CacheTtlSeconds, u.CacheAt) = (cache.HitPercent, cache.TtlSeconds, cache.At);
             if (u.ContextPercent is null && u.ContextTokens is { } t && u.ContextSize is > 0)
                 u.ContextPercent = Math.Round(100.0 * t / u.ContextSize.Value, 1);
             if (u.Model is { Length: > 64 }) u.Model = u.Model[..64];
@@ -91,25 +109,32 @@ internal static class AgentCli
         catch (JsonException) { return null; }
     }
 
+    /// <summary>
+    /// The reasoning effort, where an agent's status line puts it: <c>effort</c> (a string, or an object with <c>level</c>),
+    /// <c>model.effort</c> or <c>reasoning_effort</c>. Null when it isn't there.
+    /// </summary>
+    private static string? Effort(JsonElement root)
+    {
+        string? effort = Str(Get(root, "effort")) ?? Str(Get(root, "effort", "level")) ?? Str(Get(root, "model", "effort"))
+            ?? Str(Get(root, "reasoning_effort")) ?? Str(Get(root, "model", "reasoning_effort"));
+        return effort is { Length: <= 24 } ? effort : null;
+    }
+
     /// <summary>Nano AIU in one AI credit, and what one credit costs.</summary>
     private const double NanoAiuPerCredit = 1e9, UsdPerCredit = 0.01;
 
     /// <summary>
     /// GitHub Copilot CLI's billing, which it reports instead of <c>cost.total_cost_usd</c> and <c>rate_limits</c>:
-    /// <c>cost.total_premium_requests</c> (legacy billing, still used by annual Pro / Pro+ plans) and
-    /// <c>ai_used.total_nano_aiu</c> (usage-based billing since June 2026; <c>ai_used</c> may be missing or null).
-    /// Premium requests stay a count, never dollars. AI credits give an estimated cost when the payload has none:
-    /// ASSUMPTION (no official schema says so): one AIU is one AI credit, and one AI credit is $0.01. Zero credits next
-    /// to premium requests mean the plan bills requests, so they don't become "$0.00". Leaves a Claude Code payload alone.
+    /// <c>ai_used.total_nano_aiu</c> (usage-based billing since June 2026). AI credits give an estimated cost when the
+    /// payload has none: ASSUMPTION (no official schema says so): one AIU is one AI credit, and one AI credit is $0.01.
+    /// Legacy premium-request billing isn't supported: <c>cost.total_premium_requests</c> only tells that the payload is
+    /// Copilot's. Leaves a payload without either (Claude Code's) alone.
     /// </summary>
     private static void CopilotBilling(JsonElement root, UsageInfo u)
     {
-        double? requests = Count(Get(root, "cost", "total_premium_requests"));
-        if (Get(root, "ai_used") is null && requests is null) return; // not Copilot
-        u.PremiumRequests = requests;
+        if (Get(root, "ai_used") is null && Get(root, "cost", "total_premium_requests") is null) return; // not Copilot
         if (Count(Get(root, "ai_used", "total_nano_aiu")) is { } nano) u.AiCredits = nano / NanoAiuPerCredit;
-        if (u.CostUsd is null && u.AiCredits is { } credits && (credits > 0 || requests is not > 0))
-            (u.CostUsd, u.CostEstimated) = (credits * UsdPerCredit, true);
+        if (u.CostUsd is null && u.AiCredits is { } credits) (u.CostUsd, u.CostEstimated) = (credits * UsdPerCredit, true);
         // Copilot's total_input_tokens adds up every call of the session: only current_context_tokens is what the context holds.
         u.ContextTokens = (long?)Count(Get(root, ContextWindow, "current_context_tokens"));
     }
@@ -175,29 +200,48 @@ internal static class AgentCli
         catch (JsonException) { return null; }
     }
 
-    /// <summary>Runs the user's own status line command (through /bin/sh, as Claude Code does) with the same stdin.</summary>
+    /// <summary>
+    /// Runs the user's own status line command with the same stdin, through the shell the agents use: /bin/sh, and on
+    /// Windows cmd.exe (as GitHub Copilot CLI does). Both ways are UTF-8, so a prompt theme's glyphs come through.
+    /// </summary>
     private static string? RunPassthrough(string command, string stdin)
     {
         try
         {
-            var psi = new ProcessStartInfo("/bin/sh")
-            {
-                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = false, UseShellExecute = false,
-            };
-            psi.ArgumentList.Add("-c");
-            psi.ArgumentList.Add(command);
-            using var p = Process.Start(psi);
+            using var p = Process.Start(PassthroughStart(command, OperatingSystem.IsWindows(), Environment.GetEnvironmentVariable("ComSpec")));
             if (p is null) return null;
             var output = p.StandardOutput.ReadToEndAsync();
             p.StandardInput.Write(stdin);
             p.StandardInput.Close();
             if (!output.Wait(PassthroughTimeout)) { try { p.Kill(entireProcessTree: true); } catch (InvalidOperationException) { /* it exited on its own */ } return null; }
-            return output.Result.TrimEnd('\n');
+            return output.Result.TrimEnd('\r', '\n');
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// How <see cref="RunPassthrough"/> starts the command: <c>/bin/sh -c CMD</c>, on Windows <c>%ComSpec% /d /s /c "CMD"</c>
+    /// (the command line as typed: /s strips the outer quotes and leaves the command's own quoting alone).
+    /// </summary>
+    public static ProcessStartInfo PassthroughStart(string command, bool windows, string? comSpec)
+    {
+        var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        string cmd = comSpec is { Length: > 0 } c ? c : "cmd.exe";
+        var psi = new ProcessStartInfo(windows ? cmd : "/bin/sh")
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = false, UseShellExecute = false,
+            StandardInputEncoding = utf8, StandardOutputEncoding = utf8,
+        };
+        if (windows) psi.Arguments = $"/d /s /c \"{command}\"";
+        else
+        {
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add(command);
+        }
+        return psi;
     }
 
     /// <summary>The <c>agents</c> table: PANE TAB AGENT STATE FOR COST CTX MESSAGE.</summary>
@@ -209,7 +253,7 @@ internal static class AgentCli
         foreach (var a in agents)
             rows.Add([a.PaneId.ToString(CultureInfo.InvariantCulture), (a.TabIndex + 1).ToString(CultureInfo.InvariantCulture), a.Name,
                 AgentStateText.Describe(AgentStateText.Parse(a.State) ?? AgentState.None, a.Kind), Duration(a.SecondsInState),
-                a.Usage is { } u ? AgentUsage.Amount(u.CostUsd, u.CostEstimated == true, u.PremiumRequests) ?? "" : "", a.Usage?.ContextPercent is { } c ? $"{Math.Round(c):0}%" : "", a.Message ?? ""]);
+                a.Usage is { } u ? AgentUsage.Amount(u.CostUsd, u.CostEstimated == true) ?? "" : "", a.Usage?.ContextPercent is { } c ? $"{Math.Round(c):0}%" : "", a.Message ?? ""]);
         var sb = new StringBuilder();
         CliTable.Append(sb, rows, rightAligned: 2);
         double total = agents.Sum(a => a.Usage?.CostUsd ?? 0);

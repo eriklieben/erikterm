@@ -138,6 +138,7 @@ internal sealed unsafe class TermWindow
     private readonly WindowOutputAlerts _outputAlerts;
     private readonly WindowWorktrees<Pane> _worktrees;
     private readonly WindowAgents<Pane> _agents;
+    private readonly WindowStatusLines _statusLines; // Set Up Agent Status Lines… and the offer (Agents/WindowStatusLines.cs)
     private readonly WindowAgentResume<Pane> _agentResume;
     private readonly WindowTeammates<Pane> _teammates;
     private readonly BackgroundJobs _jobs;                  // git, GitHub, worktrees, links, themes
@@ -233,6 +234,9 @@ internal sealed unsafe class TermWindow
             case "screensaver": _screensaver.Start(now); break; // starts it as the palette does (Windowing/WindowScreensaver.cs)
             case "unfocus": _windowFocused = false; break; // as if another app had focus (notification routing)
             case "throw": _errors.DebugThrowFrames = int.TryParse(arg, out int frames) ? frames : 1; break; // the next N frames fail (Windowing/WindowErrors.cs)
+            case "boxmore": // a click on the focused pane's box's "+2 more" / "show fewer" (Agents/WindowAgents.cs)
+                if (_focused.Agent.ModelMoreRect is { W: > 0 } more) _agents.BoxClick(_focused, more.X + more.W / 2, more.Y + more.H / 2);
+                break;
             case "infobar": // presses the shown bar's N-th button
                 if (int.TryParse(arg, out int button) && _infoBar.Current is { } bar && button < bar.Buttons.Length) bar.Buttons[button].Run();
                 break;
@@ -249,7 +253,7 @@ internal sealed unsafe class TermWindow
         _outputAlerts = new WindowOutputAlerts(this);
         _vim = new WindowVim<Pane>(this, app, _search, _lock);
         _worktrees = new WindowWorktrees<Pane>(this, app, _lock);
-        _agents = new WindowAgents<Pane>(this, app, _lock, new WindowAgentSessions(this, AgentSessionCatalog.Process, ResumedSessions.Process));
+        _agents = new WindowAgents<Pane>(this, app, _lock, new WindowAgentSessions(this, AgentSessionCatalog.Process, ResumedSessions.Process, AgentModelUsageCatalog.Process));
         _agentResume = new WindowAgentResume<Pane>(this, ResumedSessions.Process);
         _paneSearch = new WindowPaneSearch<Pane>(this, _lock);
         _teammates = new WindowTeammates<Pane>(this);
@@ -290,6 +294,8 @@ internal sealed unsafe class TermWindow
         _ipcTargets = new IpcTargets(this);
         _tmux = new WindowTmux(this, this, _ipcTargets, _teammates, _lock);
         _paneAccess = new WindowPaneAccess(this, _infoBar, app.PaneAccess);
+        _statusLines = WindowStatusLines.Create(new StatusLineWindow(() => _theme, () => app.Settings, (kind, title, detail) => Toast(kind, title, detail), RequestRedraw), _infoBar, _jobs);
+        _agents.AgentSeen = _statusLines.AgentSeen;
         _ipc = new WindowIpc(this, this, this, _ipcTargets, new IpcHandlers(_tmux, _agents, _teammates, _worktrees, _tabColors, _vim, _paneAccess), _lock);
         _launches = new WindowLaunches(this, this, _ipc);
         var git = new WindowGit(this, _jobs, _tracks, _launches);
@@ -299,7 +305,7 @@ internal sealed unsafe class TermWindow
         var scan = new RepoScan(_jobs, _tracks, git);
         var gitOps = new WindowGitOperations(this, this, scan, _infoBar, _repoPlans, _editor, _launches);
         _containers = new WindowContainers(this, this, _jobs, _tracks);
-        _ci = new WindowCi(this, this, _jobs, _tracks, _launches, _github, _lock);
+        _ci = new WindowCi(this, this, _jobs, new CiSources(_tracks, _github), _launches, _infoBar, _lock);
         _ci.BoxesHidden = () => _agents.BoxesHidden;
         _ci.ExpandBox = pane => _agents.ExpandBox(pane);
         _ci.JumpTo = JumpToPane;
@@ -2148,6 +2154,7 @@ internal sealed unsafe class TermWindow
             case "AgentSessions": _agents.OpenSessions(); break; // Agents/WindowAgentSessions.cs
             case "ToggleAgentStatus": _agents.ToggleBox(_focused); break; // the corner box (Ui/AgentCornerBox.cs)
             case "ToggleAgentStatusShown": _agents.ToggleBoxesShown(); break;
+            case "SetUpAgentStatusLines": _statusLines.OpenSetUp(); break;
             default: _agents.OpenSend(); break;
         }
     }
@@ -2422,7 +2429,7 @@ internal sealed unsafe class TermWindow
     bool IVimOpeners<Pane>.FindLinkAt(Pane pane, long line, int col, out string uri, out SmartLink? smart) =>
         _links.FindLinkAt(pane, line, col, out uri, out smart);
     void IVimOpeners<Pane>.OpenSmartLink(Pane pane, SmartLink link) => _editor.OpenSmartLink(pane, link);
-    void IVimOpeners<Pane>.OpenLink(string uri) => Clipboard.OpenLink(this, uri);
+    void IVimOpeners<Pane>.OpenLink(string uri) => _links.OpenLink(_focused, uri); // file: links to the editor too (WindowFeatures/WindowLinks.cs)
     string? IVimOpeners<Pane>.PreferredEditor() => _editor.PreferredEditor();
     (Pane Pane, string Server)? IVimOpeners<Pane>.RunningNvim() => _editor.RunningNvim();
     void IVimOpeners<Pane>.RunInBackground(Func<string?> work, Action<string?> then) => _jobs.Run(work, then, wakeLoop: true);

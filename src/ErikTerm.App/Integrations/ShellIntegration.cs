@@ -247,6 +247,10 @@ internal static class ShellIntegration
         File.Move(tmp, target, overwrite: true);
     }
 
+    /// <summary>One of the integration scripts as text ("erikterm.zsh"), for <c>erikterm prompt init</c> to include outside erikterm.</summary>
+    internal static string? ScriptText(string file) =>
+        ReadResource("shell/" + file) is { } bytes ? System.Text.Encoding.UTF8.GetString(bytes).Replace("\r\n", "\n", StringComparison.Ordinal) : null;
+
     private static byte[]? ReadResource(string name)
     {
         using var stream = typeof(ShellIntegration).Assembly.GetManifestResourceStream(name);

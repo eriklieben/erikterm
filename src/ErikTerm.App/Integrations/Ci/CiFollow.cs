@@ -42,6 +42,8 @@ internal interface ICiActions
     void SendFailures(CiTrack track, Panes.AgentPane agent, IReadOnlyList<CiRow> rows, int tab);
     /// <summary>Enter on the question: the message goes to the pane's agent and the box collapses.</summary>
     void ConfirmSend(CiTrack track, Panes.AgentPane agent);
+    /// <summary>w: starts Watch PR Until Merged (after a yes to its merge command), or stops it.</summary>
+    void ToggleWatch(CiTrack track, Panes.AgentPane agent);
 }
 
 /// <summary>
@@ -74,6 +76,8 @@ internal sealed class CiTrack
     public int Version;
     /// <summary>Its failures went to an agent: until then (Environment.TickCount64), poll as if running, for the agent's push.</summary>
     public long AwaitPushUntil;
+    /// <summary>Watch PR Until Merged is on (<see cref="CiWatchRules"/>): null when not.</summary>
+    public CiWatch? Watch;
 
     public string Key => CiFollow.Key(Root, Branch);
 
@@ -298,6 +302,12 @@ internal static class CiFollow
         return RefreshTiming.Ci with { PeriodMs = period };
     }
 
+    private static string Join(string a, string b)
+    {
+        if (a.Length == 0) return b;
+        return b.Length == 0 ? a : a + " · " + b;
+    }
+
     /// <summary>The tab that opens: the PR's while it's open, the base branch's once merged and its build ran or runs.</summary>
     public static int AutoTab(CiTrack t) => t.Phase is CiPhase.MainRunning or CiPhase.MainFailed or CiPhase.MainPassed ? 1 : 0;
 
@@ -317,14 +327,7 @@ internal static class CiFollow
         switch (t.Phase)
         {
             case CiPhase.Open:
-                var s = CiSummary.Of(pr.Checks);
-                if (!s.Any) return new CiCollapsed(null, number, "", false);
-                return s.Mark switch
-                {
-                    CiMark.Fail => new CiCollapsed(CiMark.Fail, $"{s.Failed} failed", "", true),
-                    CiMark.Running => new CiCollapsed(CiMark.Running, $"{s.Done}/{s.Total}", alone ? number : "", false),
-                    _ => new CiCollapsed(CiMark.Pass, number, "", false),
-                };
+                return OpenCollapsed(t, pr, number, alone);
             case CiPhase.Merged:
                 return new CiCollapsed(CiMark.Pass, number + " merged", "→ " + baseName, false);
             case CiPhase.MainRunning:
@@ -339,5 +342,26 @@ internal static class CiFollow
             default:
                 return null;
         }
+    }
+
+    /// <summary>The collapsed box's CI part while the PR is open (<see cref="Collapsed"/>).</summary>
+    private static CiCollapsed OpenCollapsed(CiTrack t, CiPr pr, string number, bool alone)
+    {
+        var s = CiSummary.Of(pr.Checks);
+        string watch = WatchLabel(t.Watch);
+        if (!s.Any) return new CiCollapsed(null, number, watch, false);
+        return s.Mark switch
+        {
+            CiMark.Fail => new CiCollapsed(CiMark.Fail, $"{s.Failed} failed", watch, true),
+            CiMark.Running => new CiCollapsed(CiMark.Running, $"{s.Done}/{s.Total}", Join(alone ? number : "", watch), false),
+            _ => new CiCollapsed(CiMark.Pass, number, watch, false),
+        };
+    }
+
+    /// <summary>"watch 2/5" once a watch has sent rounds, "watch" before that, "" when nothing is watched.</summary>
+    private static string WatchLabel(CiWatch? w)
+    {
+        if (w is null) return "";
+        return w.Rounds > 0 ? $"watch {w.Rounds}/{w.MaxRounds}" : "watch";
     }
 }

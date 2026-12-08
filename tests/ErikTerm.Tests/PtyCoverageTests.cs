@@ -18,11 +18,11 @@ internal static class Bounded
 [NotInParallel(Isolation.Processes)]
 public class ConsoleTerminalTests
 {
-    private static Pty.Pty Sleeper() => Pty.Pty.Spawn(new PtyOptions
+    private static Pty.Pty Sleeper() => PtyLeaks.Track(() => Pty.Pty.Spawn(new PtyOptions
     {
         Program = "/bin/sh",
         Arguments = ["sh", "-c", "exec sleep 30"],
-    });
+    }));
 
     private static unsafe int OpenFd(string path)
     {
@@ -288,7 +288,7 @@ public class ProcessInfoTests
     {
         // Arrange: exec renames the process before the new program's arguments are in place (/proc/<pid>/cmdline is
         // empty for that moment, which a busy machine stretches), so wait until sleep is running with arguments
-        using var pty = Pty.Pty.Spawn(new PtyOptions { Program = "/bin/sh", Arguments = ["sh", "-c", "exec sleep 30"] });
+        using var pty = PtyLeaks.Track(() => Pty.Pty.Spawn(new PtyOptions { Program = "/bin/sh", Arguments = ["sh", "-c", "exec sleep 30"] }));
         await Eventually.True(() => pty.ForegroundProcessName == "sleep" && pty.ForegroundArguments() is { Length: > 0 });
 
         // Act
@@ -303,7 +303,7 @@ public class ProcessInfoTests
 [NotInParallel(Isolation.Processes)]
 public class PtyProcessTests
 {
-    private static Pty.Pty Shell(string script) => Pty.Pty.Spawn(new PtyOptions { Program = "/bin/sh", Arguments = ["sh", "-c", script] });
+    private static Pty.Pty Shell(string script) => PtyLeaks.Track(() => Pty.Pty.Spawn(new PtyOptions { Program = "/bin/sh", Arguments = ["sh", "-c", script] }));
 
     [Test]
     public async Task ReadEndsWhenTheChildExitsButSomethingHoldsTheTerminal()
@@ -357,7 +357,7 @@ public class PtyProcessTests
     public async Task ReportsAProgramThatCannotStart()
     {
         // Act
-        Action spawn = () => Pty.Pty.Spawn(new PtyOptions { Program = "/nonexistent/erikterm-test", Arguments = ["x"] }).Dispose();
+        Action spawn = () => PtyLeaks.Track(() => Pty.Pty.Spawn(new PtyOptions { Program = "/nonexistent/erikterm-test", Arguments = ["x"] })).Dispose();
 
         // Assert
         await Assert.That(spawn).ThrowsException();

@@ -26,6 +26,19 @@ public enum AgentWaitingGlow
     Edge,
 }
 
+/// <summary>pr_merge_method: how a watched pull request is merged (Watch PR Until Merged).</summary>
+public enum PrMergeMethod
+{
+    /// <summary>GitHub: squash when the repository allows it, else a merge commit, else rebase. Azure DevOps: its default merge.</summary>
+    Auto,
+    /// <summary>One commit on the base branch.</summary>
+    Squash,
+    /// <summary>A merge commit.</summary>
+    Merge,
+    /// <summary>The commits rebased onto the base branch (GitHub only).</summary>
+    Rebase,
+}
+
 /// <summary>agent_status_box: how a pane's agent status box starts out (the palette and the box itself change it).</summary>
 public enum AgentStatusBox
 {
@@ -290,6 +303,8 @@ public sealed record Settings
     public bool AgentStatus { get; init; } = true;
     /// <summary>How the status box in an agent pane's top-right corner starts out: collapsed, expanded or hidden.</summary>
     public AgentStatusBox AgentStatusBox { get; init; } = AgentStatusBox.Collapsed;
+    /// <summary>Offer to set up erikterm's status line when Claude Code or GitHub Copilot CLI runs without it.</summary>
+    public bool AgentStatuslineOffer { get; init; } = true;
     /// <summary>Where a waiting agent's pane glows: its corner, or all round its edges.</summary>
     public AgentWaitingGlow AgentWaitingGlow { get; init; } = AgentWaitingGlow.Corner;
     /// <summary>Desktop notification (notify-send) / toast when an agent waits or finishes out of sight.</summary>
@@ -333,6 +348,11 @@ public sealed record Settings
     /// <summary>An Azure DevOps branch's pull request, pipelines and policies in the corner box, via az (azure-devops extension) when logged in.</summary>
     public bool AzureDevopsStatus { get; init; } = true;
 
+    /// <summary>Watch PR Until Merged: how many times CI failures (or conflicts) go to the pane's agent before the watch stops; 0: never.</summary>
+    public int PrWatchFixRounds { get; init; } = 3;
+    /// <summary>Watch PR Until Merged: how the pull request is merged.</summary>
+    public PrMergeMethod PrMergeMethod { get; init; } = PrMergeMethod.Auto;
+
     /// <summary>Whether Issues &amp; PRs lists GitHub's pull requests and issues (through gh).</summary>
     public bool InboxShowGithub { get; init; } = true;
     /// <summary>Whether Issues &amp; PRs lists Azure DevOps' pull requests and work items (through az).</summary>
@@ -341,6 +361,11 @@ public sealed record Settings
     public IReadOnlyList<string> InboxRepos { get; init; } = [];
     /// <summary>[[inbox_azure_devops]]: Azure DevOps projects (and teams) Issues &amp; PRs looks in, as well as those of the open panes.</summary>
     public IReadOnlyList<InboxAzureDevOpsSettings> InboxAzureDevOps { get; init; } = [];
+
+    /// <summary>[prompt]: the shell prompt <c>erikterm prompt</c> draws (PromptConfig.cs).</summary>
+    public PromptSettings Prompt { get; init; } = new();
+    /// <summary>[statusline]: the preset <c>erikterm cli statusline</c> draws for coding agents; the plain line without the table.</summary>
+    public StatuslineSettings Statusline { get; init; } = new();
 
     /// <summary>New Agent Worktree: where worktrees go ({repo}, {name}; relative to the main worktree's root).</summary>
     public string GitWorktreeDir { get; init; } = "../{repo}.worktrees/{name}";

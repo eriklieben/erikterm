@@ -85,6 +85,12 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
                     if (await ClientLeft(later, nextLine).ConfigureAwait(false)) return;
                     response = await later.Task.ConfigureAwait(false);
                 }
+                if (response.RawOutput is { } raw) // a shell's prompt: the text alone, then the connection ends
+                {
+                    await stream.WriteAsync(Encoding.UTF8.GetBytes(raw), token).ConfigureAwait(false);
+                    client.Shutdown(SocketShutdown.Send);
+                    return;
+                }
                 byte[] bytes = Encoding.UTF8.GetBytes(IpcJson.Encode(response) + "\n");
                 await stream.WriteAsync(bytes, token).ConfigureAwait(false);
             }

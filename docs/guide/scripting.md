@@ -30,6 +30,7 @@ erikterm cli agents [--format json]               # coding agents: state, time i
 erikterm cli inbox [--format json]                # GitHub: review requests, your pull requests, assigned issues
 erikterm cli set-agent-status --state waiting --message "needs a decision"   # for hooks (see Coding agents)
 erikterm cli statusline                           # Claude Code's status line (see Coding agents)
+erikterm cli install-statusline [--agent claude|copilot|all] [--uninstall] [--dry-run]   # set it up in their settings
 erikterm cli new-worktree --agent claude --prompt "fix the parser"   # prints the new pane id
 erikterm cli wait-for-state --pane-id 4 --state done,waiting --timeout 10m   # prints the state it reached
 ```

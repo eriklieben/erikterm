@@ -30,6 +30,7 @@ agent_status_box = "collapsed"  # "expanded", or "hidden": no box in the pane's 
 agent_waiting_glow = "corner"   # "edge": a waiting pane glows all round its edges
 agent_notifications = true   # false: agents never notify the desktop (they still show in the notification bar)
 agent_urgency = true         # flash the taskbar entry while an agent waits
+agent_statusline_offer = true  # false: never offer to set up Claude Code's or Copilot CLI's status line
 ```
 
 Claude Code 2.1+ and Codex need no setup. For others, and inside tmux, see [How erikterm knows](#how-erikterm-knows).
@@ -38,11 +39,17 @@ Claude Code 2.1+ and Codex need no setup. For others, and inside tmux, see [How 
 
 The status box is part of the window frame: it reaches into the pane's top-right corner. At a split's divider it
 ends straight against the divider. Collapsed, the box shows the status dot and what the session cost so far
-(*$1,732*). Expanded, it shows three lines:
+(*$1,732*). Expanded, it shows:
 
 - the state (*Claude · needs permission*),
 - what the agent is doing, when erikterm knows: its last message or the task in its title,
-- the cost, a bar for the context window (or the agent's progress) and *46% ctx*.
+- the cost, a bar for the context window (or the agent's progress) and *46% ctx*,
+- after Copilot Fusion switched models, its last switch in the local time (*Fusion → GPT-5.4 · 09:12*), until it
+  switches again,
+- for Claude Code and GitHub Copilot CLI, when the session used more than one model, a line per model, the most
+  expensive first, with a colour swatch (*Opus 5.5 · ~$1.20*); for Claude Code dim after it where the model ran (*main*,
+  *2 subagents*). Up to four show; with more, the first three and *+3 more*, which a click unfolds (and *show fewer*
+  folds again). See [Usage per model](#usage-per-model).
 
 When the pane's branch has a pull request, the box also shows its checks: *$0.42 | ◐ 3/5*, and after the merge the
 build on main. That works in a pane without an agent too. See [CI in the status box](developer-tools.md#ci-in-the-status-box)
@@ -67,15 +74,93 @@ settles back, then pulses a little deeper, mostly at the edge.
 
 ### Cost and context
 
-To show the model, cost and context use, make `erikterm cli statusline` Claude Code's status line in
-`~/.claude/settings.json`. It also prints a compact line (*Opus 5.5 · $0.42 · 38% ctx*) for your status bar:
+The model, cost and context use come from `erikterm cli statusline` as Claude Code's (and
+[Copilot CLI's](#github-copilot-cli)) status line. erikterm sets it up for you:
+
+- When Claude Code or Copilot CLI runs in a pane without it, a bar offers to: *Set Up*, *Not Now* (not again until
+  erikterm quits) or *Don't Ask Again* (for that agent; kept in `preferences.json` in erikterm's state folder).
+  It never asks while the agent waits for you. `agent_statusline_offer = false` turns the offer off.
+- **Set Up Agent Status Lines…** in the palette (action `SetUpAgentStatusLines`) shows both agents' state and asks first.
+- `erikterm cli install-statusline` does it from a shell, without a running erikterm:
+
+```sh
+erikterm cli install-statusline                   # Claude Code and Copilot CLI
+erikterm cli install-statusline --agent claude --dry-run   # only say what would change
+erikterm cli install-statusline --uninstall       # take it out again, putting back your own
+```
+
+It changes `statusLine` in `~/.claude/settings.json` (or under `CLAUDE_CONFIG_DIR`) and leaves every other setting
+as it was. A status line of your own keeps working inside erikterm's, through `--passthrough` (below). The first time
+it changes a file it keeps a copy next to it, `settings.json.erikterm-backup`. A file with comments, or one that isn't
+valid JSON, is left alone with the reason. The command names `erikterm` when that is on your `PATH`, else erikterm's
+full path. A running agent may need a restart to pick the change up.
+
+By hand, the status line is this, and it also prints a compact line (*Opus 5.5 · $0.42 · 38% ctx*) for your status bar:
 
 ```json
 { "statusLine": { "type": "command", "command": "erikterm cli statusline" } }
 ```
 
-To keep your own script, use `erikterm cli statusline --passthrough 'bash ~/.claude/statusline-command.sh'`. Outside
-erikterm the command just prints.
+To keep your own script, use `erikterm cli statusline --passthrough 'bash ~/.claude/statusline-command.sh'`. It gets the
+same JSON, and what it prints (colours and glyphs included, so a prompt theme looks as before) is the
+status line. The command runs under `/bin/sh`, on Windows under `cmd.exe`. Outside erikterm the command just prints.
+On Windows the agents run the whole status line under `cmd.exe` too, so the wrapped command goes in double quotes, with
+`\"` for a quote inside and a `^` before `&`, `|`, `<`, `>` and `^` where `cmd.exe` would see them outside quotes
+(set-up does this for you). `cmd.exe` expands `%VARIABLES%` in it twice: once for erikterm, once for your command.
+
+### Status line presets
+
+Without anything else set, `erikterm cli statusline` prints the plain line above. A `[statusline]` table in
+erikterm.toml draws it in one of the [shell prompt](prompt.md)'s presets instead, in the colour scheme's ANSI colours.
+
+**With the table and no `segments`**, the line is where the agent works, then the weekly limit as dim text:
+
+```
+ ~/Repository/erikterm   main  ~2  󰪮 11.0.100  󰎙 26.10.0   7d 55% · resets Fri
+```
+
+The weekly limit is there only for agents that report it (Claude Code on Pro and Max plans). With nothing to show, the
+line is the plain one.
+
+**Other presets:**
+
+- `compact`: that plain line, always.
+- `full`: adds the changes, the model with its effort, the context with a bar, and the prompt cache and weekly limit as
+  pills:
+
+```
+ ~/Repository/erikterm   main  ~2  +12 -3  󰪮 11.0.100  󰎙 26.10.0  Opus 5.5 · medium   210K/1M ▰▰▰▰▰▱▱▱▱▱ 53%    59m/1h · 99% hit    56% 
+```
+
+The segments, their order and their look are set as for the prompt:
+
+```toml
+[statusline]
+preset = "powerline"    # "powerline", "chevrons", "pills", "plain", "compact" or "full"
+segments = ["path", "git", "dotnet", "node", "weekly"]
+caps = "round"          # "round", "sharp" or "none"
+glyphs = "nerd"         # or "plain" for a font without powerline symbols
+
+[statusline.segment.weekly]
+style = "pill"          # "block", "plain" or "pill"
+color = "yellow"
+```
+
+| Segment | Shows |
+|---|---|
+| `model` | the model and the reasoning effort when the agent reports one (*Opus 5.5 · medium*) |
+| `context` | context use: tokens, a bar of 10 cells and the share (*210K/1M*, the bar, *53%*). Green below 50%, yellow below 80%, red from there |
+| `cost` | the session's cost (*$3.90*); for Copilot CLI the estimate and its AI credits (*~$0.42 · 42 credits*) |
+| `cache` | Claude Code's prompt cache: the time it has left of its lifetime, the share of the last answer's input read from it (*59m/1h · 99% hit*). Read from the end of the session's transcript; a figure that isn't known is left out. Red once it has expired |
+| `weekly` | the seven-day limit: *7d 55% · resets Fri* as text (the time when it resets within a day); *56%* in its level's colour as a pill |
+| `limits` | all usage windows Claude Code reports (*5h 42% · 7d 55%*) |
+| `path`, `git`, `diff`, `dotnet`, `node`, `az`, `angular`, `agents`, `aspire` | the agent's folder, as in the [shell prompt](prompt.md#what-it-shows) |
+
+Each segment takes `style` and `color`, as in the prompt (`align` is the prompt's only). The `cache` segment is a pill
+and `weekly` plain text unless set otherwise (in `full`, `weekly` is a pill).
+
+Inside erikterm the running instance draws the line, with the git state it keeps anyway. Elsewhere
+`erikterm cli statusline` draws it itself. `--passthrough` is unaffected: your own command's output is the line.
 
 The status line also reports the session id that [Resuming coding agents](sessions.md#resuming-coding-agents) uses,
 and [Agent Sessions…](sessions.md#browsing-past-sessions) shows each session's recorded cost next to it.
@@ -90,6 +175,12 @@ Claude Code and GitHub Copilot CLI don't need it for that: erikterm finds their 
 - **Cost**: what agents spent today, in the last 7 days and this month (the calendar month so far, in local time), with
   how long they worked (time waiting for the model) and a bar per day for the last 7. Once anything was spent last
   month, a dim *Last month* line shows that month's total.
+- **By model**: once a model was recorded this month, what each agent's models cost this month, today or the last 7
+  days (`Tab` or a click on the section's title picks the next; the title says which: *By model · this month*). Each
+  agent that spent anything then has a bold line with its total (*Claude Code · $12*, *Copilot CLI · ~$0.40*), and under
+  it a line per model: its colour swatch, its name, a bar for its share of what all agents' models cost, and what it
+  cost (*~$1.20*), the most expensive first. A Claude model that Copilot CLI ran is listed under Copilot CLI. See
+  [Usage per model](#usage-per-model).
 - **Running agents**: each one's model, session cost and context use.
 
 When a usage window reaches 80% and again at 95%, erikterm tells you once per window: in the
@@ -104,12 +195,38 @@ The daily totals are kept in `~/.local/state/erikterm/agent-usage.json` (on Wind
 only by you, for 13 months (400 days), so last month is always whole. It holds one record per day, so it stays small.
 A session's cost is a running total, so erikterm remembers each session's last total for 35 days and adds only what is
 new: a session resumed later, even after erikterm restarted, isn't counted twice, and one you `/clear` counts on from
-zero. Claude Code's costs are its own estimate at list price, not your bill. Delete the file to start
-over.
+zero. Claude Code's costs are its own estimate at list price, not your bill. Each day also keeps what each agent's models cost
+(only while there is anything, so a day without it is written as before). Delete the file to start over.
+
+### Usage per model
+
+Coding agents switch models within a session: Claude Code runs subagents on Haiku or you switch with `/model`, and
+GitHub Copilot CLI's Copilot Fusion (auto mode) picks a model for each turn. erikterm reads what each model did from
+the agent's own files, the session's transcript (Claude Code, its subagents' included) or `events.jsonl` (Copilot CLI),
+for the session the pane runs. It reads only what was written since the last time, in the background: every few seconds
+while the agent works, less often otherwise. The message content is skipped, never kept.
+
+- **Claude Code** records tokens per model, not cost. erikterm splits the session's cost from the status line over its
+  models in proportion to what each model's tokens cost at Anthropic's list prices, so the shares add up to the
+  session's cost. Without the status line, the list price itself is shown. A model the price table doesn't know is
+  priced as the current Opus.
+- **GitHub Copilot CLI** records each model call's AI credits, so each model's estimated cost comes straight from
+  there (*MAI Code 2 Flash · ~$0.05*).
+
+Every per-model cost is an estimate and is marked with `~`. Each model has a colour from the colour scheme's ANSI
+colours, the same in every view: Claude's families their own (Sonnet blue, Opus magenta, Fable yellow, Haiku green),
+other models one of cyan, orange, pink, lime (mixed from the scheme's colours) and red, each its own until they are all
+taken. Agent Usage names each model as its agent does (*GPT-5.4*, *Claude Sonnet 5.5* under Copilot CLI). The status box shows the pane's session, the
+[session details](sessions.md#browsing-past-sessions) any past session, and Agent Usage's *By model* the days
+erikterm recorded. Those are recorded only for sessions whose status line reports to erikterm, the same as the cost
+totals, so the models of a day add up to that day's cost.
 
 ### GitHub Copilot CLI
 
-Copilot CLI has a status line of its own that takes the same command. In `~/.copilot/settings.json`:
+Copilot CLI has a status line of its own that takes the same command, and erikterm sets it up the same way: the bar
+when Copilot runs without it, **Set Up Agent Status Lines…**, or `erikterm cli install-statusline --agent copilot`. It
+goes in `~/.copilot/settings.json` (or under `COPILOT_HOME`), and Copilot CLI 1.0.121 needs no feature flag for it.
+By hand:
 
 ```json
 { "statusLine": { "type": "command", "command": "erikterm cli statusline" } }
@@ -117,20 +234,21 @@ Copilot CLI has a status line of its own that takes the same command. In `~/.cop
 
 To keep a status line script of your own, use
 `erikterm cli statusline --passthrough 'bash ~/.copilot/statusline.sh'`. Copilot runs the command when its state
-changes; `copilot help config` lists the other `statusLine` settings.
+changes, under `/bin/sh` and on Windows under `cmd.exe` (see the quoting [above](#cost-and-context)); `copilot help
+config` lists the other `statusLine` settings.
 
 The status box and Agent Usage show context use as for Claude Code, and Agent Usage the model too.
-Instead of a cost, Copilot reports:
-
-- **AI credits** (usage-based billing): shown as an estimated cost, marked with `~` (*gpt-5.4 · ~$0.42 · 38% ctx*).
-  It goes into the daily cost totals like Claude Code's.
-- **Premium requests** (premium-request billing, which annual Pro and Pro+ plans still use): shown as a count
-  (*gpt-5.4 · 12 req · 38% ctx*), never turned into dollars. Agent Usage adds a *Premium requests* line under Cost
-  (*14 today · 63 in the last 7 days · 210 this month*) once there are any, kept per session like the cost, and
-  *Last month* adds last month's count.
+Instead of a cost, Copilot reports AI credits (usage-based billing). erikterm shows them as an estimated cost, marked
+with `~` (*gpt-5.4 · ~$0.42 · 38% ctx*), and adds it to the daily cost totals like Claude Code's. Premium-request
+billing, which older annual plans still use, isn't supported: such a session shows no cost.
 
 The estimate assumes that one AIU in Copilot's status line is one AI credit, at $0.01 a credit. GitHub doesn't document
 these fields, so it is a guide, not your bill. Copilot reports no usage windows, so Usage limits stays empty for it.
+
+Copilot's cost per model comes from the session's `events.jsonl` (in `~/.copilot/session-state`, or under
+`COPILOT_HOME`): see [Usage per model](#usage-per-model). After Copilot Fusion switched to another model, the expanded
+status box shows its last switch (*Fusion → GPT-5.4 · 09:12*), and the session details list the last few under
+*Switches*.
 
 ## Sending text to an agent
 

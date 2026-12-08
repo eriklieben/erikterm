@@ -1363,14 +1363,14 @@ public class SessionPaneDirectoryTests
 
     private static ErikTerm.App.Panes.Pane Shell(string cwd)
     {
-        var pty = ErikTerm.Pty.Pty.Spawn(new ErikTerm.Pty.PtyOptions
+        var pty = PtyLeaks.Track(() => ErikTerm.Pty.Pty.Spawn(new ErikTerm.Pty.PtyOptions
         {
             Program = "/bin/sh",
             Arguments = ["sh", "-i"],
             WorkingDirectory = cwd,
             Columns = 80,
             Rows = 24,
-        });
+        }));
         return new ErikTerm.App.Panes.Pane(new Terminal(80, 24, 100), pty);
     }
 
