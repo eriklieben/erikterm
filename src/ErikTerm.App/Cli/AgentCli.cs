@@ -18,6 +18,7 @@ internal static class AgentCli
     public static readonly TimeSpan StatuslineTimeout = TimeSpan.FromMilliseconds(400);
     public static readonly TimeSpan PassthroughTimeout = TimeSpan.FromSeconds(5);
     private const string ContextWindow = "context_window";
+    private const string ModelKey = "model";
 
     /// <summary>
     /// <c>erikterm cli statusline</c>. Never fails loudly: whatever happens with erikterm, it prints a line and
@@ -86,7 +87,7 @@ internal static class AgentCli
             if (root.ValueKind != JsonValueKind.Object) return null;
             var u = new UsageInfo
             {
-                Model = Str(Get(root, "model", "display_name")) ?? Str(Get(root, "model", "id")) ?? Str(Get(root, "model")),
+                Model = Str(Get(root, ModelKey, "display_name")) ?? Str(Get(root, ModelKey, "id")) ?? Str(Get(root, ModelKey)),
                 CostUsd = Num(Get(root, "cost", "total_cost_usd")),
                 ContextPercent = Num(Get(root, ContextWindow, "used_percentage")) ?? Num(Get(root, ContextWindow, "current_context_used_percentage")),
                 ContextTokens = (long?)Num(Get(root, ContextWindow, "total_input_tokens")),
@@ -115,8 +116,8 @@ internal static class AgentCli
     /// </summary>
     private static string? Effort(JsonElement root)
     {
-        string? effort = Str(Get(root, "effort")) ?? Str(Get(root, "effort", "level")) ?? Str(Get(root, "model", "effort"))
-            ?? Str(Get(root, "reasoning_effort")) ?? Str(Get(root, "model", "reasoning_effort"));
+        string? effort = Str(Get(root, "effort")) ?? Str(Get(root, "effort", "level")) ?? Str(Get(root, ModelKey, "effort"))
+            ?? Str(Get(root, "reasoning_effort")) ?? Str(Get(root, ModelKey, "reasoning_effort"));
         return effort is { Length: <= 24 } ? effort : null;
     }
 

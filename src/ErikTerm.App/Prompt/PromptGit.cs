@@ -78,6 +78,15 @@ internal sealed record GitStatusInfo
             else if (h.StartsWith("branch.ab ")) Compared = AheadBehind(h["branch.ab ".Length..], ref Ahead, ref Behind);
             else if (h.StartsWith("stash ") && int.TryParse(h["stash ".Length..], out int n)) Stash = n;
         }
+
+        private static bool AheadBehind(ReadOnlySpan<char> ab, ref int ahead, ref int behind)
+        {
+            int space = ab.IndexOf(' ');
+            if (space <= 0) return false;
+            int.TryParse(ab[..space].TrimStart('+'), out ahead);
+            int.TryParse(ab[(space + 1)..].TrimStart('-'), out behind);
+            return true;
+        }
     }
 
     /// <summary>A changed entry: its index (staging) and work tree letters; with <paramref name="merging"/>, AA is a conflict.</summary>
@@ -90,15 +99,6 @@ internal sealed record GitStatusInfo
         }
         staging.Add(line[2]);
         working.Add(line[3]);
-    }
-
-    private static bool AheadBehind(ReadOnlySpan<char> ab, ref int ahead, ref int behind)
-    {
-        int space = ab.IndexOf(' ');
-        if (space <= 0) return false;
-        int.TryParse(ab[..space].TrimStart('+'), out ahead);
-        int.TryParse(ab[(space + 1)..].TrimStart('-'), out behind);
-        return true;
     }
 }
 
@@ -178,10 +178,12 @@ internal static class PromptGit
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return 0; }
     }
 
+    private static readonly char[] CountSeparators = ['\t', ' '];
+
     /// <summary>"3\t12" from <c>git rev-list --left-right --count</c>: commits only on the left, only on the right.</summary>
     internal static (int Left, int Right)? LeftRight(string output)
     {
-        var parts = output.Trim().Split('\t', ' ');
+        var parts = output.Trim().Split(CountSeparators);
         return parts.Length == 2 && int.TryParse(parts[0], out int left) && int.TryParse(parts[1], out int right) ? (left, right) : null;
     }
 
@@ -283,7 +285,7 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
     private void Prune()
     {
         if (_repos.Count <= MaxRepos) return;
-        foreach (var kv in _repos.OrderBy(kv => kv.Value.UsedAt).Take(_repos.Count - MaxRepos).ToList())
-            if (kv.Value.Running is null or { IsCompleted: true }) _repos.TryRemove(kv);
+        foreach (var kv in _repos.OrderBy(kv => kv.Value.UsedAt).Take(_repos.Count - MaxRepos).Where(kv => kv.Value.Running is null or { IsCompleted: true }))
+            _repos.TryRemove(kv);
     }
 }

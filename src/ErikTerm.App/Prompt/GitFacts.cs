@@ -25,7 +25,7 @@ internal sealed record GitOpState(GitOperation Op, string? Head = null, string? 
 /// worktree has its own), whether this is a linked worktree and how many the repository has, the tag a detached HEAD sits
 /// on, and the remote's host (from <c>config</c>).
 /// </summary>
-internal sealed record GitFacts(GitOpState State, bool IsWorktree, int WorktreeCount, string? Tag, GitHost Host)
+internal sealed partial record GitFacts(GitOpState State, bool IsWorktree, int WorktreeCount, string? Tag, GitHost Host)
 {
     internal const string Remote = "remote";
 
@@ -76,8 +76,8 @@ internal sealed record GitFacts(GitOpState State, bool IsWorktree, int WorktreeC
     }
 
     private static GitOpState Rebase(GitHead head, string dir, string step, string total) =>
-        new(GitOperation.Rebase, HeadName(head.GitDir, dir + "/head-name", head), Onto(head, dir + "/onto"), null,
-            Int(head.GitDir, dir + "/" + step), Int(head.GitDir, dir + "/" + total));
+        new(GitOperation.Rebase, HeadName(head.GitDir, Path.Combine(dir, "head-name"), head), Onto(head, Path.Combine(dir, "onto")), null,
+            Int(head.GitDir, Path.Combine(dir, step)), Int(head.GitDir, Path.Combine(dir, total)));
 
     private static string? ReadFile(string dir, string file)
     {
@@ -127,11 +127,12 @@ internal sealed record GitFacts(GitOpState State, bool IsWorktree, int WorktreeC
         return null;
     }
 
-    private static readonly Regex MergeMessage = new(@"^Merge (?:remote-tracking )?(?:branch|commit|tag) '(?<theirs>[^']{1,250})'", RegexOptions.CultureInvariant);
+    [GeneratedRegex(@"^Merge (?:remote-tracking )?(?:branch|commit|tag) '(?<theirs>[^']{1,250})'", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 250)]
+    private static partial Regex MergeMessage();
 
     /// <summary>What a merge brings in, from MERGE_MSG ("Merge branch 'feat/x'").</summary>
     internal static string? MergeTheirs(string? message) =>
-        message is not null && MergeMessage.Match(message) is { Success: true } m ? m.Groups["theirs"].Value : null;
+        message is not null && MergeMessage().Match(message) is { Success: true } m ? m.Groups["theirs"].Value : null;
 
     private static IEnumerable<(string Sha, string Name)> PackedRefs(string commonDir)
     {

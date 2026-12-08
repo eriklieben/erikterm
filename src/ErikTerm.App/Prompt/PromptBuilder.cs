@@ -49,7 +49,7 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
         private GitFacts? _facts;
         private bool _headRead, _gitRead, _markersRead;
         private GitPromptInfo? _git;
-        private ProjectMarkers.Kind _markers;
+        private ProjectMarkers.Kinds _markers;
 
         public string Cwd => cwd;
         public string? PathVar => pathVar;
@@ -77,7 +77,7 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
 
         public GitFacts Facts(bool wantHost) => _facts ??= Head is { } h ? GitFacts.Read(h, wantHost) : GitFacts.None;
 
-        public ProjectMarkers.Kind Markers
+        public ProjectMarkers.Kinds Markers
         {
             get
             {
@@ -270,7 +270,7 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
     /// <summary>"󰪮 11.0.100 → net10 ⟳": the SDK, the target when it isn't the SDK's, and ⟳ when a restore is due.</summary>
     private Segment? Dotnet(Folder f, SegmentSpec spec, bool nerd)
     {
-        if ((f.Markers & ProjectMarkers.Kind.Dotnet) == 0 || DotnetSdk.Resolve(f.Cwd, f.PathVar, env) is not { } sdk) return null;
+        if ((f.Markers & ProjectMarkers.Kinds.Dotnet) == 0 || DotnetSdk.Resolve(f.Cwd, f.PathVar, env) is not { } sdk) return null;
         string text = (nerd ? "\U000F0AAE " : ".NET ") + sdk.Version;
         if (sdk.Missing) return Segment.Of("dotnet", PromptRender.Red, false, text + " missing");
         string? root = f.Head?.Root;
@@ -293,7 +293,7 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
     /// <summary>"󰎙 26.10.0 ⟳"; a version only asked for (no node on PATH) is dim, marked "wanted".</summary>
     private Segment? Node(Folder f, SegmentSpec spec, bool nerd)
     {
-        if ((f.Markers & ProjectMarkers.Kind.Node) == 0 || NodeVersion.Resolve(f.Cwd, f.PathVar, env) is not { } node) return null;
+        if ((f.Markers & ProjectMarkers.Kinds.Node) == 0 || NodeVersion.Resolve(f.Cwd, f.PathVar, env) is not { } node) return null;
         string text = (nerd ? "\U000F0399 " : "node ") + (node.Wanted ? Clip(node.Version, 16) + " wanted" : node.Version);
         if (spec.ShowInstall && NodeInstall.Needed(f.Cwd, f.Head?.Root)) text += nerd ? RefreshNerd : RefreshPlain;
         return node.Wanted ? Segment.Of("node", PromptRender.Gray, true, text) : Segment.Of("node", PromptRender.Green, false, text);

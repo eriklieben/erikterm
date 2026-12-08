@@ -56,7 +56,7 @@ internal static class PromptCli
                 Write(stdout, PromptInit.Script(shell, exe, settings.TwoLines, settings.Transient, PromptFacts.Here(env)));
                 return 0;
             case "print":
-                if (ParsePrint(args, env, out var query, out bool local, out string? configFile, out string? error) is false)
+                if (!ParsePrint(args, env, out var query, out bool local, out string? configFile, out string? error))
                 {
                     stderr.WriteLine($"erikterm prompt: {error}");
                     return 2;
@@ -98,8 +98,8 @@ internal static class PromptCli
 
     private static object? ReadTable(string? configFile, Func<string, string?> env, string key)
     {
-        string path = configFile is { Length: > 0 } f ? SettingsLoader.ExpandHome(f)
-            : env("ERIKTERM_CONFIG_FILE") is { Length: > 0 } e ? SettingsLoader.ExpandHome(e) : SettingsLoader.DefaultPath();
+        string? chosen = configFile is { Length: > 0 } ? configFile : env("ERIKTERM_CONFIG_FILE");
+        string path = chosen is { Length: > 0 } ? SettingsLoader.ExpandHome(chosen) : SettingsLoader.DefaultPath();
         try
         {
             if (!File.Exists(path)) return null;

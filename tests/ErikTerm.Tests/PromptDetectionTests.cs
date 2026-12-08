@@ -176,8 +176,8 @@ public class DotnetSdkTests
         var src = ProjectMarkers.Find(Path.Combine(tmp.Path, "repo", "src"), Path.Combine(tmp.Path, "repo"));
 
         // Assert
-        await Assert.That(app).IsEqualTo(ProjectMarkers.Kind.Dotnet | ProjectMarkers.Kind.Node);
-        await Assert.That(src).IsEqualTo(ProjectMarkers.Kind.Dotnet);
+        await Assert.That(app).IsEqualTo(ProjectMarkers.Kinds.Dotnet | ProjectMarkers.Kinds.Node);
+        await Assert.That(src).IsEqualTo(ProjectMarkers.Kinds.Dotnet);
     }
 }
 

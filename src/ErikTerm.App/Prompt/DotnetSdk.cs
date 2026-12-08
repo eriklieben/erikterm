@@ -37,6 +37,11 @@ internal readonly record struct SdkVersion(int Major, int Minor, int Patch, stri
         return ComparePrerelease(Prerelease, other.Prerelease);
     }
 
+    public static bool operator <(SdkVersion left, SdkVersion right) => left.CompareTo(right) < 0;
+    public static bool operator <=(SdkVersion left, SdkVersion right) => left.CompareTo(right) <= 0;
+    public static bool operator >(SdkVersion left, SdkVersion right) => left.CompareTo(right) > 0;
+    public static bool operator >=(SdkVersion left, SdkVersion right) => left.CompareTo(right) >= 0;
+
     private static int ComparePrerelease(string a, string b)
     {
         var x = a.Split('.');
