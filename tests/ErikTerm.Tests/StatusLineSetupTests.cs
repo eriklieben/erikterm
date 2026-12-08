@@ -380,17 +380,33 @@ public class StatusLineSetupTests : IDisposable
         string home = _root.FullName;
         Directory.CreateDirectory(Path.Combine(home, ".copilot"));
         File.WriteAllText(Path.Combine(home, ".copilot", "settings.json"), StatusLine("oh-my-posh print primary"));
-        Func<string, string?> env = name => name == "HOME" ? home : null;
+        Func<string, string?> env = name => name is "HOME" or "USERPROFILE" ? home : null;
         var stdout = new StringWriter();
+        char sep = Path.DirectorySeparatorChar;
 
         // Act
         int exit = CliMain.Run(["install-statusline"], TextReader.Null, stdout, new StringWriter(), env);
 
         // Assert
         await Assert.That(exit).IsEqualTo(0);
-        await Assert.That(stdout.ToString()).Contains("Claude Code (~/.claude/settings.json): added erikterm's status line: ");
-        await Assert.That(stdout.ToString()).Contains("Copilot CLI (~/.copilot/settings.json): wrapped your status line: ");
+        await Assert.That(stdout.ToString()).Contains($"Claude Code (~{sep}.claude{sep}settings.json): added erikterm's status line: ");
+        await Assert.That(stdout.ToString()).Contains($"Copilot CLI (~{sep}.copilot{sep}settings.json): wrapped your status line: ");
         await Assert.That(CommandIn(Path.Combine(home, ".claude", "settings.json"))).EndsWith(" cli statusline");
+    }
+
+    [Test]
+    public async Task The_cli_finds_home_in_HOME_and_on_windows_in_USERPROFILE()
+    {
+        // Arrange
+        Func<string, string?> env = name => name switch { "HOME" => "/home/me", "USERPROFILE" => @"C:\Users\me", _ => null };
+
+        // Act
+        string unix = StatusLineCli.Home(env, windows: false);
+        string windows = StatusLineCli.Home(env, windows: true);
+
+        // Assert
+        await Assert.That(unix).IsEqualTo("/home/me");
+        await Assert.That(windows).IsEqualTo(@"C:\Users\me");
     }
 
     [Test]
@@ -400,7 +416,7 @@ public class StatusLineSetupTests : IDisposable
         string home = _root.FullName;
         Directory.CreateDirectory(Path.Combine(home, ".claude"));
         File.WriteAllText(Path.Combine(home, ".claude", "settings.json"), "{ not json");
-        Func<string, string?> env = name => name == "HOME" ? home : null;
+        Func<string, string?> env = name => name is "HOME" or "USERPROFILE" ? home : null;
         var stdout = new StringWriter();
         var stderr = new StringWriter();
 

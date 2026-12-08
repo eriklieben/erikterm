@@ -12,7 +12,7 @@ internal static class StatusLineCli
     public static int Run(CliInvocation inv, TextWriter stdout, Func<string, string?> env, string? processPath, bool? windows = null)
     {
         bool win = windows ?? OperatingSystem.IsWindows();
-        string home = env("HOME") is { Length: > 0 } h && !win ? h : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string home = Home(env, win);
         string erikterm = StatusLineSetup.ErikTermCommand(env, processPath, win);
         bool failed = false;
         foreach (var agent in Agents(inv.Agent))
@@ -23,6 +23,10 @@ internal static class StatusLineCli
         }
         return failed ? CliExit.Failed : CliExit.Ok;
     }
+
+    /// <summary>The home folder the agents keep their settings under: $HOME, on Windows %USERPROFILE%.</summary>
+    public static string Home(Func<string, string?> env, bool windows) =>
+        env(windows ? "USERPROFILE" : "HOME") is { Length: > 0 } h ? h : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     /// <summary>The agents --agent names: claude, copilot, or both (all, or none given).</summary>
     public static IEnumerable<StatusLineAgent> Agents(string? which) => which switch
