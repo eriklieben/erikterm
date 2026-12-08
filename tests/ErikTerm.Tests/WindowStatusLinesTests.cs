@@ -30,7 +30,7 @@ public class WindowStatusLinesTests
     }
 
     private StatusLineCheck Inspect(StatusLineAgent agent) =>
-        new(agent, "/home/you/" + agent.HomeFolder + "/settings.json", _states.GetValueOrDefault(agent.Id, StatusLineState.NotSetUp), Command: "starship statusline");
+        new(agent, "/home/you/" + agent.HomeFolder + "/settings.json", _states.GetValueOrDefault(agent.Id, StatusLineState.NotSetUp), Command: "my-prompt statusline");
 
     private StatusLineResult Install(StatusLineAgent agent, bool fails)
     {
@@ -174,7 +174,7 @@ public class WindowStatusLinesTests
     public async Task The_offer_says_when_the_agents_own_status_line_keeps_working()
     {
         // Arrange
-        var mine = new StatusLineCheck(StatusLineAgent.Claude, "/x/settings.json", StatusLineState.Other, "starship statusline");
+        var mine = new StatusLineCheck(StatusLineAgent.Claude, "/x/settings.json", StatusLineState.Other, "my-prompt statusline");
         var none = mine with { State = StatusLineState.NotSetUp };
 
         // Act

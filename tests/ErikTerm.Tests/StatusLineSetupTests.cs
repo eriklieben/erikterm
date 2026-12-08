@@ -456,7 +456,7 @@ public class StatusLineSetupTests : IDisposable
         if (OperatingSystem.IsWindows() || Environment.UserName == "root") return; // Unix permissions, which root ignores
 
         // Arrange
-        string path = Settings(StatusLine(OhMyPosh));
+        string path = Settings(StatusLine("my-prompt print"));
         File.SetUnixFileMode(path, UnixFileMode.None);
 
         // Act
@@ -478,7 +478,7 @@ public class StatusLineSetupTests : IDisposable
         if (OperatingSystem.IsWindows() || Environment.UserName == "root") return; // Unix permissions, which root ignores
 
         // Arrange
-        string original = StatusLine(OhMyPosh);
+        string original = StatusLine("my-prompt print");
         string path = Settings(original);
         string folder = Path.GetDirectoryName(path)!;
         File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
@@ -496,7 +496,7 @@ public class StatusLineSetupTests : IDisposable
 
     [Test]
     [Arguments(null, "has no status line of erikterm's")]
-    [Arguments("oh-my-posh print primary", "has no status line of erikterm's (its own is left alone)")]
+    [Arguments("my-prompt print", "has no status line of erikterm's (its own is left alone)")]
     public async Task Uninstall_without_erikterms_status_line_changes_nothing(string? command, string expected)
     {
         // Arrange
@@ -516,24 +516,24 @@ public class StatusLineSetupTests : IDisposable
     public async Task A_status_line_without_a_type_gets_one_when_erikterms_goes_in()
     {
         // Arrange
-        var root = JsonNode.Parse("{\"statusLine\": {\"command\": \"starship\", \"padding\": 1}}")!.AsObject();
-        var check = new StatusLineCheck(StatusLineAgent.Claude, "/x/settings.json", StatusLineState.Other, "starship");
+        var root = JsonNode.Parse("{\"statusLine\": {\"command\": \"my-prompt\", \"padding\": 1}}")!.AsObject();
+        var check = new StatusLineCheck(StatusLineAgent.Claude, "/x/settings.json", StatusLineState.Other, "my-prompt");
 
         // Act
         string? updated = StatusLineSetup.Change(root, check, Erikterm, windows: false, uninstall: false, out string? command);
 
         // Assert
         var line = JsonNode.Parse(updated!)!["statusLine"]!;
-        await Assert.That(command).IsEqualTo("erikterm cli statusline --passthrough 'starship'");
+        await Assert.That(command).IsEqualTo("erikterm cli statusline --passthrough 'my-prompt'");
         await Assert.That(line["type"]!.GetValue<string>()).IsEqualTo("command");
         await Assert.That(line["padding"]!.GetValue<int>()).IsEqualTo(1);
     }
 
     [Test]
     [Arguments("erikterm cli statusline", null)]
-    [Arguments("erikterm cli statusline --passthrough=starship", "starship")]
+    [Arguments("erikterm cli statusline --passthrough=my-prompt", "my-prompt")]
     [Arguments("erikterm cli statusline --passthrough ''", null)]
-    [Arguments("starship prompt", null)]
+    [Arguments("my-prompt print", null)]
     public async Task Only_erikterms_status_line_with_a_passthrough_unwraps(string command, string? expected)
     {
         // Act
