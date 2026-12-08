@@ -71,10 +71,10 @@ internal sealed partial class PromptBuilder
         var working = st.Working;
         if (!o.ShowUntracked) working.Untracked = 0;
         bool showWorking = o.ShowWorking && working.Changed, showStaging = o.ShowStaging && st.Staging.Changed;
-        if (showWorking) Counts(sb.Append(nerd ? "  " : " "), working);
+        if (showWorking) Counts(sb.Append(Word(nerd, "  ", " ")), working);
         if (showWorking && showStaging) sb.Append(" |");
-        if (showStaging) Counts(sb.Append(nerd ? "  " : " "), st.Staging);
-        if (o.ShowStash && st.Stash is > 0) sb.Append(nerd ? "  " : " stash ").Append(st.Stash.Value.ToString(CultureInfo.InvariantCulture));
+        if (showStaging) Counts(sb.Append(Word(nerd, "  ", " ")), st.Staging);
+        if (o.ShowStash && st.Stash is > 0) sb.Append(Word(nerd, "  ", " stash ")).Append(st.Stash.Value.ToString(CultureInfo.InvariantCulture));
         return showWorking || showStaging;
     }
 

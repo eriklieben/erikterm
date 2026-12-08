@@ -59,10 +59,10 @@ internal sealed class AgentSessionCount(string claudeHome, string copilotHome, F
         try
         {
             if (!dir.Exists) return default;
-            foreach (var file in dir.EnumerateFiles("*.jsonl"))
+            foreach (var written in dir.EnumerateFiles("*.jsonl").Select(file => file.LastWriteTimeUtc))
             {
                 n++;
-                if (file.LastWriteTimeUtc > latest) latest = file.LastWriteTimeUtc;
+                if (written > latest) latest = written;
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* a folder that went away: what was counted */ }

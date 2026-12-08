@@ -43,7 +43,7 @@ internal static class TranscriptCache
             if (!MayHaveUse(lines[i]) || ReadUse(lines[i]) is not { } u) continue;
             if (hit is null)
             {
-                hit = HitPercent(u);
+                hit = ShareFromCache(u);
                 at = u.At;
             }
             ttl ??= Lifetime(u);
@@ -55,10 +55,10 @@ internal static class TranscriptCache
         line.Contains("\"usage\"", StringComparison.Ordinal) && line.Contains("cache_", StringComparison.Ordinal);
 
     /// <summary>The share of the input read from the cache; null without input.</summary>
-    private static double? HitPercent(CacheUse u)
+    private static double? ShareFromCache(CacheUse u)
     {
-        long total = u.Input + u.Write + u.Read;
-        return total > 0 ? 100.0 * u.Read / total : null;
+        long total = u.Input + u.Write + u.CacheRead;
+        return total > 0 ? 100.0 * u.CacheRead / total : null;
     }
 
     /// <summary>The cache's lifetime from what was written to it: an hour, five minutes, or unknown.</summary>
@@ -69,7 +69,7 @@ internal static class TranscriptCache
         _ => null,
     };
 
-    private readonly record struct CacheUse(long Input, long Write, long Read, long Write5m, long Write1h, long? At);
+    private readonly record struct CacheUse(long Input, long Write, long CacheRead, long Write5m, long Write1h, long? At);
 
     private static CacheUse? ReadUse(string line)
     {

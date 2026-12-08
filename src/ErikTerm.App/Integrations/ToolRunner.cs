@@ -57,20 +57,7 @@ internal static class ToolRunner
     public static ToolResult Run(IReadOnlyList<string> argv, string? cwd, int timeoutMs, int maxOutputChars = 1 << 20, bool optionalLocks = false)
     {
         if (ProgramPath(argv[0]) is not { } program) return new ToolResult(-1, "", "", false, $"{argv[0]} isn't on PATH");
-        var psi = new ProcessStartInfo(program)
-        {
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-            CreateNoWindow = true,
-        };
-        for (int i = 1; i < argv.Count; i++) psi.ArgumentList.Add(argv[i]);
-        if (cwd is not null && Directory.Exists(cwd)) psi.WorkingDirectory = cwd;
-        foreach (var (k, v) in QuietEnvironment) psi.Environment[k] = v;
-        if (optionalLocks) psi.Environment.Remove("GIT_OPTIONAL_LOCKS");
+        var psi = QuietStartInfo(program, argv, cwd, optionalLocks);
 
         Process process;
         try { process = Process.Start(psi) ?? throw new InvalidOperationException("not started"); }
@@ -94,6 +81,26 @@ internal static class ToolRunner
             string o = stdout.Wait(1000) ? stdout.Result : "", e = stderr.Wait(1000) ? stderr.Result : "";
             return new ToolResult(process.ExitCode, o, e, false, null);
         }
+    }
+
+    /// <summary>Redirected, windowless and with <see cref="QuietEnvironment"/>; the arguments after the program, in <paramref name="cwd"/> when it exists.</summary>
+    private static ProcessStartInfo QuietStartInfo(string program, IReadOnlyList<string> argv, string? cwd, bool optionalLocks)
+    {
+        var psi = new ProcessStartInfo(program)
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            CreateNoWindow = true,
+        };
+        for (int i = 1; i < argv.Count; i++) psi.ArgumentList.Add(argv[i]);
+        if (cwd is not null && Directory.Exists(cwd)) psi.WorkingDirectory = cwd;
+        foreach (var (k, v) in QuietEnvironment) psi.Environment[k] = v;
+        if (optionalLocks) psi.Environment.Remove("GIT_OPTIONAL_LOCKS");
+        return psi;
     }
 
     /// <summary>Never the bare name: Process.Start would also look in the current directory, which may be a repository being reviewed.</summary>

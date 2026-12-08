@@ -86,7 +86,7 @@ internal static class PromptRender
             line.Reset();
             bool pill = s.Style == SegmentStyle.Pill;
             if (!pill && plainBefore) line.Style(Gray).Text(" ·");
-            if (!first || plainBefore) line.Text(" ");
+            if (!first) line.Text(" "); // a plain segment before means it isn't the first
             if (pill) Pill(line, s, s.Color, caps, nerd, onSurface: true);
             else Runs(line, s, AnsiLine.Default, solid: false);
             plainBefore = !pill;

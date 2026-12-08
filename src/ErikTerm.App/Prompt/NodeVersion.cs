@@ -30,10 +30,12 @@ internal static class NodeVersion
         return Wanted(cwd) is { } wanted ? (wanted, true) : null;
     }
 
+    private static readonly char[] PathSeparators = ['/', '\\'];
+
     /// <summary>The version in one of the last folders of a node install's path: "v26.10.0" or "26.10.0" → "26.10.0".</summary>
     internal static string? FromInstallPath(string realPath)
     {
-        var parts = realPath.Split('/', '\\');
+        var parts = realPath.Split(PathSeparators);
         for (int i = parts.Length - 2; i >= Math.Max(0, parts.Length - 5); i--)
             if (VersionLike(parts[i]) is { } v) return v;
         return null;
