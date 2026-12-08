@@ -233,6 +233,9 @@ internal sealed unsafe class TermWindow
             case "screensaver": _screensaver.Start(now); break; // starts it as the palette does (Windowing/WindowScreensaver.cs)
             case "unfocus": _windowFocused = false; break; // as if another app had focus (notification routing)
             case "throw": _errors.DebugThrowFrames = int.TryParse(arg, out int frames) ? frames : 1; break; // the next N frames fail (Windowing/WindowErrors.cs)
+            case "boxmore": // a click on the focused pane's box's "+2 more" / "show fewer" (Agents/WindowAgents.cs)
+                if (_focused.Agent.ModelMoreRect is { W: > 0 } more) _agents.BoxClick(_focused, more.X + more.W / 2, more.Y + more.H / 2);
+                break;
             case "infobar": // presses the shown bar's N-th button
                 if (int.TryParse(arg, out int button) && _infoBar.Current is { } bar && button < bar.Buttons.Length) bar.Buttons[button].Run();
                 break;
@@ -249,7 +252,7 @@ internal sealed unsafe class TermWindow
         _outputAlerts = new WindowOutputAlerts(this);
         _vim = new WindowVim<Pane>(this, app, _search, _lock);
         _worktrees = new WindowWorktrees<Pane>(this, app, _lock);
-        _agents = new WindowAgents<Pane>(this, app, _lock, new WindowAgentSessions(this, AgentSessionCatalog.Process, ResumedSessions.Process));
+        _agents = new WindowAgents<Pane>(this, app, _lock, new WindowAgentSessions(this, AgentSessionCatalog.Process, ResumedSessions.Process, AgentModelUsageCatalog.Process));
         _agentResume = new WindowAgentResume<Pane>(this, ResumedSessions.Process);
         _paneSearch = new WindowPaneSearch<Pane>(this, _lock);
         _teammates = new WindowTeammates<Pane>(this);

@@ -202,9 +202,9 @@ public class AgentUsageTests
         var ledger = new AgentCostLedger();
         ledger.Record("a", new AgentCostReport(1.00, null, null), new DateOnly(2026, 10, 31), T0, 0);
         ledger.Record("b", new AgentCostReport(2.00, null, null), new DateOnly(2026, 11, 1), T0 + 1, 0);
-        ledger.Record("c", new AgentCostReport(4.00, null, null, 3), new DateOnly(2026, 11, 30), T0 + 2, 0);
+        ledger.Record("c", new AgentCostReport(4.00, null, null), new DateOnly(2026, 11, 30), T0 + 2, 0);
         ledger.Record("d", new AgentCostReport(8.00, null, null), new DateOnly(2026, 12, 1), T0 + 3, 0);
-        ledger.Record("e", new AgentCostReport(16.00, null, null, 5), new DateOnly(2026, 12, 6), T0 + 4, 0);
+        ledger.Record("e", new AgentCostReport(16.00, null, null), new DateOnly(2026, 12, 6), T0 + 4, 0);
         var today = new DateOnly(2026, 12, 6);
 
         // Act
@@ -213,8 +213,8 @@ public class AgentUsageTests
         var firstDay = ledger.MonthToDate(new DateOnly(2026, 12, 1));
 
         // Assert
-        await Assert.That((month.CostUsd, month.PremiumRequests, month.Sessions)).IsEqualTo((24.0, 5.0, 2));
-        await Assert.That((last.CostUsd, last.PremiumRequests)).IsEqualTo((6.0, 3.0));
+        await Assert.That((month.CostUsd, month.Sessions)).IsEqualTo((24.0, 2));
+        await Assert.That(last.CostUsd).IsEqualTo(6.0);
         await Assert.That(firstDay.CostUsd).IsEqualTo(8.0);
     }
 
@@ -315,7 +315,7 @@ public class AgentUsageTests
         {
             var ledger = new AgentCostLedger();
             for (int i = 0; i < AgentCostLedger.KeepDays; i++)
-                ledger.Record($"session-{Guid.NewGuid():N}", new AgentCostReport(1234.56, 3_600_000, 1_800_000, 99.5), Day2.AddDays(-i), T0 - i, 0);
+                ledger.Record($"session-{Guid.NewGuid():N}", new AgentCostReport(1234.56, 3_600_000, 1_800_000), Day2.AddDays(-i), T0 - i, 0);
 
             // Act
             ledger.Save(path, Day2, T0);
@@ -334,7 +334,7 @@ public class AgentUsageTests
         // Arrange
         var some = new AgentCostTotals(9.5, 0, 0, 2);
         var quiet = View(month: some, lastMonth: default);
-        var busy = View(month: some, lastMonth: new AgentCostTotals(1234, 0, 0, 9, 7));
+        var busy = View(month: some, lastMonth: new AgentCostTotals(1234, 0, 0, 9));
 
         // Act
         var quietLines = AgentUsageOverlay.CostLines(quiet);
@@ -344,24 +344,9 @@ public class AgentUsageTests
         await Assert.That(quietLines.Select(l => l.Label)).IsEquivalentTo(["Today", "Last 7 days", "This month"]);
         await Assert.That(quietLines[2]).IsEqualTo(new AgentCostLine("This month", "$9.50"));
         await Assert.That(busyLines.Select(l => l.Label)).IsEquivalentTo(["Today", "Last 7 days", "This month", "Last month"]);
-        await Assert.That(busyLines[3]).IsEqualTo(new AgentCostLine("Last month", "$1,234 · 7 premium requests", Dim: true));
+        await Assert.That(busyLines[3]).IsEqualTo(new AgentCostLine("Last month", "$1,234", Dim: true));
     }
 
-    [Test]
-    public async Task The_premium_request_line_counts_this_month_too()
-    {
-        // Arrange: none in the last 7 days, but earlier this month
-        var none = new AgentCostTotals(0, 0, 0, 0);
-        var view = View(month: new AgentCostTotals(0, 0, 0, 0, 21), lastMonth: default);
-
-        // Act
-        var lines = AgentUsageOverlay.CostLines(view);
-        string? text = AgentUsageOverlay.PremiumRequestsText(none, none, new AgentCostTotals(0, 0, 0, 0, 21));
-
-        // Assert
-        await Assert.That(text).IsEqualTo("0 today · 0 in the last 7 days · 21 this month");
-        await Assert.That(lines[^1]).IsEqualTo(new AgentCostLine("Premium requests", "0 today · 0 in the last 7 days · 21 this month"));
-    }
 
     private static AgentUsageView View(AgentCostTotals month, AgentCostTotals lastMonth) =>
         new([], default, default, new double[7], Day2, [], new DateTimeOffset(2026, 12, 5, 10, 0, 0, TimeSpan.Zero), month, lastMonth);
@@ -589,7 +574,7 @@ public class AgentUsageTests
 
         // Assert
         await Assert.That((u.Model, u.SessionId, u.Cwd)).IsEqualTo(("GPT-5.4", "c0ffee00-1111-2222-3333-444455556666", "/home/u/src/erikterm"));
-        await Assert.That((u.PremiumRequests, u.AiCredits, u.CostEstimated)).IsEqualTo(((double?)12, (double?)42, (bool?)true));
+        await Assert.That((u.AiCredits, u.CostEstimated)).IsEqualTo(((double?)42, (bool?)true));
         await Assert.That(u.CostUsd!.Value).IsEqualTo(0.42).Within(1e-9);
         await Assert.That((u.ContextPercent, u.ContextTokens, u.ContextSize)).IsEqualTo(((double?)38, (long?)76000, (long?)200000));
         await Assert.That((u.DurationMs, u.ApiDurationMs)).IsEqualTo(((long?)61000, (long?)30000));
@@ -601,23 +586,21 @@ public class AgentUsageTests
     [Arguments("")]
     [Arguments("\"ai_used\": null,")]
     [Arguments("\"ai_used\": { \"formatted\": null, \"total_nano_aiu\": null },")]
-    [Arguments("\"ai_used\": { \"formatted\": null, \"total_nano_aiu\": 0 },")]
-    public async Task A_Copilot_payload_without_ai_credits_shows_its_premium_requests(string aiUsed)
+    public async Task A_Copilot_payload_without_ai_credits_has_no_cost(string aiUsed)
     {
-        // Arrange
+        // Arrange: the payload still has total_premium_requests (legacy billing), which isn't shown
         string json = CopilotPayload(aiUsed);
 
         // Act
         var u = AgentCli.ParseStatusline(json)!;
 
         // Assert
-        await Assert.That((u.CostUsd, u.CostEstimated)).IsEqualTo(((double?)null, (bool?)null));
-        await Assert.That(u.PremiumRequests).IsEqualTo(12.0);
-        await Assert.That(AgentCli.FormatLine(u)).IsEqualTo("GPT-5.4 · 12 req · 38% ctx");
+        await Assert.That((u.CostUsd, u.CostEstimated, u.AiCredits)).IsEqualTo(((double?)null, (bool?)null, (double?)null));
+        await Assert.That(AgentCli.FormatLine(u)).IsEqualTo("GPT-5.4 · 38% ctx");
     }
 
     [Test]
-    public async Task Zero_credits_without_premium_requests_are_an_estimated_zero()
+    public async Task Zero_credits_are_an_estimated_zero()
     {
         // Arrange: the start of a session on usage-based billing
         const string json = """{"model":{"id":"gpt-5.4"},"cost":{"total_premium_requests":0},"ai_used":{"total_nano_aiu":0}}""";
@@ -666,7 +649,7 @@ public class AgentUsageTests
         var u = AgentCli.ParseStatusline(json)!;
 
         // Assert
-        await Assert.That((u.PremiumRequests, u.AiCredits, u.CostUsd)).IsEqualTo(((double?)null, (double?)null, (double?)null));
+        await Assert.That((u.AiCredits, u.CostUsd)).IsEqualTo(((double?)null, (double?)null));
     }
 
     [Test]
@@ -683,7 +666,7 @@ public class AgentUsageTests
         string wire = IpcJson.Encode(new IpcRequest { Command = "report-usage", Usage = u });
 
         // Assert
-        await Assert.That((u.PremiumRequests, u.AiCredits, u.CostEstimated)).IsEqualTo(((double?)null, (double?)null, (bool?)null));
+        await Assert.That((u.AiCredits, u.CostEstimated)).IsEqualTo(((double?)null, (bool?)null));
         await Assert.That(u.ContextTokens).IsEqualTo(76000L);
         await Assert.That(AgentCli.FormatLine(u)).IsEqualTo("Opus 5.5 · $0.42 · 38% ctx");
         await Assert.That(wire).DoesNotContain("premium_requests");
@@ -698,34 +681,36 @@ public class AgentUsageTests
         var req = new IpcRequest
         {
             Command = "report-usage", PaneId = 2,
-            Usage = new UsageInfo { Model = "GPT-5.4", CostUsd = 0.42, PremiumRequests = 12, AiCredits = 42, CostEstimated = true },
+            Usage = new UsageInfo { Model = "GPT-5.4", CostUsd = 0.42, AiCredits = 42, CostEstimated = true },
         };
         const string old = """{"command":"report-usage","pane_id":2,"usage":{"model":"Opus 5.5","cost_usd":0.42}}""";
-        const string newer = """{"command":"report-usage","usage":{"model":"x","cost_usd":1,"some_later_field":{"a":[1,2]},"premium_requests":3}}""";
+        const string newer = """{"command":"report-usage","usage":{"model":"x","cost_usd":1,"some_later_field":{"a":[1,2]}}}""";
+        const string withRequests = """{"command":"report-usage","usage":{"model":"x","cost_usd":1,"premium_requests":3}}""";
 
         // Act
         string line = IpcJson.Encode(req);
         var back = IpcJson.DecodeRequest(line)!.Usage!;
         var fromOld = IpcJson.DecodeRequest(old)!.Usage!;
         var fromNewer = IpcJson.DecodeRequest(newer)!.Usage!;
+        var fromOlderCli = IpcJson.DecodeRequest(withRequests)!.Usage!;
 
         // Assert
-        await Assert.That(line).Contains("\"premium_requests\":12,\"ai_credits\":42,\"cost_estimated\":true");
-        await Assert.That((back.PremiumRequests, back.AiCredits, back.CostEstimated)).IsEqualTo(((double?)12, (double?)42, (bool?)true));
-        await Assert.That((fromOld.CostUsd, fromOld.PremiumRequests, fromOld.CostEstimated)).IsEqualTo(((double?)0.42, (double?)null, (bool?)null));
-        await Assert.That((fromNewer.CostUsd, fromNewer.PremiumRequests)).IsEqualTo(((double?)1, (double?)3)); // unknown fields are skipped
+        await Assert.That(line).Contains("\"ai_credits\":42,\"cost_estimated\":true");
+        await Assert.That(line).DoesNotContain("premium_requests");
+        await Assert.That((back.AiCredits, back.CostEstimated)).IsEqualTo(((double?)42, (bool?)true));
+        await Assert.That((fromOld.CostUsd, fromOld.CostEstimated)).IsEqualTo(((double?)0.42, (bool?)null));
+        await Assert.That(fromNewer.CostUsd).IsEqualTo(1.0); // unknown fields are skipped
+        await Assert.That(fromOlderCli.CostUsd).IsEqualTo(1.0); // an older erikterm cli's premium_requests too
     }
 
     [Test]
-    [Arguments(0.42, true, 12.0, "~$0.42")]
-    [Arguments(0.42, false, null, "$0.42")]
-    [Arguments(null, false, 12.0, "12 req")]
-    [Arguments(null, false, 0.33, "0.33 req")]
-    [Arguments(null, false, null, null)]
-    public async Task The_amount_is_the_cost_else_the_premium_requests(double? usd, bool estimated, double? requests, string? expected)
+    [Arguments(0.42, true, "~$0.42")]
+    [Arguments(0.42, false, "$0.42")]
+    [Arguments(null, false, null)]
+    public async Task The_amount_is_the_cost_marked_when_estimated(double? usd, bool estimated, string? expected)
     {
         // Act
-        string? amount = AgentUsage.Amount(usd, estimated, requests);
+        string? amount = AgentUsage.Amount(usd, estimated);
 
         // Assert
         await Assert.That(amount).IsEqualTo(expected);
@@ -747,57 +732,6 @@ public class AgentUsageTests
     }
 
     [Test]
-    public async Task Premium_requests_add_only_what_is_new_and_count_as_a_session()
-    {
-        // Arrange
-        var ledger = new AgentCostLedger();
-
-        // Act
-        ledger.Record("c1", new AgentCostReport(null, 1000, 500, 3), Day1, T0, 0);
-        bool again = ledger.Record("c1", new AgentCostReport(null, 1000, 500, 3), Day1, T0 + 1000, 1);
-        ledger.Record("c1", new AgentCostReport(null, 2000, 900, 7.5), Day1, T0 + 2000, 2);
-        ledger.Record("c2", new AgentCostReport(null, null, null, 2), Day1, T0 + 3000, 3);
-
-        // Assert
-        var day = ledger.Day(Day1);
-        await Assert.That(again).IsFalse();
-        await Assert.That((day.PremiumRequests, day.CostUsd, day.Sessions)).IsEqualTo((9.5, 0.0, 2));
-        await Assert.That((day.DurationMs, day.ApiDurationMs)).IsEqualTo((2000L, 900L));
-    }
-
-    [Test]
-    public async Task Premium_requests_that_went_down_start_again_from_there()
-    {
-        // Arrange: a reset (/clear) sets the running count back
-        var ledger = new AgentCostLedger();
-        ledger.Record("c1", new AgentCostReport(null, null, null, 10), Day1, T0, 0);
-
-        // Act
-        ledger.Record("c1", new AgentCostReport(null, null, null, 1), Day1, T0 + 1000, 1);
-        ledger.Record("c1", new AgentCostReport(null, null, null, 4), Day2, T0 + 2000, 2);
-
-        // Assert
-        await Assert.That(ledger.Day(Day1).PremiumRequests).IsEqualTo(11.0);
-        await Assert.That(ledger.Day(Day2).PremiumRequests).IsEqualTo(3.0);
-        await Assert.That(ledger.LastDays(Day2, 7).PremiumRequests).IsEqualTo(14.0);
-    }
-
-    [Test]
-    public async Task A_report_without_premium_requests_keeps_the_count()
-    {
-        // Arrange
-        var ledger = new AgentCostLedger();
-        ledger.Record("c1", new AgentCostReport(null, null, null, 5), Day1, T0, 0);
-
-        // Act: a report that leaves the field out, then the count goes on
-        ledger.Record("c1", new AgentCostReport(null, 1000, null), Day1, T0 + 1000, 1);
-        ledger.Record("c1", new AgentCostReport(null, null, null, 6), Day1, T0 + 2000, 2);
-
-        // Assert
-        await Assert.That(ledger.Day(Day1).PremiumRequests).IsEqualTo(6.0);
-    }
-
-    [Test]
     public async Task A_resumed_Copilot_session_is_not_counted_twice_after_a_restart()
     {
         // Arrange
@@ -805,101 +739,54 @@ public class AgentUsageTests
         try
         {
             var first = new AgentCostLedger();
-            first.Record("c1", new AgentCostReport(0.20, null, null, 4), Day1, T0, 0);
+            first.Record("c1", new AgentCostReport(0.20, null, null), Day1, T0, 0);
             first.Save(path, Day1, T0);
 
             // Act
             var second = AgentCostLedger.Load(path);
-            second.Record("c1", new AgentCostReport(0.20, null, null, 4), Day1, T0 + 1000, 1);
-            second.Record("c1", new AgentCostReport(0.30, null, null, 6), Day1, T0 + 2000, 2);
+            second.Record("c1", new AgentCostReport(0.20, null, null), Day1, T0 + 1000, 1);
+            second.Record("c1", new AgentCostReport(0.30, null, null), Day1, T0 + 2000, 2);
             second.Save(path, Day1, T0 + 2000);
             var day = AgentCostLedger.Load(path).Day(Day1);
 
             // Assert
-            await Assert.That((day.PremiumRequests, day.Sessions)).IsEqualTo((6.0, 1));
+            await Assert.That(day.Sessions).IsEqualTo(1);
             await Assert.That(day.CostUsd).IsEqualTo(0.30).Within(1e-9);
         }
         finally { Remove(path); }
     }
 
     [Test]
-    public async Task A_file_from_before_premium_requests_loads_and_is_added_to()
+    public async Task A_file_with_premium_requests_loads_and_leaves_them_out_when_saved()
     {
-        // Arrange: the format as it was, without premium_requests
+        // Arrange: an older version kept Copilot's premium requests (a bad count among them)
         string path = TempFile();
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             await File.WriteAllTextAsync(path, $$"""
-                {"version":1,"days":[{"day":"2026-12-04","cost_usd":1.5,"duration_ms":60000,"api_duration_ms":20000,"sessions":1}],
-                 "sessions":[{"id":"s1","cost_usd":1.5,"duration_ms":60000,"api_duration_ms":20000,"day":"2026-12-04","seen":{{T0}}}]}
+                {"version":1,"days":[{"day":"2026-12-04","cost_usd":1.5,"premium_requests":7,"sessions":2},
+                                     {"day":"2026-12-05","cost_usd":1,"premium_requests":-4}],
+                 "sessions":[{"id":"c1","cost_usd":0.5,"premium_requests":3,"day":"2026-12-04","seen":{{T0}}}]}
                 """);
 
             // Act
             var ledger = AgentCostLedger.Load(path);
-            var before = ledger.Day(Day1);
-            ledger.Record("s1", new AgentCostReport(1.5, 60000, 20000), Day1, T0 + 1000, 1); // the Claude session again: nothing new
-            ledger.Record("c1", new AgentCostReport(null, null, null, 2), Day1, T0 + 2000, 2);
-            ledger.Save(path, Day1, T0 + 2000);
-            var after = AgentCostLedger.Load(path).Day(Day1);
-
-            // Assert
-            await Assert.That((before.CostUsd, before.PremiumRequests, before.Sessions)).IsEqualTo((1.5, 0.0, 1));
-            await Assert.That((after.CostUsd, after.PremiumRequests, after.Sessions)).IsEqualTo((1.5, 2.0, 2));
-        }
-        finally { Remove(path); }
-    }
-
-    [Test]
-    public async Task Premium_requests_are_left_out_of_the_file_while_there_are_none()
-    {
-        // Arrange
-        string path = TempFile();
-        try
-        {
-            var ledger = new AgentCostLedger();
-            ledger.Record("s1", new AgentCostReport(0.5, null, null), Day1, T0, 0);
-
-            // Act
-            ledger.Save(path, Day1, T0);
-            string claudeOnly = await File.ReadAllTextAsync(path);
-            ledger.Record("c1", new AgentCostReport(null, null, null, 3), Day1, T0 + 1000, 1);
+            var (day1, day2) = (ledger.Day(Day1), ledger.Day(Day2));
+            ledger.Record("c1", new AgentCostReport(0.75, null, null), Day1, T0 + 1000, 1);
             ledger.Save(path, Day1, T0 + 1000);
-            string withCopilot = await File.ReadAllTextAsync(path);
+            string saved = await File.ReadAllTextAsync(path);
 
             // Assert
-            await Assert.That(claudeOnly).DoesNotContain("premium_requests");
-            await Assert.That(withCopilot).Contains("\"premium_requests\":3");
+            await Assert.That((day1.CostUsd, day1.Sessions, day2.CostUsd)).IsEqualTo((1.5, 2, 1.0));
+            await Assert.That(ledger.Day(Day1).CostUsd).IsEqualTo(1.75);
+            await Assert.That(saved).DoesNotContain("premium_requests");
         }
         finally { Remove(path); }
     }
 
     [Test]
-    public async Task A_bad_premium_request_count_in_the_file_reads_as_zero()
-    {
-        // Arrange
-        string path = TempFile();
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await File.WriteAllTextAsync(path, $$"""
-                {"days":[{"day":"2026-12-04","cost_usd":1,"premium_requests":-4}],
-                 "sessions":[{"id":"c1","cost_usd":0,"premium_requests":-9,"seen":{{T0}}}]}
-                """);
-
-            // Act
-            var ledger = AgentCostLedger.Load(path);
-            ledger.Record("c1", new AgentCostReport(null, null, null, 2), Day1, T0 + 1000, 1);
-
-            // Assert
-            await Assert.That(ledger.Day(Day1).CostUsd).IsEqualTo(1.0);
-            await Assert.That(ledger.Day(Day1).PremiumRequests).IsEqualTo(2.0);
-        }
-        finally { Remove(path); }
-    }
-
-    [Test]
-    public async Task The_book_records_Copilot_requests_and_estimated_cost()
+    public async Task The_book_records_Copilot_estimated_cost()
     {
         // Arrange
         var book = new AgentUsageBook(null) { Clock = () => new DateTimeOffset(2026, 12, 5, 10, 0, 0, TimeSpan.Zero) };
@@ -912,52 +799,32 @@ public class AgentUsageTests
         var day = book.Ledger.Day(Day2);
         await Assert.That(warnings).IsEmpty();
         await Assert.That(day.CostUsd).IsEqualTo(0.42).Within(1e-9);
-        await Assert.That(day.PremiumRequests).IsEqualTo(12.0);
     }
 
     [Test]
-    public async Task The_panel_shows_premium_requests_only_when_there_were_any()
+    public async Task A_running_Copilot_agent_shows_its_credits()
     {
         // Arrange
-        var none = new AgentCostTotals(1.0, 0, 0, 1);
-        var today = new AgentCostTotals(0, 0, 0, 1, 14);
-        var week = new AgentCostTotals(0, 0, 0, 0, 63);
-
-        // Act
-        string? without = AgentUsageOverlay.PremiumRequestsText(none, none);
-        string? with = AgentUsageOverlay.PremiumRequestsText(today, week);
-        string? earlierInTheWeek = AgentUsageOverlay.PremiumRequestsText(none, week);
-
-        // Assert
-        await Assert.That(without).IsNull();
-        await Assert.That(with).IsEqualTo("14 today · 63 in the last 7 days");
-        await Assert.That(earlierInTheWeek).IsEqualTo("0 today · 63 in the last 7 days");
-    }
-
-    [Test]
-    public async Task A_running_Copilot_agent_shows_its_credits_or_requests()
-    {
-        // Arrange
-        var credits = new AgentUsage("GPT-5.4", 0.42, 38, null, null, "c1", PremiumRequests: 12, AiCredits: 42, CostEstimated: true);
-        var requests = new AgentUsage("GPT-5.4", null, 38, null, null, "c2", PremiumRequests: 12);
+        var credits = new AgentUsage("GPT-5.4", 0.42, 38, null, null, "c1", AiCredits: 42, CostEstimated: true);
+        var unknown = new AgentUsage("GPT-5.4", null, 38, null, null, "c2");
         var claude = new AgentUsage("Opus 5.5", 0.42, 38, null, null, "s1");
 
         // Act
-        var texts = new[] { credits, requests, claude }.Select(u => (AgentUsageOverlay.ModelText(u), u.Amount())).ToList();
+        var texts = new[] { credits, unknown, claude }.Select(u => (AgentUsageOverlay.ModelText(u), u.Amount())).ToList();
 
         // Assert
-        await Assert.That(texts).IsEquivalentTo([("GPT-5.4 · 42 credits", (string?)"~$0.42"), ("GPT-5.4", "12 req"), ("Opus 5.5", "$0.42")]);
+        await Assert.That(texts).IsEquivalentTo([("GPT-5.4 · 42 credits", (string?)"~$0.42"), ("GPT-5.4", null), ("Opus 5.5", "$0.42")]);
         await Assert.That(AgentUsageOverlay.ModelText(null)).IsEqualTo("");
         await Assert.That(AgentUsageOverlay.ModelText(credits with { Model = null })).IsEqualTo("42 credits");
     }
 
     [Test]
-    public async Task The_agents_table_shows_Copilot_requests_as_the_cost()
+    public async Task The_agents_table_shows_Copilot_estimated_cost()
     {
         // Arrange
         var agents = new List<AgentInfo>
         {
-            new() { PaneId = 1, Name = "Copilot", State = "working", Usage = new UsageInfo { PremiumRequests = 12, ContextPercent = 38 } },
+            new() { PaneId = 1, Name = "Copilot", State = "working", Usage = new UsageInfo { ContextPercent = 38 } },
             new() { PaneId = 2, Name = "Copilot", State = "idle", Usage = new UsageInfo { CostUsd = 0.42, CostEstimated = true } },
         };
 
@@ -965,7 +832,7 @@ public class AgentUsageTests
         string table = AgentCli.FormatAgents(agents);
 
         // Assert
-        await Assert.That(table).Contains("12 req");
+        await Assert.That(table).DoesNotContain("req");
         await Assert.That(table).Contains("~$0.42");
         await Assert.That(table).Contains("total $0.42");
     }

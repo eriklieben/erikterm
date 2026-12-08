@@ -6,7 +6,13 @@ using ErikTerm.App.Notifications;
 namespace ErikTerm.App.Agents;
 
 /// <summary>One status line report of a session's running totals; a null value leaves the stored one as it was.</summary>
-internal readonly record struct AgentCostReport(double? CostUsd, long? DurationMs, long? ApiDurationMs, double? PremiumRequests = null);
+internal readonly record struct AgentCostReport(double? CostUsd, long? DurationMs, long? ApiDurationMs);
+
+/// <summary>What one model cost: an estimate in dollars, never the agent's own figure.</summary>
+internal sealed class AgentCostModel
+{
+    [JsonPropertyName("cost_usd")] public double CostUsd { get; set; }
+}
 
 /// <summary>What the agents spent on one local day.</summary>
 internal sealed class AgentCostDay
@@ -21,11 +27,11 @@ internal sealed class AgentCostDay
     /// <summary>Sessions that spent something that day.</summary>
     [JsonPropertyName("sessions")] public int Sessions { get; set; }
     /// <summary>
-    /// GitHub Copilot CLI's premium requests (cost.total_premium_requests). Left out of the file while 0, so a day without
-    /// any is written as before; a file from before this field reads as 0.
+    /// The day's cost per agent and model, keyed "copilot-cli/claude-sonnet-5-5" (<see cref="AgentCostLedger.ModelKey"/>:
+    /// GitHub Copilot CLI runs Claude models too), estimates, see <see cref="AgentCostLedger.RecordModels"/>; null, and left
+    /// out of the file, when nothing was recorded per model. A file from before this field reads as null.
     /// </summary>
-    [JsonPropertyName("premium_requests"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public double PremiumRequests { get; set; }
+    [JsonPropertyName("models")] public Dictionary<string, AgentCostModel>? Models { get; set; }
 }
 
 /// <summary>A session's running totals as last reported, so the next report adds only what is new.</summary>
@@ -35,9 +41,8 @@ internal sealed class AgentCostSession
     [JsonPropertyName("cost_usd")] public double CostUsd { get; set; }
     [JsonPropertyName("duration_ms")] public long DurationMs { get; set; }
     [JsonPropertyName("api_duration_ms")] public long ApiDurationMs { get; set; }
-    /// <summary>Copilot's running premium-request count; left out while 0, like the day's.</summary>
-    [JsonPropertyName("premium_requests"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public double PremiumRequests { get; set; }
+    /// <summary>Its running totals per model id as last recorded; null (left out of the file) when none were.</summary>
+    [JsonPropertyName("models")] public Dictionary<string, AgentCostModel>? Models { get; set; }
     /// <summary>The last day it spent something (yyyy-MM-dd), for the day's session count.</summary>
     [JsonPropertyName("day")] public string? Day { get; set; }
     /// <summary>When it last reported, Unix ms.</summary>
@@ -49,22 +54,29 @@ internal sealed class AgentCostFile
     [JsonPropertyName("version")] public int Version { get; set; } = 1;
     [JsonPropertyName("days")] public List<AgentCostDay> Days { get; set; } = [];
     [JsonPropertyName("sessions")] public List<AgentCostSession> Sessions { get; set; } = [];
+    /// <summary>
+    /// Each per-model key's name as its agent shows it ("copilot-cli/gpt-5.4" → "GPT-5.4"), for the days' models; null
+    /// (left out) when there are none. A file from before this field reads as null.
+    /// </summary>
+    [JsonPropertyName("names")] public Dictionary<string, string>? Names { get; set; }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = false, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(AgentCostFile))]
 internal sealed partial class AgentCostJsonContext : JsonSerializerContext;
 
-/// <summary>A sum over some days; <paramref name="PremiumRequests"/> are Copilot's, counted apart from the cost.</summary>
-internal readonly record struct AgentCostTotals(double CostUsd, long DurationMs, long ApiDurationMs, int Sessions, double PremiumRequests = 0);
+/// <summary>A sum over some days.</summary>
+internal readonly record struct AgentCostTotals(double CostUsd, long DurationMs, long ApiDurationMs, int Sessions);
 
 /// <summary>
 /// What coding agents spent per day, kept across restarts in <c>$XDG_STATE_HOME/erikterm/agent-usage.json</c> (Windows
 /// <c>%LOCALAPPDATA%\erikterm</c>; 0600, written atomically). Claude Code's status line reports a session's running
 /// totals, so each session's last totals are kept too and a report adds only the difference to today: a session is never
 /// counted twice, one resumed later (same id) carries on, and one whose cost went down (/clear starts at 0 again) counts
-/// from there. GitHub Copilot CLI's premium requests are a running count too and are added the same way, as their own
-/// total (never dollars); its cost estimated from AI credits goes into the cost like Claude Code's. Bounded: <see cref="KeepDays"/> days
+/// from there. GitHub Copilot CLI's cost estimated from AI credits goes into the cost like Claude Code's (its legacy
+/// premium requests aren't kept; a file that has them loads without them). Per model, each day also keeps the estimated
+/// cost of every agent's models (<see cref="RecordModels"/>, from the agents' own files), added the same way from each session's
+/// last totals per model. Bounded: <see cref="KeepDays"/> days
 /// (13 months, for this month and last month's totals), and sessions not seen for <see cref="SessionKeepDays"/> days or past
 /// <see cref="MaxSessions"/> dropped, the oldest first; only daily records are kept, so the file stays small.
 /// Saving merges with the file, so two erikterm processes add up instead of overwriting each other. Main thread only.
@@ -77,12 +89,15 @@ internal sealed class AgentCostLedger
     /// <summary>A session's last totals are kept this long: enough to resume it without counting it twice.</summary>
     public const int SessionKeepDays = 35;
     public const int MaxSessions = 400, MaxIdLength = 128;
-    private const long MaxFileBytes = 256 << 10;
+    /// <summary>Models kept per day and per session (the most expensive), and the longest model id kept.</summary>
+    public const int MaxModels = 16, MaxModelIdLength = 96, MaxNames = 128;
+    private const long MaxFileBytes = 1 << 20;
 
     private readonly Dictionary<string, AgentCostDay> _days = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AgentCostSession> _sessions = new(StringComparer.Ordinal);
     /// <summary>What this process added since the last save: added to the file's days on save.</summary>
     private readonly Dictionary<string, AgentCostDay> _pending = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _names = new(StringComparer.Ordinal);
 
     /// <summary>Something was recorded since the last <see cref="Save"/>.</summary>
     public bool Dirty { get; private set; }
@@ -96,40 +111,139 @@ internal sealed class AgentCostLedger
     public static string DayKey(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// A status line report: the session's running cost, durations and (Copilot) premium requests. Null values are left
-    /// as they were. False when nothing changed (no session id, or the same totals again).
+    /// A status line report: the session's running cost and durations. Null values are left as they were. False when nothing changed (no session id, or the same totals again).
     /// </summary>
     public bool Record(string? sessionId, AgentCostReport report, DateOnly today, long unixMs, long now)
     {
-        var (costUsd, durationMs, apiDurationMs, premiumRequests) = report;
+        var (costUsd, durationMs, apiDurationMs) = report;
         if (!AcceptableId(sessionId)) return false;
         bool known = _sessions.TryGetValue(sessionId!, out var s);
         s ??= new AgentCostSession { Id = sessionId! };
-        double cost = Valid(costUsd) ?? s.CostUsd, requests = Valid(premiumRequests) ?? s.PremiumRequests;
+        double cost = Valid(costUsd) ?? s.CostUsd;
         long duration = durationMs is >= 0 ? durationMs.Value : s.DurationMs;
         long api = apiDurationMs is >= 0 ? apiDurationMs.Value : s.ApiDurationMs;
 
         var delta = new AgentCostDay
         {
             CostUsd = Delta(s.CostUsd, cost), DurationMs = (long)Delta(s.DurationMs, duration), ApiDurationMs = (long)Delta(s.ApiDurationMs, api),
-            PremiumRequests = Delta(s.PremiumRequests, requests),
         };
-        bool spent = delta.CostUsd > 0 || delta.PremiumRequests > 0;
+        bool spent = delta.CostUsd > 0;
 #pragma warning disable S1244 // Exact change detection: any difference from the stored running total means it was reported anew.
-        bool changed = !known || spent || delta.DurationMs != 0 || delta.ApiDurationMs != 0 || cost != s.CostUsd || requests != s.PremiumRequests;
+        bool changed = !known || spent || delta.DurationMs != 0 || delta.ApiDurationMs != 0 || cost != s.CostUsd;
 #pragma warning restore S1244
         if (spent || delta.DurationMs > 0 || delta.ApiDurationMs > 0)
         {
             string key = DayKey(today);
             bool newToday = s.Day != key && spent;
             Add(_days, key, delta, newToday);
-            Add(_pending, key, delta, newToday);
+            Add(_pending, key, delta, newToday, signed: true);
             if (newToday) s.Day = key;
         }
-        (s.CostUsd, s.DurationMs, s.ApiDurationMs, s.PremiumRequests, s.Seen) = (cost, duration, api, requests, unixMs);
+        (s.CostUsd, s.DurationMs, s.ApiDurationMs, s.Seen) = (cost, duration, api, unixMs);
         _sessions[s.Id] = s;
         if (changed) { Dirty = true; ChangedAt = now; }
         return changed;
+    }
+
+    /// <summary>
+    /// A session's running totals per model (<see cref="ModelCosts.Of"/>, from the files of <paramref name="agent"/>, an id
+    /// as Agents/AgentSessionFiles.cs has them): the difference to the last ones goes to today's totals per agent and model
+    /// (<see cref="ModelKey"/>), like <see cref="Record"/>'s. Only for a session the status line has
+    /// reported (the day's total comes from there), and at most <see cref="MaxModels"/> models. A Claude Code session's
+    /// share per model moves as its models' tokens do, so a model's difference may be negative; only when the session's
+    /// sum went down did it start again (all of it is new). False when nothing changed.
+    /// </summary>
+    public bool RecordModels(string? sessionId, string agent, IReadOnlyList<ModelCost> costs, DateOnly today, long now)
+    {
+        if (!AcceptableId(sessionId) || !_sessions.TryGetValue(sessionId!, out var s)) return false;
+        bool named = RememberNames(agent, costs);
+        var after = ModelTotals(agent, costs);
+        var before = s.Models ?? [];
+        bool restart = Sum(after) < Sum(before) - Tolerance;
+        var delta = new Dictionary<string, AgentCostModel>(StringComparer.Ordinal);
+        foreach (var (id, m) in after)
+        {
+            var was = restart ? null : before.GetValueOrDefault(id);
+            double cost = m.CostUsd - (was?.CostUsd ?? 0);
+            if (Math.Abs(cost) > Tolerance) delta[id] = new AgentCostModel { CostUsd = cost };
+        }
+        s.Models = after.Count > 0 ? after : null;
+        if (delta.Count == 0)
+        {
+            if (named) { Dirty = true; ChangedAt = now; }
+            return false;
+        }
+        string key = DayKey(today);
+        var day = new AgentCostDay { Models = delta };
+        Add(_days, key, day, false);
+        Add(_pending, key, day, false, signed: true);
+        Dirty = true;
+        ChangedAt = now;
+        return true;
+    }
+
+    /// <summary>Amounts closer than this are the same (floating-point sums).</summary>
+    private const double Tolerance = 1e-9;
+
+    private static double Sum(Dictionary<string, AgentCostModel> models) => models.Values.Sum(m => m.CostUsd);
+
+    /// <summary>The models worth keeping, by <see cref="ModelKey"/>: a usable id, something spent, the <see cref="MaxModels"/> most expensive.</summary>
+    private static Dictionary<string, AgentCostModel> ModelTotals(string agent, IReadOnlyList<ModelCost> costs)
+    {
+        var models = new Dictionary<string, AgentCostModel>(StringComparer.Ordinal);
+        foreach (var c in costs.OrderByDescending(c => c.CostUsd ?? 0))
+        {
+            double cost = Valid(c.CostUsd) ?? 0;
+            string key = ModelKey(agent, c.Model);
+            if (models.Count >= MaxModels || !AcceptableModel(key) || cost <= 0) continue;
+            if (models.TryGetValue(key, out var m)) m.CostUsd += cost;
+            else models[key] = new AgentCostModel { CostUsd = cost };
+        }
+        return models;
+    }
+
+    /// <summary>Keeps each model's name as its agent shows it (<see cref="ModelName"/>); true when one is new or changed.</summary>
+    private bool RememberNames(string agent, IReadOnlyList<ModelCost> costs)
+    {
+        bool changed = false;
+        foreach (var c in costs)
+        {
+            string key = ModelKey(agent, c.Model);
+            if (!AcceptableModel(key) || !AcceptableName(c.Name) || _names.GetValueOrDefault(key) == c.Name) continue;
+            if (!_names.ContainsKey(key) && _names.Count >= MaxNames) continue;
+            _names[key] = c.Name;
+            changed = true;
+        }
+        return changed;
+    }
+
+    private static bool AcceptableName(string? name) => name is { Length: > 0 and <= MaxModelIdLength } && !name.Any(char.IsControl);
+
+    /// <summary>A per-model key's name as its agent shows it ("GPT-5.4", "Claude Sonnet 5.5"), or null when none was recorded.</summary>
+    public string? ModelName(string key) => _names.GetValueOrDefault(key);
+
+    /// <summary>A model's key in the file: the agent's id and the model's, "copilot-cli/claude-sonnet-5-5".</summary>
+    public static string ModelKey(string agent, string model) => agent + "/" + model;
+
+    /// <summary>A key's agent and model (<see cref="ModelKey"/>); null for one that isn't "agent/model".</summary>
+    public static (string Agent, string Model)? SplitKey(string key)
+    {
+        int slash = key.IndexOf('/');
+        return slash > 0 && slash < key.Length - 1 ? (key[..slash], key[(slash + 1)..]) : null;
+    }
+
+    private static bool AcceptableModel(string? key) =>
+        key is { Length: > 0 and <= MaxModelIdLength } && !key.Any(char.IsControl) && SplitKey(key) is not null;
+
+    /// <summary>A file's per-model amounts that make sense (a usable id, finite, not negative); null when none do.</summary>
+    private static Dictionary<string, AgentCostModel>? CleanModels(Dictionary<string, AgentCostModel>? models)
+    {
+        if (models is null) return null;
+        var clean = new Dictionary<string, AgentCostModel>(StringComparer.Ordinal);
+        foreach (var (id, m) in models)
+            if (clean.Count < MaxModels && AcceptableModel(id) && m is not null && Valid(m.CostUsd) is not null)
+                clean[id] = m;
+        return clean.Count > 0 ? clean : null;
     }
 
     /// <summary>A running total as reported: finite and not negative, else null.</summary>
@@ -140,27 +254,47 @@ internal sealed class AgentCostLedger
 
     private static bool AcceptableId(string? id) => id is { Length: > 0 and <= MaxIdLength } && !id.Any(char.IsControl);
 
-    /// <summary>Adds <paramref name="delta"/>'s amounts (not its session count) to the day <paramref name="key"/>.</summary>
-    private static void Add(Dictionary<string, AgentCostDay> days, string key, AgentCostDay delta, bool newSession)
+    /// <summary>
+    /// Adds <paramref name="delta"/>'s amounts (not its session count) to the day <paramref name="key"/>; per-model amounts
+    /// are kept <paramref name="signed"/> (what is pending for the file) or never below 0 (a day).
+    /// </summary>
+    private static void Add(Dictionary<string, AgentCostDay> days, string key, AgentCostDay delta, bool newSession, bool signed = false)
     {
         if (!days.TryGetValue(key, out var d)) days[key] = d = new AgentCostDay { Day = key };
         d.CostUsd += delta.CostUsd;
         d.DurationMs += delta.DurationMs;
         d.ApiDurationMs += delta.ApiDurationMs;
-        d.PremiumRequests += delta.PremiumRequests;
         if (newSession) d.Sessions++;
+        if (delta.Models is { } models) AddModels(d, models, signed ? double.NegativeInfinity : 0);
     }
 
     /// <summary>
-    /// What erikterm recorded for one session (its last reported running totals), or null when it never reported one:
-    /// the cost and Copilot's premium requests, for the session browser.
+    /// Adds per-model amounts to a day. A share can go down (a Claude Code session's split moves as its models' tokens
+    /// do), so an amount may be negative; the result never goes below <paramref name="floor"/>.
     /// </summary>
-    public (double CostUsd, double PremiumRequests)? Session(string id) =>
-        _sessions.TryGetValue(id, out var s) ? (s.CostUsd, s.PremiumRequests) : null;
+    private static void AddModels(AgentCostDay d, Dictionary<string, AgentCostModel> models, double floor)
+    {
+        d.Models ??= new Dictionary<string, AgentCostModel>(StringComparer.Ordinal);
+        foreach (var (id, m) in models)
+        {
+            if (!d.Models.TryGetValue(id, out var day))
+            {
+                if (d.Models.Count >= MaxModels) continue;
+                d.Models[id] = day = new AgentCostModel();
+            }
+            day.CostUsd = Math.Max(floor, day.CostUsd + m.CostUsd);
+        }
+    }
+
+    /// <summary>
+    /// What erikterm recorded one session costing (its last reported running total), or null when it never reported one;
+    /// for the session browser.
+    /// </summary>
+    public double? Session(string id) => _sessions.TryGetValue(id, out var s) ? s.CostUsd : null;
 
     /// <summary>One day's totals (zero when nothing was recorded).</summary>
     public AgentCostTotals Day(DateOnly day) =>
-        _days.TryGetValue(DayKey(day), out var d) ? new AgentCostTotals(d.CostUsd, d.DurationMs, d.ApiDurationMs, d.Sessions, d.PremiumRequests) : default;
+        _days.TryGetValue(DayKey(day), out var d) ? new AgentCostTotals(d.CostUsd, d.DurationMs, d.ApiDurationMs, d.Sessions) : default;
 
     /// <summary>The <paramref name="count"/> days up to and including <paramref name="today"/>, summed.</summary>
     public AgentCostTotals LastDays(DateOnly today, int count) => Between(today.AddDays(1 - count), today);
@@ -175,14 +309,23 @@ internal sealed class AgentCostLedger
         return Between(first.AddMonths(-1), first.AddDays(-1));
     }
 
+    /// <summary>The cost per agent and model (<see cref="ModelKey"/>) over the days from <paramref name="first"/> to <paramref name="last"/>, both included.</summary>
+    public Dictionary<string, double> ModelsBetween(DateOnly first, DateOnly last)
+    {
+        string from = DayKey(first), to = DayKey(last);
+        var sum = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var d in _days.Values.Where(d => d.Models is not null && string.CompareOrdinal(d.Day, from) >= 0 && string.CompareOrdinal(d.Day, to) <= 0))
+            foreach (var (id, m) in d.Models!) sum[id] = sum.GetValueOrDefault(id) + m.CostUsd;
+        return sum;
+    }
+
     /// <summary>The days from <paramref name="first"/> to <paramref name="last"/>, both included, summed.</summary>
     public AgentCostTotals Between(DateOnly first, DateOnly last)
     {
         string from = DayKey(first), to = DayKey(last);
         AgentCostTotals sum = default;
         foreach (var d in _days.Values.Where(d => string.CompareOrdinal(d.Day, from) >= 0 && string.CompareOrdinal(d.Day, to) <= 0))
-            sum = new AgentCostTotals(sum.CostUsd + d.CostUsd, sum.DurationMs + d.DurationMs, sum.ApiDurationMs + d.ApiDurationMs, sum.Sessions + d.Sessions,
-                sum.PremiumRequests + d.PremiumRequests);
+            sum = new AgentCostTotals(sum.CostUsd + d.CostUsd, sum.DurationMs + d.DurationMs, sum.ApiDurationMs + d.ApiDurationMs, sum.Sessions + d.Sessions);
         return sum;
     }
 
@@ -219,8 +362,8 @@ internal sealed class AgentCostLedger
     }
 
     /// <summary>
-    /// The file's days and, per session, whichever report is newer: the file's or this process's. A bad premium-request
-    /// count (the field is newer than the file format) reads as 0 rather than losing the day.
+    /// The file's days and, per session, whichever report is newer: the file's or this process's. Bad per-model amounts
+    /// are dropped; fields this version doesn't know (an older version's premium_requests) are skipped.
     /// </summary>
     private void Take(AgentCostFile file)
     {
@@ -229,16 +372,25 @@ internal sealed class AgentCostLedger
             if (d is not null && DateOnly.TryParseExact(d.Day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
                 && double.IsFinite(d.CostUsd) && d.CostUsd >= 0)
             {
-                d.PremiumRequests = Valid(d.PremiumRequests) ?? 0;
+                d.Models = CleanModels(d.Models);
                 _days[d.Day] = d;
             }
         foreach (var s in file.Sessions ?? [])
             if (s is not null && AcceptableId(s.Id) && double.IsFinite(s.CostUsd) && s.CostUsd >= 0
                 && (!_sessions.TryGetValue(s.Id, out var mine) || s.Seen > mine.Seen))
             {
-                s.PremiumRequests = Valid(s.PremiumRequests) ?? 0;
+                s.Models = CleanModels(s.Models);
                 _sessions[s.Id] = s;
             }
+        foreach (var (key, name) in file.Names ?? [])
+            if (AcceptableModel(key) && AcceptableName(name) && !_names.ContainsKey(key) && _names.Count < MaxNames) _names[key] = name;
+    }
+
+    /// <summary>Forgets the names of models no kept day has any more.</summary>
+    private void PruneNames()
+    {
+        var used = _days.Values.Where(d => d.Models is not null).SelectMany(d => d.Models!.Keys).ToHashSet(StringComparer.Ordinal);
+        foreach (var key in _names.Keys.Where(k => !used.Contains(k)).ToList()) _names.Remove(key);
     }
 
     /// <summary>
@@ -253,10 +405,12 @@ internal sealed class AgentCostLedger
         foreach (var p in _pending.Values) _days[p.Day].Sessions += p.Sessions;
         _pending.Clear();
         Prune(today, unixMs);
+        PruneNames();
         var file = new AgentCostFile
         {
             Days = [.. _days.Values.OrderBy(d => d.Day, StringComparer.Ordinal)],
             Sessions = [.. _sessions.Values.OrderBy(s => s.Seen)],
+            Names = _names.Count > 0 ? new Dictionary<string, string>(_names.OrderBy(n => n.Key, StringComparer.Ordinal), StringComparer.Ordinal) : null,
         };
         PreferencesStore.WriteAtomic(path, JsonSerializer.Serialize(file, AgentCostJsonContext.Default.AgentCostFile));
         Dirty = false;

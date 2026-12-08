@@ -38,11 +38,17 @@ Claude Code 2.1+ and Codex need no setup. For others, and inside tmux, see [How 
 
 The status box is part of the window frame: it reaches into the pane's top-right corner. At a split's divider it
 ends straight against the divider. Collapsed, the box shows the status dot and what the session cost so far
-(*$1,732*). Expanded, it shows three lines:
+(*$1,732*). Expanded, it shows:
 
 - the state (*Claude · needs permission*),
 - what the agent is doing, when erikterm knows: its last message or the task in its title,
-- the cost, a bar for the context window (or the agent's progress) and *46% ctx*.
+- the cost, a bar for the context window (or the agent's progress) and *46% ctx*,
+- after Copilot Fusion switched models, its last switch in the local time (*Fusion → GPT-5.4 · 09:12*), until it
+  switches again,
+- for Claude Code and GitHub Copilot CLI, when the session used more than one model, a line per model, the most
+  expensive first, with a colour swatch (*Opus 5.5 · ~$1.20*); for Claude Code dim after it where the model ran (*main*,
+  *2 subagents*). Up to four show; with more, the first three and *+3 more*, which a click unfolds (and *show fewer*
+  folds again). See [Usage per model](#usage-per-model).
 
 When the pane's branch has a pull request, the box also shows its checks: *$0.42 | ◐ 3/5*, and after the merge the
 build on main. That works in a pane without an agent too. See [CI in the status box](developer-tools.md#ci-in-the-status-box)
@@ -90,6 +96,12 @@ Claude Code and GitHub Copilot CLI don't need it for that: erikterm finds their 
 - **Cost**: what agents spent today, in the last 7 days and this month (the calendar month so far, in local time), with
   how long they worked (time waiting for the model) and a bar per day for the last 7. Once anything was spent last
   month, a dim *Last month* line shows that month's total.
+- **By model**: once a model was recorded this month, what each agent's models cost this month, today or the last 7
+  days (`Tab` or a click on the section's title picks the next; the title says which: *By model · this month*). Each
+  agent that spent anything then has a bold line with its total (*Claude Code · $12*, *Copilot CLI · ~$0.40*), and under
+  it a line per model: its colour swatch, its name, a bar for its share of what all agents' models cost, and what it
+  cost (*~$1.20*), the most expensive first. A Claude model that Copilot CLI ran is listed under Copilot CLI. See
+  [Usage per model](#usage-per-model).
 - **Running agents**: each one's model, session cost and context use.
 
 When a usage window reaches 80% and again at 95%, erikterm tells you once per window: in the
@@ -104,8 +116,31 @@ The daily totals are kept in `~/.local/state/erikterm/agent-usage.json` (on Wind
 only by you, for 13 months (400 days), so last month is always whole. It holds one record per day, so it stays small.
 A session's cost is a running total, so erikterm remembers each session's last total for 35 days and adds only what is
 new: a session resumed later, even after erikterm restarted, isn't counted twice, and one you `/clear` counts on from
-zero. Claude Code's costs are its own estimate at list price, not your bill. Delete the file to start
-over.
+zero. Claude Code's costs are its own estimate at list price, not your bill. Each day also keeps what each agent's models cost
+(only while there is anything, so a day without it is written as before). Delete the file to start over.
+
+### Usage per model
+
+Coding agents switch models within a session: Claude Code runs subagents on Haiku or you switch with `/model`, and
+GitHub Copilot CLI's Copilot Fusion (auto mode) picks a model for each turn. erikterm reads what each model did from
+the agent's own files, the session's transcript (Claude Code, its subagents' included) or `events.jsonl` (Copilot CLI),
+for the session the pane runs. It reads only what was written since the last time, in the background: every few seconds
+while the agent works, less often otherwise. The message content is skipped, never kept.
+
+- **Claude Code** records tokens per model, not cost. erikterm splits the session's cost from the status line over its
+  models in proportion to what each model's tokens cost at Anthropic's list prices, so the shares add up to the
+  session's cost. Without the status line, the list price itself is shown. A model the price table doesn't know is
+  priced as the current Opus.
+- **GitHub Copilot CLI** records each model call's AI credits, so each model's estimated cost comes straight from
+  there (*MAI Code 2 Flash · ~$0.05*).
+
+Every per-model cost is an estimate and is marked with `~`. Each model has a colour from the colour scheme's ANSI
+colours, the same in every view: Claude's families their own (Sonnet blue, Opus magenta, Fable yellow, Haiku green),
+other models one of cyan, orange, pink, lime (mixed from the scheme's colours) and red, each its own until they are all
+taken. Agent Usage names each model as its agent does (*GPT-5.4*, *Claude Sonnet 5.5* under Copilot CLI). The status box shows the pane's session, the
+[session details](sessions.md#browsing-past-sessions) any past session, and Agent Usage's *By model* the days
+erikterm recorded. Those are recorded only for sessions whose status line reports to erikterm, the same as the cost
+totals, so the models of a day add up to that day's cost.
 
 ### GitHub Copilot CLI
 
@@ -120,17 +155,17 @@ To keep a status line script of your own, use
 changes; `copilot help config` lists the other `statusLine` settings.
 
 The status box and Agent Usage show context use as for Claude Code, and Agent Usage the model too.
-Instead of a cost, Copilot reports:
-
-- **AI credits** (usage-based billing): shown as an estimated cost, marked with `~` (*gpt-5.4 · ~$0.42 · 38% ctx*).
-  It goes into the daily cost totals like Claude Code's.
-- **Premium requests** (premium-request billing, which annual Pro and Pro+ plans still use): shown as a count
-  (*gpt-5.4 · 12 req · 38% ctx*), never turned into dollars. Agent Usage adds a *Premium requests* line under Cost
-  (*14 today · 63 in the last 7 days · 210 this month*) once there are any, kept per session like the cost, and
-  *Last month* adds last month's count.
+Instead of a cost, Copilot reports AI credits (usage-based billing). erikterm shows them as an estimated cost, marked
+with `~` (*gpt-5.4 · ~$0.42 · 38% ctx*), and adds it to the daily cost totals like Claude Code's. Premium-request
+billing, which older annual plans still use, isn't supported: such a session shows no cost.
 
 The estimate assumes that one AIU in Copilot's status line is one AI credit, at $0.01 a credit. GitHub doesn't document
 these fields, so it is a guide, not your bill. Copilot reports no usage windows, so Usage limits stays empty for it.
+
+Copilot's cost per model comes from the session's `events.jsonl` (in `~/.copilot/session-state`, or under
+`COPILOT_HOME`): see [Usage per model](#usage-per-model). After Copilot Fusion switched to another model, the expanded
+status box shows its last switch (*Fusion → GPT-5.4 · 09:12*), and the session details list the last few under
+*Switches*.
 
 ## Sending text to an agent
 

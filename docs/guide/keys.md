@@ -162,7 +162,8 @@ have no default keys. [Shell profiles](profiles.md) have `NewTabWithProfile`, `S
 The [agent status box](coding-agents.md#the-status-box) has `ToggleAgentStatus` (expand or collapse the focused
 pane's box) and `ToggleAgentStatusShown` (show or hide every box), also without default keys, as are `AgentUsage` and
 `AgentSessions` (the [past sessions](sessions.md#browsing-past-sessions) list: `Enter` resumes in a split,
-`Shift+Enter` in a new tab, typing filters, `d` shows details, `Tab` switches between this repository and all). While
+`Shift+Enter` in a new tab, typing filters, `d` shows details, `Tab` switches between this repository and all; in
+Agent Usage `Tab` switches *By model* between this month, today and the last 7 days). While
 an expanded box shows a pull request's checks it has the keyboard: `←` `→` (or `h` `l`, `1` `2`) switch tabs, `↑` `↓`
 move through the checks, `Enter` opens a log, `o` the browser, `s` sends the failures to the pane's agent (only with an
 agent in the pane), `x` stops following a merge's build and `Esc` gives the keyboard back

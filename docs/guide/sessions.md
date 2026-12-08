@@ -97,8 +97,12 @@ agent, the folder, the model, and the cost when erikterm [recorded it](coding-ag
 - **Title**: the one the agent keeps as metadata: Claude Code's `/rename` title, else the title it generates, else an
   older summary record; Copilot CLI's session name. A session without one is named after its folder.
 - **Keys**: `↑`/`↓` (and `PgUp`/`PgDn`) move. Typing, or `/` first, filters by title and folder; `Backspace` edits
-  the filter. `d` shows the details (session id, folder, start, last activity, model, cost and file). `Esc` closes
-  the details, then the filter, then the list.
+  the filter. `d` shows the details (session id, folder, start, last activity, model, cost and file), with each
+  model under *By model*, read from the session's files in the background: its colour swatch, its name, a bar for its
+  share of the cost, the estimated cost and its tokens in and out, for Claude Code with its answers in the main
+  conversation and in subagents (*main: 40 answers · subagents: 3 answers*), for Copilot CLI its calls. After Copilot
+  Fusion switched models, *Switches* lists the last ones (*Fusion picked GPT-5.4 at 09:12, MAI Code 2 Flash at 10:05
+  (2 switches)*). See [Usage per model](coding-agents.md#usage-per-model). `Esc` closes the details, then the filter, then the list.
 - **Resuming**: `Enter` (or a click) starts the agent's resume command (`claude --resume ID`, `copilot --resume=ID`)
   in a new split in the session's folder, `Shift+Enter` in a new tab named after it. Your shell comes back when the
   agent exits. A session that is open in a pane right now (marked *open*) is shown instead of started twice. A

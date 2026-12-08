@@ -12,6 +12,12 @@ internal sealed class Theme
     public uint? SelectionFg, CursorBorder;
     public uint PanelBg, PanelFg, Muted, Border, Danger, Success, Warning, Info;
     public uint PaneSelectBg, PaneSelectFg;
+
+    /// <summary>
+    /// The colours models are told apart by (their swatches and share bars, Ui/ModelSwatch.cs): the scheme's blue,
+    /// magenta, yellow and green for Claude's families, then cyan, red, and orange, pink and lime mixed from its colours.
+    /// </summary>
+    public uint[] ModelPalette = [];
     public (float H, float S, float B) InactiveHsb = (1, 0.9f, 0.8f);
     public float TextBackgroundOpacity = 1, WindowOpacity = 1;
     public float UiPx = 16, PaneSelectPx = 48;
@@ -68,6 +74,9 @@ internal sealed class Theme
         t.Success = colors.Ansi[2];
         t.Warning = colors.Ansi[3];
         t.Info = colors.Ansi[4]; // blue: an agent finished, not yet seen
+        var ansi = colors.Ansi;
+        t.ModelPalette = [ansi[4], ansi[5], ansi[3], ansi[2], ansi[6], ansi[1],
+            Colors.Mix(ansi[1], ansi[3], 0.5f), Colors.Mix(ansi[1], ansi[5], 0.5f), Colors.Mix(ansi[2], ansi[3], 0.5f)];
 
         // A panel a shade darker than the terminal (Catppuccin's "mantle" relationship).
         t.PanelBg = s.CommandPaletteBgColor ?? Colors.Mix(colors.Background, 0x000000, 0.28f);
@@ -168,6 +177,7 @@ internal sealed class Theme
         Success = Contrast.Adjust(Success, PanelBg, 4.5f);
         Warning = Contrast.Adjust(Warning, PanelBg, 4.5f);
         Info = Contrast.Adjust(Info, PanelBg, 4.5f);
+        ModelPalette = [.. ModelPalette.Select(c => Contrast.Adjust(c, PanelBg, 3))];
         PaneSelectFg = Contrast.Adjust(PaneSelectFg, PaneSelectBg, 7);
     }
 
