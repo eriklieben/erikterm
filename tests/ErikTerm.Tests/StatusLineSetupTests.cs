@@ -432,6 +432,184 @@ public class StatusLineSetupTests : IDisposable
         await Assert.That(stderr.ToString()).Contains("--agent: expected claude, copilot or all");
     }
 
+    [Test]
+    public async Task A_settings_file_over_a_megabyte_is_left_alone()
+    {
+        // Arrange
+        string path = Settings("{\"pad\": \"" + new string('x', 1 << 20) + "\"}");
+
+        // Act
+        var check = StatusLineSetup.Inspect(StatusLineAgent.Claude, path);
+        var result = StatusLineSetup.Apply(StatusLineAgent.Claude, path, Erikterm, windows: false, uninstall: false, dryRun: false);
+
+        // Assert
+        await Assert.That(check.State).IsEqualTo(StatusLineState.Unusable);
+        await Assert.That(check.Problem).IsEqualTo("it is larger than 1 MB");
+        await Assert.That(result.Failed).IsTrue();
+        await Assert.That(result.Message).IsEqualTo("left alone: it is larger than 1 MB");
+    }
+
+    [Test]
+    [RunOn(OS.Linux | OS.MacOs)] // Unix permissions
+    public async Task A_settings_file_that_cant_be_read_is_left_alone()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root") return; // Unix permissions, which root ignores
+
+        // Arrange
+        string path = Settings(StatusLine(OhMyPosh));
+        File.SetUnixFileMode(path, UnixFileMode.None);
+
+        // Act
+        var check = StatusLineSetup.Inspect(StatusLineAgent.Claude, path);
+        var result = StatusLineSetup.Apply(StatusLineAgent.Claude, path, Erikterm, windows: false, uninstall: false, dryRun: false);
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+        // Assert
+        await Assert.That(check.State).IsEqualTo(StatusLineState.Unusable);
+        await Assert.That(check.Problem).StartsWith("it can't be read (");
+        await Assert.That(result.Failed).IsTrue();
+        await Assert.That(result.Message).StartsWith("left alone: it can't be read (");
+    }
+
+    [Test]
+    [RunOn(OS.Linux | OS.MacOs)] // Unix permissions
+    public async Task A_settings_file_in_a_folder_that_cant_be_written_says_so()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root") return; // Unix permissions, which root ignores
+
+        // Arrange
+        string original = StatusLine(OhMyPosh);
+        string path = Settings(original);
+        string folder = Path.GetDirectoryName(path)!;
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+
+        // Act
+        var result = StatusLineSetup.Apply(StatusLineAgent.Claude, path, Erikterm, windows: false, uninstall: false, dryRun: false);
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        // Assert
+        await Assert.That(result.Failed).IsTrue();
+        await Assert.That(result.Changed).IsFalse();
+        await Assert.That(result.Message).StartsWith("couldn't write it: ");
+        await Assert.That(File.ReadAllText(path)).IsEqualTo(original);
+    }
+
+    [Test]
+    [Arguments(null, "has no status line of erikterm's")]
+    [Arguments("oh-my-posh print primary", "has no status line of erikterm's (its own is left alone)")]
+    public async Task Uninstall_without_erikterms_status_line_changes_nothing(string? command, string expected)
+    {
+        // Arrange
+        string original = command is null ? "{\n  \"model\": \"opus\"\n}\n" : StatusLine(command);
+        string path = Settings(original);
+
+        // Act
+        var result = StatusLineSetup.Apply(StatusLineAgent.Claude, path, Erikterm, windows: false, uninstall: true, dryRun: false);
+
+        // Assert
+        await Assert.That(result.Changed).IsFalse();
+        await Assert.That(result.Message).IsEqualTo(expected);
+        await Assert.That(File.ReadAllText(path)).IsEqualTo(original);
+    }
+
+    [Test]
+    public async Task A_status_line_without_a_type_gets_one_when_erikterms_goes_in()
+    {
+        // Arrange
+        var root = JsonNode.Parse("{\"statusLine\": {\"command\": \"starship\", \"padding\": 1}}")!.AsObject();
+        var check = new StatusLineCheck(StatusLineAgent.Claude, "/x/settings.json", StatusLineState.Other, "starship");
+
+        // Act
+        string? updated = StatusLineSetup.Change(root, check, Erikterm, windows: false, uninstall: false, out string? command);
+
+        // Assert
+        var line = JsonNode.Parse(updated!)!["statusLine"]!;
+        await Assert.That(command).IsEqualTo("erikterm cli statusline --passthrough 'starship'");
+        await Assert.That(line["type"]!.GetValue<string>()).IsEqualTo("command");
+        await Assert.That(line["padding"]!.GetValue<int>()).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments("erikterm cli statusline", null)]
+    [Arguments("erikterm cli statusline --passthrough=starship", "starship")]
+    [Arguments("erikterm cli statusline --passthrough ''", null)]
+    [Arguments("starship prompt", null)]
+    public async Task Only_erikterms_status_line_with_a_passthrough_unwraps(string command, string? expected)
+    {
+        // Act
+        string? theirs = StatusLineSetup.Unwrap(command, windows: false);
+
+        // Assert
+        await Assert.That(theirs).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments("\"a \\\"b\\\" $c\\x\" rest", "a \"b\" $c\\x")]
+    [Arguments("\"unclosed and on", "unclosed and on")]
+    [Arguments("a\\ b c", "a b")]
+    [Arguments("end\\", "end\\")]
+    [Arguments("'it''s' more", "its")]
+    [Arguments("'open", "open")]
+    public async Task Sh_reads_double_quotes_backslashes_and_single_quotes_as_it_would(string text, string expected)
+    {
+        // Act
+        string? word = ShellQuote.FirstWord(text, windows: false);
+
+        // Assert
+        await Assert.That(word).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments("a^&b rest", "a&b")]
+    [Arguments("\"a^&b\" rest", "a^&b")]
+    [Arguments("end^", "end^")]
+    [Arguments("\"C:\\dir\\\\\" more", "C:\\dir\\")]
+    [Arguments("a\\\\\\\"b", "a\\\"b")]
+    [Arguments("trailing\\\\", "trailing\\\\")]
+    [Arguments("", null)]
+    public async Task Cmd_reads_carets_quotes_and_backslashes_as_it_would(string text, string? expected)
+    {
+        // Act
+        string? word = ShellQuote.FirstWord(text, windows: true);
+
+        // Assert
+        await Assert.That(word).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task Without_a_home_variable_the_cli_uses_the_users_profile_folder()
+    {
+        // Act
+        string home = StatusLineCli.Home(_ => "", windows: false);
+
+        // Assert
+        await Assert.That(home).IsEqualTo(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+    }
+
+    [Test]
+    [Arguments("claude", "claude-code")]
+    [Arguments("copilot", "copilot-cli")]
+    [Arguments(null, "claude-code,copilot-cli")]
+    [Arguments("all", "claude-code,copilot-cli")]
+    public async Task The_agent_flag_picks_one_agent_or_both(string? which, string expected)
+    {
+        // Act
+        string ids = string.Join(',', StatusLineCli.Agents(which).Select(a => a.Id));
+
+        // Assert
+        await Assert.That(ids).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task Without_its_own_path_erikterm_is_named_by_its_name()
+    {
+        // Act
+        string command = StatusLineSetup.ErikTermCommand(_ => null, null, windows: false);
+
+        // Assert
+        await Assert.That(command).IsEqualTo("erikterm");
+    }
+
     // ---- The offer --------------------------------------------------------------------------------
 
     private static StatusLineCheck Check(string state) =>

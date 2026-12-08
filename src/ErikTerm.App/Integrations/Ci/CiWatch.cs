@@ -96,13 +96,7 @@ internal static class CiWatchRules
 
         var checks = CiSummary.Of(pr.Checks);
         if (w.AwaitingPush) NoteAgent(w, pr, checks, agent, now);
-        if (w.AwaitingPush)
-        {
-            if (w.SawWorking && w.IdleSince > 0 && now - w.IdleSince >= NoPushGraceMs)
-                return new(CiWatchAction.Stop, $"{w.AgentName} finished its turn without pushing a fix");
-            if (now - w.SentAt >= CiFailures.AwaitPushMs) return new(CiWatchAction.Stop, $"no push from {w.AgentName} within 20 minutes");
-            return new(CiWatchAction.None, $"{w.AgentName} is fixing · {Round(w)}");
-        }
+        if (w.AwaitingPush) return AwaitingPush(w, now);
 
         if (w.WaitRun)
         {
@@ -111,15 +105,27 @@ internal static class CiWatchRules
         }
         if (checks.Mark == CiMark.Running) return new(CiWatchAction.None, "waits for checks");
         if (checks.Mark == CiMark.Fail) return FixRound(w, agent, CiWatchAction.SendFailures, $"{Counted.Of(checks.Failed, "check")} failed");
-        return pr.Mergeable switch
-        {
-            CiMergeable.Clean => new(CiWatchAction.Merge, "merging…"),
-            CiMergeable.Conflicts => FixRound(w, agent, CiWatchAction.SendUpdate, "merge conflicts with " + BaseName(pr)),
-            CiMergeable.Behind => FixRound(w, agent, CiWatchAction.SendUpdate, $"behind {BaseName(pr)}, which it must be up to date with"),
-            CiMergeable.Blocked => new(CiWatchAction.None, "waits: " + (pr.BlockedBy ?? "the host doesn't allow the merge yet")),
-            _ => new(CiWatchAction.None, "checks passed · asking whether it can merge"),
-        };
+        return MergeStep(w, pr, agent);
     }
+
+    /// <summary>A round went and its push hasn't shown up: give up when the agent stopped or it took too long, else wait.</summary>
+    private static CiWatchStep AwaitingPush(CiWatch w, long now)
+    {
+        if (w.SawWorking && w.IdleSince > 0 && now - w.IdleSince >= NoPushGraceMs)
+            return new(CiWatchAction.Stop, $"{w.AgentName} finished its turn without pushing a fix");
+        if (now - w.SentAt >= CiFailures.AwaitPushMs) return new(CiWatchAction.Stop, $"no push from {w.AgentName} within 20 minutes");
+        return new(CiWatchAction.None, $"{w.AgentName} is fixing · {Round(w)}");
+    }
+
+    /// <summary>The checks passed: merge when the host would, bring the branch up to date when it must, else wait.</summary>
+    private static CiWatchStep MergeStep(CiWatch w, CiPr pr, CiWatchAgent agent) => pr.Mergeable switch
+    {
+        CiMergeable.Clean => new(CiWatchAction.Merge, "merging…"),
+        CiMergeable.Conflicts => FixRound(w, agent, CiWatchAction.SendUpdate, "merge conflicts with " + BaseName(pr)),
+        CiMergeable.Behind => FixRound(w, agent, CiWatchAction.SendUpdate, $"behind {BaseName(pr)}, which it must be up to date with"),
+        CiMergeable.Blocked => new(CiWatchAction.None, "waits: " + (pr.BlockedBy ?? "the host doesn't allow the merge yet")),
+        _ => new(CiWatchAction.None, "checks passed · asking whether it can merge"),
+    };
 
     /// <summary>A fix round when one is left and the agent is there and free; else wait for it, or stop.</summary>
     private static CiWatchStep FixRound(CiWatch w, CiWatchAgent agent, CiWatchAction action, string what)

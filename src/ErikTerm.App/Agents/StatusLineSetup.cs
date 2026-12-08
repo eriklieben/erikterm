@@ -168,26 +168,34 @@ internal static partial class StatusLineSetup
     /// </summary>
     public static string? Change(JsonObject? root, StatusLineCheck check, string erikterm, bool windows, bool uninstall, out string? newCommand, string newline = "\n")
     {
-        newCommand = null;
         root ??= new JsonObject();
-        if (uninstall)
+        bool changed = uninstall ? TakeOut(root, check, windows, out newCommand) : PutIn(root, check, erikterm, windows, out newCommand);
+        return changed ? Write(root, newline) : null;
+    }
+
+    /// <summary>Takes erikterm's status line out of <paramref name="root"/>, putting back the one it wrapped; false when there is none.</summary>
+    private static bool TakeOut(JsonObject root, StatusLineCheck check, bool windows, out string? newCommand)
+    {
+        newCommand = null;
+        if (check.State != StatusLineState.SetUp || root[StatusLineKey] is not JsonObject mine) return false;
+        if (Unwrap(check.Command!, windows) is { } theirs) mine[CommandKey] = newCommand = theirs;
+        else root.Remove(StatusLineKey);
+        return true;
+    }
+
+    /// <summary>Puts erikterm's status line in <paramref name="root"/>, wrapping the agent's own; false when it can't be set up.</summary>
+    private static bool PutIn(JsonObject root, StatusLineCheck check, string erikterm, bool windows, out string? newCommand)
+    {
+        newCommand = null;
+        if (!check.CanSetUp) return false;
+        newCommand = Wrap(erikterm, check.Command, windows);
+        if (root[StatusLineKey] is JsonObject line)
         {
-            if (check.State != StatusLineState.SetUp || root[StatusLineKey] is not JsonObject mine) return null;
-            if (Unwrap(check.Command!, windows) is { } theirs) mine[CommandKey] = newCommand = theirs;
-            else root.Remove(StatusLineKey);
+            if (line["type"] is null) line["type"] = "command";
+            line[CommandKey] = newCommand;
         }
-        else
-        {
-            if (!check.CanSetUp) return null;
-            newCommand = Wrap(erikterm, check.Command, windows);
-            if (root[StatusLineKey] is JsonObject line)
-            {
-                if (line["type"] is null) line["type"] = "command";
-                line[CommandKey] = newCommand;
-            }
-            else root[StatusLineKey] = new JsonObject { ["type"] = "command", [CommandKey] = newCommand };
-        }
-        return Write(root, newline);
+        else root[StatusLineKey] = new JsonObject { ["type"] = "command", [CommandKey] = newCommand };
+        return true;
     }
 
     /// <summary>The settings indented by two spaces, with characters such as ' and &amp; left as they are.</summary>
@@ -263,9 +271,8 @@ internal static partial class StatusLineSetup
     {
         if (uninstall && command is null) return (done ? "removed" : "remove") + " erikterm's status line";
         if (uninstall) return $"put back your status line: {command}";
-        return check.State == StatusLineState.Other
-            ? $"{(done ? "wrapped" : "wrap")} your status line: {command}"
-            : $"{(done ? "added" : "add")} erikterm's status line: {command}";
+        if (check.State == StatusLineState.Other) return $"{(done ? "wrapped" : "wrap")} your status line: {command}";
+        return $"{(done ? "added" : "add")} erikterm's status line: {command}";
     }
 
     // ---- erikterm's own command -------------------------------------------------------------------
@@ -319,18 +326,24 @@ internal static class ShellQuote
     public static string Quote(string word, bool windows) => windows ? Cmd(word) : "'" + word.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
 
     /// <summary>The first word of <paramref name="text"/> as the shell would pass it on; null when there is none.</summary>
-    public static string? FirstWord(string text, bool windows) => text.Length == 0 ? null : windows ? FirstCmdWord(text) : FirstShWord(text);
+    public static string? FirstWord(string text, bool windows)
+    {
+        if (text.Length == 0) return null;
+        return windows ? FirstCmdWord(text) : FirstShWord(text);
+    }
 
     private static string Cmd(string word)
     {
         var argv = new StringBuilder("\"");
-        for (int i = 0; i < word.Length; i++)
+        int i = 0;
+        while (i < word.Length)
         {
             int slashes = 0;
             while (i < word.Length && word[i] == '\\') { slashes++; i++; }
             if (i == word.Length) { argv.Append('\\', slashes * 2); break; }
             if (word[i] == '"') argv.Append('\\', slashes * 2 + 1).Append('"');
             else argv.Append('\\', slashes).Append(word[i]);
+            i++;
         }
         argv.Append('"');
         // cmd.exe's view: each " turns its quoting on or off; outside it, its special characters need a ^.
@@ -346,21 +359,36 @@ internal static class ShellQuote
     }
 
     /// <summary>cmd.exe's carets taken out (outside its quotes), then the first argument by the C runtime's rules.</summary>
-    private static string FirstCmdWord(string text)
+    private static string FirstCmdWord(string text) => FirstCrtArg(StripCarets(text));
+
+    /// <summary>The command line as cmd.exe passes it on: a ^ outside its quotes takes the next character as is.</summary>
+    private static string StripCarets(string text)
     {
         var line = new StringBuilder(text.Length);
         bool cmdQuoted = false;
-        for (int i = 0; i < text.Length; i++)
+        int i = 0;
+        while (i < text.Length)
         {
             char c = text[i];
             if (c == '"') cmdQuoted = !cmdQuoted;
-            else if (c == '^' && !cmdQuoted && i + 1 < text.Length) c = text[++i];
+            else if (c == '^' && !cmdQuoted && i + 1 < text.Length)
+            {
+                i++;
+                c = text[i];
+            }
             line.Append(c);
+            i++;
         }
+        return line.ToString();
+    }
+
+    /// <summary>The first argument by the C runtime's rules: 2n backslashes before a " are n and a quote, 2n+1 are n and a literal ".</summary>
+    private static string FirstCrtArg(string s)
+    {
         var word = new StringBuilder();
         bool quoted = false;
-        string s = line.ToString();
-        for (int i = 0; i < s.Length; i++)
+        int i = 0;
+        while (i < s.Length)
         {
             int slashes = 0;
             while (i < s.Length && s[i] == '\\') { slashes++; i++; }
@@ -369,12 +397,13 @@ internal static class ShellQuote
                 word.Append('\\', slashes / 2);
                 if (slashes % 2 == 1) word.Append('"');
                 else quoted = !quoted;
+                i++;
                 continue;
             }
             word.Append('\\', slashes);
-            if (i == s.Length) break;
-            if (!quoted && char.IsWhiteSpace(s[i])) break;
+            if (i == s.Length || (!quoted && char.IsWhiteSpace(s[i]))) break;
             word.Append(s[i]);
+            i++;
         }
         return word.ToString();
     }
@@ -383,28 +412,42 @@ internal static class ShellQuote
     private static string FirstShWord(string text)
     {
         var word = new StringBuilder();
-        for (int i = 0; i < text.Length; i++)
+        int i = 0;
+        while (i < text.Length && !char.IsWhiteSpace(text[i]))
         {
             char c = text[i];
-            if (char.IsWhiteSpace(c)) break;
-            if (c == '\'')
+            if (c == '\'') i = SingleQuoted(text, i, word);
+            else if (c == '"') i = DoubleQuoted(text, i, word);
+            else if (c == '\\' && i + 1 < text.Length)
             {
-                int end = text.IndexOf('\'', i + 1);
-                if (end < 0) end = text.Length;
-                word.Append(text, i + 1, end - i - 1);
-                i = end;
+                i++;
+                word.Append(text[i]);
             }
-            else if (c == '"')
-            {
-                for (i++; i < text.Length && text[i] != '"'; i++)
-                {
-                    if (text[i] == '\\' && i + 1 < text.Length && text[i + 1] is '$' or '`' or '"' or '\\') i++;
-                    word.Append(text[i]);
-                }
-            }
-            else if (c == '\\' && i + 1 < text.Length) word.Append(text[++i]);
             else word.Append(c);
+            i++;
         }
         return word.ToString();
+    }
+
+    /// <summary>A '…' from <paramref name="open"/> on, as is; returns where its closing ' is (the end when it has none).</summary>
+    private static int SingleQuoted(string text, int open, StringBuilder word)
+    {
+        int end = text.IndexOf('\'', open + 1);
+        if (end < 0) end = text.Length;
+        word.Append(text, open + 1, end - open - 1);
+        return end;
+    }
+
+    /// <summary>A "…" from <paramref name="open"/> on, with a \ before $ ` " \ taken out; returns where its closing " is.</summary>
+    private static int DoubleQuoted(string text, int open, StringBuilder word)
+    {
+        int i = open + 1;
+        while (i < text.Length && text[i] != '"')
+        {
+            if (text[i] == '\\' && i + 1 < text.Length && text[i + 1] is '$' or '`' or '"' or '\\') i++;
+            word.Append(text[i]);
+            i++;
+        }
+        return i;
     }
 }

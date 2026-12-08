@@ -112,7 +112,7 @@ internal sealed record CiBoxModel(IReadOnlyList<CiLine> Lines, string PrTab, CiM
         if (t.Watch is { } w)
         {
             lines.Add(new CiLine(CiLineKind.Header, "WATCHING UNTIL MERGED"));
-            lines.Add(new CiLine(CiLineKind.Sub, w.Status, w.MaxRounds > 0 ? $"{w.Rounds} of {Counted.Of(w.MaxRounds, "fix")}" : ""));
+            lines.Add(new CiLine(CiLineKind.Sub, w.Status, w.MaxRounds > 0 ? $"{w.Rounds} of {Counted.Of(w.MaxRounds, "fix", "fixes")}" : ""));
         }
         if (agent)
         {

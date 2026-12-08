@@ -200,7 +200,8 @@ internal static class AgentCli
     public static ProcessStartInfo PassthroughStart(string command, bool windows, string? comSpec)
     {
         var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-        var psi = new ProcessStartInfo(windows ? (comSpec is { Length: > 0 } c ? c : "cmd.exe") : "/bin/sh")
+        string cmd = comSpec is { Length: > 0 } c ? c : "cmd.exe";
+        var psi = new ProcessStartInfo(windows ? cmd : "/bin/sh")
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = false, UseShellExecute = false,
             StandardInputEncoding = utf8, StandardOutputEncoding = utf8,
