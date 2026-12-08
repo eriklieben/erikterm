@@ -3,12 +3,14 @@
 # on this machine, before you push:
 #
 #   1. the tests:            dotnet test --project tests/ErikTerm.Tests
-#   2. the analyzers:        dotnet build src/ErikTerm.App -p:Quality=true (build/quality.globalconfig)
+#   2. the analyzers:        dotnet build src/ErikTerm.App -p:Quality=true (build/quality.globalconfig and
+#                            SonarQube Cloud's rules, build/sonar-way.globalconfig)
 #   3. method complexity:    scripts/check-complexity.py against build/complexity-baseline.txt
-#   4. the fuzz harness:     dotnet build fuzz/ErikTerm.Fuzz (it compiles; fuzzing is fuzz/run.sh), and the fuzz
+#   4. new Sonar issues:     scripts/check-sonar-new.py, the Sonar warnings on lines changed since origin/main
+#   5. the fuzz harness:     dotnet build fuzz/ErikTerm.Fuzz (it compiles; fuzzing is fuzz/run.sh), and the fuzz
 #                            report's tests: python3 -m unittest discover -s fuzz
-#   5. the release tooling:  node --test eng/ (skipped when node isn't installed)
-#   6. the integration scenarios (Linux): scripts/integration-tests.sh, the real app off-screen (no window opens)
+#   6. the release tooling:  node --test eng/ (skipped when node isn't installed)
+#   7. the integration scenarios (Linux): scripts/integration-tests.sh, the real app off-screen (no window opens)
 #
 #   scripts/check.sh
 #
@@ -42,6 +44,7 @@ quality_build() {
 step "tests" dotnet test --project tests/ErikTerm.Tests
 step "analyzers" quality_build
 step "method complexity" python3 scripts/check-complexity.py "$log" build/complexity-baseline.txt
+step "new Sonar issues" python3 scripts/check-sonar-new.py "$log" origin/main
 step "fuzz harness" dotnet build fuzz/ErikTerm.Fuzz -nologo -v q -clp:NoSummary
 step "fuzz report" python3 -m unittest discover -s fuzz -p 'test_*.py'
 if command -v node >/dev/null; then

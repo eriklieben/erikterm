@@ -34,15 +34,20 @@ scripts/check.sh                               # before you push: the tests and 
 
 CI runs the tests on Linux, macOS and Windows. Each pull request also has to pass:
 
-- **The quality gate:** the SDK analyzers in [build/quality.globalconfig](build/quality.globalconfig), and no method
-  more complex than before ([build/complexity-baseline.txt](build/complexity-baseline.txt)). Run it locally:
+- **The quality gate:** the SDK analyzers in [build/quality.globalconfig](build/quality.globalconfig), no method
+  more complex than before ([build/complexity-baseline.txt](build/complexity-baseline.txt)), and no SonarQube Cloud
+  issue on the lines you changed (its C# rules, [build/sonar-way.globalconfig](build/sonar-way.globalconfig)). Run it
+  locally:
 
   ```sh
   dotnet build src/ErikTerm.App -p:Quality=true --no-incremental | tee quality.log
   python3 scripts/check-complexity.py quality.log build/complexity-baseline.txt
+  python3 scripts/check-sonar-new.py quality.log origin/main
   ```
 
-  Made a listed method simpler? Add `--write` to lower its bar.
+  Made a listed method simpler? Add `--write` to lower its bar. The Sonar rules are build warnings; the script fails
+  only on those in lines changed since `origin/main` (fetch it first), which are what SonarQube Cloud would report as
+  new issues after the merge.
 - **Coverage:** at least 80% of the lines of ErikTerm.Core, ErikTerm.Config, ErikTerm.Ui and ErikTerm.Pty, merged over
   the three platforms (`scripts/merge-coverage.py`).
 

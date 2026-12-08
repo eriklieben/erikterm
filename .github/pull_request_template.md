@@ -11,7 +11,7 @@ erikterm"). -->
 ## Checklist
 
 - [ ] `dotnet test --project tests/ErikTerm.Tests` passes
-- [ ] The quality gate passes (`dotnet build src/ErikTerm.App -p:Quality=true` and `scripts/check-complexity.py`, see [CONTRIBUTING.md](../CONTRIBUTING.md#build-and-test))
+- [ ] The quality gate passes (`dotnet build src/ErikTerm.App -p:Quality=true`, `scripts/check-complexity.py` and `scripts/check-sonar-new.py`, see [CONTRIBUTING.md](../CONTRIBUTING.md#build-and-test))
 - [ ] No new NuGet package in `src/` or `bench/`
 - [ ] Docs updated (README, `docs/`, `erikterm.example.toml`) when behavior or options changed
 - [ ] The PR title follows the [commit message format](../CONTRIBUTING.md#commit-messages) (`fix(pty): ...`, `feat(tabs): ...`; it becomes the changelog entry)

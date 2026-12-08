@@ -11,7 +11,7 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
-  <!-- dotnet build -p:Quality=true: the SDK's analyzers, only the rules in build/quality.globalconfig. -->
+  <!-- dotnet build -p:Quality=true: the SDK's analyzers, only the rules in build/quality.globalconfig, and SonarAnalyzer. -->
   <PropertyGroup Condition="'$(Quality)' == 'true'">
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <AnalysisMode>None</AnalysisMode>
@@ -20,6 +20,11 @@
   <ItemGroup Condition="'$(Quality)' == 'true'">
     <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)build/quality.globalconfig" />
     <AdditionalFiles Include="$(MSBuildThisFileDirectory)build/CodeMetricsConfig.txt" />
+    <!-- SonarQube Cloud's C# rules (the project's quality profile, build/sonar-way.globalconfig), as warnings: the code
+         on main may have issues outside the new-code period, so scripts/check-sonar-new.py reports only those on lines
+         changed against origin/main. Analysis only: not in normal or release builds, nothing of it ends up in the binary. -->
+    <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)build/sonar-way.globalconfig" />
+    <PackageReference Include="SonarAnalyzer.CSharp" Version="10.38.0.16364" PrivateAssets="all" IncludeAssets="analyzers" />
   </ItemGroup>
 
 </Project>

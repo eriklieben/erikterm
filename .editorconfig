@@ -58,3 +58,8 @@ dotnet_style_qualification_for_field = false
 dotnet_style_qualification_for_property = false
 dotnet_style_qualification_for_method = false
 dotnet_style_qualification_for_event = false
+
+# SonarAnalyzer (dotnet build -p:Quality=true): S1075 (hardcoded URIs) is off in the built-in color schemes, as in
+# build/SonarQube.Analysis.xml: each URL is the scheme's credit, not a location to configure.
+[src/ErikTerm.Config/Schemes/**.cs]
+dotnet_diagnostic.S1075.severity = none

@@ -72,7 +72,33 @@ would report those files twice.
 
 Without the secret `SONAR_TOKEN` the job stops after its first step with a notice, so the workflow can be merged
 before the project exists. The organization and project key are `eriklieben` and `eriklieben_erikterm`; the
-repository variables `SONAR_ORGANIZATION` and `SONAR_PROJECT_KEY` override them. Quality profile: *Sonar way*.
+repository variables `SONAR_ORGANIZATION` and `SONAR_PROJECT_KEY` override them. Quality profile: *Sonar way
+comprehensive*, SonarQube Cloud's default for C#.
+
+### Before the merge
+
+Pull requests aren't analysed, so the quality build (`dotnet build -p:Quality=true`, the `quality` job) runs the same
+C# rules: [SonarAnalyzer.CSharp](https://www.nuget.org/packages/SonarAnalyzer.CSharp), SonarSource's Roslyn analyzer
+and the one the scanner uses, with the rules of the quality profile switched on in
+[build/sonar-way.globalconfig](../../build/sonar-way.globalconfig) (the rest are off) and the S1075 exception for the
+schemes in [.editorconfig](../../.editorconfig). It is a package reference only under `Quality=true`, with
+`PrivateAssets="all"`: normal and release builds don't restore it and nothing of it ships. Its license is the SONAR
+Source-Available License v1.0 (source-available, free for any use that doesn't compete with SonarQube). It adds about 8 seconds to the quality
+build.
+
+The rules report warnings, not errors: SonarQube Cloud's gate counts only new code, and code on main may have older
+issues. [scripts/check-sonar-new.py](../../scripts/check-sonar-new.py) keeps the warnings on lines added or changed
+since the branch left `origin/main` (`git diff -U0` against the merge base, uncommitted and untracked files included)
+and fails when there is one; the `quality` job runs it against the pull request's base. Locally:
+
+```sh
+dotnet build src/ErikTerm.App -p:Quality=true --no-incremental | tee quality.log
+python3 scripts/check-sonar-new.py quality.log origin/main
+```
+
+What it can't see: the taint-analysis security rules (S2076, S2631, S5131, ...), which run only on SonarQube Cloud,
+and S2589 (a condition that is always true or false), which a plain build didn't report when this was set up. When
+the quality profile changes, regenerate the globalconfig from the two API queries in its header.
 
 ## Coverage
 

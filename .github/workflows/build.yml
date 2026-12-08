@@ -184,7 +184,8 @@ jobs:
           path: coverage/coverage.xml
           if-no-files-found: error
 
-  # The SDK's analyzers (build/quality.globalconfig) and the complexity limit (build/complexity-baseline.txt).
+  # The SDK's analyzers (build/quality.globalconfig), the complexity limit (build/complexity-baseline.txt) and SonarQube
+  # Cloud's C# rules on the lines a branch changed (build/sonar-way.globalconfig, scripts/check-sonar-new.py).
   quality:
     name: code quality
     runs-on: ubuntu-24.04
@@ -202,6 +203,12 @@ jobs:
         run: dotnet build src/ErikTerm.App -p:Quality=true --no-incremental -nologo -v q -clp:NoSummary | tee quality.log
       - name: Check method complexity
         run: python3 scripts/check-complexity.py quality.log build/complexity-baseline.txt
+      # Against the pull request's base, or main for a pushed branch (nothing to compare on main itself). Issues already
+      # on main don't count: SonarQube Cloud's gate only looks at new code.
+      - name: Check for new Sonar issues
+        env:
+          BASE: origin/${{ github.base_ref || 'main' }}
+        run: python3 scripts/check-sonar-new.py quality.log "$BASE"
       # The fuzz harness (fuzz/ErikTerm.Fuzz) is in no solution and only fuzz.yml runs it, weekly: compiling it here
       # keeps it from falling behind the code it calls. No fuzzing. docs/development/fuzzing.md.
       - name: Build the fuzz harness

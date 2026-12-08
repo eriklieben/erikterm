@@ -5,10 +5,12 @@
 .DESCRIPTION
     The same steps as scripts/check.sh (.github/workflows/build.yml):
       1. the tests:            dotnet test --project tests/ErikTerm.Tests
-      2. the analyzers:        dotnet build src/ErikTerm.App -p:Quality=true (build/quality.globalconfig)
+      2. the analyzers:        dotnet build src/ErikTerm.App -p:Quality=true (build/quality.globalconfig and
+                               SonarQube Cloud's rules, build/sonar-way.globalconfig)
       3. method complexity:    scripts/check-complexity.py against build/complexity-baseline.txt
-      4. the fuzz harness:     dotnet build fuzz/ErikTerm.Fuzz (it compiles; fuzzing is fuzz/run.sh, Linux)
-      5. the release tooling:  node --test eng/ (skipped when node isn't installed)
+      4. new Sonar issues:     scripts/check-sonar-new.py, the Sonar warnings on lines changed since origin/main
+      5. the fuzz harness:     dotnet build fuzz/ErikTerm.Fuzz (it compiles; fuzzing is fuzz/run.sh, Linux)
+      6. the release tooling:  node --test eng/ (skipped when node isn't installed)
 
     Every check runs, also after one fails. Exits 1 when any of them failed.
 
@@ -51,6 +53,7 @@ try {
     }
     $python = if (Get-Command python3 -ErrorAction Ignore) { 'python3' } else { 'python' }
     Step 'method complexity' { & $python scripts/check-complexity.py $log build/complexity-baseline.txt }
+    Step 'new Sonar issues' { & $python scripts/check-sonar-new.py $log origin/main }
 } finally {
     Remove-Item $log -ErrorAction Ignore
 }
