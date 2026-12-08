@@ -995,6 +995,73 @@ public class AgentCliTests
         await Assert.That(printed).IsEqualTo("custom 7\n");
     }
 
+    // A prompt theme's colours and powerline glyphs (oh-my-posh, Starship) must come through unchanged.
+    private const string ThemedLine = "\u001b[38;2;240;118;35m\ue0b6\u001b[0m gpt-5.4 \u2500 ~/src";
+
+    [Test]
+    [ExcludeOn(OS.Windows)]
+    [NotInParallel(Isolation.Processes)]
+    public async Task StatuslinePassthroughKeepsColoursAndGlyphs()
+    {
+        // Arrange
+        var inv = Parse("statusline", "--passthrough", "cat");
+        var stdout = new StringWriter();
+
+        // Act
+        AgentCli.Statusline(inv, new StringReader(ThemedLine + "\n"), stdout, NoErikterm());
+
+        // Assert
+        await Assert.That(stdout.ToString()).IsEqualTo(ThemedLine + "\n");
+    }
+
+    [Test]
+    [RunOn(OS.Windows)]
+    [NotInParallel(Isolation.Processes)]
+    public async Task StatuslinePassthroughRunsThroughCmdOnWindows()
+    {
+        // Arrange: findstr prints its stdin back, and the quotes check that the command line reaches cmd.exe as typed
+        var inv = Parse("statusline", "--passthrough", "findstr \"^\"");
+        var stdout = new StringWriter();
+
+        // Act
+        AgentCli.Statusline(inv, new StringReader(ThemedLine + "\r\n"), stdout, NoErikterm());
+
+        // Assert
+        await Assert.That(stdout.ToString()).IsEqualTo(ThemedLine + "\n");
+    }
+
+    [Test]
+    [Arguments("true", "C:\\Windows\\system32\\cmd.exe", "C:\\Windows\\system32\\cmd.exe", "/d /s /c \"oh-my-posh copilot --config \"C:\\a b\\copilot.toml\"\"")]
+    [Arguments("true", null, "cmd.exe", "/d /s /c \"oh-my-posh copilot --config \"C:\\a b\\copilot.toml\"\"")]
+    [Arguments("false", null, "/bin/sh", "")]
+    public async Task PassthroughStartsTheAgentsShell(string windows, string? comSpec, string shell, string arguments)
+    {
+        // Act
+        var psi = AgentCli.PassthroughStart("oh-my-posh copilot --config \"C:\\a b\\copilot.toml\"", bool.Parse(windows), comSpec);
+
+        // Assert
+        await Assert.That(psi.FileName).IsEqualTo(shell);
+        await Assert.That(psi.Arguments).IsEqualTo(arguments);
+        await Assert.That(psi.StandardOutputEncoding!.WebName).IsEqualTo("utf-8");
+        await Assert.That(psi.StandardInputEncoding!.GetPreamble().Length).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("statusline", true)]
+    [Arguments("--socket /run/x.sock statusline --passthrough cat", true)]
+    [Arguments("--socket=/run/x.sock statusline", true)]
+    [Arguments("agents", false)]
+    [Arguments("send-text statusline", false)]
+    [Arguments("", false)]
+    public async Task RecognisesTheStatuslineCommand(string args, bool expected)
+    {
+        // Act
+        bool statusline = CliMain.IsStatusline(args.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+        // Assert
+        await Assert.That(statusline).IsEqualTo(expected);
+    }
+
     [Test]
     [Arguments("""{"hook_event_name":"Notification","message":"Claude needs your permission to use Bash","notification_type":"permission_prompt"}""", "Claude needs your permission to use Bash")]
     [Arguments("""{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}""", "Running Bash")]
