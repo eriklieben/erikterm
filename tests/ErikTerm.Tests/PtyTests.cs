@@ -11,13 +11,13 @@ namespace ErikTerm.Tests;
 [NotInParallel(Isolation.Processes)]
 public class PtyTests
 {
-    private static Pty.Pty Shell(string script, int columns = 80, int rows = 24) => Pty.Pty.Spawn(new PtyOptions
+    private static Pty.Pty Shell(string script, int columns = 80, int rows = 24) => PtyLeaks.Track(Pty.Pty.Spawn(new PtyOptions
     {
         Program = "/bin/sh",
         Arguments = ["sh", "-c", script],
         Columns = columns,
         Rows = rows,
-    });
+    }));
 
     private static string RunToEnd(Pty.Pty pty)
     {
@@ -153,11 +153,11 @@ public class PtyTests
     public async Task HeldStartupInputReachesTheChildOnlyAfterItsPrompt()
     {
         // Arrange: what Windows does for every pane (StartupInput), here on a Unix pty, whose echo shows when input arrived.
-        using var pty = Pty.Pty.Spawn(new PtyOptions
+        using var pty = PtyLeaks.Track(Pty.Pty.Spawn(new PtyOptions
         {
             Program = "/bin/sh",
             Arguments = ["sh", "-c", "sleep 0.3; printf 'ready$ '; read x; echo got-$x"],
-        }, holdStartupInput: true);
+        }, holdStartupInput: true));
 
         // Act
         pty.Write("abc\r"u8);
@@ -187,11 +187,11 @@ public class PtyTests
     }
 
     /// <summary>A Unix pty that settles resizes the way Windows does for a child on the MSYS2 runtime (ResizeNudge).</summary>
-    private static Pty.Pty NudgedShell(string script, bool msys = true, bool holdStartupInput = false) => Pty.Pty.Spawn(new PtyOptions
+    private static Pty.Pty NudgedShell(string script, bool msys = true, bool holdStartupInput = false) => PtyLeaks.Track(Pty.Pty.Spawn(new PtyOptions
     {
         Program = "/bin/sh",
         Arguments = ["sh", "-c", script],
-    }, holdStartupInput, nudgeResizes: true, readsThroughMsys: () => msys);
+    }, holdStartupInput, nudgeResizes: true, readsThroughMsys: () => msys));
 
     /// <summary><see cref="RunToEnd(Pty.Pty)"/>, hanging the child up after 10 s: a child waiting for bytes that never come fails the test.</summary>
     private static async Task<string> RunToEndWithin10s(Pty.Pty pty)

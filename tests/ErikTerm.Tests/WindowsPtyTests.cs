@@ -35,7 +35,7 @@ public class WindowsPtyTests
         await Task.WhenAny(work, Task.Delay(Eventually.DefaultTimeout)) == work;
 
     private static Pty.Pty Cmd(string command, IReadOnlyDictionary<string, string>? env = null) =>
-        Pty.Pty.Spawn(new PtyOptions { Program = "cmd.exe", Arguments = ["cmd.exe", "/d", "/c", command], Environment = env });
+        PtyLeaks.Track(Pty.Pty.Spawn(new PtyOptions { Program = "cmd.exe", Arguments = ["cmd.exe", "/d", "/c", command], Environment = env }));
 
     [Test]
     public async Task EchoReachesOutputAndReadReturnsZeroAfterExit()
@@ -92,10 +92,10 @@ public class WindowsPtyTests
     {
         // Arrange
         string dir = Path.GetTempPath().TrimEnd('\\');
-        using var pty = Pty.Pty.Spawn(new PtyOptions
+        using var pty = PtyLeaks.Track(Pty.Pty.Spawn(new PtyOptions
         {
             Program = "cmd.exe", Arguments = ["cmd.exe", "/d", "/c", "cd"], WorkingDirectory = dir,
-        });
+        }));
 
         // Act
         var run = RunToEnd(pty);
@@ -126,7 +126,7 @@ public class WindowsPtyTests
     public async Task HangupEndsInteractiveShell()
     {
         // Arrange
-        using var pty = Pty.Pty.Spawn(new PtyOptions { Program = "cmd.exe", Arguments = ["cmd.exe", "/d"] });
+        using var pty = PtyLeaks.Track(Pty.Pty.Spawn(new PtyOptions { Program = "cmd.exe", Arguments = ["cmd.exe", "/d"] }));
 
         // Act
         bool exitedBeforeHangup = pty.TryGetExitCode(out _);
@@ -162,7 +162,7 @@ public class WindowsPtyTests
         // Act
         for (int i = 0; i < 5; i++)
         {
-            var pty = Pty.Pty.Spawn(new PtyOptions { Program = "cmd.exe", Arguments = ["cmd.exe", "/d"] });
+            var pty = PtyLeaks.Track(Pty.Pty.Spawn(new PtyOptions { Program = "cmd.exe", Arguments = ["cmd.exe", "/d"] }));
             pids.Add(pty.ProcessId);
             pty.Dispose();
         }
@@ -176,7 +176,7 @@ public class WindowsPtyTests
     public async Task DisposeWithoutReadingDoesNotHang()
     {
         // Arrange
-        var pty = Pty.Pty.Spawn(new PtyOptions { Program = "cmd.exe", Arguments = ["cmd.exe", "/d"] });
+        var pty = PtyLeaks.Track(Pty.Pty.Spawn(new PtyOptions { Program = "cmd.exe", Arguments = ["cmd.exe", "/d"] }));
 
         // Act
         bool disposedInTime = await FinishesInTime(Task.Run(pty.Dispose));
@@ -236,7 +236,7 @@ public class WindowsPtyTests
     public async Task MissingProgramThrows()
     {
         // Act
-        var act = () => Pty.Pty.Spawn(new PtyOptions { Program = "no-such-program-erikterm" });
+        var act = () => PtyLeaks.Track(Pty.Pty.Spawn(new PtyOptions { Program = "no-such-program-erikterm" }));
 
         // Assert
         await Assert.That(act).ThrowsExactly<FileNotFoundException>();

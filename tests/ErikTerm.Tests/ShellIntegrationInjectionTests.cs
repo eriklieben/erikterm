@@ -430,10 +430,10 @@ public class ShellIntegrationInjectionTests
 
         public Session(string[] argv, Dictionary<string, string> env, string cwd)
         {
-            Pty = global::ErikTerm.Pty.Pty.Spawn(new global::ErikTerm.Pty.PtyOptions
+            Pty = PtyLeaks.Track(global::ErikTerm.Pty.Pty.Spawn(new global::ErikTerm.Pty.PtyOptions
             {
                 Program = argv[0], Arguments = argv, Environment = env, WorkingDirectory = cwd, Columns = 200, Rows = 40,
-            });
+            }));
             _reader = new Thread(ReadLoop) { IsBackground = true };
             _reader.Start();
         }
