@@ -536,7 +536,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
 
     /// <summary>
     /// Enter (the selected row's log, else the build's or the PR), o (the browser), s (the failures to the pane's agent),
-    /// x (stop following), Esc.
+    /// w (watch until merged, or stop), x (stop following), Esc.
     /// </summary>
     private static bool ActionKey(AgentPane a, CiTrack t, uint key)
     {
@@ -552,6 +552,9 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
                 return true;
             case 's':
                 return SendFailures(a, t, tab, row);
+            case 'w':
+                if (t.Watch is not null || t.Phase == CiPhase.Open) t.Actions?.ToggleWatch(t, a);
+                return true;
             case 'x':
                 if (!t.Following) return true;
                 t.Actions?.StopFollowing(t);

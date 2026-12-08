@@ -26,6 +26,19 @@ public enum AgentWaitingGlow
     Edge,
 }
 
+/// <summary>pr_merge_method: how a watched pull request is merged (Watch PR Until Merged).</summary>
+public enum PrMergeMethod
+{
+    /// <summary>GitHub: squash when the repository allows it, else a merge commit, else rebase. Azure DevOps: its default merge.</summary>
+    Auto,
+    /// <summary>One commit on the base branch.</summary>
+    Squash,
+    /// <summary>A merge commit.</summary>
+    Merge,
+    /// <summary>The commits rebased onto the base branch (GitHub only).</summary>
+    Rebase,
+}
+
 /// <summary>agent_status_box: how a pane's agent status box starts out (the palette and the box itself change it).</summary>
 public enum AgentStatusBox
 {
@@ -334,6 +347,11 @@ public sealed record Settings
     public bool GithubStatus { get; init; } = true;
     /// <summary>An Azure DevOps branch's pull request, pipelines and policies in the corner box, via az (azure-devops extension) when logged in.</summary>
     public bool AzureDevopsStatus { get; init; } = true;
+
+    /// <summary>Watch PR Until Merged: how many times CI failures (or conflicts) go to the pane's agent before the watch stops; 0: never.</summary>
+    public int PrWatchFixRounds { get; init; } = 3;
+    /// <summary>Watch PR Until Merged: how the pull request is merged.</summary>
+    public PrMergeMethod PrMergeMethod { get; init; } = PrMergeMethod.Auto;
 
     /// <summary>Whether Issues &amp; PRs lists GitHub's pull requests and issues (through gh).</summary>
     public bool InboxShowGithub { get; init; } = true;

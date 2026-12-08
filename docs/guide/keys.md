@@ -167,7 +167,8 @@ pane's box) and `ToggleAgentStatusShown` (show or hide every box), also without 
 Agent Usage `Tab` switches *By model* between this month, today and the last 7 days). While
 an expanded box shows a pull request's checks it has the keyboard: `←` `→` (or `h` `l`, `1` `2`) switch tabs, `↑` `↓`
 move through the checks, `Enter` opens a log, `o` the browser, `s` sends the failures to the pane's agent (only with an
-agent in the pane), `x` stops following a merge's build and `Esc` gives the keyboard back
+agent in the pane), `w` watches the pull request until it merges (or stops watching it), `x` stops following a merge's
+build and `Esc` gives the keyboard back
 (see [CI in the status box](developer-tools.md#ci-in-the-status-box)).
 
 For the same keys across Neovim splits, see

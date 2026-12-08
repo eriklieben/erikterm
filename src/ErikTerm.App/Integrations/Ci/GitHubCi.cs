@@ -14,7 +14,7 @@ internal sealed class GitHubCi(CiRun run) : ICiProvider
     public const int TimeoutMs = 15_000;
 
     /// <summary>The fields <c>gh pr view</c> is asked for.</summary>
-    public const string PrFields = "number,title,state,url,isDraft,reviewDecision,statusCheckRollup,headRefName,baseRefName,mergeCommit,mergedAt,latestReviews";
+    public const string PrFields = "number,title,state,url,isDraft,reviewDecision,statusCheckRollup,headRefName,baseRefName,mergeCommit,mergedAt,latestReviews,headRefOid,mergeable,mergeStateStatus";
 
     /// <summary>The fields <c>gh run list</c> is asked for.</summary>
     public const string RunFields = "databaseId,name,workflowName,status,conclusion,url,headSha,event,startedAt,updatedAt";
@@ -55,7 +55,41 @@ internal sealed class GitHubCi(CiRun run) : ICiProvider
         Draft = pr.IsDraft,
         Checks = pr.StatusCheckRollup is { } checks ? [.. checks.Select(Check)] : [],
         Reviews = Reviews(pr.ReviewDecision, pr.LatestReviews),
+        HeadCommit = CiText.IsCommit(pr.HeadRefOid) ? pr.HeadRefOid : null,
+        Mergeable = Mergeable(pr.Mergeable, pr.MergeStateStatus, pr.IsDraft),
+        BlockedBy = BlockedBy(pr.MergeStateStatus, pr.ReviewDecision, pr.IsDraft),
     };
+
+    /// <summary>
+    /// gh's <c>mergeable</c> and <c>mergeStateStatus</c> as one answer. UNSTABLE (a check that isn't required failed)
+    /// and HAS_HOOKS merge; conflicts win over everything else.
+    /// </summary>
+    public static CiMergeable Mergeable(string? mergeable, string? state, bool draft)
+    {
+        if (string.Equals(mergeable, "CONFLICTING", StringComparison.OrdinalIgnoreCase)) return CiMergeable.Conflicts;
+        if (draft) return CiMergeable.Blocked;
+        return state?.ToUpperInvariant() switch
+        {
+            "CLEAN" or "HAS_HOOKS" or "UNSTABLE" => CiMergeable.Clean,
+            "BLOCKED" or "DRAFT" => CiMergeable.Blocked,
+            "BEHIND" => CiMergeable.Behind,
+            "DIRTY" => CiMergeable.Conflicts,
+            _ => CiMergeable.Unknown,
+        };
+    }
+
+    /// <summary>Why a blocked PR waits: a draft, a review, else a rule of the branch's protection.</summary>
+    public static string? BlockedBy(string? state, string? decision, bool draft)
+    {
+        if (draft || string.Equals(state, "DRAFT", StringComparison.OrdinalIgnoreCase)) return "draft";
+        if (!string.Equals(state, "BLOCKED", StringComparison.OrdinalIgnoreCase)) return null;
+        return decision?.ToUpperInvariant() switch
+        {
+            "REVIEW_REQUIRED" => "review required",
+            "CHANGES_REQUESTED" => "changes requested",
+            _ => "branch protection",
+        };
+    }
 
     /// <summary>A check of the rollup: a CheckRun (status, conclusion) or a commit status (state).</summary>
     public static CiRow Check(GhCheck c)
@@ -106,6 +140,56 @@ internal sealed class GitHubCi(CiRun run) : ICiProvider
             "REVIEW_REQUIRED" => new CiRow("review required", CiMark.Waiting, Detail: Approvals() ?? "none yet"),
             _ => approved > 0 ? new CiRow("approved", CiMark.Pass, Detail: Approvals()) : null,
         };
+    }
+
+    public const string RepoMergeFields = "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed";
+
+    public CiMergeHow? MergeHow(in CiQuery q, ErikTerm.Config.PrMergeMethod setting, out string? error)
+    {
+        error = null;
+        switch (setting)
+        {
+            case ErikTerm.Config.PrMergeMethod.Squash: return CiMergeHow.Squash;
+            case ErikTerm.Config.PrMergeMethod.Merge: return CiMergeHow.Merge;
+            case ErikTerm.Config.PrMergeMethod.Rebase: return CiMergeHow.Rebase;
+        }
+        var r = run(["gh", "repo", "view", Json, RepoMergeFields], q.Root, TimeoutMs);
+        if (r.Ok && AllowedMerge(r.Stdout) is { } how) return how;
+        error = r.Ok ? "the repository allows no merge method gh knows" : "gh couldn't say which merge methods the repository allows";
+        return null;
+    }
+
+    /// <summary><c>gh repo view --json squashMergeAllowed,…</c>: squash when allowed, else a merge commit, else rebase.</summary>
+    public static CiMergeHow? AllowedMerge(string json)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            bool Allowed(string name) => root.ValueKind == System.Text.Json.JsonValueKind.Object && root.TryGetProperty(name, out var v)
+                && v.ValueKind == System.Text.Json.JsonValueKind.True;
+            if (Allowed("squashMergeAllowed")) return CiMergeHow.Squash;
+            if (Allowed("mergeCommitAllowed")) return CiMergeHow.Merge;
+            return Allowed("rebaseMergeAllowed") ? CiMergeHow.Rebase : null;
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
+    /// <summary>
+    /// <c>gh pr merge N --squash --match-head-commit SHA</c>: gh refuses when the head moved on since. No
+    /// <c>--delete-branch</c>: it would switch the local checkout (a worktree, often) to the base branch.
+    /// </summary>
+    public string? Merge(in CiQuery q, string[] argv)
+    {
+        var r = run(argv, q.Root, CiText.MergeTimeoutMs);
+        return CiText.MergeError(in r);
+    }
+
+    public string[] MergeArgv(in CiQuery q, int pr, CiMergeHow how, string? head)
+    {
+        string flag = how switch { CiMergeHow.Merge => "--merge", CiMergeHow.Rebase => "--rebase", _ => "--squash" };
+        string[] argv = ["gh", "pr", "merge", pr.ToString(CultureInfo.InvariantCulture), flag];
+        return CiText.IsCommit(head) ? [.. argv, "--match-head-commit", head!] : argv;
     }
 
     /// <summary>The argv for the base branch's runs: those of a commit, or the branch's latest pushes.</summary>

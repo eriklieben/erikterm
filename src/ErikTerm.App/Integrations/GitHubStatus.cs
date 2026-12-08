@@ -23,6 +23,10 @@ internal sealed class GhPullRequest
     public GhCommit? MergeCommit { get; set; }
     public string? MergedAt { get; set; }
     public List<GhReview>? LatestReviews { get; set; }
+    // Watch PR Until Merged (Integrations/Ci/CiWatch.cs).
+    public string? HeadRefOid { get; set; }
+    public string? Mergeable { get; set; }          // MERGEABLE, CONFLICTING, UNKNOWN
+    public string? MergeStateStatus { get; set; }   // CLEAN, BLOCKED, BEHIND, DIRTY, UNSTABLE, HAS_HOOKS, DRAFT, UNKNOWN
 }
 
 /// <summary>A commit in gh's JSON (<c>mergeCommit</c>).</summary>
