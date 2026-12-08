@@ -49,10 +49,17 @@ internal static class NodeVersion
         return t;
     }
 
-    private static bool IsVoltaShim(string realPath)
+    /// <summary>
+    /// Volta's shim: a link to volta-shim (Linux, macOS), or on Windows a copy of it named node.exe in Volta\bin.
+    /// </summary>
+    internal static bool IsVoltaShim(string realPath)
     {
         string file = Path.GetFileNameWithoutExtension(realPath);
-        return file is "volta-shim" or "volta";
+        if (file is "volta-shim" or "volta") return true;
+        string? bin = Path.GetDirectoryName(realPath);
+        return string.Equals(Path.GetFileName(bin), "bin", StringComparison.OrdinalIgnoreCase)
+            && Path.GetFileName(Path.GetDirectoryName(bin)) is { } home
+            && (home.Equals("Volta", StringComparison.OrdinalIgnoreCase) || home.Equals(".volta", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>volta's pick: package.json's "volta": { "node": "…" } from the folder up, else the default in platform.json.</summary>
@@ -64,17 +71,32 @@ internal static class NodeVersion
             if (!File.Exists(pkg)) continue;
             if (ReadJson(pkg, "volta", Node) is { } pinned) return pinned;
         }
-        string home = env("VOLTA_HOME") is { Length: > 0 } vh ? vh
-            : Path.Combine(env("HOME") ?? env("USERPROFILE") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".volta");
-        return ReadJson(Path.Combine(home, "tools", "user", "platform.json"), Node, "runtime");
+        return ReadJson(Path.Combine(VoltaHome(env), "tools", "user", "platform.json"), Node, "runtime");
     }
 
-    /// <summary>NODE_MAJOR_VERSION.MINOR.PATCH from include/node/node_version.h beside the install's bin folder (kept by mtime).</summary>
+    /// <summary>$VOLTA_HOME, else %LOCALAPPDATA%\Volta on Windows and ~/.volta elsewhere.</summary>
+    private static string VoltaHome(Func<string, string?> env)
+    {
+        if (env("VOLTA_HOME") is { Length: > 0 } vh) return vh;
+        if (OperatingSystem.IsWindows() && env("LOCALAPPDATA") is { Length: > 0 } local) return Path.Combine(local, "Volta");
+        string home = env("HOME") ?? env("USERPROFILE") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return Path.Combine(home, ".volta");
+    }
+
+    /// <summary>
+    /// NODE_MAJOR_VERSION.MINOR.PATCH from include/node/node_version.h (kept by mtime): beside the install's bin folder
+    /// (PREFIX/bin/node), or on Windows beside node.exe itself (PREFIX\node.exe).
+    /// </summary>
     internal static string? FromHeader(string realPath)
     {
-        string? bin = Path.GetDirectoryName(realPath);
-        string? prefix = bin is null ? null : Path.GetDirectoryName(bin);
-        if (prefix is null) return null;
+        string? dir = Path.GetDirectoryName(realPath);
+        if (dir is null) return null;
+        string? parent = Path.GetDirectoryName(dir);
+        return (parent is null ? null : HeaderIn(parent)) ?? HeaderIn(dir);
+    }
+
+    private static string? HeaderIn(string prefix)
+    {
         string header = Path.Combine(prefix, "include", Node, "node_version.h");
         DateTime stamp;
         try

@@ -282,7 +282,8 @@ public partial class PromptRenderTests
         // Arrange
         using var tmp = new PromptTempDir();
         var builder = new PromptBuilder(new FixedGit(null), _ => null);
-        var settings = new PromptSettings { Names = ["path", "exit", "duration", "time"] };
+        // The last folder only: the temp folder's path is much longer on macOS and Windows, the line must fit in 100.
+        var settings = SettingsLoader.Parse("[prompt]\nsegments = [\"path\", \"exit\", \"duration\", \"time\"]\n[prompt.segment.path]\npath_style = \"folder\"\n").Settings.Prompt;
 
         // Act
         string text = builder.Prompt(Input(tmp.Path, 100, exit: 1, ms: 4200), settings);

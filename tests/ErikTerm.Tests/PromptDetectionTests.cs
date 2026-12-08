@@ -27,8 +27,15 @@ internal sealed class PromptTempDir : IDisposable
 
     public void Dispose()
     {
-        try { Directory.Delete(Path, recursive: true); }
-        catch (IOException) { /* a scanner holding a file: the temp folder is cleaned up later */ }
+        try
+        {
+            // git writes its objects read-only, which Windows won't delete.
+            if (OperatingSystem.IsWindows())
+                foreach (string file in Directory.EnumerateFiles(Path, "*", SearchOption.AllDirectories))
+                    System.IO.File.SetAttributes(file, FileAttributes.Normal);
+            Directory.Delete(Path, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* a scanner holding a file: the temp folder is cleaned up later */ }
     }
 }
 

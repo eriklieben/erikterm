@@ -596,11 +596,10 @@ public partial class PromptProjectStateTests
     {
         // Arrange
         using var tmp = new PromptTempDir();
-        tmp.File(Path.Combine("prefix", "bin", "node"), "");
+        string bin = Path.GetDirectoryName(PromptLookupTests.NodeIn(tmp, "prefix"))!;
         tmp.File(Path.Combine("prefix", "include", "node", "node_version.h"),
             "#define NODE_MAJOR_VERSION 24\n#define NODE_MINOR_VERSION 11\n#define NODE_PATCH_VERSION 1\n#define NODE_TAG \"\"\n");
         At(tmp, Path.Combine("web", "package.json"), 0, "{}");
-        string bin = Path.Combine(tmp.Path, "prefix", "bin");
 
         // Act
         var found = NodeVersion.Resolve(Path.Combine(tmp.Path, "web"), bin, _ => null);

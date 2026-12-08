@@ -7,13 +7,22 @@ namespace ErikTerm.Tests;
 /// <summary>The file lookups behind the .NET, Node.js and Aspire segments: unusual files, caches and fallbacks.</summary>
 public class PromptLookupTests
 {
-    private static string Link(PromptTempDir tmp, string bin, string target)
+    /// <summary>
+    /// Volta's shim for node, the platform's way, and the folder to put on PATH: a link to volta-shim on Linux and macOS,
+    /// a node.exe in Volta\bin on Windows.
+    /// </summary>
+    private static string VoltaShim(PromptTempDir tmp)
     {
-        string dir = tmp.Sub(bin);
-        string node = Path.Combine(dir, "node");
-        File.CreateSymbolicLink(node, target);
+        if (OperatingSystem.IsWindows()) return Path.GetDirectoryName(tmp.File(Path.Combine("Volta", "bin", "node.exe"), ""))!;
+        string shim = tmp.File(Path.Combine("volta", "bin", "volta-shim"), "");
+        string dir = tmp.Sub("shims");
+        File.CreateSymbolicLink(Path.Combine(dir, "node"), shim);
         return dir;
     }
+
+    /// <summary>A node install in PREFIX, the platform's way: PREFIX/bin/node, or PREFIX\node.exe on Windows.</summary>
+    internal static string NodeIn(PromptTempDir tmp, string prefix) =>
+        tmp.File(OperatingSystem.IsWindows() ? Path.Combine(prefix, "node.exe") : Path.Combine(prefix, "bin", "node"), "");
 
     // ---- Node.js --------------------------------------------------------------------------------------------------------
 
@@ -22,8 +31,7 @@ public class PromptLookupTests
     {
         // Arrange
         using var tmp = new PromptTempDir();
-        string shim = tmp.File(Path.Combine("volta", "bin", "volta-shim"), "");
-        string path = Link(tmp, "shims", shim);
+        string path = VoltaShim(tmp);
         string pinned = tmp.Sub("pinned");
         tmp.File(Path.Combine("pinned", "package.json"), "{\"volta\":{\"node\":\"22.1.0\"}}");
         string plain = tmp.Sub("plain");
@@ -62,10 +70,10 @@ public class PromptLookupTests
     {
         // Arrange
         using var tmp = new PromptTempDir();
-        string node = tmp.File(Path.Combine("prefix", "bin", "node"), "");
+        string node = NodeIn(tmp, "prefix");
         tmp.File(Path.Combine("prefix", "include", "node", "node_version.h"),
             "#define NODE_MAJOR_VERSION 26\n#define NODE_ODD\n#define NODE_MINOR_VERSION 1\n#define NODE_PATCH_VERSION 4\n");
-        string bare = tmp.File(Path.Combine("bare", "bin", "node"), "");
+        string bare = NodeIn(tmp, "bare");
 
         // Act
         var first = NodeVersion.Resolve(tmp.Path, Path.GetDirectoryName(node), _ => null);
@@ -78,6 +86,44 @@ public class PromptLookupTests
         await Assert.That(kept).IsEqualTo("26.1.4");
         await Assert.That(noHeader).IsNull();
         await Assert.That(atRoot).IsNull();
+    }
+
+    [Test]
+    public async Task Both_install_layouts_have_their_header_found()
+    {
+        // Arrange
+        using var tmp = new PromptTempDir();
+        const string Header = "#define NODE_MAJOR_VERSION 22\n#define NODE_MINOR_VERSION 3\n#define NODE_PATCH_VERSION 0\n";
+        string unix = tmp.File(Path.Combine("unix", "bin", "node"), "");
+        tmp.File(Path.Combine("unix", "include", "node", "node_version.h"), Header);
+        string windows = tmp.File(Path.Combine("windows", "node.exe"), "");
+        tmp.File(Path.Combine("windows", "include", "node", "node_version.h"), Header);
+
+        // Act
+        string? fromBin = NodeVersion.FromHeader(unix);
+        string? besideExe = NodeVersion.FromHeader(windows);
+
+        // Assert
+        await Assert.That((fromBin, besideExe)).IsEqualTo(("22.3.0", "22.3.0"));
+    }
+
+    [Test]
+    [Arguments("/home/me/.volta/bin/volta-shim", true)]
+    [Arguments("/opt/volta/volta", true)]
+    [Arguments("/Users/me/AppData/Local/Volta/bin/node.exe", true)]
+    [Arguments("/home/me/.volta/bin/node", true)]
+    [Arguments("/usr/local/bin/node", false)]
+    [Arguments("/node", false)]
+    public async Task Volta_shims_are_known_by_name_or_by_their_folder(string path, bool expected)
+    {
+        // Arrange
+        string real = path;
+
+        // Act
+        bool shim = NodeVersion.IsVoltaShim(real);
+
+        // Assert
+        await Assert.That(shim).IsEqualTo(expected);
     }
 
     [Test]
