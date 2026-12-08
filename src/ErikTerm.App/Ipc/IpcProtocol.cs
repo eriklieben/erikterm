@@ -119,6 +119,36 @@ internal sealed class IpcRequest
     public string? Placement { get; set; }
     /// <summary>wait-for-state: how long to wait; null = until the state is reached or the pane closes.</summary>
     public long? TimeoutMs { get; set; }
+    /// <summary>
+    /// prompt: the shell's state to draw the prompt from (Prompt/PromptService.cs). report-usage: present when the CLI wants
+    /// the status line drawn by the instance (its cwd and PATH), in the reply's output.
+    /// </summary>
+    public PromptQuery? ShellPrompt { get; set; }
+}
+
+/// <summary>
+/// One prompt request from a shell's hook (<c>erikterm prompt</c>, or zsh straight over the socket), e.g.
+/// <c>{"command":"prompt","shell_prompt":{"shell":"zsh","cwd":"/home/me","exit":0,"duration_ms":1200,"width":120,"path":"...","raw":true}}</c>.
+/// </summary>
+internal sealed class PromptQuery
+{
+    /// <summary>zsh, bash, fish or pwsh: how the escapes are marked.</summary>
+    public string? Shell { get; set; }
+    public string? Cwd { get; set; }
+    /// <summary>The last command's exit status.</summary>
+    public int? Exit { get; set; }
+    /// <summary>How long the last command ran; null when no command ran.</summary>
+    public long? DurationMs { get; set; }
+    /// <summary>The terminal's width in columns, for the right-aligned segments.</summary>
+    public int? Width { get; set; }
+    /// <summary>The shell's PATH: fnm, nvm and volta change it per folder, and node is looked up on it.</summary>
+    public string? Path { get; set; }
+    /// <summary>Answer with the prompt text alone and close the connection (no JSON to decode in the shell).</summary>
+    public bool Raw { get; set; }
+    /// <summary>The shell's first prompt: no empty line before it.</summary>
+    public bool First { get; set; }
+    /// <summary>Where the shell runs (root, ssh, a container), as the shell's side found it; null from an older client.</summary>
+    public Prompt.PromptFacts? Facts { get; set; }
 }
 
 /// <summary>Exit statuses of <c>erikterm cli</c>.</summary>
@@ -142,8 +172,16 @@ internal sealed class UsageInfo
     public long? DurationMs { get; set; }
     /// <summary>Time spent waiting for the model so far (cost.total_api_duration_ms).</summary>
     public long? ApiDurationMs { get; set; }
+    /// <summary>The reasoning effort the agent runs with, when its status line says ("medium", "high").</summary>
+    public string? Effort { get; set; }
     /// <summary>The account's usage windows (rate_limits: five_hour, seven_day, spend_limit); null when not reported.</summary>
     public List<LimitInfo>? Limits { get; set; }
+    /// <summary>The prompt cache: the share of the last answer's input read from it (0–100), when known.</summary>
+    public double? CacheHitPercent { get; set; }
+    /// <summary>The prompt cache's lifetime in seconds (300 or 3600), when known.</summary>
+    public int? CacheTtlSeconds { get; set; }
+    /// <summary>When the prompt cache was last written or read (Unix seconds), when known.</summary>
+    public long? CacheAt { get; set; }
 
     // GitHub Copilot CLI's billing. These fields came later: an older erikterm skips them (System.Text.Json ignores
     // properties it doesn't know), and an older erikterm cli leaves them out (null), so both directions keep working.
@@ -209,6 +247,9 @@ internal sealed class IpcResponse
     public InboxReport? Inbox { get; set; }
     /// <summary>The CLI's exit status for this failure; null = <see cref="CliExit.Failed"/>.</summary>
     public int? ExitCode { get; set; }
+    /// <summary>Not sent as JSON: a raw prompt reply is written as this text alone, and the connection closed (PromptQuery.Raw).</summary>
+    [JsonIgnore]
+    public string? RawOutput { get; set; }
     /// <summary>Not sent: the real reply comes later, so the main thread isn't held up. The server cancels it when the client hangs up.</summary>
     [JsonIgnore]
     public TaskCompletionSource<IpcResponse>? Later { get; set; }

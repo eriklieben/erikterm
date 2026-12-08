@@ -209,6 +209,43 @@ skip_close_confirmation_for_processes_named = ["bash", "sh", "zsh", "fish", "tmu
 #   ShowWorktrees (Ctrl+Shift+H: every worktree of this repository, Enter jumps there), FinishWorktree, CleanUpWorktrees,
 #   None (disables a default).
 # disable_default_key_bindings = false
+#
+# Shell prompt (docs/guide/prompt.md): eval "$(erikterm prompt init zsh)" in ~/.zshrc (bash, fish, pwsh alike).
+# Only ANSI palette colours, so it follows the colour scheme of whatever terminal it runs in.
+# [prompt]
+# preset = "powerline"                 # "powerline", "chevrons", "pills", "plain" or "compact" (one line)
+# segments = ["path", "git", "duration", "az", "angular", "dotnet", "node"]   # in order; also "diff", "exit", "time"
+#                                      # "agents", "aspire", "elevated", "session", "shell"
+# caps = "round"                       # block ends: "round", "sharp" (best in Windows Terminal) or "none"
+# glyphs = "nerd"                      # "nerd" (Nerd Font separators and icons) or "plain" (any font)
+# duration_min = "500ms"               # the duration only for commands that ran at least this long
+# newline = true                       # the input on a line of its own (false: one line; compact's default)
+# blank_line = true                    # an empty line before each prompt
+# transient = true                     # after Enter the prompt shrinks to the marker (zsh, fish 4.1+, PowerShell)
+# marker = "❯"                         # dim, marker_error_color after a failed command
+# lead = ""                            # before the segments, in lead_color
+# title = "terminal in {folder}"       # the window title ({folder}, {path}); "" leaves it alone
+# [prompt.segment.git]                 # per segment: style ("block", "plain", "pill"), align ("left", "right"), color
+# show_stash = false                   # git: show_status, show_working, show_staging, show_untracked, show_stash,
+#                                      # show_worktree, show_worktree_count, show_upstream_icon (off), show_state,
+#                                      # show_ci, show_drift, show_cleanup, branch_max_length
+# [prompt.segment.path]
+# path_style = "short"                 # "short" (folder names over max_folder_length become ..), "full", "folder", "fit"
+# context = true                       # the path's icon and colour show root (red bolt), a dev container, Codespace, ssh
+# [prompt.segment.dotnet]
+# show_target = true                   # → net10 when the project targets another version than the SDK; show_restore: ⟳
+#
+# Agent status line (docs/guide/coding-agents.md): what `erikterm cli statusline` prints. Without this table the plain
+# line "Opus 5.5 · $0.42 · 38% ctx"; with it, by default the agent's folder (path, git, .NET, node) as blocks and the
+# weekly limit as text; "compact" is the plain line again.
+# [statusline]
+# preset = "powerline"                 # "powerline", "chevrons", "pills", "plain", "compact" or "full"
+# segments = ["path", "git", "dotnet", "node", "weekly"]   # also "diff", "az", "angular", "model", "context", "cost",
+#                                      # "cache", "limits", "agents", "aspire"
+# caps = "round"
+# [statusline.segment.weekly]
+# style = "pill"
+#
 # macOS: which Option key is Alt/Meta ("left", "right", "both", "none"); the other types é, ø, …
 # macos_option_as_alt = "left"
 #

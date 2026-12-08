@@ -362,6 +362,11 @@ public sealed record Settings
     /// <summary>[[inbox_azure_devops]]: Azure DevOps projects (and teams) Issues &amp; PRs looks in, as well as those of the open panes.</summary>
     public IReadOnlyList<InboxAzureDevOpsSettings> InboxAzureDevOps { get; init; } = [];
 
+    /// <summary>[prompt]: the shell prompt <c>erikterm prompt</c> draws (PromptConfig.cs).</summary>
+    public PromptSettings Prompt { get; init; } = new();
+    /// <summary>[statusline]: the preset <c>erikterm cli statusline</c> draws for coding agents; the plain line without the table.</summary>
+    public StatuslineSettings Statusline { get; init; } = new();
+
     /// <summary>New Agent Worktree: where worktrees go ({repo}, {name}; relative to the main worktree's root).</summary>
     public string GitWorktreeDir { get; init; } = "../{repo}.worktrees/{name}";
     /// <summary>New Agent Worktree: the command run in a new worktree before the agent, per repository name ("*": any other).</summary>

@@ -10,7 +10,9 @@ using ErikTerm.Pty;
 //
 //   erikterm-bench [--mb N] [--iters N] [--cols N] [--rows N] [--only a,b] [--pty]
 //                  [--json results.json] [--baseline previous.json] [--list] [--reflow]
-//                  [--scrollback N] [--memory file]
+//                  [--scrollback N] [--memory file] [--prompt]
+//
+// --prompt runs the shell prompt's workloads instead (PromptWorkloads.cs): microseconds and bytes allocated per call.
 //
 // --reflow times Resize() with a full scrollback (--scrollback, 10k lines by default; column changes re-wrap
 // everything), as when dragging a pane divider.
@@ -26,6 +28,7 @@ var opts = Options.Parse(args);
 if (opts.List)
 {
     foreach (var w in Workloads.All) Console.WriteLine($"{w.Name,-14} {w.Description}");
+    foreach (var w in PromptWorkloads.All) Console.WriteLine($"{w.Name,-18} {w.Description} (--prompt)");
     return 0;
 }
 
@@ -37,6 +40,12 @@ Console.WriteLine();
 if (opts.Memory is not null)
 {
     RunMemory(opts);
+    return 0;
+}
+
+if (opts.Prompt)
+{
+    RunPrompt(opts);
     return 0;
 }
 
@@ -108,6 +117,62 @@ static Result RunInProcess(string name, byte[] data, Options opts)
 
     return Result.From(name, data.Length, times, alloc,
         GC.CollectionCount(0) - g0, GC.CollectionCount(1) - g1, GC.CollectionCount(2) - g2);
+}
+
+static void RunPrompt(Options opts)
+{
+    Console.WriteLine($"{"workload",-18} {"µs/call",10} {"best",10} {"alloc/call",11}");
+    Console.WriteLine(new string('-', 52));
+    var results = new List<PromptWorkloads.Result>();
+    try
+    {
+        foreach (var w in PromptWorkloads.All.Where(w => opts.Only is null || opts.Only.Contains(w.Name)))
+        {
+            var r = PromptWorkloads.Run(w, opts.Iterations);
+            results.Add(r);
+            Console.WriteLine($"{r.Name,-18} {r.MedianUs,10:F2} {r.BestUs,10:F2} {FormatBytes(r.AllocBytes),11}");
+        }
+    }
+    finally { PromptWorkloads.Cleanup(); }
+    if (opts.Baseline is not null) ComparePrompt(results, opts.Baseline);
+    if (opts.Json is not null) WritePromptJson(results, opts);
+}
+
+static void ComparePrompt(List<PromptWorkloads.Result> results, string path)
+{
+    using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
+    if (!doc.RootElement.TryGetProperty("prompt", out var list)) return;
+    var baseline = list.EnumerateArray().ToDictionary(e => e.GetProperty("name").GetString()!, e => e.GetProperty("medianUs").GetDouble());
+    Console.WriteLine($"\nvs baseline {path}:");
+    foreach (var r in results)
+    {
+        if (!baseline.TryGetValue(r.Name, out double before)) continue;
+        double delta = (r.MedianUs - before) / before * 100;
+        string flag = delta > 10 ? "  <-- slower" : delta < -10 ? "  faster" : "";
+        Console.WriteLine($"  {r.Name,-20} {before,9:F2} -> {r.MedianUs,9:F2} µs  {delta,+7:+0.0;-0.0}%{flag}");
+    }
+}
+
+static void WritePromptJson(List<PromptWorkloads.Result> results, Options opts)
+{
+    using var stream = File.Create(opts.Json!);
+    using var w = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true });
+    w.WriteStartObject();
+    w.WriteString("timestamp", DateTimeOffset.Now);
+    w.WriteString("machine", Environment.MachineName);
+    w.WriteString("runtime", System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription);
+    w.WriteStartArray("prompt");
+    foreach (var r in results)
+    {
+        w.WriteStartObject();
+        w.WriteString("name", r.Name);
+        w.WriteNumber("medianUs", Math.Round(r.MedianUs, 2));
+        w.WriteNumber("allocBytes", Math.Round(r.AllocBytes));
+        w.WriteEndObject();
+    }
+    w.WriteEndArray();
+    w.WriteEndObject();
+    Console.WriteLine($"\nwrote {opts.Json}");
 }
 
 static void RunMemory(Options opts)
@@ -337,6 +402,7 @@ sealed class Options
     public string? Baseline;
     public string? Memory;
     public int Scrollback = 10_000;
+    public bool Prompt;
 
     public static Options Parse(string[] args)
     {
@@ -353,6 +419,7 @@ sealed class Options
                 case "--only": o.Only = Next().Split(',').ToHashSet(); break;
                 case "--pty": o.Pty = true; break;
                 case "--reflow": o.Reflow = true; break;
+                case "--prompt": o.Prompt = true; break;
                 case "--list": o.List = true; break;
                 case "--json": o.Json = Next(); break;
                 case "--baseline": o.Baseline = Next(); break;

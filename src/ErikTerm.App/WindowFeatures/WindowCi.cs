@@ -94,6 +94,7 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
         if (items.Count == 0) foreach (var p in window.Layout.LeafList) Attach(p, now, true);
 
         foreach (var t in _tracks.Values) TickTrack(t, now, elapsed, visible);
+        PublishToPrompt();
         foreach (var t in _tracks.Values.Where(t => t.Watch is not null).ToList()) Drive(t, now);
         Schedule(now, visible);
         if (now >= _pruneAt) { _pruneAt = now + 10_000; Prune(); }
@@ -110,6 +111,29 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
         if (!ReferenceEquals(a.Ci, want)) Show(a, want, visible);
         Appear(a, want, now, visible);
         if (want is not null) NoticePush(pane, want, now);
+    }
+
+    /// <summary>
+    /// Hands each branch's pull request checks to the shell prompt (<see cref="Prompt.PromptCiBoard"/>): ✓ ✗ ● for an open
+    /// pull request with checks, nothing when it has none, isn't open, or the last fetch failed (stale).
+    /// </summary>
+    private void PublishToPrompt()
+    {
+        long at = Environment.TickCount64;
+        foreach (var t in _tracks.Values)
+            Prompt.PromptCiBoard.Shared.Publish(t.Root, t.Branch, PromptMark(t), at);
+    }
+
+    /// <summary>The checks of the track's open pull request as the prompt shows them; null without checks or when stale.</summary>
+    private static Prompt.PromptCiMark? PromptMark(CiTrack t)
+    {
+        if (t.Pr is not { State: CiPrState.Open } pr || t.Stale || CiSummary.Of(pr.Checks) is not { Any: true } summary) return null;
+        return summary.Mark switch
+        {
+            CiMark.Fail => Prompt.PromptCiMark.Fail,
+            CiMark.Pass or CiMark.Skipped => Prompt.PromptCiMark.Pass,
+            _ => Prompt.PromptCiMark.Running,
+        };
     }
 
     /// <summary>A track a pane keeps when its branch changes: a made-up one, or a merge's build it follows.</summary>

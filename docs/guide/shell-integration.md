@@ -29,6 +29,7 @@ It only applies to an interactive shell erikterm starts itself, not to `-e`, age
 script, `--norc`, `--rcfile`, or PowerShell's `-NoProfile`, `-Command` or `-File`. On Windows only PowerShell is
 supported, not cmd. Your prompt, themed or your own, keeps working, and if it already sends the marks itself (a
 prompt theme with its own OSC 133 support, fish 4), nothing is marked twice.
+erikterm also has a prompt of its own: see [Shell prompt](prompt.md).
 
 ### Sourcing the scripts by hand
 

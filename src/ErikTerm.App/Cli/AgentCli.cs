@@ -30,22 +30,37 @@ internal static class AgentCli
         catch (IOException) { json = ""; }
         var usage = ParseStatusline(json);
 
-        string? socket = CliMain.ResolveSocket(inv, env, out bool own);
-        if (socket is not null && usage is not null)
-        {
-            var request = new IpcRequest { Command = "report-usage", PaneId = inv.Request.PaneId, Usage = usage };
-            if (own && request.PaneId is null && int.TryParse(env(IpcPaths.PaneVariable), out int pane)) request.PaneId = pane;
-            if (request.PaneId is not null || own) // never attribute usage to some other window's focused pane
-            {
-                try { IpcClient.Send(socket, request, timeout ?? StatuslineTimeout); }
-                catch (Exception ex) when (ex is System.Net.Sockets.SocketException or IOException or TimeoutException) { /* usage is best effort: the status line still prints */ }
-            }
-        }
-
-        string line = inv.Passthrough is { Length: > 0 } cmd ? RunPassthrough(cmd, json) ?? FormatLine(usage) : FormatLine(usage);
+        bool passthrough = inv.Passthrough is { Length: > 0 };
+        string? drawn = usage is null ? null : Report(inv, usage, env, askForLine: !passthrough, timeout ?? StatuslineTimeout);
+        string line = passthrough ? RunPassthrough(inv.Passthrough!, json) ?? FormatLine(usage) : drawn ?? DrawLine(usage, env);
         stdout.Write(line.EndsWith('\n') ? line : line + "\n");
         stdout.Flush();
         return 0;
+    }
+
+    /// <summary>
+    /// Reports the usage to the erikterm the pane runs in, if any; returns the line it drew (with its config and caches)
+    /// when <paramref name="askForLine"/>, else null.
+    /// </summary>
+    private static string? Report(CliInvocation inv, UsageInfo usage, Func<string, string?> env, bool askForLine, TimeSpan timeout)
+    {
+        if (CliMain.ResolveSocket(inv, env, out bool own) is not { } socket) return null;
+        var request = new IpcRequest { Command = "report-usage", PaneId = inv.Request.PaneId, Usage = usage };
+        if (askForLine) request.ShellPrompt = new PromptQuery { Shell = "statusline", Cwd = usage.Cwd, Path = env("PATH") };
+        if (own && request.PaneId is null && int.TryParse(env(IpcPaths.PaneVariable), out int pane)) request.PaneId = pane;
+        if (request.PaneId is null && !own) return null; // never attribute usage to some other window's focused pane
+        try { return IpcClient.Send(socket, request, timeout) is { Ok: true } r ? r.Output : null; }
+        catch (Exception ex) when (ex is System.Net.Sockets.SocketException or IOException or TimeoutException) { return null; /* usage is best effort: the status line still prints */ }
+    }
+
+    /// <summary>The line drawn here (outside erikterm, or an erikterm too old to draw it): the plain line, or with a [statusline] table its preset.</summary>
+    internal static string DrawLine(UsageInfo? usage, Func<string, string?> env)
+    {
+        if (usage is null) return "";
+        var settings = Prompt.PromptCli.LoadStatusline(null, env);
+        if (!settings.Configured) return FormatLine(usage); // no [statusline] table: the plain line, as always
+        var builder = new Prompt.PromptBuilder(new Prompt.LocalGitSource(Prompt.PromptCli.LocalGitTimeoutMs), env);
+        return builder.Statusline(usage, settings, env("PATH"));
     }
 
     /// <summary>The compact default line: "Opus 5.5 · $0.42 · 38% ctx", for Copilot "gpt-5.4 · ~$0.42 · 38% ctx".</summary>
@@ -81,14 +96,28 @@ internal static class AgentCli
                 DurationMs = (long?)Num(Get(root, "cost", "total_duration_ms")),
                 ApiDurationMs = (long?)Num(Get(root, "cost", "total_api_duration_ms")),
                 Limits = Limits(root),
+                Effort = Effort(root),
             };
             CopilotBilling(root, u);
+            if (Prompt.TranscriptCache.Read(Str(Get(root, "transcript_path"))) is { } cache)
+                (u.CacheHitPercent, u.CacheTtlSeconds, u.CacheAt) = (cache.HitPercent, cache.TtlSeconds, cache.At);
             if (u.ContextPercent is null && u.ContextTokens is { } t && u.ContextSize is > 0)
                 u.ContextPercent = Math.Round(100.0 * t / u.ContextSize.Value, 1);
             if (u.Model is { Length: > 64 }) u.Model = u.Model[..64];
             return u;
         }
         catch (JsonException) { return null; }
+    }
+
+    /// <summary>
+    /// The reasoning effort, where an agent's status line puts it: <c>effort</c> (a string, or an object with <c>level</c>),
+    /// <c>model.effort</c> or <c>reasoning_effort</c>. Null when it isn't there.
+    /// </summary>
+    private static string? Effort(JsonElement root)
+    {
+        string? effort = Str(Get(root, "effort")) ?? Str(Get(root, "effort", "level")) ?? Str(Get(root, "model", "effort"))
+            ?? Str(Get(root, "reasoning_effort")) ?? Str(Get(root, "model", "reasoning_effort"));
+        return effort is { Length: <= 24 } ? effort : null;
     }
 
     /// <summary>Nano AIU in one AI credit, and what one credit costs.</summary>
