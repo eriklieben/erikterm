@@ -11,7 +11,7 @@ namespace ErikTerm.Tests;
 [NotInParallel(Isolation.Processes)]
 public class PtyTests
 {
-    private static Pty.Pty Shell(string script, int columns = 80, int rows = 24) => PtyLeaks.Track(Pty.Pty.Spawn(new PtyOptions
+    private static Pty.Pty Shell(string script, int columns = 80, int rows = 24) => PtyLeaks.Track(() => Pty.Pty.Spawn(new PtyOptions
     {
         Program = "/bin/sh",
         Arguments = ["sh", "-c", script],
@@ -153,7 +153,7 @@ public class PtyTests
     public async Task HeldStartupInputReachesTheChildOnlyAfterItsPrompt()
     {
         // Arrange: what Windows does for every pane (StartupInput), here on a Unix pty, whose echo shows when input arrived.
-        using var pty = PtyLeaks.Track(Pty.Pty.Spawn(new PtyOptions
+        using var pty = PtyLeaks.Track(() => Pty.Pty.Spawn(new PtyOptions
         {
             Program = "/bin/sh",
             Arguments = ["sh", "-c", "sleep 0.3; printf 'ready$ '; read x; echo got-$x"],
@@ -187,7 +187,7 @@ public class PtyTests
     }
 
     /// <summary>A Unix pty that settles resizes the way Windows does for a child on the MSYS2 runtime (ResizeNudge).</summary>
-    private static Pty.Pty NudgedShell(string script, bool msys = true, bool holdStartupInput = false) => PtyLeaks.Track(Pty.Pty.Spawn(new PtyOptions
+    private static Pty.Pty NudgedShell(string script, bool msys = true, bool holdStartupInput = false) => PtyLeaks.Track(() => Pty.Pty.Spawn(new PtyOptions
     {
         Program = "/bin/sh",
         Arguments = ["sh", "-c", script],

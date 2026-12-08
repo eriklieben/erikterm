@@ -22,8 +22,26 @@ internal static class PtyLeaks
     private static readonly ConcurrentDictionary<Pty.Pty, Owner> Open = new(ReferenceEqualityComparer.Instance);
     private static int s_peak, s_peakDevices, s_total;
 
-    /// <summary>Records <paramref name="pty"/> as opened by the running test; returns it.</summary>
-    public static Pty.Pty Track(Pty.Pty pty)
+    /// <summary>
+    /// Opens a pty with <paramref name="spawn"/> and records it as opened by the running test. When no pty can be opened,
+    /// the failure is thrown again with what the tests and the system have open (<see cref="PtyOpenFailure"/>).
+    /// </summary>
+    public static Pty.Pty Track(Func<Pty.Pty> spawn)
+    {
+        Pty.Pty pty;
+        try { pty = spawn(); }
+        catch (Exception ex) when (PtyOpenFailure.Is(ex)) { throw PtyOpenFailure.Explain(ex, OpenNow(), Volatile.Read(ref s_total)); }
+        return Track(pty);
+    }
+
+    /// <summary>The tracked ptys still open.</summary>
+    private static int OpenNow()
+    {
+        try { return Open.Keys.Count(p => !IsDisposed(p)); }
+        catch (Exception) { return -1; } // diagnostics only: never the reason a test fails
+    }
+
+    private static Pty.Pty Track(Pty.Pty pty)
     {
         var test = TestContext.Current;
         Open[pty] = new Owner(test, test is null ? "(outside a test)" : Name(test));

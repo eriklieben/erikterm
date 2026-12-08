@@ -13,7 +13,7 @@ internal static class TestPanes
 {
     public static Pane Spawn(int columns = 40, int rows = 6, string? text = null, int scrollback = 1000, string? workingDirectory = null)
     {
-        var pty = PtyLeaks.Track(Pty.Pty.Spawn(new PtyOptions
+        var pty = PtyLeaks.Track(() => Pty.Pty.Spawn(new PtyOptions
         {
             Program = "/bin/sh",
             Arguments = ["sh", "-c", "exec sleep 60"],

@@ -696,7 +696,7 @@ public class WindowsForegroundProcessTests
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(15);
 
     /// <summary>cmd running ping for a minute: the pane's tree is cmd → PING.EXE.</summary>
-    private static Pty.Pty Ping(string? cwd = null) => PtyLeaks.Track(Pty.Pty.Spawn(new PtyOptions
+    private static Pty.Pty Ping(string? cwd = null) => PtyLeaks.Track(() => Pty.Pty.Spawn(new PtyOptions
     {
         Program = "cmd.exe", Arguments = ["cmd.exe", "/d", "/c", "ping -n 60 127.0.0.1"], WorkingDirectory = cwd,
     }));
@@ -707,7 +707,7 @@ public class WindowsForegroundProcessTests
     public async Task IdleShellIsItsOwnForeground()
     {
         // Arrange
-        using var pty = PtyLeaks.Track(Pty.Pty.Spawn(new PtyOptions { Program = "cmd.exe", Arguments = ["cmd.exe", "/d", "/k"] }));
+        using var pty = PtyLeaks.Track(() => Pty.Pty.Spawn(new PtyOptions { Program = "cmd.exe", Arguments = ["cmd.exe", "/d", "/k"] }));
 
         // Act
         string? name = await Eventually.Value(() => pty.ForegroundProcessName, n => n is not null, Wait);
