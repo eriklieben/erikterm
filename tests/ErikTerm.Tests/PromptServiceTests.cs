@@ -349,7 +349,8 @@ public class PromptServiceTests
         string? a = PromptServer.DefaultSocket(env, "/usr/bin/erikterm");
         string? b = PromptServer.DefaultSocket(env, "/opt/erikterm/erikterm");
         string? again = PromptServer.DefaultSocket(env, "/usr/bin/erikterm");
-        string? tooLong = OperatingSystem.IsWindows() ? null : PromptServer.DefaultSocket(n => n == "XDG_RUNTIME_DIR" ? "/" + new string('x', 120) : null, "/e");
+        // Linux only: macOS uses its per-user temp folder (or /tmp) whatever XDG_RUNTIME_DIR says, so it always has a place.
+        string? tooLong = OperatingSystem.IsLinux() ? PromptServer.DefaultSocket(n => n == "XDG_RUNTIME_DIR" ? "/" + new string('x', 120) : null, "/e") : null;
 
         // Assert
         await Assert.That(a).IsNotEqualTo(b).And.IsEqualTo(again);
@@ -473,13 +474,14 @@ public class PromptServiceTests
         int served = PromptServer.Run(null, "", here, stderr, TimeSpan.FromMilliseconds(30));
         int signalled = PromptServer.Run(Path.Combine(tmp.Path, "s.sock"), null, here, stderr, TimeSpan.FromMilliseconds(30), s => signals = PromptServer.Signals(s));
         int taken = PromptServer.Run(Path.Combine(tmp.Path, "run", "taken.sock"), null, _ => null, stderr, TimeSpan.FromMilliseconds(30));
-        int noPlace = PromptServer.Run(null, null, nowhere, stderr, TimeSpan.FromMilliseconds(30));
+        int noPlace = OperatingSystem.IsLinux() ? PromptServer.Run(null, null, nowhere, stderr, TimeSpan.FromMilliseconds(30)) : 1; // see DefaultSocket's test
         bool started = PromptServer.StartInBackground(Path.Combine(tmp.Path, "run", "new.sock"), null, "/bin/true");
 
         // Assert
         await Assert.That((served, signalled, taken, noPlace)).IsEqualTo((0, 0, 1, 1));
         await Assert.That(signals.Length).IsEqualTo(2);
-        await Assert.That(stderr.ToString()).Contains("no prompt service on").And.Contains("no place for the prompt service's socket");
+        await Assert.That(stderr.ToString()).Contains("no prompt service on");
+        if (OperatingSystem.IsLinux()) await Assert.That(stderr.ToString()).Contains("no place for the prompt service's socket");
         await Assert.That(started).IsTrue();
         await Assert.That(PromptServer.IdleTimeout).IsEqualTo(TimeSpan.FromMinutes(30));
     }
