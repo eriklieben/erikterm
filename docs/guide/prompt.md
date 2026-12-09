@@ -13,12 +13,23 @@ Add one line to your shell's startup file:
 
 | Shell | File | Line |
 |---|---|---|
-| zsh | `~/.zshrc` | `eval "$(erikterm prompt init zsh)"` |
-| bash | `~/.bashrc` | `eval "$(erikterm prompt init bash)"` |
+| zsh | `~/.zshrc` | `source "${XDG_CACHE_HOME:-$HOME/.cache}/erikterm/prompt-init.zsh" 2>/dev/null \|\| eval "$(erikterm prompt init zsh)"` |
+| bash | `~/.bashrc` | `source "${XDG_CACHE_HOME:-$HOME/.cache}/erikterm/prompt-init.bash" 2>/dev/null \|\| eval "$(erikterm prompt init bash)"` |
 | fish | `~/.config/fish/config.fish` | `erikterm prompt init fish \| source` |
-| PowerShell 7 and Windows PowerShell 5.1 | `$PROFILE` | `erikterm prompt init pwsh \| Out-String \| Invoke-Expression` |
+| PowerShell 7 and Windows PowerShell 5.1 | `$PROFILE` | `if ([IO.File]::Exists(($__ErikTermInit = [IO.Path]::Combine([Environment]::GetFolderPath('LocalApplicationData'), 'erikterm', 'prompt-init.ps1')))) { . $__ErikTermInit } else { erikterm prompt init pwsh \| Out-String \| Invoke-Expression }` |
 
-Remove any other line in that file that sets the prompt.
+Remove any other line in that file that sets the prompt. `erikterm prompt --help` prints the same lines.
+
+**The cached script.** `erikterm prompt init` also writes the script it prints to a file:
+
+- zsh and bash: `~/.cache/erikterm/prompt-init.zsh` or `.bash` (`$XDG_CACHE_HOME` when set)
+- PowerShell: `prompt-init.ps1` in the `erikterm` folder of the local application data: `%LOCALAPPDATA%` on Windows,
+  `~/.local/share` (or `$XDG_DATA_HOME`) on Linux, `~/Library/Application Support` on macOS
+
+The setup line loads that file, so a new shell starts without starting erikterm. The file begins with a check of the
+erikterm binary's time and size: after an update it runs `erikterm prompt init` once and writes the file again. A
+change to `[prompt]` in the config needs no new file, because the script only asks for the prompt. The older one-line
+setup (`eval "$(erikterm prompt init zsh)"` and so on) still works; it starts erikterm for every new shell.
 
 erikterm's [shell integration](shell-integration.md) keeps working with it. The prompt is set before the integration
 marks it, so these carry on as before:
@@ -201,7 +212,7 @@ between commands still works.
 | Shell | Transient prompt |
 |---|---|
 | zsh | yes (`zle-line-finish`) |
-| PowerShell | yes (PSReadLine's Enter key) |
+| PowerShell | yes (PSReadLine's Enter key, bound when the prompt script loads: an Enter binding of your own later in `$PROFILE` wins) |
 | fish | from 4.1 (`fish_transient_prompt`) |
 | bash | no: bash can't redraw the prompt without a line editor of its own, such as ble.sh |
 
@@ -308,20 +319,44 @@ marker_color = "blue"
 **Inside erikterm**, the shell asks the running erikterm, which keeps what it found out about each folder and
 repository:
 
-- zsh talks to erikterm's socket itself, without starting a process (about 1 ms a prompt).
-- bash, fish and PowerShell run `erikterm prompt print` (a few ms).
+- zsh and PowerShell 7 talk to erikterm's socket themselves, without starting a process (about 1 ms a prompt).
+- bash, fish and Windows PowerShell 5.1 run `erikterm prompt print` (a few ms).
 
-erikterm answers with what git said last time, then runs git again in the background after the prompt. It runs git at
-most once per repository at a time, so a large repository doesn't slow the prompt down.
+erikterm answers with what git said last time, then runs git again in the background just after the prompt. It runs
+git at most once per repository at a time, so a large repository doesn't slow the prompt down. The same prompt in the
+same state (folder, exit code, width, git's HEAD and index unchanged) is answered with the text it sent before, and
+checked after.
 
 After a command that changed the repository's state (a commit, checkout, `git add`, a fetch), the prompt waits up to
 60 ms for git, so it is current. Whether the Aspire AppHost runs is looked up the same way: in the background, at
-most every 3 seconds, from the process list (nothing is started). Changes to files in the work tree show from the prompt after that. If erikterm doesn't
-answer within 100 ms, the prompt is drawn the other way.
+most every 3 seconds, from the process list (nothing is started). If erikterm doesn't answer within 100 ms, the prompt
+is drawn the other way.
 
-**Outside erikterm**, `erikterm prompt print` does it all itself. It runs `git status --porcelain=v2 --branch
+**Outside erikterm**, the shell asks the **prompt service** instead: `erikterm prompt serve`, one erikterm process per
+user that answers prompts only, with the same caching as erikterm itself.
+
+- It starts by itself: the first prompt that finds none draws the prompt the slow way (`erikterm prompt print`) and
+  starts the service for the prompts after it.
+- Its socket is `prompt-<id>.sock` in erikterm's runtime folder (`$XDG_RUNTIME_DIR/erikterm` on Linux, a folder only
+  you can open). On Linux and macOS it answers only processes of the same user.
+- It follows changes to `[prompt]` in the config file, and leaves after 30 minutes without a prompt.
+- After an update it answers once more and leaves; the next prompt starts the new version.
+- zsh and PowerShell 7 ask it over its socket; bash and fish run `erikterm prompt print`, which asks it.
+
+When the service can't start, `erikterm prompt print` does it all itself. It runs `git status --porcelain=v2 --branch
 --show-stash` and `git diff --numstat HEAD` side by side, for at most 300 ms. Past that it shows only the branch, read
 from `.git/HEAD`.
+
+**Redrawn when git is done.** The prompt shows what git said last time. When git's run for this prompt finishes and
+changes what the prompt shows (a new file, a branch now ahead), the prompt is redrawn in place:
+
+| Shell | Redraw after git |
+|---|---|
+| zsh | yes, also while you type: what you typed stays as it is |
+| PowerShell 7 | yes, from the second prompt of a session and while nothing is typed yet (PSReadLine doesn't redraw a line being edited from an event) |
+| fish, bash, Windows PowerShell 5.1 | no: the next prompt shows it |
+
+The redraw stops as soon as a command starts, so nothing is drawn over its output.
 
 **Either way:**
 

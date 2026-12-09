@@ -147,6 +147,11 @@ internal sealed class PromptQuery
     public bool Raw { get; set; }
     /// <summary>The shell's first prompt: no empty line before it.</summary>
     public bool First { get; set; }
+    /// <summary>
+    /// With <see cref="Raw"/>: keep the connection after the answer and send the prompt again, drawn anew, when the git
+    /// run it started changed it (the shell redraws it); each answer then ends with U+001E (Prompt/PromptService.cs).
+    /// </summary>
+    public bool Redraw { get; set; }
     /// <summary>Where the shell runs (root, ssh, a container), as the shell's side found it; null from an older client.</summary>
     public Prompt.PromptFacts? Facts { get; set; }
 }
@@ -250,6 +255,9 @@ internal sealed class IpcResponse
     /// <summary>Not sent as JSON: a raw prompt reply is written as this text alone, and the connection closed (PromptQuery.Raw).</summary>
     [JsonIgnore]
     public string? RawOutput { get; set; }
+    /// <summary>Not sent as JSON: after <see cref="RawOutput"/>, text to send once this finishes (null: none), then the connection ends.</summary>
+    [JsonIgnore]
+    public Task<string?>? RawFollowUp { get; set; }
     /// <summary>Not sent: the real reply comes later, so the main thread isn't held up. The server cancels it when the client hangs up.</summary>
     [JsonIgnore]
     public TaskCompletionSource<IpcResponse>? Later { get; set; }

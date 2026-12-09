@@ -78,9 +78,10 @@ function global:prompt {
 }
 
 # Output starts: C, with the command line unless the history handler keeps the line out of the history file.
-if (Get-Command Set-PSReadLineOption -ErrorAction Ignore) {
-    $global:__ErikTermState.OriginalHistoryHandler = (Get-PSReadLineOption).AddToHistoryHandler
-    Set-PSReadLineOption -AddToHistoryHandler {
+# PSReadLine: loaded by the console host already (no module search for its commands); its options set on the object itself.
+if (('Microsoft.PowerShell.PSConsoleReadLine' -as [type]) -or (Import-Module PSReadLine -PassThru -ErrorAction Ignore)) {
+    $global:__ErikTermState.OriginalHistoryHandler = [Microsoft.PowerShell.PSConsoleReadLine]::GetOptions().AddToHistoryHandler
+    [Microsoft.PowerShell.PSConsoleReadLine]::GetOptions().AddToHistoryHandler = {
         param([string]$line)
         $s = $global:__ErikTermState
         $result = $true

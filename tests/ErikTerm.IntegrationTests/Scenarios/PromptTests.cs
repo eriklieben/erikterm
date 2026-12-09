@@ -95,6 +95,117 @@ public class PromptTests
         await Checks.CleanExitAsync(run);
     }
 
+    /// <summary>The text as shown in zsh: <see cref="Visible"/> without zsh's %{ %} markers.</summary>
+    private static string ZshVisible(string text) => Visible(text).Replace("%{", "", StringComparison.Ordinal).Replace("%}", "", StringComparison.Ordinal);
+
+    /// <summary>Runs erikterm with <paramref name="env"/> only (no instance), returning its output.</summary>
+    private static async Task<string> RunAsync(Dictionary<string, string> env, params string[] args)
+    {
+        var start = new ProcessStartInfo(AppRun.Executable) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        start.Environment.Clear();
+        foreach (var (k, v) in env) start.Environment[k] = v;
+        foreach (string a in args) start.ArgumentList.Add(a);
+        using var p = Process.Start(start)!;
+        string stdout = await p.StandardOutput.ReadToEndAsync();
+        using var cts = new CancellationTokenSource(30_000);
+        await p.WaitForExitAsync(cts.Token);
+        return stdout;
+    }
+
+    /// <summary>A raw request with redraw, as zsh sends it: the answer up to its end marker, then what follows until the end.</summary>
+    private static async Task<(string Answer, string Then, int Pid)> AskServiceAsync(string socketPath, string cwd)
+    {
+        using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        await socket.ConnectAsync(new UnixDomainSocketEndPoint(socketPath));
+        Span<byte> cred = stackalloc byte[12];
+        int pid = socket.GetRawSocketOption(1 /* SOL_SOCKET */, 17 /* SO_PEERCRED */, cred) >= 4 ? BitConverter.ToInt32(cred) : 0;
+        string json = "{\"command\":\"prompt\",\"shell_prompt\":{\"shell\":\"zsh\",\"raw\":true,\"redraw\":true,\"exit\":0,\"duration_ms\":-1,\"width\":80,\"cwd\":\""
+            + cwd + "\",\"path\":\"/usr/bin\"}}\n";
+        await socket.SendAsync(Encoding.UTF8.GetBytes(json));
+        var received = new MemoryStream();
+        var buffer = new byte[4096];
+        using var cts = new CancellationTokenSource(15_000);
+        int n;
+        while ((n = await socket.ReceiveAsync(buffer, cts.Token)) > 0) received.Write(buffer, 0, n);
+        string all = Encoding.UTF8.GetString(received.ToArray());
+        int end = all.IndexOf('\u001e');
+        return end < 0 ? (all, "", pid) : (all[..end], all[(end + 1)..], pid);
+    }
+
+    [Test]
+    [RunOn(OS.Linux)] // the service's socket in the private runtime folder; SIGTERM to stop it
+    public async Task Outside_erikterm_the_prompt_service_starts_once_answers_again_and_sends_the_redraw()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        // Arrange: no instance; a private home, cache and runtime folder
+        string dir = AppRun.NewDirectory();
+        string project = Path.Combine(dir, "home", "project");
+        GitRepo.Init(project).Write("README.md", "hello\n").Commit("first").Write("new.txt", "x\n");
+        await Task.Delay(1500); // past git's racy window: its status runs leave .git/index alone from then on
+        var env = AppRun.PrivateEnvironment(dir);
+        string runtime = Path.Combine(dir, "run");
+        Directory.CreateDirectory(runtime, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        env["HOME"] = Path.Combine(dir, "home");
+        env["XDG_RUNTIME_DIR"] = runtime;
+        env["XDG_CACHE_HOME"] = Path.Combine(dir, "cache");
+        env["XDG_CONFIG_HOME"] = Path.Combine(dir, "config");
+        File.WriteAllText(Path.Combine(dir, "erikterm.toml"), "[prompt]\npreset = \"plain\"\nsegments = [\"path\", \"git\"]\nglyphs = \"plain\"\n");
+        int pid = 0;
+        try
+        {
+            // Act: the init writes the cached script naming the service's socket; print starts the service
+            await RunAsync(env, "prompt", "init", "zsh");
+            string cached = File.ReadAllText(Path.Combine(dir, "cache", "erikterm", "prompt-init.zsh"));
+            string socket = System.Text.RegularExpressions.Regex.Match(cached, "/[^'\"]*/prompt-[0-9a-f]{8}\\.sock").Value;
+            string printed = await RunAsync(env, "prompt", "print", "--shell", "bash", "--cwd", project, "--width", "80",
+                "--config-file", Path.Combine(dir, "erikterm.toml"), "--serve", socket);
+            var sw = Stopwatch.StartNew();
+            while (!File.Exists(socket) && sw.ElapsedMilliseconds < 10_000) await Task.Delay(50);
+            var first = await AskServiceAsync(socket, project);
+            // until git's runs settle (the first may rewrite .git/index, which counts as a change): the answer sent again as is
+            var previous = first;
+            while (sw.ElapsedMilliseconds < 15_000)
+            {
+                await Task.Delay(300);
+                first = await AskServiceAsync(socket, project);
+                if (ZshVisible(first.Answer).Contains("?1") && first.Answer == previous.Answer && first.Then.Length == 0) break;
+                previous = first;
+            }
+            pid = first.Pid;
+            File.WriteAllText(Path.Combine(project, "more.txt"), "y\n"); // git's next run sees one more
+            var again = await AskServiceAsync(socket, project);
+            var mode = File.GetUnixFileMode(socket);
+
+            // Assert: the service answers in the config's preset; the same prompt is sent again at once, then redrawn
+            await Assert.That(cached).Contains(socket).And.Contains("prompt init zsh");
+            await Assert.That(Visible(printed)).Contains("main");
+            await Assert.That(ZshVisible(first.Answer)).Contains("~/project · main ?1");
+            await Assert.That(again.Answer).IsEqualTo(first.Answer);
+            await Assert.That(ZshVisible(again.Then)).Contains("main ?2");
+            await Assert.That(mode & (UnixFileMode.GroupRead | UnixFileMode.OtherRead | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)).IsEqualTo(UnixFileMode.None);
+            await Assert.That(pid).IsGreaterThan(0);
+
+            // Act: SIGTERM, as on logout: it leaves and takes its socket with it
+            Terminate(pid);
+            pid = 0;
+            sw.Restart();
+            while (File.Exists(socket) && sw.ElapsedMilliseconds < 10_000) await Task.Delay(50);
+
+            // Assert
+            await Assert.That(File.Exists(socket)).IsFalse();
+        }
+        finally
+        {
+            if (pid > 0) Terminate(pid); // the service this test started, nothing else
+        }
+    }
+
+    private static void Terminate(int pid)
+    {
+        using var kill = Process.Start("kill", ["-TERM", pid.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        kill.WaitForExit();
+    }
+
     [Test]
     [RunOn(OS.Linux)] // zsh with zsh/net/socket; the shots go to ERIKTERM_PROMPT_SHOTS when set
     public async Task A_zsh_pane_shows_the_prompt_in_each_preset()

@@ -39,7 +39,7 @@ internal sealed class ControlSocket(Action wake, Func<ErikTerm.Config.Settings>?
             _dir = directory();
             string path = IpcPaths.SocketFor(_dir, Environment.ProcessId);
             var queue = new RequestQueue<IpcRequest, IpcResponse>(wake);
-            var server = new IpcServer(path, r => Handle(queue, r));
+            var server = new IpcServer(path, r => Handle(queue, r), Quick);
             server.Start();
             (_server, _queue, _socket) = (server, queue, path);
             _tmuxShim.Start(_dir);
@@ -61,6 +61,9 @@ internal sealed class ControlSocket(Action wake, Func<ErikTerm.Config.Settings>?
         if (r.Command == "report-usage" && _prompts is not null && r.ShellPrompt is not null && response.Ok) response.Output = _prompts.Statusline(r);
         return response;
     }
+
+    /// <summary>A shell's prompt, answered on the thread that accepted the connection; null for anything else.</summary>
+    private IpcResponse? Quick(IpcRequest r) => r.Command == "prompt" ? _prompts?.Prompt(r) ?? IpcResponse.Failure("no prompt here") : null;
 
     /// <summary>
     /// Hook from the event loop: keeps the last-focused marker current (<paramref name="focused"/>: one of this

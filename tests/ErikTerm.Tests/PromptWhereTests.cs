@@ -263,21 +263,22 @@ public partial class PromptWhereTests
         await Assert.That(outside).DoesNotContain("AppHost");
     }
 
-    // ---- zsh carries the facts ------------------------------------------------------------------------------------------
+    // ---- The hook finds the facts ---------------------------------------------------------------------------------------
 
     [Test]
-    public async Task The_zsh_hook_carries_the_facts_found_at_init()
+    [Arguments("Zsh", "\\\"os\\\":\\\"arch\\\"}")]
+    [Arguments("Pwsh", "'\",\"os\":\"arch\"}'")]
+    public async Task The_hook_finds_the_facts_itself_and_carries_the_system_found_at_init(string shellName, string os)
     {
         // Arrange
-        var facts = new PromptFacts { Ssh = true, User = "e\"r$k", Host = "h", Os = "arch" };
+        var shell = Enum.Parse<PromptShell>(shellName);
 
         // Act
-        string script = PromptInit.Script(PromptShell.Zsh, "/usr/bin/erikterm", twoLines: true, transient: true, facts);
-        string json = PromptInit.FactsJson(facts);
+        string script = PromptInit.Script(shell, "/usr/bin/erikterm", null, "arch");
 
-        // Assert
-        await Assert.That(json).Contains("\"ssh\":true").And.Contains("\"os\":\"arch\"");
-        await Assert.That(script).Contains("\\\"facts\\\":" + PromptInit.ZshDoubleQuoted(json)).And.DoesNotContain("@FACTS@");
+        // Assert: the session's facts (ssh, root, user) come from the shell, so the script is the same in every session
+        await Assert.That(script).Contains(os).And.Contains("SSH_CONNECTION").And.DoesNotContain("@OS@");
         await Assert.That(PromptInit.ZshDoubleQuoted("a\"$`\\")).IsEqualTo("a\\\"\\$\\`\\\\");
+        await Assert.That(PromptInit.JsonString("a\"b")).IsEqualTo("\"a\\\"b\"");
     }
 }

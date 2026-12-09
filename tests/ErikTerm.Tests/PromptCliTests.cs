@@ -106,10 +106,11 @@ public class PromptCliTests
         string[] args = ["print", "--shell", "zsh", "--cwd", "/x", "--exit", "1", "--duration-ms", "-5", "--width", "100", "--local"];
 
         // Act
-        bool ok = PromptCli.ParsePrint(args, Env(tmp), out var query, out bool local, out string? configFile, out string? error);
+        bool ok = PromptCli.ParsePrint(args, Env(tmp), out var print, out string? error);
+        var query = print.Query;
 
         // Assert
-        await Assert.That((ok, local, configFile, error)).IsEqualTo((true, true, (string?)null, (string?)null));
+        await Assert.That((ok, print.Local, print.ConfigFile, print.Service, error)).IsEqualTo((true, true, (string?)null, (string?)null, (string?)null));
         await Assert.That((query.Shell, query.Cwd, query.Exit, query.DurationMs, query.Width)).IsEqualTo(("zsh", "/x", (int?)1, (long?)null, (int?)100));
     }
 

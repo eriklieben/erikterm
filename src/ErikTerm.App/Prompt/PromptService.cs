@@ -4,29 +4,123 @@ using ErikTerm.Config;
 namespace ErikTerm.App.Prompt;
 
 /// <summary>
-/// The running instance's side of <c>erikterm prompt</c>: answers <c>prompt</c> requests on the socket's own thread (not
-/// the main thread, so a busy frame never holds a prompt up), with git from a cache that refreshes in the background
-/// (<see cref="CachedGitSource"/>) and the pull request's checks from the windows' CI tracking (<see cref="PromptCiBoard"/>),
-/// and draws the agent status line for <c>report-usage</c> when the CLI asks.
+/// The answering side of <c>erikterm prompt</c>, in the running instance and in the prompt service outside it
+/// (<see cref="PromptServer"/>): answers <c>prompt</c> requests on the socket's own thread (not the main thread, so a busy
+/// frame never holds a prompt up), with git from a cache that refreshes in the background (<see cref="CachedGitSource"/>)
+/// and the pull request's checks from the windows' CI tracking (<see cref="PromptCiBoard"/>), and draws the agent status
+/// line for <c>report-usage</c> when the CLI asks.
+/// <para>
+/// A raw request with <see cref="PromptQuery.Redraw"/> keeps its connection after the answer: once the git run that answer
+/// started is done, the prompt is drawn again from the cache and sent a second time when it came out different (the shell
+/// redraws the prompt on the screen), else the connection just ends. Each answer then ends with <see cref="AnswerEnd"/>.
+/// </para>
+/// <para>
+/// Such a request for the same prompt as one answered before (the folder, PATH, width, exit status, a duration too short to
+/// show, the same settings, and git's files unchanged: <see cref="GitHead.Stamp"/>) gets that answer at once; the prompt is
+/// then drawn anew in the background and sent again when it came out different. Reading the folder's state costs more than
+/// the rest of the answer, and the prompt after a command that changed nothing is the usual one.
+/// </para>
 /// </summary>
-internal sealed class PromptService(Func<Settings> settings)
+internal sealed class PromptService
 {
     /// <summary>How long a prompt waits for git after .git changed (a commit, checkout, add) before answering without it.</summary>
     public const int GitWaitMs = 60;
 
-    private readonly PromptBuilder _builder = new(new CachedGitSource(GitWaitMs), Environment.GetEnvironmentVariable, PromptCiBoard.Shared);
+    /// <summary>The longest a redraw waits for git; past it the connection ends without one.</summary>
+    public static readonly TimeSpan RedrawWait = TimeSpan.FromSeconds(10);
+
+    /// <summary>After each answer of a redraw request: the shell reads up to it (U+001E, record separator).</summary>
+    public const char AnswerEnd = '\x1e';
+
+    /// <summary>The longest an answer is reused for (it is checked each time, so this only bounds how stale a first look may be).</summary>
+    public static readonly TimeSpan ReuseFor = TimeSpan.FromMinutes(10);
+    internal const int MaxShown = 256;
+
+    /// <summary>An answer as it was sent, with what it was drawn from.</summary>
+    private sealed record Shown(string Text, long GitStamp, PromptSettings Settings, long At);
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Shown> _shown = new(StringComparer.Ordinal);
+    private readonly Func<Settings> _settings;
+    private readonly CachedGitSource _git;
+    private readonly PromptBuilder _builder;
+    /// <summary>Draws from the cache as it is, without starting a git run: the redraw.</summary>
+    private readonly PromptBuilder _again;
+
+    public PromptService(Func<Settings> settings, CachedGitSource? git = null, IPromptCiSource? ci = null)
+    {
+        _settings = settings;
+        _git = git ?? new CachedGitSource(GitWaitMs);
+        ci ??= PromptCiBoard.Shared;
+        _builder = new PromptBuilder(_git, Environment.GetEnvironmentVariable, ci);
+        _again = new PromptBuilder(_git.Peek, Environment.GetEnvironmentVariable, ci);
+    }
 
     public IpcResponse Prompt(IpcRequest r)
     {
         if (r.ShellPrompt is not { Cwd.Length: > 0 } query) return IpcResponse.Failure("prompt needs the shell's folder (cwd)");
-        string text = _builder.Prompt(PromptInput.From(query, DateTime.Now), settings().Prompt);
-        return query.Raw ? new IpcResponse { Ok = true, RawOutput = text } : new IpcResponse { Ok = true, Output = text };
+        var input = PromptInput.From(query, DateTime.Now);
+        var settings = _settings().Prompt;
+        if (!query.Raw) return new IpcResponse { Ok = true, Output = _builder.Prompt(input, settings) };
+        if (!query.Redraw) return new IpcResponse { Ok = true, RawOutput = _builder.Prompt(input, settings) };
+        string key = Key(query, settings);
+        long stamp = GitHead.Find(input.Cwd)?.Stamp ?? 0;
+        if (Reusable(key, settings, stamp) is { } shown)
+            return new IpcResponse { Ok = true, RawOutput = shown.Text + AnswerEnd, RawFollowUp = CheckAsync(input, settings, key, shown) };
+        string text = _builder.Prompt(input, settings);
+        Remember(key, new Shown(text, stamp, settings, Environment.TickCount64));
+        return new IpcResponse { Ok = true, RawOutput = text + AnswerEnd, RawFollowUp = RedrawAsync(input, settings, key, text) };
+    }
+
+    /// <summary>What the answer depends on besides the folder's files: the request (a duration too short to show as none).</summary>
+    private static string Key(PromptQuery q, PromptSettings s)
+    {
+        long ms = q.DurationMs is { } d && d >= s.DurationMinMs ? d : -1;
+        var f = q.Facts ?? new PromptFacts();
+        return string.Join('\u001f', q.Shell, q.Cwd, q.Path, q.Width, q.Exit ?? 0, ms, q.First, f.Elevated, f.Ssh, f.Container, f.Codespaces, f.User, f.Host, f.Os);
+    }
+
+    /// <summary>The answer sent before for <paramref name="key"/>, when it may be sent again (see the class).</summary>
+    private Shown? Reusable(string key, PromptSettings settings, long stamp)
+    {
+        if (!_shown.TryGetValue(key, out var shown)) return null;
+        bool same = ReferenceEquals(shown.Settings, settings) && shown.GitStamp == stamp && !settings.Segments.Contains("time")
+            && Environment.TickCount64 - shown.At < (long)ReuseFor.TotalMilliseconds;
+        return same ? shown : null;
+    }
+
+    private void Remember(string key, Shown shown)
+    {
+        if (_shown.Count >= MaxShown) _shown.Clear();
+        _shown[key] = shown;
+    }
+
+    /// <summary>After a reused answer: the prompt drawn anew (and once more after git), sent when it differs from it.</summary>
+    private async Task<string?> CheckAsync(PromptInput input, PromptSettings settings, string key, Shown shown)
+    {
+        await Task.Delay(2).ConfigureAwait(false); // after the answer is out
+        string text = _builder.Prompt(input, settings);
+        Remember(key, shown with { Text = text, At = Environment.TickCount64 });
+        string? again = await RedrawAsync(input, settings, key, text).ConfigureAwait(false);
+        if (again is not null) return again;
+        return text == shown.Text ? null : text + AnswerEnd;
+    }
+
+    /// <summary>The prompt drawn again once the git run for its folder is done, when that changed it; else null.</summary>
+    private async Task<string?> RedrawAsync(PromptInput input, PromptSettings settings, string key, string shown)
+    {
+        if (GitHead.Find(input.Cwd) is not { } head || _git.Pending(head.Root) is not { } run) return null;
+        try { await run.WaitAsync(RedrawWait).ConfigureAwait(false); }
+        catch (TimeoutException) { return null; } // git hangs: the prompt stays as it is
+        string again = _again.Prompt(input, settings);
+        if (again == shown) return null;
+        if (_shown.TryGetValue(key, out var was)) Remember(key, was with { Text = again, At = Environment.TickCount64 });
+        return again + AnswerEnd;
     }
 
     /// <summary>The status line for a report-usage request that asks for one (it carries a <see cref="PromptQuery"/>).</summary>
     public string? Statusline(IpcRequest r)
     {
         if (r.ShellPrompt is not { } query || r.Usage is not { } usage) return null;
-        return _builder.Statusline(usage, settings().Statusline, query.Path);
+        return _builder.Statusline(usage, _settings().Statusline, query.Path);
     }
 }
