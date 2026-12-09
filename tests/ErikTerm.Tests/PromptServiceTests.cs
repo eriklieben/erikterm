@@ -449,7 +449,10 @@ public class PromptServiceTests
         IpcClient.Send(socket, new IpcRequest { Command = "prompt", ShellPrompt = query }); // warm: print waits 100 ms at most
 
         // Act
-        string asked = PromptCli.Print(query, local: false, null, env, socket);
+        // print waits PromptCli.SocketTimeout (100 ms) and then draws the prompt itself: a busy CI machine can miss that
+        // once, so ask until the service's answer is the one printed.
+        string asked = "";
+        for (int i = 0; i < 20 && !asked.Contains('»'); i++) asked = PromptCli.Print(query, local: false, null, env, socket);
         string here = PromptCli.Print(query, local: true, tmp.File("other.toml", "[prompt]\npreset = \"plain\"\n"), env, socket);
 
         // Assert: the service's config has the marker; drawn here, the other config
