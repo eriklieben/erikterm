@@ -849,13 +849,15 @@ public class PromptConfigTests
         string[] args = ["print", "--shell", "zsh", "--cwd", "/tmp", "--exit", "127", "--duration-ms", "-1", "--width", "120", "--local", "--first"];
 
         // Act
-        bool ok = PromptCli.ParsePrint(args, _ => "/usr/bin", out var q, out bool local, out _, out string? error);
+        bool ok = PromptCli.ParsePrint(args, _ => "/usr/bin", out var print, out string? error);
+        var q = print.Query;
+        bool local = print.Local;
 
         // Assert
         await Assert.That(ok).IsTrue();
         await Assert.That(error).IsNull();
         await Assert.That((q.Shell, q.Cwd, q.Exit, q.DurationMs, q.Width, q.Path, local, q.First)).IsEqualTo(("zsh", "/tmp", 127, (long?)null, 120, "/usr/bin", true, true));
-        await Assert.That(PromptCli.ParsePrint(["print", "--shell", "tcsh"], _ => null, out _, out _, out _, out string? bad)).IsFalse();
+        await Assert.That(PromptCli.ParsePrint(["print", "--shell", "tcsh"], _ => null, out _, out string? bad)).IsFalse();
         await Assert.That(bad).Contains("--shell");
     }
 
@@ -870,7 +872,7 @@ public class PromptConfigTests
         var shell = Enum.Parse<PromptShell>(shellName);
 
         // Act
-        string script = PromptInit.Script(shell, "/opt/it's here/erikterm", twoLines: true);
+        string script = PromptInit.Script(shell, "/opt/it's here/erikterm", "/run/it's/prompt.sock");
 
         // Assert
         await Assert.That(script).Contains(marker);
@@ -881,7 +883,7 @@ public class PromptConfigTests
             _ => @"'/opt/it'\''s here/erikterm'",
         };
         await Assert.That(script).Contains(quoted);
-        await Assert.That(script).DoesNotContain("@EXE@").And.DoesNotContain("@EXTRA@");
+        await Assert.That(script).DoesNotContain("@EXE@").And.DoesNotContain("@SERVICE@").And.DoesNotContain("@OS@");
     }
 
     [Test]
@@ -896,7 +898,7 @@ public class PromptConfigTests
         string file = shell switch { PromptShell.Zsh => "erikterm.zsh", PromptShell.Bash => "erikterm.bash", PromptShell.Fish => "erikterm.fish", _ => "erikterm.ps1" };
 
         // Act
-        string script = PromptInit.Script(shell, "/usr/bin/erikterm", twoLines: true);
+        string script = PromptInit.Script(shell, "/usr/bin/erikterm");
 
         // Assert
         string integration = ShellIntegration.ScriptText(file)!;
@@ -916,7 +918,7 @@ public class PromptConfigTests
         var shell = Enum.Parse<PromptShell>(shellName);
 
         // Act
-        string script = PromptInit.Script(shell, "/usr/bin/erikterm", twoLines: true);
+        string script = PromptInit.Script(shell, "/usr/bin/erikterm");
 
         // Assert
         await Assert.That(script).Contains(hook);
@@ -927,7 +929,7 @@ public class PromptConfigTests
     public async Task Zsh_keeps_the_marks_by_changing_only_the_variable_inside_PS1()
     {
         // Arrange
-        string script = PromptInit.Script(PromptShell.Zsh, "/usr/bin/erikterm", twoLines: true);
+        string script = PromptInit.Script(PromptShell.Zsh, "/usr/bin/erikterm");
 
         // Act
         int finish = script.IndexOf("__erikterm_prompt_line_finish() {", StringComparison.Ordinal);
@@ -940,17 +942,18 @@ public class PromptConfigTests
     }
 
     [Test]
-    public async Task PowerShell_can_leave_the_transient_prompt_off()
+    public async Task PowerShell_binds_Enter_at_load_and_follows_the_prompts_lines_without_the_slow_cmdlets()
     {
         // Arrange
         var shell = PromptShell.Pwsh;
 
         // Act
-        string script = PromptInit.Script(shell, "/usr/bin/erikterm", twoLines: false, transient: false);
+        string script = PromptInit.Script(shell, "/usr/bin/erikterm");
 
-        // Assert
-        await Assert.That(script).Contains("if ($false -and").And.Contains("-ExtraPromptLineCount 0");
-        await Assert.That(script).DoesNotContain("@TRANSIENT@");
+        // Assert: Enter bound where the line is (a binding of your own after it wins); the transient part decides at run time
+        await Assert.That(script).Contains("[Microsoft.PowerShell.PSConsoleReadLine]::SetKeyHandler('Enter'").And.Contains("if ($global:__ErikTermPromptTransient) {");
+        await Assert.That(script).Contains("GetOptions().ExtraPromptLineCount = $extra");
+        await Assert.That(script).DoesNotContain("Get-Command").And.DoesNotContain("Get-PSReadLineOption").And.DoesNotContain("Set-PSReadLineKeyHandler").And.DoesNotContain("Get-Module");
     }
 
     [Test]

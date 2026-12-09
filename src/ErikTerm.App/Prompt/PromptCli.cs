@@ -18,19 +18,22 @@ internal static class PromptCli
     /// <summary>How long git may take outside erikterm; past it only the branch shows.</summary>
     public const int LocalGitTimeoutMs = 300;
 
-    public const string Usage = """
+    public const string Usage = $$"""
         usage: erikterm prompt init zsh|bash|fish|pwsh
-               erikterm prompt print --shell SHELL [--cwd DIR] [--exit N] [--duration-ms N] [--width N] [--first] [--local] [--config-file FILE]
+               erikterm prompt print --shell SHELL [--cwd DIR] [--exit N] [--duration-ms N] [--width N] [--first] [--local]
+                                     [--serve SOCKET] [--config-file FILE]
+               erikterm prompt serve [--socket SOCKET] [--config-file FILE]
 
         A shell prompt drawn by erikterm, in the colours of the terminal's scheme. Add to your shell's startup:
 
-          zsh   (~/.zshrc)        eval "$(erikterm prompt init zsh)"
-          bash  (~/.bashrc)       eval "$(erikterm prompt init bash)"
-          fish  (config.fish)     erikterm prompt init fish | source
-          pwsh  ($PROFILE)        erikterm prompt init pwsh | Out-String | Invoke-Expression
+          zsh   (~/.zshrc)        {{ZshSetup}}
+          bash  (~/.bashrc)       {{BashSetup}}
+          fish  (config.fish)     {{FishSetup}}
+          pwsh  ($PROFILE)        {{PwshSetup}}
 
         The look is set in [prompt] in erikterm.toml (preset, segments, caps, glyphs, [prompt.segment.NAME], ...).
-        Inside erikterm the running instance draws the prompt; elsewhere this command draws it itself.
+        Inside erikterm the running instance draws the prompt; elsewhere a prompt service started on demand
+        (erikterm prompt serve, one per user, gone after 30 minutes without a prompt) or this command itself.
         """;
 
     public static int Run(IReadOnlyList<string> args) =>
@@ -51,38 +54,79 @@ internal static class PromptCli
                     stderr.WriteLine("erikterm prompt: init needs a shell: zsh, bash, fish or pwsh");
                     return 2;
                 }
-                string exe = Environment.ProcessPath ?? "erikterm";
-                var settings = LoadPrompt(null, env);
-                Write(stdout, PromptInit.Script(shell, exe, settings.TwoLines, settings.Transient, PromptFacts.Here(env)));
+                Write(stdout, Init(shell, Environment.ProcessPath ?? "erikterm", env));
                 return 0;
+            case "serve":
+                return Serve(args, env, stderr);
             case "print":
-                if (!ParsePrint(args, env, out var query, out bool local, out string? configFile, out string? error))
+                if (!ParsePrint(args, env, out var print, out string? error))
                 {
                     stderr.WriteLine($"erikterm prompt: {error}");
                     return 2;
                 }
-                Write(stdout, Print(query, local, configFile, env));
+                Write(stdout, Print(print.Query, print.Local, print.ConfigFile, env, print.Service));
                 return 0;
             default:
-                stderr.WriteLine($"erikterm prompt: unknown command '{args[0]}' (init, print)");
+                stderr.WriteLine($"erikterm prompt: unknown command '{args[0]}' (init, print, serve)");
                 return 2;
         }
     }
 
-    /// <summary>The prompt: from the instance over ERIKTERM_SOCKET unless <paramref name="local"/>, else drawn here.</summary>
-    public static string Print(PromptQuery query, bool local, string? configFile, Func<string, string?> env)
+    /// <summary>The setup line for each shell's startup file: the cached init when it is there (<see cref="PromptInitCache"/>), else the init.</summary>
+    public const string ZshSetup = "source \"${XDG_CACHE_HOME:-$HOME/.cache}/erikterm/prompt-init.zsh\" 2>/dev/null || eval \"$(erikterm prompt init zsh)\"";
+    public const string BashSetup = "source \"${XDG_CACHE_HOME:-$HOME/.cache}/erikterm/prompt-init.bash\" 2>/dev/null || eval \"$(erikterm prompt init bash)\"";
+    public const string FishSetup = "erikterm prompt init fish | source";
+    public const string PwshSetup = "if ([IO.File]::Exists(($__ErikTermInit = [IO.Path]::Combine([Environment]::GetFolderPath('LocalApplicationData'), 'erikterm', 'prompt-init.ps1')))) { . $__ErikTermInit } else { erikterm prompt init pwsh | Out-String | Invoke-Expression }";
+
+    /// <summary>The init script for <paramref name="shell"/>, also written to its cache file for the setup line.</summary>
+    internal static string Init(PromptShell shell, string exe, Func<string, string?> env)
     {
-        if (!local && env(IpcPaths.SocketVariable) is { Length: > 0 } socket && File.Exists(socket))
+        string? service = PromptServer.DefaultSocket(env, exe);
+        string script = PromptInit.Script(shell, exe, service, PromptFacts.Here(env).Os ?? "linux");
+        PromptInitCache.Write(shell, exe, script, env);
+        return script;
+    }
+
+    /// <summary><c>prompt serve [--socket PATH] [--config-file FILE]</c>.</summary>
+    private static int Serve(IReadOnlyList<string> args, Func<string, string?> env, TextWriter stderr)
+    {
+        string? socket = null, configFile = null;
+        for (int i = 1; i < args.Count; i += 2)
         {
-            try
+            if (i + 1 >= args.Count) { stderr.WriteLine($"erikterm prompt: {args[i]} needs a value"); return 2; }
+            switch (args[i])
             {
-                var response = IpcClient.Send(socket, new IpcRequest { Command = "prompt", ShellPrompt = query }, SocketTimeout);
-                if (response is { Ok: true, Output: { } output }) return output;
+                case "--socket": socket = args[i + 1]; break;
+                case "--config-file": configFile = args[i + 1]; break;
+                default: stderr.WriteLine($"erikterm prompt: unknown option {args[i]}"); return 2;
             }
-            catch (Exception ex) when (ex is SocketException or IOException or TimeoutException or UnauthorizedAccessException) { /* drawn here instead */ }
         }
+        return PromptServer.Serve(socket, configFile, env, stderr);
+    }
+
+    /// <summary>
+    /// The prompt: from the instance over ERIKTERM_SOCKET, else from the prompt service on <paramref name="serve"/> (started
+    /// when it doesn't answer, for the next prompts), else drawn here. <paramref name="local"/>: not asked (the shell just
+    /// did), drawn here.
+    /// </summary>
+    public static string Print(PromptQuery query, bool local, string? configFile, Func<string, string?> env, string? serve = null)
+    {
+        if (!local && (Ask(env(IpcPaths.SocketVariable), query) ?? Ask(serve, query)) is { } answer) return answer;
+        if (serve is { Length: > 0 }) PromptServer.StartInBackground(serve, configFile);
         var builder = new PromptBuilder(new LocalGitSource(LocalGitTimeoutMs), env);
         return builder.Prompt(PromptInput.From(query, DateTime.Now), LoadPrompt(configFile, env));
+    }
+
+    /// <summary>The prompt from the socket at <paramref name="socket"/>, or null (none there, no answer in time).</summary>
+    private static string? Ask(string? socket, PromptQuery query)
+    {
+        if (socket is not { Length: > 0 } || !File.Exists(socket)) return null;
+        try
+        {
+            var response = IpcClient.Send(socket, new IpcRequest { Command = "prompt", ShellPrompt = query }, SocketTimeout);
+            return response is { Ok: true, Output: { } output } ? output : null;
+        }
+        catch (Exception ex) when (ex is SocketException or IOException or TimeoutException or UnauthorizedAccessException) { return null; }
     }
 
     /// <summary>
@@ -96,10 +140,16 @@ internal static class PromptCli
     public static StatuslineSettings LoadStatusline(string? configFile, Func<string, string?> env) =>
         ReadTable(configFile, env, PromptConfig.StatuslineKey) is { } value ? PromptConfig.ReadStatusline(value, _ => { }) : new StatuslineSettings();
 
+    /// <summary>The config file the prompt reads: --config-file, $ERIKTERM_CONFIG_FILE, or the usual place.</summary>
+    internal static string ConfigPath(string? configFile, Func<string, string?> env)
+    {
+        if (configFile is { Length: > 0 } f) return SettingsLoader.ExpandHome(f);
+        return env("ERIKTERM_CONFIG_FILE") is { Length: > 0 } e ? SettingsLoader.ExpandHome(e) : SettingsLoader.DefaultPath();
+    }
+
     private static object? ReadTable(string? configFile, Func<string, string?> env, string key)
     {
-        string? chosen = configFile is { Length: > 0 } ? configFile : env("ERIKTERM_CONFIG_FILE");
-        string path = chosen is { Length: > 0 } ? SettingsLoader.ExpandHome(chosen) : SettingsLoader.DefaultPath();
+        string path = ConfigPath(configFile, env);
         try
         {
             if (!File.Exists(path)) return null;
@@ -110,20 +160,30 @@ internal static class PromptCli
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TomlException) { return null; }
     }
 
-    internal static bool ParsePrint(IReadOnlyList<string> args, Func<string, string?> env, out PromptQuery query, out bool local, out string? configFile, out string? error)
+    /// <summary>What <c>prompt print</c> was asked: the query, and how to answer it.</summary>
+    internal sealed class PrintOptions
     {
-        query = new PromptQuery { Path = env("PATH"), Facts = PromptFacts.Here(env) };
-        local = false;
-        configFile = null;
+        public PromptQuery Query { get; init; } = new();
+        public bool Local { get; set; }
+        public string? ConfigFile { get; set; }
+        /// <summary>--serve: the prompt service's socket, asked and started when it isn't there.</summary>
+        public string? Service { get; set; }
+    }
+
+    internal static bool ParsePrint(IReadOnlyList<string> args, Func<string, string?> env, out PrintOptions print, out string? error)
+    {
+        print = new PrintOptions { Query = new PromptQuery { Path = env("PATH"), Facts = PromptFacts.Here(env) } };
+        var query = print.Query;
         error = null;
         int i = 1;
         while (i < args.Count)
         {
             string arg = args[i++];
-            if (arg == "--local") local = true;
+            if (arg == "--local") print.Local = true;
             else if (arg == "--first") query.First = true;
             else if (i >= args.Count) error = $"{arg} needs a value";
-            else if (arg == "--config-file") configFile = args[i++];
+            else if (arg == "--config-file") print.ConfigFile = args[i++];
+            else if (arg == "--serve") print.Service = args[i++];
             else error = Option(query, arg, args[i++]);
             if (error is not null) return false;
         }

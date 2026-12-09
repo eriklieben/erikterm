@@ -6,7 +6,8 @@ namespace ErikTerm.Tests;
 /// <summary>A scratch folder, removed afterwards.</summary>
 internal sealed class PromptTempDir : IDisposable
 {
-    public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "et-prompt-" + Guid.NewGuid().ToString("N"));
+    // Short: tests put Unix sockets in here, and macOS's temp folder alone is about 50 bytes of the 103 a socket path may have.
+    public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "etp-" + Guid.NewGuid().ToString("N")[..12]);
 
     public PromptTempDir() => Directory.CreateDirectory(Path);
 

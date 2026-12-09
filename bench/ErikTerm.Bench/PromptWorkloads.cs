@@ -9,8 +9,9 @@ namespace ErikTerm.Bench;
 /// <summary>
 /// The shell prompt and the agent status line: drawing a fixed set of segments in each preset (no file or git access),
 /// reading the git facts and the .NET and Node.js state of a folder (warm caches), a prompt request answered by the
-/// running instance (git from its cache), the status line from an agent's JSON, and a whole prompt drawn outside erikterm
-/// (git run each time). Figures are per call: the median time of several rounds and the bytes allocated.
+/// running instance (git from its cache), the same prompt again (the answer reused), a round trip to the prompt service over
+/// its socket the way zsh asks, the status line from an agent's JSON, and a whole prompt drawn outside erikterm (git run each
+/// time). Figures are per call: the median time of several rounds and the bytes allocated.
 /// </summary>
 internal static class PromptWorkloads
 {
@@ -64,6 +65,8 @@ internal static class PromptWorkloads
         new("detect", ".NET SDK, target, restore; node version, install (warm caches)", Detect),
         new("where", "where the shell runs (facts from env and files), then the context path, aspire, elevated, session, shell", Where),
         new("prompt-warm", "a prompt request answered by the instance, git from its cache", PromptWarm),
+        new("prompt-again", "the same prompt again with redraw: the answer sent before, checked after", PromptAgain),
+        new("service-trip", "the prompt service over its socket as zsh asks: connect, request, answer, hang up", ServiceTrip),
         new("statusline", "the status line's JSON parsed and drawn in the full preset", Statusline),
         new("print-local", "a whole prompt drawn outside erikterm (git status run each time)", PrintLocal),
     ];
@@ -153,6 +156,50 @@ internal static class PromptWorkloads
         while (until.ElapsedMilliseconds < 3000 && !(service.Prompt(request).Output ?? "").Contains('')) Thread.Sleep(20);
         Thread.Sleep(300); // the status run after the branch
         return () => service.Prompt(request);
+    }
+
+    /// <summary>A shell's raw request with redraw, as the zsh and PowerShell hooks send it, for this checkout.</summary>
+    private static IpcRequest RawRequest() => new()
+    {
+        Command = "prompt",
+        ShellPrompt = new PromptQuery { Shell = "zsh", Cwd = Environment.CurrentDirectory, Width = 120, Raw = true, Redraw = true, Path = Environment.GetEnvironmentVariable("PATH") },
+    };
+
+    /// <summary>The same request again and again: the answer from before, the check after it left to the thread pool.</summary>
+    private static Action PromptAgain()
+    {
+        var settings = new Settings();
+        var service = new PromptService(() => settings);
+        var request = RawRequest();
+        service.Prompt(request).RawFollowUp?.Wait(3000);
+        return () => service.Prompt(request);
+    }
+
+    /// <summary>
+    /// The prompt service on a socket of its own in a private folder, asked the way zsh asks (one connection a prompt, the
+    /// answer read up to its end marker, then closed: the redraw is not waited for).
+    /// </summary>
+    private static Action ServiceTrip()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "erikterm-bench-service-" + Environment.ProcessId);
+        string socket = Path.Combine(dir, "prompt.sock");
+        var server = new PromptServer(socket, null, Environment.GetEnvironmentVariable);
+        server.Start();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { server.Dispose(); try { Directory.Delete(dir, true); } catch (IOException) { /* left */ } };
+        byte[] request = System.Text.Encoding.UTF8.GetBytes(IpcJson.Encode(RawRequest()) + "\n");
+        var endpoint = new System.Net.Sockets.UnixDomainSocketEndPoint(socket);
+        var buffer = new byte[8192];
+        void Trip()
+        {
+            using var client = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.Unix, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Unspecified);
+            client.Connect(endpoint);
+            client.Send(request);
+            int n;
+            while ((n = client.Receive(buffer)) > 0 && buffer[n - 1] != 0x1e) { /* the answer ends with U+001E */ }
+        }
+        var until = Stopwatch.StartNew();
+        while (until.ElapsedMilliseconds < 1000) Trip(); // git's background run fills the cache
+        return Trip;
     }
 
     private static Action Statusline()

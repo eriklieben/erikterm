@@ -230,6 +230,8 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
     }
 
     private const int MaxRepos = 64;
+    /// <summary>How long a background run that nobody waits for waits before it starts (see <see cref="RunLater"/>).</summary>
+    internal const int StartDelayMs = 3;
     private readonly ConcurrentDictionary<string, Entry> _repos = new(StringComparer.Ordinal);
     private readonly Func<GitHead, int, GitPromptInfo?> _run = run ?? PromptGit.Run;
 
@@ -242,10 +244,34 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
         {
             e.UsedAt = Environment.TickCount64;
             current = e.Info is not null && e.InfoStamp == head.Stamp;
-            running = Refresh(e, head);
+            running = Refresh(e, head, current ? StartDelayMs : 0);
         }
         if (!current) running.Wait(waitMs);
         Prune();
+        return Cached(e, head);
+    }
+
+    /// <summary>
+    /// The run for <paramref name="root"/> still going (started by the last <see cref="Get"/>), or null when none is: what a
+    /// prompt that wants to be redrawn once git has spoken waits for.
+    /// </summary>
+    public Task? Pending(string root) =>
+        _repos.TryGetValue(root, out var e) && e.Running is { IsCompleted: false } running ? running : null;
+
+    /// <summary>What <see cref="Get"/> would answer from the cache right now, without starting a run or waiting for one.</summary>
+    public IGitSource Peek => _peek ??= new PeekSource(this);
+
+    private IGitSource? _peek;
+
+    private sealed class PeekSource(CachedGitSource owner) : IGitSource
+    {
+        public GitPromptInfo? Get(GitHead head) =>
+            owner._repos.TryGetValue(head.Root, out var e) ? Cached(e, head) : GitPromptInfo.BranchOnly(head);
+    }
+
+    /// <summary>The entry's answer for <paramref name="head"/>: only the branch while git hasn't spoken, or for another branch since.</summary>
+    private static GitPromptInfo Cached(Entry e, GitHead head)
+    {
         lock (e)
         {
             if (e.Info is null) return GitPromptInfo.BranchOnly(head);
@@ -255,14 +281,24 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
     }
 
     /// <summary>Starts a run unless one is going (then asks it to go once more); the run to wait for. Called under the entry's lock.</summary>
-    private Task Refresh(Entry e, GitHead head)
+    private Task Refresh(Entry e, GitHead head, int delayMs)
     {
         if (e.Running is { IsCompleted: false } busy)
         {
             e.Again = true;
             return busy;
         }
-        return e.Running = Task.Run(() => RunLoop(e, head));
+        return e.Running = delayMs > 0 ? RunLater(e, head, delayMs) : Task.Run(() => RunLoop(e, head));
+    }
+
+    /// <summary>
+    /// A run that isn't waited for starts a moment later: starting git (fork) right while the prompt is answered holds the
+    /// answer up.
+    /// </summary>
+    private async Task RunLater(Entry e, GitHead head, int delayMs)
+    {
+        await Task.Delay(delayMs).ConfigureAwait(false);
+        RunLoop(e, head);
     }
 
     private void RunLoop(Entry e, GitHead head)
