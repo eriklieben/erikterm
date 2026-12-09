@@ -475,7 +475,8 @@ public class PromptServiceTests
         int signalled = PromptServer.Run(Path.Combine(tmp.Path, "s.sock"), null, here, stderr, TimeSpan.FromMilliseconds(30), s => signals = PromptServer.Signals(s));
         int taken = PromptServer.Run(Path.Combine(tmp.Path, "run", "taken.sock"), null, _ => null, stderr, TimeSpan.FromMilliseconds(30));
         int noPlace = OperatingSystem.IsLinux() ? PromptServer.Run(null, null, nowhere, stderr, TimeSpan.FromMilliseconds(30)) : 1; // see DefaultSocket's test
-        bool started = PromptServer.StartInBackground(Path.Combine(tmp.Path, "run", "new.sock"), null, "/bin/true");
+        string trueExe = File.Exists("/bin/true") ? "/bin/true" : "/usr/bin/true"; // macOS has only the latter
+        bool started = PromptServer.StartInBackground(Path.Combine(tmp.Path, "run", "new.sock"), null, trueExe);
 
         // Assert
         await Assert.That((served, signalled, taken, noPlace)).IsEqualTo((0, 0, 1, 1));
