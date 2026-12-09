@@ -95,6 +95,9 @@ Programs can show images inline with the kitty graphics protocol, iTerm2 images 
   its own folder, variables and colors.
 - **Shell integration:** jump between prompts, see which commands failed, and click file paths to open them in Neovim
   at the right line.
+- **Shell prompt:** `erikterm prompt` gives zsh, bash, fish and PowerShell a fast prompt in your scheme's colours,
+  with git, .NET and Node.js, in erikterm and in any other terminal. One line in `~/.zshrc` or `$PROFILE` sets it up:
+  see [Shell prompt](docs/guide/prompt.md#setting-it-up).
 - **Developer tools:** the git branch and status of every pane, and GitHub pull request and CI status, right in the
   tab bar. `erikterm devcontainer` opens a shell in a dev container (docker or podman), and splits follow it there.
 - **Rendering:** HarfBuzz shaping with ligatures, colour emoji, and box drawing that fills the cell at any line height.

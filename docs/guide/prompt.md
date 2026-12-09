@@ -20,6 +20,68 @@ Add one line to your shell's startup file:
 
 Remove any other line in that file that sets the prompt. `erikterm prompt --help` prints the same lines.
 
+### zsh, step by step
+
+1. Open `~/.zshrc` in an editor (it's in your home folder; create it if it isn't there):
+
+   ```sh
+   nvim ~/.zshrc
+   ```
+
+2. Remove or comment out any other line that sets the prompt (a `PROMPT=` or `PS1=` line, or a theme a plugin
+   manager loads).
+3. Add this line at the end, after any plugin manager, so nothing sets the prompt again after it:
+
+   ```sh
+   source "${XDG_CACHE_HOME:-$HOME/.cache}/erikterm/prompt-init.zsh" 2>/dev/null || eval "$(erikterm prompt init zsh)"
+   ```
+
+4. Save, and open a new tab, or reload in the current one:
+
+   ```sh
+   exec zsh
+   ```
+
+The first shell runs `erikterm prompt init zsh` and writes the cached script; every shell after that loads the file.
+`erikterm` has to be on your `PATH` (the packages put it there).
+
+### PowerShell, step by step
+
+The same steps work for PowerShell 7 (`pwsh`) and Windows PowerShell 5.1, on Windows, Linux and macOS. Each has its own
+profile file, so repeat them in each one you use.
+
+1. Create the profile file if it doesn't exist yet, and open it:
+
+   ```powershell
+   if (-not (Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force | Out-Null }
+   notepad $PROFILE
+   ```
+
+   `$PROFILE` is the path of the file, for example `Documents\PowerShell\Microsoft.PowerShell_profile.ps1` on Windows
+   or `~/.config/powershell/Microsoft.PowerShell_profile.ps1` on Linux and macOS. Use any editor instead of `notepad`.
+2. Remove or comment out any other line that sets the prompt (a `function prompt`, or a line that loads a prompt
+   theme).
+3. Add this line at the end:
+
+   ```powershell
+   if ([IO.File]::Exists(($__ErikTermInit = [IO.Path]::Combine([Environment]::GetFolderPath('LocalApplicationData'), 'erikterm', 'prompt-init.ps1')))) { . $__ErikTermInit } else { erikterm prompt init pwsh | Out-String | Invoke-Expression }
+   ```
+
+4. Save, and open a new tab, or reload in the current one:
+
+   ```powershell
+   . $PROFILE
+   ```
+
+**If Windows refuses to run the profile** ("running scripts is disabled on this system"), allow your own scripts once:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+**To undo it** in either shell, remove the line from the file and open a new shell. Delete the cached script too if you
+like (paths below); the prompt service, if one is running, stops by itself after 30 minutes.
+
 **The cached script.** `erikterm prompt init` also writes the script it prints to a file:
 
 - zsh and bash: `~/.cache/erikterm/prompt-init.zsh` or `.bash` (`$XDG_CACHE_HOME` when set)
