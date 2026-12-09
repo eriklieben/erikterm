@@ -10,7 +10,7 @@ namespace ErikTerm.App.Ipc;
 /// <see cref="RequestQueue{TRequest,TResponse}"/> so it runs on the main thread). The socket file is
 /// created 0600 (in a 0700 directory) and removed on <see cref="Dispose"/>.
 /// <para>
-/// A few threads wait in a blocking accept and read a connection's first request themselves: one that
+/// A few accept loops read a connection's first request themselves: one that
 /// <paramref name="quick"/> answers (a shell's prompt) is answered right there, without handing the
 /// connection from thread to thread, which costs more than drawing the prompt; anything else goes on
 /// the usual way.
@@ -21,8 +21,8 @@ namespace ErikTerm.App.Ipc;
 internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>> handler, Func<IpcRequest, IpcResponse?>? quick = null,
     bool sameUserOnly = false) : IDisposable
 {
-    /// <summary>Threads waiting in accept: prompts of several shells at once each get one.</summary>
-    private const int AcceptThreads = 3;
+    /// <summary>Accept loops: prompts of several shells at once each get one.</summary>
+    private const int AcceptLoops = 3;
     /// <summary>The longest the accepting thread waits for a first request before handing the connection on.</summary>
     private const int FirstLineWaitMs = 500;
 
@@ -56,20 +56,22 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
         }
         _listener = listener;
         var token = _stop.Token; // taken here: the loops may first run after Dispose
-        for (int i = 0; i < AcceptThreads; i++)
-            new Thread(() => AcceptLoop(listener, token)) { IsBackground = true, Name = "erikterm ipc accept" }.Start();
+        // AcceptAsync, not a blocking Accept: on macOS closing the listener doesn't wake a thread blocked in accept,
+        // so Dispose (and with it erikterm's exit) would wait forever.
+        for (int i = 0; i < AcceptLoops; i++)
+            _ = Task.Run(() => AcceptLoop(listener, token), CancellationToken.None);
     }
 
-    private void AcceptLoop(Socket listener, CancellationToken token)
+    private async Task AcceptLoop(Socket listener, CancellationToken token)
     {
         while (!token.IsCancellationRequested)
         {
             Socket client;
             try
             {
-                client = listener.Accept();
+                client = await listener.AcceptAsync(token).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is ObjectDisposedException or SocketException or InvalidOperationException)
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or SocketException or InvalidOperationException)
             {
                 return;
             }
