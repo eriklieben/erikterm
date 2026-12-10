@@ -33,15 +33,24 @@ internal static class ToolRunner
         {
             try
             {
-                string candidate = Path.Combine(dir, name);
-                if (windows && File.Exists(candidate + ".exe")) return candidate + ".exe"; // before a same-named script CreateProcess can't start
-                if (windows && AzurePython(candidate + ".cmd") is not null) return candidate + ".cmd"; // before az's bash script for Git Bash
-                if (File.Exists(candidate) && (windows || (File.GetUnixFileMode(candidate) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0))
-                    return candidate;
+                if (InDirectory(Path.Combine(dir, name), windows) is { } found) return found;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { /* an unreadable PATH entry: try the next directory */ }
         }
         return null;
+    }
+
+    /// <summary>The program <paramref name="candidate"/> (a PATH directory plus the name) names, or null when there is none.</summary>
+    private static string? InDirectory(string candidate, bool windows)
+    {
+        if (windows)
+        {
+            if (File.Exists(candidate + ".exe")) return candidate + ".exe"; // before a same-named script CreateProcess can't start
+            if (AzurePython(candidate + ".cmd") is not null) return candidate + ".cmd"; // before az's bash script for Git Bash
+            return File.Exists(candidate) ? candidate : null;
+        }
+        const UnixFileMode Executable = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+        return File.Exists(candidate) && (File.GetUnixFileMode(candidate) & Executable) != 0 ? candidate : null;
     }
 
     /// <summary>
