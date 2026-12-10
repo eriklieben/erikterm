@@ -24,21 +24,65 @@ internal static class ToolRunner
 
     public static bool Has(string name) => Find(name) is not null;
 
-    internal static string? Search(string name, string? pathVar)
+    internal static string? Search(string name, string? pathVar) => Search(name, pathVar, OperatingSystem.IsWindows());
+
+    internal static string? Search(string name, string? pathVar, bool windows)
     {
         if (name.Contains('/')) return File.Exists(name) ? name : null;
         foreach (var dir in (pathVar ?? "/usr/local/bin:/usr/bin:/bin").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
             try
             {
-                string candidate = Path.Combine(dir, name);
-                if (OperatingSystem.IsWindows() && File.Exists(candidate + ".exe")) return candidate + ".exe"; // before a same-named script CreateProcess can't start
-                if (File.Exists(candidate) && (OperatingSystem.IsWindows() || (File.GetUnixFileMode(candidate) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0))
-                    return candidate;
+                if (InDirectory(Path.Combine(dir, name), windows) is { } found) return found;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { /* an unreadable PATH entry: try the next directory */ }
         }
         return null;
+    }
+
+    /// <summary>The program <paramref name="candidate"/> (a PATH directory plus the name) names, or null when there is none.</summary>
+    private static string? InDirectory(string candidate, bool windows)
+    {
+        if (windows)
+        {
+            if (File.Exists(candidate + ".exe")) return candidate + ".exe"; // before a same-named script CreateProcess can't start
+            if (AzurePython(candidate + ".cmd") is not null) return candidate + ".cmd"; // before az's bash script for Git Bash
+            return File.Exists(candidate) ? candidate : null;
+        }
+        const UnixFileMode Executable = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+        return File.Exists(candidate) && (File.GetUnixFileMode(candidate) & Executable) != 0 ? candidate : null;
+    }
+
+    /// <summary>
+    /// The Python the Azure CLI's Windows launcher (<c>CLI2\wbin\az.cmd</c>) starts, or null when
+    /// <paramref name="program"/> isn't that launcher. Windows has no az.exe: wbin holds az.cmd and a bash script named
+    /// az for Git Bash, which CreateProcess can't start. erikterm starts the Python itself, as az.cmd does
+    /// (<c>..\python.exe -IBm azure.cli</c>), because through cmd.exe the arguments (a WIQL query with quotes and
+    /// brackets) would be parsed again by cmd's own rules.
+    /// </summary>
+    internal static string? AzurePython(string program)
+    {
+        if (!string.Equals(Path.GetFileName(program), "az.cmd", StringComparison.OrdinalIgnoreCase) || !File.Exists(program)) return null;
+        string? dir = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(program)));
+        string? python = dir is null ? null : Path.Combine(dir, "python.exe");
+        return python is not null && File.Exists(python) ? python : null;
+    }
+
+    /// <summary>The arguments az.cmd gives its Python before the user's.</summary>
+    internal static readonly string[] AzurePythonArgs = ["-IBm", "azure.cli"];
+
+    /// <summary>What to start for <paramref name="program"/>: itself, or for the Azure CLI's launcher its Python.</summary>
+    internal static ProcessStartInfo StartInfo(string program, IReadOnlyList<string> argv)
+    {
+        string? python = AzurePython(program);
+        var psi = new ProcessStartInfo(python ?? program) { UseShellExecute = false };
+        if (python is not null)
+        {
+            foreach (string a in AzurePythonArgs) psi.ArgumentList.Add(a);
+            if (Environment.GetEnvironmentVariable("AZ_INSTALLER") is null) psi.Environment["AZ_INSTALLER"] = "MSI"; // as az.cmd sets it
+        }
+        for (int i = 1; i < argv.Count; i++) psi.ArgumentList.Add(argv[i]);
+        return psi;
     }
 
     /// <summary>Quiet, non-interactive, no locks taken behind the user's back.</summary>
@@ -86,17 +130,13 @@ internal static class ToolRunner
     /// <summary>Redirected, windowless and with <see cref="QuietEnvironment"/>; the arguments after the program, in <paramref name="cwd"/> when it exists.</summary>
     private static ProcessStartInfo QuietStartInfo(string program, IReadOnlyList<string> argv, string? cwd, bool optionalLocks)
     {
-        var psi = new ProcessStartInfo(program)
-        {
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-            CreateNoWindow = true,
-        };
-        for (int i = 1; i < argv.Count; i++) psi.ArgumentList.Add(argv[i]);
+        var psi = StartInfo(program, argv);
+        psi.RedirectStandardInput = true;
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError = true;
+        psi.StandardOutputEncoding = Encoding.UTF8;
+        psi.StandardErrorEncoding = Encoding.UTF8;
+        psi.CreateNoWindow = true;
         if (cwd is not null && Directory.Exists(cwd)) psi.WorkingDirectory = cwd;
         foreach (var (k, v) in QuietEnvironment) psi.Environment[k] = v;
         if (optionalLocks) psi.Environment.Remove("GIT_OPTIONAL_LOCKS");
@@ -135,8 +175,7 @@ internal static class ToolRunner
         try
         {
             if (ProgramPath(argv[0]) is not { } program) return $"{argv[0]}: not found";
-            var psi = new ProcessStartInfo(program) { UseShellExecute = false };
-            for (int i = 1; i < argv.Count; i++) psi.ArgumentList.Add(argv[i]);
+            var psi = StartInfo(program, argv);
             if (cwd is not null && Directory.Exists(cwd)) psi.WorkingDirectory = cwd;
             Process.Start(psi)?.Dispose();
             return null;
