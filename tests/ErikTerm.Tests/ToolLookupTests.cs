@@ -66,6 +66,76 @@ public class ToolLookupTests
         await Assert.That(result.StartError).IsEqualTo($"{argv[0]} isn't on PATH");
     }
 
+    /// <summary>The Azure CLI's Windows layout: CLI2\python.exe, and in CLI2\wbin az.cmd beside a bash script named az.</summary>
+    private (string Wbin, string Python) PlaceFakeAzureCli(bool withPython = true)
+    {
+        string cli = Path.Combine(_dir, "CLI2"), wbin = Path.Combine(cli, "wbin");
+        Directory.CreateDirectory(wbin);
+        File.WriteAllText(Path.Combine(wbin, "az"), "#!/usr/bin/env bash\n");
+        File.WriteAllText(Path.Combine(wbin, "az.cmd"), "@echo off\n");
+        string python = Path.Combine(cli, "python.exe");
+        if (withPython) File.WriteAllText(python, "");
+        return (wbin, python);
+    }
+
+    [Test]
+    public async Task OnWindowsAzIsFoundAsItsLauncherNotTheBashScriptBesideIt()
+    {
+        // Arrange
+        var (wbin, _) = PlaceFakeAzureCli();
+
+        // Act
+        string? found = ToolRunner.Search("az", wbin, windows: true);
+
+        // Assert
+        await Assert.That(found).IsEqualTo(Path.Combine(wbin, "az.cmd"));
+    }
+
+    [Test]
+    public async Task AzIsStartedThroughItsOwnPythonWithTheArgumentsUntouched()
+    {
+        // Arrange
+        var (wbin, python) = PlaceFakeAzureCli();
+        const string wiql = "SELECT [System.Id] FROM workitems WHERE [System.State] NOT IN ('Closed', 'Done') AND [System.Title] CONTAINS '50% & up ^!'";
+
+        // Act
+        var psi = ToolRunner.StartInfo(Path.Combine(wbin, "az.cmd"), ["az", "boards", "query", "--wiql", wiql]);
+
+        // Assert
+        await Assert.That(psi.FileName).IsEqualTo(python);
+        await Assert.That(psi.ArgumentList.ToArray()).IsEquivalentTo(["-IBm", "azure.cli", "boards", "query", "--wiql", wiql], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task AnAzCmdWithoutThePythonBesideItIsStartedAsItIs()
+    {
+        // Arrange
+        var (wbin, _) = PlaceFakeAzureCli(withPython: false);
+        string azCmd = Path.Combine(wbin, "az.cmd");
+
+        // Act
+        var psi = ToolRunner.StartInfo(azCmd, ["az", "version"]);
+
+        // Assert
+        await Assert.That(ToolRunner.AzurePython(azCmd)).IsNull();
+        await Assert.That(psi.FileName).IsEqualTo(azCmd);
+        await Assert.That(psi.ArgumentList.ToArray()).IsEquivalentTo(["version"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task OtherToolsAreStartedByTheirOwnPath()
+    {
+        // Arrange
+        string git = PlaceFakeGit();
+
+        // Act
+        var psi = ToolRunner.StartInfo(git, ["git", "status"]);
+
+        // Assert
+        await Assert.That(psi.FileName).IsEqualTo(git);
+        await Assert.That(psi.ArgumentList.ToArray()).IsEquivalentTo(["status"], CollectionOrdering.Matching);
+    }
+
     [Test]
     public async Task DisposingAnIpcServerTwiceIsHarmless()
     {
