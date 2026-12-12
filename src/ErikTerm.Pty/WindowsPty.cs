@@ -119,19 +119,12 @@ internal sealed unsafe class WindowsPty : IPtyBackend
         string? path = null;
         foreach (var (k, v) in env)
             if (string.Equals(k, "PATH", StringComparison.OrdinalIgnoreCase)) { path = v; break; }
-        string application = ResolveProgram(options.Program, path)
+        // An npm .cmd shim runs its node.exe directly; another .bat / .cmd, and erikterm itself (a GUI-subsystem program:
+        // its terminal tools need cmd's console), start through cmd.exe, which parses the command line by its own rules.
+        var (application, commandLine) = WindowsCommandLine.Launch(options.Program, argv, SearchDirectories(path), File.Exists,
+                shim => NpmShim.Resolve(shim, File.Exists, name => ResolveProgram(name, path)),
+                Path.Combine(System.Environment.SystemDirectory, "cmd.exe"), IsThisExecutable)
             ?? throw new FileNotFoundException($"CreateProcess('{options.Program}') failed: program not found", options.Program);
-        // A .bat / .cmd, and erikterm itself (a GUI-subsystem program: its terminal tools need cmd's console), start
-        // through cmd.exe, which parses the command line by its own rules (WindowsCommandLine.BuildCmdLaunch).
-        string commandLine;
-        bool self = IsThisExecutable(application);
-        if (self || WindowsCommandLine.IsBatchFile(application))
-        {
-            string cmd = Path.Combine(System.Environment.SystemDirectory, "cmd.exe");
-            commandLine = WindowsCommandLine.BuildCmdLaunch(cmd, [application, .. argv.Skip(1)], waitForGuiProgram: self);
-            application = cmd;
-        }
-        else commandLine = WindowsCommandLine.Build(argv);
         string? cwd = options.WorkingDirectory is { } d ? Path.GetFullPath(d) : null;
 
         SafeFileHandle? inputRead = null, inputWrite = null, outputRead = null, outputWrite = null;
@@ -243,10 +236,12 @@ internal sealed unsafe class WindowsPty : IPtyBackend
         && string.Equals(Path.GetFullPath(application), Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase);
 
     internal static string? ResolveProgram(string program, string? path) =>
-        WindowsCommandLine.ResolveProgram(program, WindowsCommandLine.SearchDirectories(
-            System.Environment.SystemDirectory,
-            System.Environment.GetFolderPath(System.Environment.SpecialFolder.Windows),
-            path), File.Exists);
+        WindowsCommandLine.ResolveProgram(program, SearchDirectories(path), File.Exists);
+
+    private static List<string> SearchDirectories(string? path) => WindowsCommandLine.SearchDirectories(
+        System.Environment.SystemDirectory,
+        System.Environment.GetFolderPath(System.Environment.SpecialFolder.Windows),
+        path);
 
     public static string DefaultShell()
     {

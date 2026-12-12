@@ -180,7 +180,7 @@ the weekly fuzzing and how to run it locally in [Fuzzing](fuzzing.md).
 ### Windows behaviour in tests on Linux
 
 A decision behind `OperatingSystem.IsWindows()` only runs on Windows, so a mistake in it shows up in Windows CI at
-the earliest. Two patterns bring it to every test run:
+the earliest. These patterns bring it to every test run:
 
 - **A `windows` parameter.** The decision moves into a pure function that takes `bool windows` (or a probe such as
   `Func<string, bool> exists`), and the method that starts the process passes `OperatingSystem.IsWindows()`:
@@ -194,6 +194,11 @@ the earliest. Two patterns bring it to every test run:
   `.cmd` run through cmd.exe, and `ReparsedArguments` lists the arguments cmd would parse again (`" & | < > ^ % !`);
   anything else (an extensionless bash script, `.ps1`, `.py`) can't start. Assert that a launcher's start is
   `Direct` (or `ThroughCmd` with no re-parsed arguments) rather than only checking the file name it picked.
+- **Pane processes** go through `WindowsCommandLine.Launch` (src/ErikTerm.Pty), which `WindowsPty` calls with the real
+  probes: it gives the program and command line CreateProcess gets, including an npm `.cmd` shim replaced by its
+  `node.exe` and script (`NpmShim`, which recognises cmd-shim's templates; the exact texts are in
+  tests/ErikTerm.Tests/Support/NpmShimFixtures.cs). Split the command line with `WindowsCommandLine.Parse` to check
+  that an argument arrives unchanged.
 
 `WindowsLaunchTests` does this for every launcher, and `EveryProcessStartInSrcIsAudited` fails when a new
 `Process.Start` appears: add a test for what it does on Windows, then add it to the list. Real Windows CI is still

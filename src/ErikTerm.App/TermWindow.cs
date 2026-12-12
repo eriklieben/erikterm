@@ -2806,10 +2806,13 @@ internal sealed unsafe class TermWindow
 
     // ---- IAgentResumeWindow (Agents/WindowAgentResume.cs) ----
 
-    // Windows: only an .exe can be the pane's process (an npm .cmd shim needs cmd.exe, and the bare shim is a sh script).
-    bool IAgentResumeWindow<Pane>.AgentProgramFound(string program) =>
-        ToolRunner.Search(program, Environment.GetEnvironmentVariable("PATH")) is { } path
-        && (!OperatingSystem.IsWindows() || path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+    // Windows: an .exe, or an npm .cmd shim whose node.exe the pane starts directly (ToolRunner.StartsAgent).
+    bool IAgentResumeWindow<Pane>.AgentProgramFound(string program)
+    {
+        string? pathVar = Environment.GetEnvironmentVariable("PATH");
+        bool windows = OperatingSystem.IsWindows();
+        return ToolRunner.Search(program, pathVar, windows) is { } path && ToolRunner.StartsAgent(path, pathVar, windows);
+    }
 
     bool IAgentResumeWindow<Pane>.StartAgentInPane(Pane pane, string[] argv, string directory)
     {

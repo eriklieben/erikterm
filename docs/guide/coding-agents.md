@@ -320,7 +320,7 @@ existing directory or branch stops it.
 
 The new tab gets a color of its own and runs `git_worktree_setup` (if set), then the agent, then your shell. If the
 setup fails, the agent doesn't start. The prompt is for that one launch: *Restart Pane* and a restored session give
-you a shell in the worktree. On Windows, agents installed as npm `.cmd` shims aren't offered.
+you a shell in the worktree. On Windows, agents installed with npm are offered too (see below).
 
 ```toml
 git_worktree_dir = "../{repo}.worktrees/{name}"   # relative to the main worktree; ~/ works
@@ -346,6 +346,18 @@ Each choice is passed as one argument: it can't hold spaces or start with `-`. C
 list; its models change with the service, and `copilot help config` lists the ones your version takes.
 
 Flags aren't translated between agents; a wrong one fails visibly in the pane.
+
+### npm-installed agents on Windows
+
+`npm install -g @github/copilot` (or Codex, Gemini CLI, …) puts three launchers in npm's folder (`%APPDATA%\npm`):
+`copilot.cmd`, `copilot.ps1` and a `copilot` script for Git Bash, but no `copilot.exe`. A `.cmd` runs through
+`cmd.exe`, which would read the prompt again as a command line: a `&`, `|`, `%` or quote in it could cut it short or
+run something else. So erikterm doesn't run the `.cmd`: it reads it (never runs it) and, when it is the launcher npm
+wrote, starts what that would start, the `node.exe` beside it or else the one on `PATH`, with the package's script and
+your arguments exactly as they are. This holds for New Agent Worktree, `erikterm cli new-worktree`,
+[scheduled runs](#scheduled-agent-runs), resuming a session, and any pane command that names an npm-installed program.
+Node has to be a `node.exe` (a `node.cmd` wrapper isn't used). A `.cmd` that npm didn't write isn't offered as an
+agent.
 
 ### From an issue or pull request
 

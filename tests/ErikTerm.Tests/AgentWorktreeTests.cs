@@ -465,7 +465,7 @@ public class AgentWorktreeTests
     }
 
     [Test]
-    public async Task WindowsNeverOffersBatchShims()
+    public async Task WindowsNeverOffersABatchFileThatIsNoNpmShim()
     {
         // Act
         var agents = WorktreeLauncher.Available(WorktreeLauncher.BuiltIn, c => @"C:\npm\" + c + ".cmd", windows: true);

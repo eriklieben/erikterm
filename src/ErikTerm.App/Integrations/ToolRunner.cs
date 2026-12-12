@@ -78,6 +78,22 @@ internal static class ToolRunner
         return python is not null && File.Exists(python) ? python : null;
     }
 
+    /// <summary>
+    /// What the npm .cmd shim <paramref name="program"/> runs (node.exe and the script, see <see cref="Pty.NpmShim"/>),
+    /// or null when it isn't one; node is looked up on <paramref name="pathVar"/> when it isn't beside the shim.
+    /// A pane starts that directly (WindowsCommandLine.Launch), so cmd.exe never parses an agent's prompt.
+    /// </summary>
+    internal static Pty.NpmShimTarget? ResolveNpmShim(string program, string? pathVar, bool windows) =>
+        windows ? Pty.NpmShim.Resolve(program, File.Exists, name => Search(name, pathVar, windows)) : null;
+
+    /// <summary>
+    /// True when <paramref name="path"/> (what <see cref="Search(string, string?, bool)"/> found) can be an agent's pane
+    /// process with its arguments as they are: anything off Windows; on Windows an .exe, or an npm .cmd shim that
+    /// erikterm runs without cmd.exe (<see cref="ResolveNpmShim"/>). Never another .cmd / .bat, nor a script beside one.
+    /// </summary>
+    internal static bool StartsAgent(string path, string? pathVar, bool windows) =>
+        !windows || path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || ResolveNpmShim(path, pathVar, windows) is not null;
+
     /// <summary>The arguments az.cmd gives its Python before the user's.</summary>
     internal static readonly string[] AzurePythonArgs = ["-IBm", "azure.cli"];
 
