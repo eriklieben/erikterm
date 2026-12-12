@@ -289,7 +289,95 @@ public class PullRequestDetailsTests
         await Assert.That(threads).Contains("7.1");
     }
 
+    [Test]
+    public async Task EachHostsVotesAreReadAsTheirOwnWords()
+    {
+        // Act
+        PrVote[] github = [.. new[] { "approved", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING", null }.Select(GitHubPullRequestDetails.Vote)];
+        PrVote[] azure = [.. new int?[] { 10, 5, 0, -5, -10, null }.Select(AzureDevOpsPullRequestDetails.Vote)];
+
+        // Assert
+        await Assert.That(github).IsEquivalentTo([PrVote.Approved, PrVote.ChangesRequested, PrVote.Commented, PrVote.Dismissed, PrVote.None, PrVote.None],
+            CollectionOrdering.Matching);
+        await Assert.That(azure).IsEquivalentTo([PrVote.Approved, PrVote.ApprovedWithSuggestions, PrVote.None, PrVote.WaitingForAuthor, PrVote.Rejected, PrVote.None],
+            CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task AnswersThatArentJsonAreLinesThatSaySo()
+    {
+        // Arrange
+        var garbage = Ok("<html>a proxy's login page</html>");
+
+        // Act
+        var gh = GitHubPullRequestDetails.Conversation(garbage);
+        var workItems = AzureDevOpsPullRequestDetails.WorkItems(garbage, PrDetailsJson.AzurePr());
+        var threads = AzureDevOpsPullRequestDetails.Threads(garbage);
+
+        // Assert
+        await Assert.That(gh.Threads).IsNull();
+        await Assert.That(gh.Error).StartsWith("couldn't load comment threads: ");
+        await Assert.That(workItems.Linked).IsEmpty();
+        await Assert.That(workItems.Error).IsEqualTo("couldn't load linked work items: az's answer couldn't be read");
+        await Assert.That(threads.Error).IsEqualTo("couldn't load comment threads: az's answer couldn't be read");
+    }
+
+    [Test]
+    public async Task AzureDevOpsDetailsOfAnItemWithoutItsProjectAreALineWithoutCallingAz()
+    {
+        // Arrange
+        var az = new FakeAz();
+        var inbox = new AzureDevOpsInbox(az.Run, () => 0, () => true);
+        var item = PrDetailsJson.AzurePr();
+        item.Project = null;
+
+        // Act
+        var d = AzureDevOpsPullRequestDetails.Load(inbox, item);
+
+        // Assert
+        await Assert.That(d.Error).IsEqualTo("couldn't load the pull request: it isn't an Azure DevOps pull request");
+        await Assert.That(d.Title).IsEqualTo("Checkout keeps the basket");
+        await Assert.That(az.Calls).IsEmpty();
+    }
+
     // ---- The lines ------------------------------------------------------------------------------------------------
+
+    [Test]
+    public async Task EveryVoteHasItsWordsAndMark()
+    {
+        // Arrange
+        PrReviewer[] reviewers =
+        [
+            new("a", PrVote.Dismissed), new("b", PrVote.Declined), new("c", PrVote.Commented), new("d", PrVote.Commented, Requested: true),
+            new("e", PrVote.None), new("f", PrVote.ApprovedWithSuggestions),
+        ];
+
+        // Act
+        var lines = reviewers.Select(PullRequestDetailsView.ReviewerLine).Select(l => $"{l.Text}: {l.Right} {l.Mark}").ToList();
+
+        // Assert
+        await Assert.That(lines).IsEquivalentTo(
+        [
+            "a: dismissed Skipped", "b: declined Skipped", "c: commented Queued", "d: commented, asked again Queued", "e: no vote yet Queued",
+            "f: approved with suggestions Pass",
+        ], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task ABlockedOrUnknownMergeSaysWhy()
+    {
+        // Arrange
+        var blocked = new PullRequestDetails { Title = "t", Mergeable = CiMergeable.Blocked, BlockedBy = "2 approvals required" };
+        var blockedWhyUnknown = blocked with { BlockedBy = null };
+        var unknown = new PullRequestDetails { Title = "t" };
+
+        // Act
+        string[] said = [.. new[] { blocked, blockedWhyUnknown, unknown }.Select(PullRequestDetailsView.MergeLine).Select(l => $"{l.Text} {l.Mark}")];
+
+        // Assert
+        await Assert.That(said).IsEquivalentTo(
+            ["blocked: 2 approvals required Waiting", "blocked: not mergeable yet Waiting", "mergeability not known yet Queued"], CollectionOrdering.Matching);
+    }
 
     [Test]
     public async Task ReviewersShowTheirVoteRequiredTeamAndYouRequiredFirst()
@@ -618,6 +706,88 @@ public class PullRequestDetailsTests
         await Assert.That(k.Overlay.Filtering).IsFalse();
         await Assert.That(k.Overlay.Filter).IsEqualTo("");
         await Assert.That(k.Calls).IsEquivalentTo(["details #7", "browse #7", "refresh #7", "open #7"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task InTheDetailsJKPagesAndTheWheelScrollAndNothingGoesAboveTheTop()
+    {
+        // Arrange: before the pane is drawn a page is one line.
+        var k = new Keys();
+        k.Key(Sdl.K_RIGHT);
+        var seen = new List<int>();
+        void Note() => seen.Add(k.Overlay.DetailsScroll);
+
+        // Act
+        k.Key('j'); Note();
+        k.Key(Sdl.K_PAGEDOWN); Note();
+        k.Key(Sdl.K_SPACE); Note();
+        k.Key('k'); Note();
+        k.Key(Sdl.K_PAGEUP); Note();
+        k.Overlay.HandleWheel(-2, 0); Note(); // two notches down: three lines each
+        k.Overlay.HandleWheel(1, 0); Note();
+        k.Key(Sdl.K_HOME); Note();
+        k.Key(Sdl.K_UP); Note();
+        k.Key(Sdl.K_END);
+        bool endScrolled = k.Overlay.DetailsScroll > 0;
+
+        // Assert
+        await Assert.That(seen).IsEquivalentTo([1, 2, 3, 2, 1, 7, 4, 0, 0], CollectionOrdering.Matching);
+        await Assert.That(endScrolled).IsTrue();
+        await Assert.That(k.Overlay.Selected?.Number).IsEqualTo(7); // the wheel scrolled the pane, not the list
+    }
+
+    [Test]
+    public async Task InTheDetailsLettersWithCtrlOrAltDoNothingAndNoTextReachesTheFilter()
+    {
+        // Arrange
+        var k = new Keys();
+        k.Key(Sdl.K_RIGHT);
+
+        // Act
+        bool ctrlTaken = k.Overlay.HandleKey('o', Sdl.KMOD_CTRL, 0);
+        bool altTaken = k.Overlay.HandleKey('r', Sdl.KMOD_LALT, 0);
+        k.Key('x');
+
+        // Assert
+        await Assert.That(ctrlTaken && altTaken).IsTrue();
+        await Assert.That(k.Calls).IsEquivalentTo(["details #7"], CollectionOrdering.Matching);
+        await Assert.That(k.Overlay.Filter).IsEqualTo("");
+        await Assert.That(k.Overlay.DetailsOpen).IsTrue();
+    }
+
+    [Test]
+    public async Task AnAnswerAfterGoingBackToTheListIsNotShown()
+    {
+        // Arrange
+        var k = new Keys();
+        k.Key(Sdl.K_RIGHT);
+        k.Key(Sdl.K_ESCAPE);
+
+        // Act
+        k.Overlay.ShowDetails(PrDetailsJson.GitHubPr(), new PullRequestDetails { Title = "late" }, loading: false);
+
+        // Assert
+        await Assert.That(k.Overlay.DetailsOpen).IsFalse();
+        await Assert.That(k.Overlay.Details).IsNull();
+        await Assert.That(k.Overlay.DetailLines).IsEmpty();
+    }
+
+    [Test]
+    public async Task WhileItFetchesAgainTheDetailsShownStay()
+    {
+        // Arrange
+        var k = new Keys();
+        k.Key(Sdl.K_RIGHT);
+        k.Overlay.ShowDetails(PrDetailsJson.GitHubPr(), new PullRequestDetails { Title = "first" }, loading: false);
+
+        // Act
+        k.Key('r');
+        k.Overlay.ShowDetails(PrDetailsJson.GitHubPr(), null, loading: true);
+
+        // Assert
+        await Assert.That(k.Overlay.DetailsLoading).IsTrue();
+        await Assert.That(k.Overlay.Details?.Title).IsEqualTo("first");
+        await Assert.That(k.Overlay.DetailLines.Select(l => l.Text)).Contains("first");
     }
 
     [Test]

@@ -160,6 +160,6 @@ internal sealed class ReviewPullRequestActions(IBackground background, IReviewPu
         }
         int caretX = x + 2 + TuiText.Width(editor.Text.AsSpan(rows[caretRow].Start, editor.Caret - rows[caretRow].Start));
         f.Put(Math.Min(caretX, x + width - 3), y + 2 + caretRow - top, " ", theme.OnAccent, theme.Lavender);
-        f.Text(x + 2, y + height - 1, inner, "Enter continue (erikterm shows the command first)  ·  Ctrl+N new line  ·  Esc cancel", theme.Overlay, theme.Surface0);
+        f.Text(x + 2, y + height - 1, inner, "Enter shows the command  ·  Ctrl+N new line  ·  Esc cancel", theme.Overlay, theme.Surface0);
     }
 }
