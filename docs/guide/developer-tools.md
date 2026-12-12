@@ -377,7 +377,9 @@ the container by the label the devcontainer CLI and VS Code put on it, starts it
 `devcontainer up` when there is none yet (that needs the [devcontainer CLI](https://github.com/devcontainers/cli):
 `npm install -g @devcontainers/cli`). The shell runs as the container's `remoteUser`, in the directory you were in when
 a bind mount holds it. Options: `--workspace-folder`, `--container`, `--engine docker|podman` (default: docker, else
-podman), `--user`, `--workdir`; `erikterm devcontainer --help` lists them all.
+podman), `--user`, `--workdir`; `erikterm devcontainer --help` lists them all. On Windows erikterm doesn't run npm's
+`devcontainer.cmd` through `cmd.exe`: it starts the `node.exe` and script that launcher would, as it does for
+[npm-installed agents](coding-agents.md#npm-installed-agents-on-windows), so a folder like `R&D` arrives unchanged.
 
 The first time a container is used, erikterm copies its shell integration and terminfo entry into
 `/tmp/erikterm-…` there (with `docker cp` / `podman cp`, so the image needs nothing extra) and compiles the entry with

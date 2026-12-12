@@ -463,7 +463,7 @@ internal static class DevcontainerCommand
     {
         try
         {
-            using var p = Process.Start(VisibleStartInfo(argv));
+            using var p = Process.Start(VisibleStartInfo(argv, Environment.GetEnvironmentVariable("PATH"), OperatingSystem.IsWindows()));
             if (p is null) return null;
             p.WaitForExit();
             return p.ExitCode;
@@ -471,13 +471,14 @@ internal static class DevcontainerCommand
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException) { return null; }
     }
 
-    /// <summary><see cref="RunVisible"/>'s start: argv[0] (a full path) with the rest as separate arguments, no shell, no redirection.</summary>
-    internal static ProcessStartInfo VisibleStartInfo(IReadOnlyList<string> argv)
-    {
-        var psi = new ProcessStartInfo(argv[0]) { UseShellExecute = false };
-        for (int i = 1; i < argv.Count; i++) psi.ArgumentList.Add(argv[i]);
-        return psi;
-    }
+    /// <summary>
+    /// <see cref="RunVisible"/>'s start: argv[0] (a full path) with the rest as separate arguments, no shell, no
+    /// redirection. On Windows (<paramref name="windows"/>) npm's devcontainer.cmd becomes its node.exe and script
+    /// (<see cref="ToolRunner.StartInfo(string, IReadOnlyList{string}, string?, bool)"/>), so a workspace folder like
+    /// <c>R&amp;D</c> isn't parsed again by cmd.exe; a .cmd that isn't a recognised npm shim still runs as it is.
+    /// </summary>
+    internal static ProcessStartInfo VisibleStartInfo(IReadOnlyList<string> argv, string? pathVar, bool windows) =>
+        ToolRunner.StartInfo(argv[0], argv, pathVar, windows);
 
     /// <summary>Linux / macOS: the exec replaces this process (the pane's program becomes it). Windows: a child, waited for.</summary>
     private static int Exec(List<string> argv, out string? problem)
