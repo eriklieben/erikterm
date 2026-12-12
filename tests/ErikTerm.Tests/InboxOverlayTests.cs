@@ -38,20 +38,27 @@ public class InboxOverlayTests
     // ---- Rows ---------------------------------------------------------------------------------------------------
 
     [Test]
-    public async Task EachSectionHasAHeadingAndTheFirstItemIsSelected()
+    public async Task EachGroupHasAHeadingAndTheFirstItemIsSelected()
     {
         // Arrange
         var h = new Harness();
 
         // Act
-        var rows = h.Overlay.Lines.Select(l => l.Item is null ? $"[{l.Section} {l.Count}]" : $"#{l.Item.Number}").ToList();
+        var rows = h.Overlay.Lines.Select(Row).ToList();
 
-        // Assert
+        // Assert: #9 is a draft review request, #7 waits for my vote
         await Assert.That(rows).IsEquivalentTo(
-            ["[review_requested 2]", "#9", "#7", "[my_pull_request 2]", "#46", "#47", "[assigned_issue 1]", "#12"], CollectionOrdering.Matching);
-        await Assert.That(h.Selected).IsEqualTo(9);
+            ["[needs_my_vote 1]", "#7", "[drafts 1]", "#9", "[my_pull_requests 2]", "#46", "#47", "[work_items 1]", "#12"], CollectionOrdering.Matching);
+        await Assert.That(h.Selected).IsEqualTo(7);
         await Assert.That(h.Overlay.Message).IsNull();
     }
+
+    private static string Row(InboxOverlay.Line l) => l.Kind switch
+    {
+        InboxOverlay.LineKind.Group => $"[{l.Group} {l.Count}{(l.Folded ? " folded" : "")}]",
+        InboxOverlay.LineKind.Fold => $"<{l.Count}{(l.Folded ? " folded" : "")}>",
+        _ => $"{(l.Nested ? "  " : "")}#{l.Item!.Number}",
+    };
 
     [Test]
     public async Task TheHighlightIsOnTheFirstItemWhenTheListArrives()
@@ -67,7 +74,7 @@ public class InboxOverlayTests
         // Assert: on the first item, below its section's heading, not on the heading
         await Assert.That(whileLoading).IsEqualTo(0f);
         await Assert.That(overlay.HighlightRow(0)).IsEqualTo(1f);
-        await Assert.That(overlay.Lines[1].Item?.Number).IsEqualTo(9);
+        await Assert.That(overlay.Lines[1].Item?.Number).IsEqualTo(7);
     }
 
     [Test]
@@ -94,30 +101,34 @@ public class InboxOverlayTests
     }
 
     [Test]
-    public async Task ArrowsSkipHeadingsAndWrap()
+    public async Task ArrowsStopOnHeadingsTooAndWrap()
     {
         // Arrange
         var h = new Harness();
 
         // Act
         h.Key(Sdl.K_DOWN);
+        int? heading = h.Selected;
         h.Key(Sdl.K_DOWN);
         int? third = h.Selected;
         h.Key(Sdl.K_UP);
         h.Key(Sdl.K_UP);
         h.Key(Sdl.K_UP);
+        h.Key(Sdl.K_UP);
         int? wrapped = h.Selected;
+        h.Key('j');
         h.Key('j');
         int? afterJ = h.Selected;
         h.Key('k');
-        h.Overlay.HandleWheel(-2, 0);
+        h.Overlay.HandleWheel(-3, 0);
         int? wheeled = h.Selected;
 
         // Assert
-        await Assert.That(third).IsEqualTo(46);
+        await Assert.That(heading).IsNull();
+        await Assert.That(third).IsEqualTo(9);
         await Assert.That(wrapped).IsEqualTo(12);
-        await Assert.That(afterJ).IsEqualTo(9);
-        await Assert.That(wheeled).IsEqualTo(7);
+        await Assert.That(afterJ).IsEqualTo(7);
+        await Assert.That(wheeled).IsEqualTo(9);
     }
 
     [Test]
@@ -132,7 +143,7 @@ public class InboxOverlayTests
         h.Overlay.Show(Report());
 
         // Assert
-        await Assert.That(h.Selected).IsEqualTo(46);
+        await Assert.That(h.Selected).IsEqualTo(9);
     }
 
     [Test]
@@ -145,7 +156,7 @@ public class InboxOverlayTests
         h.Overlay.Show(new InboxReport { Repos = ["acme/app"], Error = "gh isn't signed in (gh auth login)" });
 
         // Assert
-        await Assert.That(h.Overlay.Lines.Count).IsEqualTo(8);
+        await Assert.That(h.Overlay.Lines.Count).IsEqualTo(9);
         await Assert.That(h.Overlay.Message).IsEqualTo("gh isn't signed in (gh auth login)");
     }
 
@@ -186,7 +197,7 @@ public class InboxOverlayTests
         h.Key('r');
 
         // Assert
-        await Assert.That(h.Calls).IsEquivalentTo(["open #9", "worktree #9", "browse #9", "refresh"], CollectionOrdering.Matching);
+        await Assert.That(h.Calls).IsEquivalentTo(["open #7", "worktree #7", "browse #7", "refresh"], CollectionOrdering.Matching);
         await Assert.That(h.Overlay.IsOpen).IsTrue(); // the window closes it when it goes somewhere
     }
 
@@ -351,7 +362,7 @@ public class InboxOverlayTests
         // Assert
         await Assert.That(empty).IsEqualTo(0);
         await Assert.That(openAfterFirst).IsTrue();
-        await Assert.That(restored).IsEqualTo(8);
+        await Assert.That(restored).IsEqualTo(9);
         await Assert.That(h.Overlay.IsOpen).IsFalse();
     }
 
@@ -406,6 +417,166 @@ public class InboxOverlayTests
         await Assert.That(h.Calls).IsEmpty();
     }
 
+    // ---- Groups and folds ---------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Two renovate updates of vite (one fold), one of react, a review request waiting for my vote, one I approved, and
+    /// one of my own: rows 0 [needs 1] #7, 2 [bots 3] &lt;2&gt; #23, 5 [approved 1] #8, 7 [mine 1] #46.
+    /// </summary>
+    private static InboxReport BotReport()
+    {
+        static InboxItem Pr(int number, int hoursAgo, string title, string? branch = null, string section = InboxSection.ReviewRequested, string repo = "acme/app") => new()
+        {
+            Section = section, Repo = repo, Number = number, Title = title, HeadBranch = branch, Author = branch is null ? "alice" : "renovate[bot]",
+            UpdatedAt = DateTimeOffset.UtcNow.AddHours(-hoursAgo).ToString("o", System.Globalization.CultureInfo.InvariantCulture),
+        };
+        var approved = Pr(8, 6, "Approved one");
+        approved.MyVote = InboxVote.Approved;
+        return new InboxReport
+        {
+            Repos = ["acme/app", "acme/lib"],
+            Items =
+            [
+                Pr(21, 1, "Update dependency vite to v6.0.2", "renovate/vite-6.x"),
+                Pr(22, 2, "Update dependency vite to v6.0.1", "renovate/vite-6.x", repo: "acme/lib"),
+                Pr(23, 3, "Update dependency react to v19", "renovate/react-19.x"),
+                Pr(7, 4, "Fix the parser"),
+                approved,
+                Pr(46, 5, "feat: status", section: InboxSection.MyPullRequest),
+            ],
+        };
+    }
+
+    [Test]
+    public async Task ABotsNearIdenticalUpdatesFoldIntoOneRow()
+    {
+        // Arrange
+        var h = new Harness(BotReport());
+
+        // Act
+        var rows = h.Overlay.Lines.Select(Row).ToList();
+        var fold = h.Overlay.Lines.Single(l => l.Kind == InboxOverlay.LineKind.Fold);
+
+        // Assert
+        await Assert.That(rows).IsEquivalentTo(
+            ["[needs_my_vote 1]", "#7", "[bot_updates 3]", "<2 folded>", "#23", "[approved_by_me 1]", "#8", "[my_pull_requests 1]", "#46"], CollectionOrdering.Matching);
+        await Assert.That(fold.Item!.Number).IsEqualTo(21); // the newest one stands for the fold
+        await Assert.That(fold.Members!.Select(i => i.Number)).IsEquivalentTo([21, 22], CollectionOrdering.Matching);
+        await Assert.That(h.Overlay.Summary.Text()).IsEqualTo("5 to review · 1 needs you · 3 bots");
+    }
+
+    [Test]
+    public async Task LeftAndRightFoldTheGroupUnderTheCursor()
+    {
+        // Arrange
+        var h = new Harness(BotReport());
+
+        // Act
+        h.Key(Sdl.K_LEFT); // on #7: its group folds, the cursor goes to the heading
+        var folded = h.Overlay.Lines.Select(Row).Take(3).ToList();
+        int? onHeading = h.Selected;
+        h.Key(Sdl.K_RIGHT);
+        var unfolded = h.Overlay.Lines.Select(Row).Take(2).ToList();
+        h.Key(Sdl.K_SPACE);
+        bool spaceFolds = h.Overlay.Lines[0].Folded;
+        h.Key(Sdl.K_RETURN);
+        bool enterUnfolds = !h.Overlay.Lines[0].Folded;
+
+        // Assert
+        await Assert.That(folded).IsEquivalentTo(["[needs_my_vote 1 folded]", "[bot_updates 3]", "<2 folded>"], CollectionOrdering.Matching);
+        await Assert.That(onHeading).IsNull();
+        await Assert.That(unfolded).IsEquivalentTo(["[needs_my_vote 1]", "#7"], CollectionOrdering.Matching);
+        await Assert.That(spaceFolds).IsTrue();
+        await Assert.That(enterUnfolds).IsTrue();
+        await Assert.That(h.Calls).IsEmpty(); // Enter on a heading folds, it opens nothing
+    }
+
+    [Test]
+    public async Task RightUnfoldsABotFoldAndLeftOnAMemberFoldsItAgain()
+    {
+        // Arrange
+        var h = new Harness(BotReport());
+        h.Key('2'); // the second group's heading
+        h.Key(Sdl.K_DOWN); // its fold
+
+        // Act
+        h.Key(Sdl.K_RIGHT);
+        var open = h.Overlay.Lines.Skip(2).Take(5).Select(Row).ToList();
+        h.Key(Sdl.K_DOWN);
+        int? member = h.Selected;
+        h.Key(Sdl.K_RIGHT); // nothing to unfold on a member
+        h.Key(Sdl.K_LEFT);
+        var closed = h.Overlay.Lines.Skip(2).Take(3).Select(Row).ToList();
+        var cursor = h.Overlay.Lines[(int)h.Overlay.HighlightRow(100_000)];
+
+        // Assert
+        await Assert.That(open).IsEquivalentTo(["[bot_updates 3]", "<2>", "  #21", "  #22", "#23"], CollectionOrdering.Matching);
+        await Assert.That(member).IsEqualTo(21);
+        await Assert.That(closed).IsEquivalentTo(["[bot_updates 3]", "<2 folded>", "#23"], CollectionOrdering.Matching);
+        await Assert.That(cursor.Kind).IsEqualTo(InboxOverlay.LineKind.Fold);
+    }
+
+    [Test]
+    public async Task DigitsJumpToAGroupsHeading()
+    {
+        // Arrange
+        var h = new Harness(BotReport());
+
+        // Act
+        bool four = h.Key('4');
+        var fourth = h.Overlay.Lines[(int)h.Overlay.HighlightRow(100_000)];
+        bool nine = h.Key('9'); // there are only four groups: the cursor stays
+        var still = h.Overlay.Lines[(int)h.Overlay.HighlightRow(100_000)];
+        bool shifted = h.Key('1', Sdl.KMOD_SHIFT); // text on some layouts
+
+        // Assert
+        await Assert.That(four && nine).IsTrue();
+        await Assert.That(fourth.Group).IsEqualTo(InboxGroup.MyPullRequests);
+        await Assert.That(fourth.Kind).IsEqualTo(InboxOverlay.LineKind.Group);
+        await Assert.That(still).IsEqualTo(fourth);
+        await Assert.That(shifted).IsFalse();
+    }
+
+    [Test]
+    [Arguments("bot", new[] { 21, 22, 23 })]
+    [Arguments("needs", new[] { 7 })]
+    [Arguments("approved", new[] { 8 })]
+    [Arguments("renovate/react", new[] { 23 })]
+    [Arguments("vite acme/lib", new[] { 22 })]
+    public async Task TheFilterFindsStatesAndBranchesWithEveryFoldOpen(string filter, int[] expected)
+    {
+        // Arrange
+        var h = new Harness(BotReport());
+        h.Key(Sdl.K_DOWN);
+        h.Key(Sdl.K_DOWN);
+        h.Key(Sdl.K_LEFT); // the bots' group folded
+
+        // Act
+        h.Overlay.HandleText("/" + filter);
+        var items = h.Overlay.Lines.Where(l => l.Kind == InboxOverlay.LineKind.Item).Select(l => l.Item!.Number).ToList();
+
+        // Assert
+        await Assert.That(items).IsEquivalentTo(expected, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task AFoldedGroupStaysFoldedWhenTheListComesAgain()
+    {
+        // Arrange
+        var h = new Harness(BotReport());
+        h.Key('3');
+        h.Key(Sdl.K_LEFT);
+
+        // Act
+        h.Overlay.Show(BotReport());
+        h.Overlay.Close(0);
+        h.Overlay.Open(new Theme(), 0);
+        h.Overlay.Show(BotReport());
+
+        // Assert
+        await Assert.That(h.Overlay.Lines.Single(l => l.Group == InboxGroup.ApprovedByMe).Folded).IsTrue();
+    }
+
     // ---- The window's side --------------------------------------------------------------------------------------
 
     private sealed class FakeWindow : IInboxWindow
@@ -420,6 +591,8 @@ public class InboxOverlayTests
         public readonly List<string> Reviews = [];
         public int Closed;
         public Dictionary<KeyChord, ActionSpec> InboxKeys { get; } = [];
+        public InboxHere? InboxHere { get; set; }
+        public IReadOnlyList<string> InboxBotBranches { get; set; } = ["renovate/**", "dependabot/**"];
 
         public void Redraw() => Redraws++;
         public void Toast(ToastKind kind, string title, string? detail = null) => Toasts.Add(title);
@@ -505,7 +678,7 @@ public class InboxOverlayTests
         await Assert.That(h.Sut.IsOpen).IsTrue();
         await Assert.That(h.Window.Closed).IsEqualTo(1);
         await Assert.That(h.GhCalls.Count).IsEqualTo(1);
-        await Assert.That(h.Sut.Overlay.Lines.Count).IsEqualTo(8);
+        await Assert.That(h.Sut.Overlay.Lines.Count).IsEqualTo(9);
     }
 
     [Test]
@@ -523,7 +696,7 @@ public class InboxOverlayTests
         // Assert
         await Assert.That(pending).IsEqualTo(0);
         await Assert.That(h.Sut.Overlay.Loading).IsFalse();
-        await Assert.That(h.Sut.Overlay.Lines.Count).IsEqualTo(8);
+        await Assert.That(h.Sut.Overlay.Lines.Count).IsEqualTo(9);
     }
 
     [Test]
@@ -542,7 +715,7 @@ public class InboxOverlayTests
         h.Window.Drain();
 
         // Assert
-        await Assert.That(shown).IsEqualTo(8);
+        await Assert.That(shown).IsEqualTo(9);
         await Assert.That(loading).IsTrue();
         await Assert.That(h.GhCalls.Count).IsEqualTo(2);
     }
@@ -786,13 +959,13 @@ public class InboxOverlayTests
 
         // Act
         bool move = h.Sut.MouseMove(1, 1, 0);
-        bool wheel = h.Sut.Wheel(-1, 0);
+        bool wheel = h.Sut.Wheel(-2, 0);
         int? selected = h.Sut.Overlay.Selected?.Number;
         bool down = h.Sut.MouseDown(1, 1, 0);
 
         // Assert
         await Assert.That(move && wheel && down).IsTrue();
-        await Assert.That(selected).IsEqualTo(7);
+        await Assert.That(selected).IsEqualTo(9);
         await Assert.That(h.Sut.IsOpen).IsFalse(); // the click was outside the list
     }
 
@@ -811,8 +984,40 @@ public class InboxOverlayTests
         await Assert.That(other).IsFalse();
         await Assert.That(taken).IsTrue();
         await Assert.That(h.Sut.IsOpen).IsTrue();
-        await Assert.That(h.Sut.Overlay.Lines.Count(l => l.Item is null)).IsEqualTo(3);
+        await Assert.That(h.Sut.Overlay.Lines.Count(l => l.Kind == InboxOverlay.LineKind.Group)).IsEqualTo(5);
         await Assert.That(h.Sut.Overlay.Selected!.Title).IsEqualTo("Parse the config file once");
+    }
+
+    [Test]
+    public async Task TheFocusedPanesRepositoryComesFirst()
+    {
+        // Arrange: the pane is in contoso/web's shop repository
+        var h = new WindowHarness();
+        h.WithAzureDevOps();
+        h.Window.InboxHere = InboxHere.AzureDevOps("contoso", "web", "shop");
+
+        // Act
+        h.OpenAndLoad();
+        var first = h.Sut.Overlay.Lines.TakeWhile(l => l.Kind != InboxOverlay.LineKind.Group || l.Group == InboxGroup.ThisRepository).Select(Row).ToList();
+
+        // Assert: shop's pull requests, any section (133 the team's, 128 and 125 mine), newest first; pricing service's draft isn't here
+        await Assert.That(first).IsEquivalentTo(["[this_repository 4]", "#133", "#131", "#128", "#125"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task TheBotBranchesComeFromTheWindow()
+    {
+        // Arrange: GitHub's #46 is on feat/status
+        var h = new WindowHarness();
+        h.Window.InboxBotBranches = ["feat/*"];
+
+        // Act
+        h.OpenAndLoad();
+        var bots = h.Sut.Overlay.Lines.Single(l => l.Group == InboxGroup.BotUpdates && l.Kind == InboxOverlay.LineKind.Group);
+
+        // Assert: #46 and #47 (feat/more), both mine, are bots now, each its own row
+        await Assert.That(bots.Count).IsEqualTo(2);
+        await Assert.That(h.Sut.Overlay.Summary.Bots).IsEqualTo(2);
     }
 
     [Test]
@@ -869,14 +1074,14 @@ public class InboxOverlayTests
         h.Sut.Open(0);
         int jobs = h.Window.Pending;
         h.Window.Drain();
-        var headings = h.Sut.Overlay.Lines.Where(l => l.Item is null).Select(l => $"{l.Section} {l.Count} {l.WorkItems}").ToList();
+        var headings = h.Sut.Overlay.Lines.Where(l => l.Kind == InboxOverlay.LineKind.Group).Select(l => $"{l.Group} {l.Count} {l.WorkItems}").ToList();
 
         // Assert
         await Assert.That(jobs).IsEqualTo(2);
         await Assert.That(headings).IsEquivalentTo(
-            ["review_requested 5 True", "my_pull_request 4 True", "assigned_issue 5 True"], CollectionOrdering.Matching);
+            ["needs_my_vote 3 False", "waiting_for_author 1 False", "drafts 1 False", "my_pull_requests 4 False", "work_items 5 True"], CollectionOrdering.Matching);
         await Assert.That(h.Sut.Overlay.Lines[1].Item!.Number).IsEqualTo(133);
-        await Assert.That(h.Sut.Overlay.Selected!.Number).IsEqualTo(9); // GitHub came first: the selection stays where it was
+        await Assert.That(h.Sut.Overlay.Selected!.Number).IsEqualTo(7); // GitHub came first: the selection stays where it was
         await Assert.That(h.Sut.Overlay.ScopeText()).IsEqualTo("2 repositories  ·  1 project");
         await Assert.That(h.Sut.Overlay.Message).IsNull();
     }
@@ -1096,7 +1301,7 @@ public class InboxOverlayTests
         // Assert
         await Assert.That(items.Count(i => i.IsAzureDevOps)).IsEqualTo(4);
         await Assert.That(items.Count(i => i.Team)).IsEqualTo(2);
-        await Assert.That(h.Sut.Overlay.Lines.Single(l => l.Section == InboxSection.AssignedIssue && l.Item is null).WorkItems).IsTrue();
+        await Assert.That(h.Sut.Overlay.Lines.Single(l => l.Group == InboxGroup.WorkItems && l.Kind == InboxOverlay.LineKind.Group).WorkItems).IsTrue();
         await Assert.That(WindowInbox.SampleAzureDevOpsReport().Items.All(i => WindowInbox.IsPageUrl(i))).IsTrue();
     }
 

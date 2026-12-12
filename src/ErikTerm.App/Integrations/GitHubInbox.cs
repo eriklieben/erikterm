@@ -77,9 +77,21 @@ internal sealed class InboxItem
     public string? AssignedTo { get; set; }
     /// <summary>Listed through the configured team, not for you yourself: the team is a reviewer, or it is the team's work item.</summary>
     public bool Team { get; set; }
+    /// <summary>
+    /// Your own vote or review on a pull request: APPROVED, WAITING_FOR_AUTHOR or REJECTED (Azure DevOps), APPROVED or
+    /// CHANGES_REQUESTED (GitHub); null when you haven't voted. <see cref="ReviewDecision"/> is everyone's.
+    /// </summary>
+    public string? MyVote { get; set; }
+    /// <summary>The overlay's group (<see cref="InboxGroup"/>); set on the copies <see cref="InboxGrouping.Assign"/> makes.</summary>
+    public string? Group { get; set; }
+    /// <summary>Its source branch matches inbox_bot_branches; set on the copies <see cref="InboxGrouping.Assign"/> makes.</summary>
+    public bool Bot { get; set; }
 
     [JsonIgnore] public bool IsPullRequest => Section != InboxSection.AssignedIssue;
     [JsonIgnore] public bool IsAzureDevOps => Provider == InboxProvider.AzureDevOps;
+
+    /// <summary>A copy to set <see cref="Group"/> and <see cref="Bot"/> on: the reports' items are shared by every window and the CLI.</summary>
+    public InboxItem Copy() => (InboxItem)MemberwiseClone();
 
     /// <summary>The same item in a later report has the same key.</summary>
     [JsonIgnore] public string Key => $"{Provider} {Section} {Organization}/{Project}/{Repo}#{Number}";
@@ -306,7 +318,7 @@ internal sealed class GitHubInbox(Func<string[], ToolResult>? gh = null, Func<lo
     // ---- The query --------------------------------------------------------------------------------------------
 
     private const string PullRequestFields =
-        "fragment P on PullRequest{number title url isDraft updatedAt headRefName isCrossRepository reviewDecision author{login} " +
+        "fragment P on PullRequest{number title url isDraft updatedAt headRefName isCrossRepository reviewDecision viewerLatestReview{state} author{login} " +
         "repository{nameWithOwner} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}";
     private const string IssueFields = "fragment I on Issue{number title url updatedAt author{login} repository{nameWithOwner}}";
 
@@ -456,10 +468,22 @@ internal sealed class GitHubInbox(Func<string[], ToolResult>? gh = null, Func<lo
             IsDraft = Get(node, "isDraft") is { ValueKind: JsonValueKind.True },
             Checks = section == InboxSection.AssignedIssue ? null : ChecksOf(node),
             ReviewDecision = Str(Get(node, "reviewDecision")) is { Length: > 0 } decision ? decision : null,
+            MyVote = MyReview(Str(Get(node, "viewerLatestReview", "state"))),
             HeadBranch = Str(Get(node, "headRefName")),
             CrossRepository = Get(node, "isCrossRepository") is { ValueKind: JsonValueKind.True },
         };
     }
+
+    /// <summary>
+    /// Your latest review as your vote: APPROVED or CHANGES_REQUESTED. A comment, a pending (unsent) or a dismissed review
+    /// isn't a vote, so the pull request still needs yours.
+    /// </summary>
+    internal static string? MyReview(string? state) => state switch
+    {
+        "APPROVED" => InboxVote.Approved,
+        "CHANGES_REQUESTED" => InboxVote.ChangesRequested,
+        _ => null,
+    };
 
     /// <summary>The last commit's statusCheckRollup state as "pass", "fail" or "pending"; null when it has no checks.</summary>
     private static string? ChecksOf(JsonElement node)
@@ -529,27 +553,50 @@ internal static class InboxText
 
     /// <summary>
     /// What the second line of a row says after the repository, number and checks: the author (not on your own), the
-    /// review decision or vote, a work item's state, and whom a team's work item is assigned to.
+    /// vote (<see cref="VoteText"/>), the branch of a bot's pull request, a work item's state, and whom a team's work item
+    /// is assigned to.
     /// </summary>
     public static string Detail(InboxItem item)
     {
-        var parts = new List<string>(3);
+        var parts = new List<string>(4);
         if (item.Section != InboxSection.MyPullRequest && item.Author is { Length: > 0 } author) parts.Add(author);
-        if (Decision(item.ReviewDecision) is { } decision) parts.Add(decision);
+        if (VoteText(item) is { } vote) parts.Add(vote);
+        if (item.Bot && item.HeadBranch is { Length: > 0 } branch) parts.Add(branch);
         if (item.State is { Length: > 0 } state) parts.Add(state);
         if (item.Team && !item.IsPullRequest) parts.Add(item.AssignedTo is { Length: > 0 } who ? who : "unassigned");
         return string.Join("  ·  ", parts);
     }
 
+    /// <summary>
+    /// The vote a row shows. On a review request it is yours ("approved" means you approved); without yours, the
+    /// others' decision says whose it is ("others: approved"). On your own pull request it is the reviewers'.
+    /// </summary>
+    public static string? VoteText(InboxItem item)
+    {
+        if (item.Section != InboxSection.ReviewRequested) return Decision(item.ReviewDecision);
+        if (Decision(item.MyVote) is { } mine) return mine;
+        return Decision(item.ReviewDecision) is { } others ? "others: " + others : null;
+    }
+
     /// <summary>The review decision (GitHub) or the reviewers' votes (Azure DevOps) in a word or two; null when there is none.</summary>
     public static string? Decision(string? decision) => decision switch
     {
-        "APPROVED" => "approved",
-        "CHANGES_REQUESTED" => "changes requested",
-        AzureDevOpsInbox.Rejected => "rejected",
-        AzureDevOpsInbox.WaitingForAuthor => "waiting for author",
+        InboxVote.Approved => "approved",
+        InboxVote.ChangesRequested => "changes requested",
+        InboxVote.Rejected => "rejected",
+        InboxVote.WaitingForAuthor => "waiting for author",
         _ => null,
     };
+
+    /// <summary>
+    /// The age a row shows: how long ago it was updated, or for an Azure DevOps pull request, whose list has no update
+    /// time, how long ago it was opened ("opened 2d").
+    /// </summary>
+    public static string AgeText(InboxItem item, DateTimeOffset now)
+    {
+        string age = Age(item.UpdatedAt, now);
+        return age.Length > 0 && item.IsAzureDevOps && item.IsPullRequest ? "opened " + age : age;
+    }
 
     /// <summary>
     /// Where the item is and its number: "acme/app #46" (GitHub), "web/api !128" (an Azure DevOps pull request),

@@ -359,6 +359,11 @@ public sealed record Settings
     public bool InboxShowAzureDevops { get; init; } = true;
     /// <summary>Issues &amp; PRs looks in these GitHub repositories ("owner/name") as well as those of the open panes.</summary>
     public IReadOnlyList<string> InboxRepos { get; init; } = [];
+    /// <summary>
+    /// Issues &amp; PRs puts pull requests whose source branch matches one of these (<see cref="BranchGlob"/>) under "Bot
+    /// updates": dependency updates and other branches a tool opens. Empty: no bot group.
+    /// </summary>
+    public IReadOnlyList<string> InboxBotBranches { get; init; } = ["renovate/**", "dependabot/**"];
     /// <summary>[[inbox_azure_devops]]: Azure DevOps projects (and teams) Issues &amp; PRs looks in, as well as those of the open panes.</summary>
     public IReadOnlyList<InboxAzureDevOpsSettings> InboxAzureDevOps { get; init; } = [];
 

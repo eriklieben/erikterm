@@ -145,9 +145,11 @@ internal sealed class InboxProviders(GitHubInbox? gitHub = null, AzureDevOpsInbo
         return string.Join(" and ", parts);
     }
 
+    /// <summary>The table; a GROUP column when the items have their groups (<see cref="InboxGrouping.Assign"/>).</summary>
     private static void Table(StringBuilder sb, List<InboxItem> items)
     {
-        var rows = new List<string[]> { new[] { "SECTION", "ITEM", "CI", "UPDATED", "TITLE" } };
+        bool grouped = items.Exists(i => i.Group is not null);
+        var rows = new List<string[]> { grouped ? ["SECTION", "ITEM", "CI", "UPDATED", "GROUP", "TITLE"] : ["SECTION", "ITEM", "CI", "UPDATED", "TITLE"] };
         var now = DateTimeOffset.UtcNow;
         foreach (var item in items)
         {
@@ -158,7 +160,9 @@ internal sealed class InboxProviders(GitHubInbox? gitHub = null, AzureDevOpsInbo
                 _ => "assigned",
             };
             if (item.Team) section += " (team)";
-            rows.Add([section, InboxText.Reference(item, compact: true), item.Checks ?? "", InboxText.Age(item.UpdatedAt, now), item.IsDraft ? "[draft] " + item.Title : item.Title]);
+            string title = item.IsDraft ? "[draft] " + item.Title : item.Title;
+            string[] row = [section, InboxText.Reference(item, compact: true), item.Checks ?? "", InboxText.AgeText(item, now)];
+            rows.Add(grouped ? [.. row, item.Group ?? "", title] : [.. row, title]);
         }
         Cli.CliTable.Append(sb, rows, rightAligned: 0);
     }

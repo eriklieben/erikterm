@@ -36,7 +36,7 @@ internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, Proc
                 case "new-window": return NewWindow(r);
                 case "activate-window": return ActivateWindow(r);
                 case "agents": return Agents(); // every window's
-                case "inbox": return Inbox(); // Issues & PRs (Integrations/Inbox.cs)
+                case "inbox": return Inbox(r); // Issues & PRs (Integrations/Inbox.cs)
                 case "wait-for-state": return WaitForState(r);
                 case "spawn" when r.NewWindow: return SpawnWindow(r);
                 case "send-text" or "get-text" or "send-to-agent" or "split-pane" or "spawn": IdentifyCaller(r); break; // WindowFeatures/WindowPaneAccess.cs
@@ -89,24 +89,26 @@ internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, Proc
     /// <summary>
     /// The inbox of the open panes' repositories, inbox_repos and [[inbox_azure_devops]]: gh and az run on the thread
     /// pool side by side (or the minute-old reports answer), and the reply follows. When every provider failed, their
-    /// reasons are the command's error; else the failures ride along in the report.
+    /// reasons are the command's error; else the failures ride along in the report. The items come in the overlay's
+    /// groups, "This repository" being the calling pane's.
     /// </summary>
-    private IpcResponse Inbox()
+    private IpcResponse Inbox(IpcRequest r)
     {
         var scope = panes.InboxScope(config.Settings);
+        var grouping = new InboxGrouping(panes.InboxHere(r.PaneId), config.Settings.InboxBotBranches);
         var later = new TaskCompletionSource<IpcResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _ = Task.Run(() => later.TrySetResult(InboxResponse(inbox, scope)));
+        _ = Task.Run(() => later.TrySetResult(InboxResponse(inbox, scope, grouping)));
         return new IpcResponse { Ok = true, Later = later };
     }
 
-    internal static IpcResponse InboxResponse(InboxProviders inbox, InboxScope scope)
+    internal static IpcResponse InboxResponse(InboxProviders inbox, InboxScope scope, InboxGrouping? grouping = null)
     {
         try
         {
             var report = inbox.LoadAll(scope, force: false);
-            return InboxProviders.AllFailed(report, scope)
-                ? IpcResponse.Failure(string.Join("; ", report.Errors!.Select(e => e.Message)))
-                : new IpcResponse { Ok = true, Inbox = report };
+            if (InboxProviders.AllFailed(report, scope)) return IpcResponse.Failure(string.Join("; ", report.Errors!.Select(e => e.Message)));
+            report.Items = (grouping ?? InboxGrouping.Default).Assign(report.Items);
+            return new IpcResponse { Ok = true, Inbox = report };
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
         {

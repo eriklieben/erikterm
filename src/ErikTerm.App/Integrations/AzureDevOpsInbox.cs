@@ -103,7 +103,7 @@ internal sealed partial class AdoInboxJsonContext : JsonSerializerContext;
 internal sealed class AzureDevOpsInbox(Func<string[], ToolResult>? az = null, Func<long>? clock = null, Func<bool>? hasAz = null) : InboxSource(clock)
 {
     /// <summary>The reviewers' votes as a review decision, besides GitHub's APPROVED.</summary>
-    public const string Rejected = "REJECTED", WaitingForAuthor = "WAITING_FOR_AUTHOR", Approved = "APPROVED";
+    public const string Rejected = InboxVote.Rejected, WaitingForAuthor = InboxVote.WaitingForAuthor, Approved = InboxVote.Approved;
     /// <summary>At most this many of your pull requests get their policies looked up (one az call each).</summary>
     public const int MaxPolicyLookups = 10;
     /// <summary>A team's work items are cut here, newest first.</summary>
@@ -250,13 +250,13 @@ internal sealed class AzureDevOpsInbox(Func<string[], ToolResult>? az = null, Fu
             return ([], $"{p.Name}: {Unreadable}");
 
         var items = new List<InboxItem>();
-        items.AddRange(review.Select(pr => PrItem(pr, p, InboxSection.ReviewRequested)));
+        items.AddRange(review.Select(pr => PrItem(pr, p, InboxSection.ReviewRequested, me)));
         items.AddRange(WithChecks(p, [.. mine.Select(pr => PrItem(pr, p, InboxSection.MyPullRequest))]));
         items.AddRange(assigned.Select(w => WorkItem(w, p)));
         string? error = null;
         foreach (string team in p.Teams)
         {
-            var (teamItems, teamError) = TeamItems(p, team, items);
+            var (teamItems, teamError) = TeamItems(p, team, items, me);
             items.AddRange(teamItems);
             error ??= teamError;
         }
@@ -277,7 +277,7 @@ internal sealed class AzureDevOpsInbox(Func<string[], ToolResult>? az = null, Fu
     /// A team's pull requests to review and its work items, without those already listed (<paramref name="listed"/>),
     /// marked <see cref="InboxItem.Team"/>; or why the team couldn't be looked at.
     /// </summary>
-    private (List<InboxItem> Items, string? Error) TeamItems(InboxAzureProject p, string team, List<InboxItem> listed)
+    private (List<InboxItem> Items, string? Error) TeamItems(InboxAzureProject p, string team, List<InboxItem> listed, string me)
     {
         var first = RunAll([TeamArgv(p, team), TeamAreasArgv(p, team), TeamIterationArgv(p, team)]);
         if (!first[0].Ok) return ([], $"team {team} of {p.Name}: {Failure(first[0])}");
@@ -290,7 +290,7 @@ internal sealed class AzureDevOpsInbox(Func<string[], ToolResult>? az = null, Fu
         var second = RunAll(query is null ? [PullRequestsArgv(p, Reviewer, teamId)] : [PullRequestsArgv(p, Reviewer, teamId), QueryArgv(p, query)]);
         var items = new List<InboxItem>();
         if (second[0].Ok && Prs(second[0].Stdout) is { } prs)
-            items.AddRange(TeamPullRequests(prs, p, listed));
+            items.AddRange(TeamPullRequests(prs, p, listed, me));
         if (second.Length > 1 && second[1].Ok && WorkItems(second[1].Stdout) is { } work)
             items.AddRange(TeamWorkItems(work, p, listed));
         string? error = FirstFailure(second) is { } failed ? $"team {team} of {p.Name}: {Failure(failed)}" : null;
@@ -298,12 +298,12 @@ internal sealed class AzureDevOpsInbox(Func<string[], ToolResult>? az = null, Fu
     }
 
     /// <summary>The team's review requests that aren't yours already, nor pull requests you made.</summary>
-    internal static IEnumerable<InboxItem> TeamPullRequests(List<AdoInboxPr> prs, InboxAzureProject p, List<InboxItem> listed)
+    internal static IEnumerable<InboxItem> TeamPullRequests(List<AdoInboxPr> prs, InboxAzureProject p, List<InboxItem> listed, string? me = null)
     {
         var known = listed.Where(i => i.IsPullRequest).Select(i => i.Number).ToHashSet();
         foreach (var pr in prs.Where(pr => known.Add(pr.PullRequestId)))
         {
-            var item = PrItem(pr, p, InboxSection.ReviewRequested);
+            var item = PrItem(pr, p, InboxSection.ReviewRequested, me);
             item.Team = true;
             yield return item;
         }
@@ -343,8 +343,11 @@ internal sealed class AzureDevOpsInbox(Func<string[], ToolResult>? az = null, Fu
         catch (JsonException) { return null; }
     }
 
-    /// <summary>A pull request as an item of <paramref name="section"/>; its web page is built from the organization, project and repository.</summary>
-    internal static InboxItem PrItem(AdoInboxPr pr, InboxAzureProject p, string section)
+    /// <summary>
+    /// A pull request as an item of <paramref name="section"/>; its web page is built from the organization, project and
+    /// repository. <paramref name="me"/>: your identity's id, whose vote is <see cref="InboxItem.MyVote"/>.
+    /// </summary>
+    internal static InboxItem PrItem(AdoInboxPr pr, InboxAzureProject p, string section, string? me = null)
     {
         string repo = pr.Repository?.Name ?? "";
         string project = pr.Repository?.Project?.Name is { Length: > 0 } name ? name : p.Project;
@@ -362,6 +365,7 @@ internal sealed class AzureDevOpsInbox(Func<string[], ToolResult>? az = null, Fu
             UpdatedAt = Utc(pr.CreationDate),
             IsDraft = pr.IsDraft == true,
             ReviewDecision = Vote(pr.Reviewers),
+            MyVote = MyVote(pr.Reviewers, me),
             HeadBranch = pr.SourceRefName is { } source && source.StartsWith("refs/heads/", StringComparison.Ordinal) ? CiText.ShortRef(source) : null,
             CrossRepository = pr.ForkSource is not null,
         };
@@ -376,6 +380,23 @@ internal sealed class AzureDevOpsInbox(Func<string[], ToolResult>? az = null, Fu
         if (votes.Any(v => v <= -10)) return Rejected;
         if (votes.Any(v => v < 0)) return WaitingForAuthor;
         return votes.Any(v => v >= 5) ? Approved : null;
+    }
+
+    /// <summary>
+    /// Your own vote among the reviewers (by identity id): 10 and 5 (with suggestions) approved, -5 waiting for the author,
+    /// -10 rejected; null for 0, when you aren't among them, or when your id isn't known (az's "me" stood in).
+    /// </summary>
+    internal static string? MyVote(List<AdoInboxReviewer>? reviewers, string? me)
+    {
+        if (!Guid.TryParse(me, out var id)) return null;
+        var mine = (reviewers ?? []).FirstOrDefault(r => Guid.TryParse(r.Id, out var reviewer) && reviewer == id);
+        return (mine?.Vote ?? 0) switch
+        {
+            >= 5 => InboxVote.Approved,
+            <= -10 => InboxVote.Rejected,
+            < 0 => InboxVote.WaitingForAuthor,
+            _ => null,
+        };
     }
 
     /// <summary>The build policies' state as the inbox's checks: "fail", "pending" or "pass"; null without build policies.</summary>

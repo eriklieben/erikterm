@@ -204,6 +204,15 @@ internal sealed class ProcessPanes(WindowSet<TermWindow, Tab> windows)
         return Integrations.InboxScope.For(settings, repos, azure);
     }
 
+    /// <summary>The repository of pane <paramref name="paneId"/> for Issues &amp; PRs' "This repository"; null without one.</summary>
+    public InboxHere? InboxHere(int? paneId)
+    {
+        if (paneId is not { } id) return null;
+        for (int i = 0; i < windows.Count; i++)
+            if (!windows[i].CloseRequested && windows[i].PaneById(id) is { } pane) return windows[i].InboxHereOf(pane);
+        return null;
+    }
+
     /// <summary>What a window's GitHub status knows about this worktree's branch (nothing is fetched for this).</summary>
     public GitHubStatus? KnownGitHubStatus(string root, string branch)
     {
