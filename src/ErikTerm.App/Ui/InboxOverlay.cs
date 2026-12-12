@@ -10,12 +10,13 @@ namespace ErikTerm.App.Ui;
 /// issues and work items assigned to you, in groups (<see cref="InboxGrouping"/>) that fold, in the look of the Agents
 /// list; GitHub's and Azure DevOps' items side by side, newest first, a team's marked "team". In "Bot updates" the
 /// near-identical pull requests of one bot fold into one row. ↑/↓ move over groups and rows, ←/→ (or Space) fold and
-/// unfold the group or fold under the cursor, 1-9 jump to a group, <c>/</c> filters, Enter opens (<see cref="Activate"/>),
+/// unfold the group or fold under the cursor (on a pull request's row → and Space open its details, see
+/// InboxOverlayDetails.cs), 1-9 jump to a group, <c>/</c> filters, Enter opens (<see cref="Activate"/>),
 /// <c>n</c> starts a worktree (<see cref="NewWorktree"/>), <c>o</c> opens the browser (<see cref="Browse"/>), <c>r</c>
 /// refreshes, Esc closes. The fetch runs elsewhere (WindowFeatures/WindowInbox.cs): this shows a ring spinner while one
 /// runs, the items as each provider's come, and a quiet line per provider that couldn't.
 /// </summary>
-internal sealed class InboxOverlay
+internal sealed partial class InboxOverlay
 {
     internal enum LineKind { Group, Fold, Item }
 
@@ -108,6 +109,7 @@ internal sealed class InboxOverlay
         _filter = "";
         _filtering = false;
         _grouping = grouping ?? InboxGrouping.Default;
+        CloseDetails();
         _reports.Clear();
         _loadingFor.Clear();
         _visible.Set(1, now, _animMs);
@@ -270,6 +272,7 @@ internal sealed class InboxOverlay
     /// </summary>
     public bool HandleKey(uint key, ushort mod, long now)
     {
+        if (DetailsOpen) return DetailsKey(key, mod);
         bool plain = (mod & (Sdl.KMOD_CTRL | Sdl.KMOD_LALT | Sdl.KMOD_GUI)) == 0;
         switch (key)
         {
@@ -277,7 +280,7 @@ internal sealed class InboxOverlay
             case Sdl.K_UP: Move(-1, now); return true;
             case Sdl.K_DOWN or Sdl.K_TAB: Move(1, now); return true;
             case Sdl.K_LEFT: SetFolded(true, now); return true;
-            case Sdl.K_RIGHT: SetFolded(false, now); return true;
+            case Sdl.K_RIGHT: DetailsOrFold(false, now); return true;
             case Sdl.K_RETURN or Sdl.K_KP_ENTER: Enter(now); return true;
             case Sdl.K_BACKSPACE when _filtering: Backspace(); return true;
         }
@@ -292,7 +295,7 @@ internal sealed class InboxOverlay
         {
             case 'k': Move(-1, now); return true;
             case 'j': Move(1, now); return true;
-            case Sdl.K_SPACE: SetFolded(null, now); return true;
+            case Sdl.K_SPACE: DetailsOrFold(null, now); return true;
             case >= '1' and <= '9' when !shift: JumpToGroup((int)(key - '0'), now); return true;
             case 'n': Run(NewWorktree); return true;
             case 'o': Run(Browse); return true;
@@ -300,6 +303,13 @@ internal sealed class InboxOverlay
             case '/': _filtering = true; return true;
             default: return false; // its text comes next: a "/" typed with Shift (some layouts) starts the filter there
         }
+    }
+
+    /// <summary>→ and Space: a pull request's details on its row; else they unfold (→) or toggle (Space) the fold.</summary>
+    private void DetailsOrFold(bool? fold, long now)
+    {
+        if (Selected is { IsPullRequest: true } item) OpenDetailsOf(item);
+        else SetFolded(fold, now);
     }
 
     /// <summary>Enter: opens an item; on a heading or a fold it folds or unfolds.</summary>
@@ -331,6 +341,7 @@ internal sealed class InboxOverlay
     /// <summary>Typed text: into the filter while it is being edited; otherwise a "/" starts the filter and anything else is ignored.</summary>
     public void HandleText(string text)
     {
+        if (DetailsOpen) return;
         if (!_filtering)
         {
             if (!text.StartsWith('/')) return;
@@ -356,25 +367,33 @@ internal sealed class InboxOverlay
         if (Selected is { } item) action?.Invoke(item);
     }
 
+    /// <summary>
+    /// A click on a row selects it and opens it (Enter); while the details are open beside the list, a pull request's
+    /// row shows its details instead, another row goes back to the list. A click outside the list and the details closes.
+    /// </summary>
     public void HandleMouseDown(float x, float y, long now)
     {
         if (LineAt(x, y) is { } line)
         {
             _selected = line;
             _highlight.Set(_selected, now, _animMs * 0.6f);
-            Enter(now);
+            if (!DetailsOpen) Enter(now);
+            else if (Selected is { IsPullRequest: true } item) OpenDetailsOf(item);
+            else CloseDetails();
             return;
         }
-        if (!_list.Contains(x, y)) Close(now);
+        if (!_list.Contains(x, y) && !_detailsArea.Contains(x, y)) Close(now);
     }
 
     public void HandleMouseMove(float x, float y, long now)
     {
-        if (LineAt(x, y) is { } line) Select(line, now);
+        if (!DetailsOpen && LineAt(x, y) is { } line) Select(line, now);
     }
 
+    /// <summary>The wheel moves the selection, or with the details open scrolls them (three lines a notch).</summary>
     public void HandleWheel(int lines, long now)
     {
+        if (DetailsOpen) { ScrollDetails(-3 * lines); return; }
         for (int i = 0; i < Math.Abs(lines); i++) Move(lines < 0 ? 1 : -1, now);
     }
 
@@ -397,41 +416,81 @@ internal sealed class InboxOverlay
         float px = th.UiPx;
         float rowH = MathF.Round(px * 3.3f), headingH = MathF.Round(px * 2.0f);
         float headerH = MathF.Round(px * 3.0f), footerH = MathF.Round(px * 2.3f);
-        float filterH = _filtering || _filter.Length > 0 ? MathF.Round(px * 2.2f) : 0;
-        float width = MathF.Round(Widgets.FitWidth(px * 56, th.S(440), window.W - th.S(48)));
+        var layout = Layout(th, window);
+        float filterH = layout.ShowsList && (_filtering || _filter.Length > 0) ? MathF.Round(px * 2.2f) : 0;
         float maxList = MathF.Max(rowH, window.H * 0.72f - headerH - footerH - filterH);
         var sizes = new RowSizes(rowH, headingH);
-        float listH = MathF.Min(maxList, ContentHeight(sizes));
+        float bodyH = layout.ShowsList ? MathF.Min(maxList, ContentHeight(sizes)) : 0;
+        if (DetailsOpen) bodyH = MathF.Max(bodyH, DetailsHeight(dl, th, layout.DetailsW, maxList));
         var messages = Messages;
-        bool quietLines = messages.Count > 0 && _lines.Count > 0;
+        bool quietLines = layout.ShowsList && messages.Count > 0 && _lines.Count > 0;
         float quietLineH = MathF.Round(px * 1.4f);
         float quietH = quietLines ? MathF.Round(px * 0.4f) + quietLineH * messages.Count : 0;
         float slide = (1 - Ease.OutCubic(v)) * th.S(-14);
+        float width = layout.ListW + layout.DetailsW;
         var panel = new RectF(MathF.Round(window.X + (window.W - width) / 2), MathF.Round(window.Y + window.H * 0.12f + slide), width,
-            headerH + filterH + listH + quietH + th.S(12) + footerH);
+            headerH + filterH + bodyH + quietH + th.S(12) + footerH);
         Widgets.FloatingPanel(dl, th, panel, th.S(14), v);
         float pad = th.S(18);
 
         DrawHeader(dl, th, panel, headerH, pad, v, now);
-        if (filterH > 0) DrawFilter(dl, th, new RectF(panel.X + pad, panel.Y + headerH, panel.W - 2 * pad, filterH), v, now);
+        if (filterH > 0) DrawFilter(dl, th, new RectF(panel.X + pad, panel.Y + headerH, layout.ListW - 2 * pad, filterH), v, now);
 
-        var list = new RectF(panel.X, panel.Y + headerH + filterH + th.S(6), panel.W, listH);
-        _list = list;
-        dl.PushClip(list);
-        if (_lines.Count == 0) DrawEmpty(dl, th, list, rowH, messages, v);
-        else DrawLines(dl, th, list, sizes, pad, v, now);
-        dl.PopClip();
+        float top = panel.Y + headerH + filterH + th.S(6);
+        DrawBody(dl, th, new RectF(panel.X, top, width, bodyH), layout, new ListLook(sizes, messages, pad), v, now);
         if (quietLines)
         {
-            float y = list.Bottom + th.S(4);
+            float y = top + bodyH + th.S(4);
             foreach (string message in messages)
             {
-                dl.Text(dl.Ellipsize(message, px * 0.85f, panel.W - 2 * pad), panel.X + pad, Widgets.Baseline(dl, px * 0.85f, y, quietLineH), px * 0.85f, th.Muted, v);
+                dl.Text(dl.Ellipsize(message, px * 0.85f, layout.ListW - 2 * pad), panel.X + pad, Widgets.Baseline(dl, px * 0.85f, y, quietLineH), px * 0.85f, th.Muted, v);
                 y += quietLineH;
             }
         }
 
         DrawFooter(dl, th, panel, footerH, pad, v);
+    }
+
+    /// <summary>
+    /// The list's and the details' widths: the list alone; with the details beside it when the window is wide enough
+    /// (<see cref="IsWide"/>); else the details alone, in the list's width (<see cref="OverlayLayout.ShowsList"/> false).
+    /// </summary>
+    internal readonly record struct OverlayLayout(float ListW, float DetailsW, bool ShowsList);
+
+    internal OverlayLayout Layout(Theme th, RectF window)
+    {
+        float room = window.W - th.S(48);
+        float listW = MathF.Round(Widgets.FitWidth(th.UiPx * ListEms, th.S(440), room));
+        if (!DetailsOpen) return new OverlayLayout(listW, 0, true);
+        if (!IsWide(window.W, th)) return new OverlayLayout(0, listW, false);
+        return new OverlayLayout(listW, MathF.Round(MathF.Min(th.UiPx * DetailsEms, room - listW)), true);
+    }
+
+    /// <summary>The list, the details, or both side by side (a thin line between them), in <paramref name="body"/>.</summary>
+    private void DrawBody(DrawList dl, Theme th, RectF body, OverlayLayout layout, ListLook look, float v, long now)
+    {
+        if (layout.ShowsList) DrawList(dl, th, body with { W = layout.ListW }, look, v, now);
+        else
+        {
+            _list = default;
+            _rowHits.Clear();
+        }
+        if (!DetailsOpen) return;
+        var area = new RectF(body.X + layout.ListW, body.Y, layout.DetailsW, body.H);
+        if (layout.ShowsList) dl.Rect(new RectF(area.X, area.Y, MathF.Max(1, th.S(1)), area.H), th.Border, v);
+        DrawDetails(dl, th, area, v, now);
+    }
+
+    /// <summary>The list's row sizes, the quiet lines and the padding.</summary>
+    private readonly record struct ListLook(RowSizes Sizes, IReadOnlyList<string> Messages, float Pad);
+
+    private void DrawList(DrawList dl, Theme th, RectF list, ListLook look, float v, long now)
+    {
+        _list = list;
+        dl.PushClip(list);
+        if (_lines.Count == 0) DrawEmpty(dl, th, list, look.Sizes.Row, look.Messages, v);
+        else DrawLines(dl, th, list, look.Sizes, look.Pad, v, now);
+        dl.PopClip();
     }
 
     private float ContentHeight(RowSizes sizes)
@@ -450,7 +509,7 @@ internal sealed class InboxOverlay
         x += dl.Glyph(RepoBadge.PullRequestIcon, x, hb, px * 1.1f, th.Accent, v) + th.S(12);
         x += dl.Text("Issues & PRs", x, hb, px * 1.1f, th.PanelFg, v, FontStyle.Bold) + th.S(14);
         float right = panel.Right - pad;
-        if (Loading)
+        if (Loading || _detailsLoading)
         {
             float em = px * 0.95f;
             Spinner.DrawEm(dl, th, right - em / 2, panel.Y + headerH / 2, em, new SpinnerInk(th.Accent, v, now));
@@ -662,15 +721,29 @@ internal sealed class InboxOverlay
         float fb = Widgets.Baseline(dl, th.UiPx * 0.82f, fy, footerH);
         dl.PushClip(new RectF(panel.X, fy, panel.W - th.S(10), footerH));
         var hints = new FooterHints(dl, th, panel.X + pad, fy + footerH / 2, fb, v, th.S(14));
+        if (DetailsOpen) DetailsHints(ref hints);
+        else ListHints(ref hints);
+        dl.PopClip();
+    }
+
+    private void ListHints(ref FooterHints hints)
+    {
         hints.Add(InboxOverlayKeys.Arrows, "move");
+        bool pullRequest = Selected is { IsPullRequest: true };
         if (_filtering)
         {
             hints.Add(InboxOverlayKeys.Enter, EnterHint);
+            if (pullRequest) hints.Add(InboxOverlayKeys.Details, "details");
             hints.Add(InboxOverlayKeys.Esc, "clear filter");
         }
         else
         {
-            hints.Add(InboxOverlayKeys.Fold, "fold");
+            if (pullRequest)
+            {
+                hints.Add(InboxOverlayKeys.Left, "fold");
+                hints.Add(InboxOverlayKeys.Details, "details");
+            }
+            else hints.Add(InboxOverlayKeys.Fold, "fold");
             hints.Add(InboxOverlayKeys.Groups, "group");
             hints.Add(InboxOverlayKeys.Enter, EnterHint);
             hints.Add(InboxOverlayKeys.New, "worktree");
@@ -679,7 +752,6 @@ internal sealed class InboxOverlay
             hints.Add(InboxOverlayKeys.Refresh, "refresh");
             hints.Add(InboxOverlayKeys.Esc, "close");
         }
-        dl.PopClip();
     }
 }
 
@@ -687,5 +759,5 @@ internal sealed class InboxOverlay
 internal static class InboxOverlayKeys
 {
     public static readonly string[] Arrows = ["↑", "↓"], Fold = ["←", "→"], Groups = ["1-9"], Enter = ["↵"], Esc = ["esc"], New = ["n"],
-        Browser = ["o"], Slash = ["/"], Refresh = ["r"];
+        Browser = ["o"], Slash = ["/"], Refresh = ["r"], Left = ["←"], Details = ["→"], Back = ["←", "esc"];
 }

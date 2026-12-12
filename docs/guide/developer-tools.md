@@ -106,6 +106,7 @@ inbox_show_azure_devops = false   # Azure DevOps pull requests and work items
 |---|---|
 | `↑` / `↓` | Move over the groups' headings and the rows (also `j` / `k`, the mouse wheel) |
 | `←` / `→` | Fold / unfold the group, or the bot fold, under the cursor; on a row, `←` folds what it is in. `Space` toggles. Folds stay as you leave them while the window is open. |
+| `→` / `Space` on a pull request | Its [details](#the-details-of-a-pull-request) |
 | `1`–`9` | Jump to the first to ninth group's heading |
 | `/` | Filter: every word must match the title, repository or project, `#number` or `!number`, a work item's type, the author, the source branch, the vote (*approved*), *team*, *bot*, *draft*, or the group (*needs*, *waiting*) or section's name. While filtering every group and fold is open. `Esc` clears it. |
 | `Enter` | On a heading or a bot fold: fold or unfold it. A pull request: erikterm's [review](compare-and-merge.md): of the worktree that has its branch checked out, else of the pull request fetched into a checkout of its repository on this computer ([below](#reviewing-a-pull-request-in-your-checkout)), else its page in the browser. An issue or work item: [New Agent Worktree](coding-agents.md#from-an-issue-or-pull-request) in a checkout of that repository (GitHub, with `#N` typed in) or project (Azure DevOps, with `AB#N`, the type and the title). |
@@ -120,6 +121,45 @@ Worktree needs a pane in a checkout of the repository (or, for a work item, of a
 repository you only listed in `inbox_repos`, `o` opens the page instead. When `gh` or `az` isn't installed or signed
 in, or a host doesn't answer, one quiet line per host says so and the other host's items stay. From a script,
 `erikterm cli inbox` prints the same list (see [Scripting](scripting.md#inbox)).
+
+#### The details of a pull request
+
+On a pull request's row, `→` or `Space` opens its details; `←` or `Esc` goes back to the list, on the same row. When
+the window is wide enough for the list and the details together (100 times the UI font size plus a margin: about
+1,660 pixels at the default `command_palette_font_size` of 12 pt and 100% scaling), the details sit to the right of
+the list and the overlay grows wider; otherwise they take the list's place. They show, from the top:
+
+- the title, *acme/app #46* or *web/shop !128*, the author and *source → target* branch, when it was opened and
+  updated (Azure DevOps only says when it was opened), *draft*, whether it would merge now (*no conflicts*,
+  *conflicts with main*, *behind main*, *blocked: review required*), and auto-merge or auto-complete when it is on;
+- the reviewers with their votes, the required ones marked *required* (Azure DevOps), teams *team*, and you *(you)*;
+  on GitHub, each reviewer's latest review and the reviews still requested;
+- the checks (GitHub) or policies (Azure DevOps) as the [status box](#ci-in-the-status-box) shows them, failing
+  first;
+- the issues it closes (GitHub) or its linked work items (Azure DevOps);
+- the comment threads, open and resolved (and on GitHub the conversation's comments);
+- the description, as plain text: the Markdown as written, images as *[image: …]*, HTML comments and tags left out.
+
+| Key | |
+|---|---|
+| `↑` / `↓`, `PgUp` / `PgDn` | Scroll (also `j` / `k`, `Home` / `End`, the mouse wheel) |
+| `Enter` | Review it, as `Enter` in the list does |
+| `o` | Open the page in the browser |
+| `r` | Fetch the details again |
+| `←` / `Esc` | Back to the list |
+
+The details are fetched only when you open them, never while you move through the list, in the background with a
+spinner. Opening them again shows them at once while the pull request's head commit is the one the list shows; `r`,
+or a list that shows a new head, fetches them again. A part that couldn't be fetched says so in its place (*couldn't
+load policies: …*) and the rest still shows.
+
+| | Calls, side by side |
+|---|---|
+| GitHub | `gh pr view N -R owner/name --json …` and one `gh api graphql` for the review threads, the comment count and your login |
+| Azure DevOps | `az repos pr show`, `az repos pr policy list`, `az repos pr work-item list` and `az devops invoke --area git --resource pullRequestThreads`, each with `--org` and `--detect false` |
+
+Nothing is written: no vote, no comment. GitHub doesn't say which reviewers are required without reading the branch's
+protection rules, so there only Azure DevOps marks them.
 
 #### Reviewing a pull request in your checkout
 

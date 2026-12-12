@@ -71,6 +71,8 @@ internal sealed class InboxItem
     public string? BaseBranch { get; set; }
     /// <summary>A pull request from a fork: its branch isn't on this repository's remote.</summary>
     public bool CrossRepository { get; set; }
+    /// <summary>A pull request's head commit, when the host said: its details are cached by it (not in the CLI's JSON).</summary>
+    [JsonIgnore] public string? HeadCommit { get; set; }
     /// <summary>An Azure DevOps work item's type: Bug, Task, User Story, ….</summary>
     public string? WorkItemType { get; set; }
     /// <summary>An Azure DevOps work item's state: Active, New, ….</summary>
@@ -280,6 +282,12 @@ internal sealed class GitHubInbox(Func<string[], ToolResult>? gh = null, Func<lo
 
     public override string Provider => InboxProvider.GitHub;
     public override bool HasScope(InboxScope scope) => scope.Repos.Count > 0;
+
+    /// <summary>Whether gh is installed (the details pane asks before it runs gh).</summary>
+    internal bool HasGh => _hasGh();
+
+    /// <summary>Runs one gh call with the inbox's runner (the details pane's calls; tests hand in a fake).</summary>
+    internal ToolResult Run(string[] argv) => _gh(argv);
     protected override string ScopeKey(InboxScope scope) => scope.Key;
     protected override InboxReport Fetch(InboxScope scope) => Fetch(scope.Repos);
 
@@ -320,7 +328,7 @@ internal sealed class GitHubInbox(Func<string[], ToolResult>? gh = null, Func<lo
     // ---- The query --------------------------------------------------------------------------------------------
 
     private const string PullRequestFields =
-        "fragment P on PullRequest{number title url isDraft updatedAt headRefName baseRefName isCrossRepository reviewDecision viewerLatestReview{state} author{login} " +
+        "fragment P on PullRequest{number title url isDraft updatedAt headRefName headRefOid baseRefName isCrossRepository reviewDecision viewerLatestReview{state} author{login} " +
         "repository{nameWithOwner} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}";
     private const string IssueFields = "fragment I on Issue{number title url updatedAt author{login} repository{nameWithOwner}}";
 
@@ -474,6 +482,7 @@ internal sealed class GitHubInbox(Func<string[], ToolResult>? gh = null, Func<lo
             HeadBranch = Str(Get(node, "headRefName")),
             BaseBranch = Str(Get(node, "baseRefName")),
             CrossRepository = Get(node, "isCrossRepository") is { ValueKind: JsonValueKind.True },
+            HeadCommit = Str(Get(node, "headRefOid")) is { } head && Ci.CiText.IsCommit(head) ? head : null,
         };
     }
 

@@ -504,7 +504,9 @@ public class InboxOverlayTests
         var open = h.Overlay.Lines.Skip(2).Take(5).Select(Row).ToList();
         h.Key(Sdl.K_DOWN);
         int? member = h.Selected;
-        h.Key(Sdl.K_RIGHT); // nothing to unfold on a member
+        h.Key(Sdl.K_RIGHT); // a member is a pull request: its details open
+        bool details = h.Overlay.DetailsOpen;
+        h.Key(Sdl.K_LEFT); // back to the list
         h.Key(Sdl.K_LEFT);
         var closed = h.Overlay.Lines.Skip(2).Take(3).Select(Row).ToList();
         var cursor = h.Overlay.Lines[(int)h.Overlay.HighlightRow(100_000)];
@@ -512,6 +514,7 @@ public class InboxOverlayTests
         // Assert
         await Assert.That(open).IsEquivalentTo(["[bot_updates 3]", "<2>", "  #21", "  #22", "#23"], CollectionOrdering.Matching);
         await Assert.That(member).IsEqualTo(21);
+        await Assert.That(details).IsTrue();
         await Assert.That(closed).IsEquivalentTo(["[bot_updates 3]", "<2 folded>", "#23"], CollectionOrdering.Matching);
         await Assert.That(cursor.Kind).IsEqualTo(InboxOverlay.LineKind.Fold);
     }
@@ -636,6 +639,12 @@ public class InboxOverlayTests
         public readonly WindowInbox Sut;
         public long Clock = 1000;
         public ToolResult Answer = new(0, GitHubInboxTests.Answer, "", false, null);
+        /// <summary>The details' <c>gh pr view</c> and <c>gh api graphql</c> answers.</summary>
+        public ToolResult PrView = AzInboxJson.Ok(PrDetailsJson.GhView), Conversation = AzInboxJson.Ok(PrDetailsJson.GhConversation);
+        public int DetailCalls
+        {
+            get { lock (GhCalls) return GhCalls.Count(c => c is [_, "pr", "view", ..]); }
+        }
         public bool Throw;
         /// <summary>git in the checkouts: no folder is a repository unless <see cref="FakeGit.Remotes"/> says so.</summary>
         public readonly FakeGit Git = new();
@@ -646,8 +655,10 @@ public class InboxOverlayTests
         {
             Inbox = new GitHubInbox(argv =>
             {
-                GhCalls.Add(argv);
-                return Throw ? throw new InvalidOperationException("broken") : Answer;
+                lock (GhCalls) GhCalls.Add(argv); // the details' two calls run side by side
+                if (Throw) throw new InvalidOperationException("broken");
+                if (argv is [_, "pr", "view", ..]) return PrView;
+                return argv.Any(a => a.Contains("reviewThreads", StringComparison.Ordinal)) ? Conversation : Answer;
             }, () => Clock, () => true);
             Azure = new AzureDevOpsInbox(Az.Run, () => Clock, () => true);
             var checkouts = new PullRequestCheckouts(Git.Run, _ => [], (argv, _) => { Tools.Add(argv); return ToolAnswer; });
@@ -1431,5 +1442,143 @@ public class InboxOverlayTests
         // Assert
         await Assert.That(h.Sut.Overlay.Messages.Single()).Contains("[[inbox_azure_devops]]");
         await Assert.That(h.Sut.Overlay.ScopeText()).IsEqualTo("");
+    }
+
+    // ---- A pull request's details -----------------------------------------------------------------------------------
+
+    [Test]
+    public async Task MovingThroughTheListNeverFetchesDetails()
+    {
+        // Arrange
+        var h = new WindowHarness();
+        h.OpenAndLoad();
+
+        // Act
+        for (int i = 0; i < 6; i++) h.Sut.KeyDown(Sdl.K_DOWN, None, 0);
+        h.Sut.KeyDown(Sdl.K_UP, None, 0);
+        h.Sut.KeyDown('j', None, 0);
+        h.Sut.MouseMove(0, 0, 0);
+        h.Sut.Wheel(-2, 0);
+
+        // Assert
+        await Assert.That(h.Window.Pending).IsEqualTo(0);
+        await Assert.That(h.GhCalls.Count).IsEqualTo(1); // the list's own call only
+        await Assert.That(h.Sut.Overlay.DetailsOpen).IsFalse();
+    }
+
+    [Test]
+    public async Task RightFetchesTheDetailsInTheBackgroundOnceThenTheCacheAnswers()
+    {
+        // Arrange
+        var h = new WindowHarness();
+        h.OpenAndLoad();
+        h.Select(7);
+
+        // Act
+        h.Sut.KeyDown(Sdl.K_RIGHT, None, 0);
+        bool loading = h.Sut.Overlay.DetailsLoading;
+        int pending = h.Window.Pending;
+        h.Window.Drain();
+        var shown = h.Sut.Overlay.Details;
+        h.Sut.KeyDown(Sdl.K_LEFT, None, 0);
+        int? back = h.Sut.Overlay.Selected?.Number;
+        h.Sut.KeyDown(Sdl.K_SPACE, None, 0);
+        int cachedPending = h.Window.Pending;
+        bool cachedShown = h.Sut.Overlay.Details is not null && !h.Sut.Overlay.DetailsLoading;
+
+        // Assert
+        await Assert.That(loading).IsTrue();
+        await Assert.That(pending).IsEqualTo(1);
+        await Assert.That(shown?.Title).IsEqualTo("Fix the parser");
+        await Assert.That(h.GhCalls.Count).IsEqualTo(3); // the list, then gh pr view and gh api graphql
+        await Assert.That(back).IsEqualTo(7);
+        await Assert.That(cachedPending).IsEqualTo(0);
+        await Assert.That(cachedShown).IsTrue();
+        await Assert.That(h.DetailCalls).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task RInTheDetailsFetchesThemAgainKeepingTheOldOnesMeanwhile()
+    {
+        // Arrange
+        var h = new WindowHarness();
+        h.OpenAndLoad();
+        h.Select(7);
+        h.Sut.KeyDown(Sdl.K_RIGHT, None, 0);
+        h.Window.Drain();
+
+        // Act
+        h.Sut.KeyDown('r', None, 0);
+        bool loading = h.Sut.Overlay.DetailsLoading;
+        bool kept = h.Sut.Overlay.Details is not null;
+        h.Window.Drain();
+
+        // Assert
+        await Assert.That(loading).IsTrue();
+        await Assert.That(kept).IsTrue();
+        await Assert.That(h.DetailCalls).IsEqualTo(2);
+        await Assert.That(h.Sut.Overlay.DetailsLoading).IsFalse();
+        await Assert.That(h.Sut.IsOpen).IsTrue();
+    }
+
+    [Test]
+    public async Task ANewHeadInTheListFetchesTheOpenDetailsAgain()
+    {
+        // Arrange: the list and gh pr view agree on #7's head
+        const string Old = "0123456789abcdef0123456789abcdef01234567", New = "fedcba9876543210fedcba9876543210fedcba98";
+        static string WithHead(string json, string head) => json.Replace("\"headRefName\":\"fix/parser\",", $"\"headRefName\":\"fix/parser\",\"headRefOid\":\"{head}\",", StringComparison.Ordinal);
+        var h = new WindowHarness { Answer = AzInboxJson.Ok(WithHead(GitHubInboxTests.Answer, Old)) };
+        h.OpenAndLoad();
+        h.Select(7);
+        h.Sut.KeyDown(Sdl.K_RIGHT, None, 0);
+        h.Window.Drain();
+
+        // Act: a push; the list is fetched again
+        h.Answer = AzInboxJson.Ok(WithHead(GitHubInboxTests.Answer, New));
+        h.PrView = AzInboxJson.Ok(PrDetailsJson.GhView.Replace(Old, New, StringComparison.Ordinal));
+        h.Sut.Overlay.Refresh!();
+        h.Window.Drain(); // the list, which starts the details' fetch
+        h.Window.Drain();
+
+        // Assert
+        await Assert.That(h.DetailCalls).IsEqualTo(2);
+        await Assert.That(h.Sut.Overlay.Details?.HeadCommit).IsEqualTo(New);
+    }
+
+    [Test]
+    public async Task AFailedFetchShowsItsReasonInThePane()
+    {
+        // Arrange
+        var h = new WindowHarness { PrView = new ToolResult(1, "", "GraphQL: Could not resolve to a PullRequest with the number of 7.", false, null) };
+        h.OpenAndLoad();
+        h.Select(7);
+
+        // Act
+        h.Sut.KeyDown(Sdl.K_RIGHT, None, 0);
+        h.Window.Drain();
+        var lines = h.Sut.Overlay.DetailLines.Select(l => l.Text).ToList();
+
+        // Assert
+        await Assert.That(lines).Contains("couldn't load the pull request: gh: GraphQL: Could not resolve to a PullRequest with the number of 7.");
+        await Assert.That(lines).Contains("1 open thread · 2 resolved · 4 comments");
+    }
+
+    [Test]
+    public async Task EnterInTheDetailsReviewsAsInTheList()
+    {
+        // Arrange
+        var h = new WindowHarness();
+        h.OpenAndLoad();
+        h.Select(7);
+        h.Sut.KeyDown(Sdl.K_RIGHT, None, 0);
+        h.Window.Drain();
+
+        // Act
+        h.Sut.KeyDown(Sdl.K_RETURN, None, 0);
+        h.Window.Drain();
+
+        // Assert: the worktree with its branch is reviewed, as Enter in the list does
+        await Assert.That(h.Window.Reviews).IsEquivalentTo(["/src/app.worktrees/fix-parser"], CollectionOrdering.Matching);
+        await Assert.That(h.Sut.IsOpen).IsFalse();
     }
 }
