@@ -95,12 +95,9 @@ internal static class WindowsLaunch
     /// </summary>
     public static List<string> ReparsedArguments(WindowsLaunchPlan plan, ProcessStartInfo psi)
     {
-        var risky = new List<string>();
-        if (plan.How != WindowsStart.ThroughCmd) return risky;
+        if (plan.How != WindowsStart.ThroughCmd) return [];
         IEnumerable<string> args = psi.ArgumentList.Count > 0 ? psi.ArgumentList : [psi.Arguments];
-        foreach (string a in args)
-            if (a.AsSpan().IndexOfAny(CmdMetacharacters) >= 0) risky.Add(a);
-        return risky;
+        return [.. args.Where(a => a.AsSpan().IndexOfAny(CmdMetacharacters) >= 0)];
     }
 
     /// <summary>True for a name CreateProcess hands to cmd.exe.</summary>
