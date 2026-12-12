@@ -790,8 +790,8 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
     {
         var repo = WorktreeGit.Probe(cwd, out string? error);
         if (repo is null) return new CliWorktree(null, error ?? $"Couldn't read the repository at {cwd}");
-        GitHubItem? linked = null;
-        if (CliReference(r) is var (number, kind))
+        GitHubItem? linked = ReviewedPullRequest(r);
+        if (linked is null && CliReference(r) is var (number, kind))
         {
             var found = GitHubIssues.Lookup(cwd, number, kind);
             if (found.Item is null) return new CliWorktree(null, $"can't use #{number}: {found.Error}");
@@ -803,8 +803,18 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
             WorktreeLauncher.SetupFor(settings.GitWorktreeSetup, repo.Name), linked, shim => ToolRunner.ResolveNpmShim(shim, path, windows) is not null);
         var request = PlanCliWorktree(r, repo, cwd, in context, out error);
         if (request is null) return new CliWorktree(null, error);
+        if (r.Remote is { } remote && request.PullRequest is { } checkout) request = request with { PullRequest = checkout with { Remote = remote } };
         return new CliWorktree(request, WorktreeGit.Create(request));
     }
+
+    /// <summary>
+    /// A pull request's review asking for its worktree (Compare/ReviewPullRequestHost.cs): it knows the branch and the
+    /// remote already, on GitHub and Azure DevOps alike, so nothing is looked up. Null for any other request.
+    /// </summary>
+    internal static GitHubItem? ReviewedPullRequest(IpcRequest r) =>
+        r is { Remote: { Length: > 0 }, PullRequest: > 0 and var number, Branch: { Length: > 0 } branch }
+            ? new GitHubItem(GitHubItemKind.PullRequest, number, r.Title ?? "", "", "", "OPEN", branch)
+            : null;
 
     /// <summary>--issue N or --pr N, with the kind gh's answer must have.</summary>
     private static (int Number, GitHubItemKind Kind)? CliReference(IpcRequest r)

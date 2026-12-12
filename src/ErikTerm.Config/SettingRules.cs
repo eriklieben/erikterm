@@ -350,6 +350,7 @@ internal static class SettingRules
         ("inbox_show_azure_devops", Flag((s, v) => s with { InboxShowAzureDevops = v })),
         ("inbox_repos", ReadInboxRepos),
         ("inbox_bot_branches", ReadInboxBotBranches),
+        ("repos_root", Text((s, v) => s with { ReposRoot = v.Trim().Length == 0 ? null : SettingsLoader.ExpandHome(v.Trim()) })),
         (InboxAzureDevOpsConfig.Key, ReadInboxAzureDevOps),
         ("git_worktree_dir", Checked(
             dir => dir.Contains("{name}", StringComparison.Ordinal) && !dir.Any(char.IsControl),

@@ -296,7 +296,7 @@ internal sealed unsafe class TermWindow
         _paneAccess = new WindowPaneAccess(this, _infoBar, app.PaneAccess);
         _statusLines = WindowStatusLines.Create(new StatusLineWindow(() => _theme, () => app.Settings, (kind, title, detail) => Toast(kind, title, detail), RequestRedraw), _infoBar, _jobs);
         _agents.AgentSeen = _statusLines.AgentSeen;
-        _ipc = new WindowIpc(this, this, this, _ipcTargets, new IpcHandlers(_tmux, _agents, _teammates, _worktrees, _tabColors, _vim, _paneAccess), _lock);
+        _ipc = new WindowIpc(this, this, this, _ipcTargets, new IpcHandlers(_tmux, _agents, _teammates, _worktrees, _tabColors, _vim, _paneAccess, InboxVote), _lock);
         _launches = new WindowLaunches(this, this, _ipc);
         var git = new WindowGit(this, _jobs, _tracks, _launches);
         _github = new WindowGitHub(this, _jobs, _tracks, _launches, _lock);
@@ -2571,6 +2571,13 @@ internal sealed unsafe class TermWindow
         }
     }
 
+    /// <summary>Hook from App.RepoRoots: the repositories (work tree roots) this window's panes are in.</summary>
+    internal void CollectRepoRoots(List<string> into)
+    {
+        foreach (var tr in _tracks.All.Values)
+            if (tr.Repo?.Root is { } root) into.Add(root);
+    }
+
     /// <summary>The pane's repository for Issues &amp; PRs' "This repository": its GitHub "owner/name" or Azure DevOps repository; null without one.</summary>
     internal Integrations.InboxHere? InboxHereOf(Pane pane)
     {
@@ -2913,6 +2920,16 @@ internal sealed unsafe class TermWindow
     void IInboxWindow.OpenReviewAt(string root) => _review.OpenAt(root);
     Integrations.InboxHere? IInboxWindow.InboxHere => InboxHereOf(_focused);
     IReadOnlyList<string> IInboxWindow.InboxBotBranches => _settings.InboxBotBranches;
+    InfoBar IInboxWindow.InfoBar => _infoBar;
+    /// <summary>pr-vote from a pull request's review in this window (WindowFeatures/WindowIpc.cs).</summary>
+    private Ipc.IpcResponse InboxVote(Ipc.IpcRequest r) => _inbox.IpcVote(r);
+    void IInboxWindow.OpenPullRequestReview(string root, string[] args, string key, string title) => _review.OpenPullRequest(root, args, key, title);
+
+    Integrations.PullRequestPlaces IInboxWindow.PullRequestPlaces() => new(
+        _tracks.Of(_focused)?.Repo?.Root,
+        _app.RepoRoots(),
+        _app.Recent?.Directories.Select(d => d.Text).ToList() ?? [],
+        _settings.ReposRoot);
 
     void IInboxWindow.CloseOverlaysForInbox(long now)
     {

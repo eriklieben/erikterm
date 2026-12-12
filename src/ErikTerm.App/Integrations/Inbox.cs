@@ -38,6 +38,26 @@ internal abstract class InboxSource(Func<long>? clock)
 
     public bool IsFresh(InboxReport report) => _clock() - report.FetchedAt < FreshMs;
 
+    /// <summary>The last good report, whatever its scope; null before the first.</summary>
+    public InboxReport? Kept
+    {
+        get { lock (_cacheLock) return _cached; }
+    }
+
+    /// <summary>
+    /// Your vote, cast from a pull request's review, on the kept report's items for that pull request (it can be in two
+    /// sections), so the list shows it before the next fetch; the kept report, or null when it has none.
+    /// </summary>
+    public InboxReport? RecordVote(Func<InboxItem, bool> isIt, string vote)
+    {
+        lock (_cacheLock)
+        {
+            if (_cached is not { } report) return null;
+            foreach (var item in report.Items.Where(isIt)) item.MyVote = vote;
+            return report;
+        }
+    }
+
     /// <summary>
     /// Off the main thread: the report for <paramref name="scope"/>, from the cache while it is fresh (unless
     /// <paramref name="force"/>), else from the tool. A failed fetch is returned but not kept, so the next try asks again.
@@ -70,6 +90,9 @@ internal sealed class InboxProviders(GitHubInbox? gitHub = null, AzureDevOpsInbo
 
     /// <summary>In the order of <see cref="InboxProvider.All"/>.</summary>
     public IReadOnlyList<InboxSource> All => [GitHub, AzureDevOps];
+
+    /// <summary>The provider of <paramref name="provider"/> (<see cref="InboxProvider"/>).</summary>
+    public InboxSource Of(string provider) => provider == InboxProvider.AzureDevOps ? AzureDevOps : GitHub;
 
     /// <summary>Off the main thread: every provider with something to look in, in parallel, merged into one report.</summary>
     public InboxReport LoadAll(InboxScope scope, bool force)
