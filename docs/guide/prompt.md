@@ -2,7 +2,7 @@
 
 `erikterm prompt` draws your shell's prompt: the folder, the git branch with its state, how long the last command ran,
 the Azure subscription, and the Angular, .NET SDK and Node.js versions the folder uses. It works in zsh, bash, fish and
-PowerShell, inside erikterm and in any other terminal (Windows Terminal, a plain console, over ssh).
+PowerShell, inside erikterm and in any other terminal, a plain console or over ssh.
 
 Every colour is one of the terminal's 16 ANSI colours, never a fixed RGB value. The prompt follows whatever colour
 scheme the terminal has: switch the scheme and the prompt recolours with it.
@@ -101,9 +101,9 @@ marks it, so these carry on as before:
 - the sticky command header
 
 **In other terminals**, the init line loads the same integration script, embedded in erikterm, so the prompt marks
-(OSC 133) are there too. Windows Terminal, VS Code, WezTerm and others use them to jump between commands and to select
-a command's output. In Windows Terminal (`WT_SESSION` set) the prompt also tells the terminal the folder (OSC 9;9), so
-*Duplicate tab* opens in the same place. Under WSL it uses `wslpath` for that, and only when the folder changes.
+(OSC 133) are there too. Terminals that read them use them to jump between commands and to select a command's output.
+When `WT_SESSION` is set, the prompt also tells the terminal the folder (OSC 9;9), so duplicating a tab opens in the
+same place. Under WSL it uses `wslpath` for that, and only when the folder changes.
 
 ## What it shows
 
@@ -258,7 +258,7 @@ caps = "round"
 | `none` | flat ends; arrows only between blocks | flat ends |
 
 erikterm draws the powerline glyphs (U+E0B0–E0BF) itself, so they fill the cell exactly. Other terminals take them from
-the font. In Windows Terminal the round caps can sit a little off the blocks' height. `caps = "sharp"` avoids that,
+the font, and in some the round caps sit a little off the blocks' height. `caps = "sharp"` avoids that,
 because the arrows line up in every font.
 
 The powerline and pill shapes and the icons need a [Nerd Font](https://www.nerdfonts.com) in terminals other than
@@ -431,8 +431,8 @@ The redraw stops as soon as a command starts, so nothing is drawn over its outpu
 
 ## Notes
 
-- **PowerShell:** put the line in `$PROFILE`. Windows PowerShell 5.1 and PowerShell 7 both work, in Windows Terminal
-  and in erikterm. The two-line prompt tells PSReadLine about its extra line.
+- **PowerShell:** put the line in `$PROFILE`. Windows PowerShell 5.1 and PowerShell 7 both work, in erikterm and in
+  other terminals. The two-line prompt tells PSReadLine about its extra line.
 - **bash:** command time is measured from bash 4.4 on (`PS0`); older versions show no duration.
 - **fish:** fish 3 and 4 both work, with or without erikterm's shell integration. The transient prompt needs 4.1.
 - **Loose annotated tags:** a tag created with `git tag -a` and not yet packed is not resolved from its tag object, so a

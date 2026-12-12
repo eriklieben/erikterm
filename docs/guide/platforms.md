@@ -74,4 +74,7 @@ macos_option_as_alt = "left"   # or "right", "both", "none"
   program unless erikterm is elevated too.
 - **Directories:** PowerShell's `cd` is only followed through [shell integration](shell-integration.md); cmd's `cd`
   is followed as is.
+- **Git Bash:** [shell integration](shell-integration.md) is set up by itself only for PowerShell on Windows. Git for
+  Windows' bash and the other MSYS2 shells don't get it yet, so their command marks and folder aren't tracked; the
+  [prompt](prompt.md)'s init line (`erikterm prompt init bash`) brings the marks along.
 - **Sessions:** restored sessions record programs but don't run them again.
