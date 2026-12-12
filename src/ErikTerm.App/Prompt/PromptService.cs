@@ -105,12 +105,19 @@ internal sealed class PromptService
         return text == shown.Text ? null : text + AnswerEnd;
     }
 
-    /// <summary>The prompt drawn again once the git run for its folder is done, when that changed it; else null.</summary>
+    /// <summary>
+    /// The prompt drawn again once the git run for its folder is done, when that changed it; else null. A run that
+    /// already finished counts too: one started for this prompt can end before it is looked for (a fast git, a busy
+    /// machine), and its answer would otherwise wait for the next prompt.
+    /// </summary>
     private async Task<string?> RedrawAsync(PromptInput input, PromptSettings settings, string key, string shown)
     {
-        if (GitHead.Find(input.Cwd) is not { } head || _git.Pending(head.Root) is not { } run) return null;
-        try { await run.WaitAsync(RedrawWait).ConfigureAwait(false); }
-        catch (TimeoutException) { return null; } // git hangs: the prompt stays as it is
+        if (GitHead.Find(input.Cwd) is not { } head) return null;
+        if (_git.Pending(head.Root) is { } run)
+        {
+            try { await run.WaitAsync(RedrawWait).ConfigureAwait(false); }
+            catch (TimeoutException) { return null; } // git hangs: the prompt stays as it is
+        }
         string again = _again.Prompt(input, settings);
         if (again == shown) return null;
         if (_shown.TryGetValue(key, out var was)) Remember(key, was with { Text = again, At = Environment.TickCount64 });
