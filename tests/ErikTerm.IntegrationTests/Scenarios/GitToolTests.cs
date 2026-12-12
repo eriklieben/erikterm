@@ -55,7 +55,8 @@ public class GitToolTests
             Cwd = repo.Path,
             Config = $"default_prog = {Platform.ErikTermInPane("mergetool")}\nfont_size = 9",
             Script = """
-                sleep:2500
+                wait-file:listed
+                sleep:300
                 shot:merge.bmp
                 type:o
                 sleep:600
@@ -68,11 +69,12 @@ public class GitToolTests
                 """,
         });
 
-        // Act
+        // Act: the script takes its keys once the list is checked; before, they would change what is read.
         string text = await run.WaitForTextAsync("auth.ts");
 
         // Assert
         await Assert.That(text).Contains("cart.ts");
+        run.Release("listed");
         var merge = await Checks.RenderedAsync(run, "merge.bmp");
         var decided = await Checks.RenderedAsync(run, "decided.bmp");
         await Checks.DifferAsync(merge, decided, because: "the decisions mark the conflicts");
@@ -94,7 +96,8 @@ public class GitToolTests
             Cwd = Path.Combine(dir, "files"),
             Config = $"default_prog = {Platform.ErikTermInPane("compare", "a.ts", "b.ts")}\nfont_size = 9",
             Script = """
-                sleep:2000
+                wait-file:shown
+                sleep:300
                 shot:compare.bmp
                 type:i
                 sleep:1000
@@ -114,6 +117,7 @@ public class GitToolTests
         // Assert: both versions are on screen.
         await Assert.That(text).Contains("shopping cart");
         await Assert.That(text).Contains("cart helpers");
+        run.Release("shown");
         var compare = await Checks.RenderedAsync(run, "compare.bmp");
         var rules = await Checks.RenderedAsync(run, "rules.bmp");
         await Checks.DifferAsync(compare, rules, because: "the noise rules panel");
@@ -138,7 +142,8 @@ public class GitToolTests
                 type:compare with main
                 sleep:500
                 key:enter
-                sleep:3000
+                wait-file:listed
+                sleep:300
                 shot:review.bmp
                 type:]
                 sleep:800
@@ -161,10 +166,12 @@ public class GitToolTests
                 """,
         });
 
-        // Act / Assert: a review tab opened next to the shell, listing the changed files.
+        // Act / Assert: a review tab opened next to the shell, listing the changed files. The script waits until they
+        // are read: its next keys open the commit list, which takes the file list's place.
         var panes = await run.WaitForPanesAsync(p => p.Tabs() == 2);
-        string text = await run.WaitForTextAsync("cart.ts", ["--pane-id", panes.Single(p => p.Int("tab_index") == 1).Int("pane_id").ToString()]);
-        await Assert.That(text).Contains("notes.txt");
+        string text = await run.WaitForTextAsync("notes.txt", ["--pane-id", panes.Single(p => p.Int("tab_index") == 1).Int("pane_id").ToString()]);
+        await Assert.That(text).Contains("cart.ts");
+        run.Release("listed");
         var review = await Checks.RenderedAsync(run, "review.bmp");
         var commits = await Checks.RenderedAsync(run, "commits.bmp");
         await Checks.DifferAsync(review, commits, because: "the commit list");

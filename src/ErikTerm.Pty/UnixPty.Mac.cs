@@ -28,8 +28,7 @@ internal sealed unsafe partial class UnixPty
 
     private static UnixPty SpawnMac(PtyOptions options)
     {
-        int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);
-        if (master < 0) throw Error("posix_openpt");
+        int master = OpenMaster();
         int slave = -1;
         try
         {

@@ -397,6 +397,30 @@ public class PtyTests
     }
 
     [Test]
+    [Arguments(6, true)]   // ENXIO: macOS lost a pty slot to a close at the same moment
+    [Arguments(4, true)]   // EINTR
+    [Arguments(24, false)] // EMFILE: out of descriptors, which waiting doesn't fix
+    [Arguments(13, false)] // EACCES
+    public async Task OnlyATransientFailureToOpenAPtyIsTriedAgain(int errno, bool expected)
+    {
+        // Act
+        bool transient = UnixPty.IsTransientOpenError(errno);
+
+        // Assert
+        await Assert.That(transient).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task EAGAINOpeningAPtyIsTriedAgain()
+    {
+        // Act
+        bool transient = UnixPty.IsTransientOpenError(Native.EAGAIN);
+
+        // Assert
+        await Assert.That(transient).IsTrue();
+    }
+
+    [Test]
     public async Task DefaultShellIsNotEmpty()
     {
         // Act

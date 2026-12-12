@@ -38,8 +38,7 @@ internal sealed unsafe partial class UnixPty : IPtyBackend
         if (OperatingSystem.IsMacOS()) return SpawnMac(options);
         // Non-blocking: writes go through PtyWriter's thread, which must be able to give up on a child that never reads
         // (a blocked write(2) on a pty master isn't even woken when the child dies). Read polls first.
-        int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);
-        if (master < 0) throw Error("posix_openpt");
+        int master = OpenMaster();
         try
         {
             if (grantpt(master) != 0) throw Error("grantpt");
@@ -63,6 +62,33 @@ internal sealed unsafe partial class UnixPty : IPtyBackend
             throw;
         }
     }
+
+    /// <summary>How often <see cref="OpenMaster"/> tries again after a transient failure (5, 10, 20, 40, 80 ms apart).</summary>
+    private const int MasterOpenRetries = 5;
+
+    /// <summary>
+    /// posix_openpt, non-blocking and close-on-exec, tried again a few times when the kernel fails it transiently. xnu
+    /// hands out pty slots through a clone hook that picks a free slot (or the next one) before the open allocates it,
+    /// without a lock in between: when another pty closes at that moment, the open finds its slot out of range and fails
+    /// with ENXIO, though few ptys are in use (tty_ptmx.c, ptmx_clone and ptmx_get_ioctl). Opening panes while others
+    /// close hits it; the next try gets the freed slot. EAGAIN and EINTR are retried too. A real shortage (the limit
+    /// reached) still fails, after about 155 ms.
+    /// </summary>
+    internal static int OpenMaster()
+    {
+        int errno = 0;
+        for (int attempt = 0; attempt <= MasterOpenRetries; attempt++)
+        {
+            if (attempt > 0) Thread.Sleep(5 << (attempt - 1));
+            int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);
+            if (master >= 0) return master;
+            errno = Marshal.GetLastPInvokeError();
+            if (!IsTransientOpenError(errno)) break;
+        }
+        throw new IOException($"posix_openpt failed: errno {errno}");
+    }
+
+    internal static bool IsTransientOpenError(int errno) => errno == ENXIO || errno == EAGAIN || errno == EINTR;
 
     /// <summary>
     /// Takes over a pty master and its child that this process inherited (the upgrade restart: the previous erikterm

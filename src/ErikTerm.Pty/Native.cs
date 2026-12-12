@@ -38,6 +38,7 @@ internal static unsafe partial class Native
 
     public const int EINTR = 4;
     public const int EIO = 5;
+    public const int ENXIO = 6;
     public const int EPERM = 1;
 
     public const short POSIX_SPAWN_SETSIGDEF = 0x04;
