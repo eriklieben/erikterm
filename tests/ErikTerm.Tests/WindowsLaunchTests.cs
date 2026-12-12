@@ -276,34 +276,99 @@ public class WindowsLaunchTests
     }
 
     [Test]
-    public async Task TheDevcontainerCliIsNpmsCmdLauncher()
+    public async Task AnUnrecognisedDevcontainerCmdStillRunsThroughCmd()
     {
-        // Arrange
+        // Arrange: a devcontainer.cmd that isn't cmd-shim's text
         Place("AppData/npm/devcontainer", "AppData/npm/devcontainer.cmd");
 
         // Act
         string? cli = ContainerEngine.DevcontainerCliOutsidePath(At("home"), At("AppData"), windows: true);
-        var plan = Plan(DevcontainerCommand.VisibleStartInfo([cli!, "up", "--workspace-folder", At("src/app")]));
+        var plan = Plan(DevcontainerCommand.VisibleStartInfo([cli!, "up", "--workspace-folder", At("src/app")], null, windows: true));
 
         // Assert
         await Assert.That(cli).IsEqualTo(At("AppData/npm/devcontainer.cmd"));
         await Assert.That(plan.How).IsEqualTo(WindowsStart.ThroughCmd);
     }
 
-    [Test]
-    public async Task DevcontainerUpPassesAFolderWithACmdMetacharacterThroughCmd()
+    private const string DevcontainerScript = @"node_modules\@devcontainers\cli\devcontainer.js";
+
+    /// <summary>npm's global folder in AppData with the devcontainer CLI as npm 11 installs it, node.exe beside it or not.</summary>
+    private string NpmGlobalDevcontainer(bool nodeBeside)
     {
-        // Arrange: a known risk, kept visible here: devcontainer.cmd re-parses its arguments, so a folder named
-        // "R&D" reaches cmd unquoted (.NET quotes only spaces and quotes). Starting node with the CLI's script, as
-        // ToolRunner does for az, would take cmd out.
-        string cli = Place("AppData/npm/devcontainer.cmd");
-        var psi = DevcontainerCommand.VisibleStartInfo([cli, "up", "--workspace-folder", At("R&D")]);
+        Place("AppData/npm/devcontainer", "AppData/npm/node_modules/@devcontainers/cli/devcontainer.js");
+        if (nodeBeside) Place("AppData/npm/node.exe");
+        return PlaceShim("AppData/npm/devcontainer.cmd", NpmShimFixtures.Shim(NpmShimFixtures.Shebang902, DevcontainerScript));
+    }
+
+    [Test]
+    [Arguments("R&D")]
+    [Arguments("\"&|<>^%!")]
+    public async Task DevcontainerUpStartsNodeWithAFolderWithCmdMetacharactersIntact(string name)
+    {
+        // Arrange: devcontainer.cmd would let cmd.exe parse the folder again; erikterm starts its node.exe instead
+        NpmGlobalDevcontainer(nodeBeside: true);
+        string cli = ContainerEngine.DevcontainerCliOutsidePath(At("home"), At("AppData"), windows: true)!;
+        string folder = At("src/" + name);
 
         // Act
-        var reparsed = WindowsLaunch.ReparsedArguments(Plan(psi), psi);
+        var psi = DevcontainerCommand.VisibleStartInfo([cli, "up", "--workspace-folder", folder, "--docker-path", "docker"], null, windows: true);
+        var plan = Plan(psi);
+        string[] argv = [psi.FileName, .. psi.ArgumentList];
+
+        // Assert: node.exe starts directly, and the CRT splits its command line back into the same folder
+        await Assert.That(plan.How).IsEqualTo(WindowsStart.Direct);
+        await Assert.That(plan.Program).IsEqualTo(At("AppData/npm/node.exe"));
+        await Assert.That(WindowsLaunch.ReparsedArguments(plan, psi)).IsEmpty();
+        await Assert.That(WindowsCommandLine.Parse(WindowsCommandLine.Build(argv)).ToArray()).IsEquivalentTo(
+            [At("AppData/npm/node.exe"), At("AppData/npm/node_modules/@devcontainers/cli/devcontainer.js"), "up", "--workspace-folder", folder, "--docker-path", "docker"],
+            CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task DevcontainerUpFindsNodeOnPathWhenItIsNotBesideTheShim()
+    {
+        // Arrange
+        string cli = NpmGlobalDevcontainer(nodeBeside: false);
+        Place("nodejs/node.exe");
+
+        // Act
+        var psi = DevcontainerCommand.VisibleStartInfo([cli, "up"], At("nodejs"), windows: true);
 
         // Assert
-        await Assert.That(reparsed.ToArray()).IsEquivalentTo([At("R&D")], CollectionOrdering.Matching);
+        await Assert.That(Plan(psi).How).IsEqualTo(WindowsStart.Direct);
+        await Assert.That(psi.FileName).IsEqualTo(At("nodejs/node.exe"));
+    }
+
+    [Test]
+    public async Task DevcontainerUpRunsTheShimThroughCmdWhenThereIsNoNodeExe()
+    {
+        // Arrange: no node.exe beside the shim or on PATH
+        string cli = NpmGlobalDevcontainer(nodeBeside: false);
+
+        // Act
+        var psi = DevcontainerCommand.VisibleStartInfo([cli, "up"], At("nowhere"), windows: true);
+
+        // Assert
+        await Assert.That(psi.FileName).IsEqualTo(cli);
+        await Assert.That(Plan(psi).How).IsEqualTo(WindowsStart.ThroughCmd);
+    }
+
+    [Test]
+    public async Task ToolRunnerStartsAnNpmShimThroughItsNodeOnWindowsOnly()
+    {
+        // Arrange
+        string cli = NpmGlobalDevcontainer(nodeBeside: true);
+        string[] argv = ["devcontainer", "read-configuration", "--workspace-folder", At("R&D")];
+
+        // Act
+        var onWindows = ToolRunner.StartInfo(cli, argv, null, windows: true);
+        var elsewhere = ToolRunner.StartInfo(cli, argv, null, windows: false);
+
+        // Assert
+        await Assert.That(onWindows.FileName).IsEqualTo(At("AppData/npm/node.exe"));
+        await Assert.That(onWindows.ArgumentList.ToArray()).IsEquivalentTo(
+            [At("AppData/npm/node_modules/@devcontainers/cli/devcontainer.js"), "read-configuration", "--workspace-folder", At("R&D")], CollectionOrdering.Matching);
+        await Assert.That(elsewhere.FileName).IsEqualTo(cli);
     }
 
     [Test]

@@ -185,6 +185,8 @@ the earliest. These patterns bring it to every test run:
 - **A `windows` parameter.** The decision moves into a pure function that takes `bool windows` (or a probe such as
   `Func<string, bool> exists`), and the method that starts the process passes `OperatingSystem.IsWindows()`:
   `ToolRunner.Search(name, path, windows)`, `ToolRunner.ProgramPath(name, path, windows)`,
+  `ToolRunner.StartInfo(program, argv, path, windows)` and `DevcontainerCommand.VisibleStartInfo` (an npm `.cmd` shim
+  becomes its `node.exe` and script, see below),
   `GitTool.StartInfo(…, windows)`, `MergeHost.EditorStartInfo`, `ContainerEngine.DevcontainerCliOutsidePath`,
   `TmuxHandoff.FindReal(path, self, windows)`, `AgentCli.PassthroughStart`. A test then builds a fake Windows layout
   in a temp folder (stand-in `.exe`, `.cmd` and extensionless files) and calls it with `windows: true`.

@@ -97,9 +97,24 @@ internal static class ToolRunner
     /// <summary>The arguments az.cmd gives its Python before the user's.</summary>
     internal static readonly string[] AzurePythonArgs = ["-IBm", "azure.cli"];
 
-    /// <summary>What to start for <paramref name="program"/>: itself, or for the Azure CLI's launcher its Python.</summary>
-    internal static ProcessStartInfo StartInfo(string program, IReadOnlyList<string> argv)
+    /// <summary>What to start for <paramref name="program"/> on this OS with this PATH (see the overload).</summary>
+    internal static ProcessStartInfo StartInfo(string program, IReadOnlyList<string> argv) =>
+        StartInfo(program, argv, Environment.GetEnvironmentVariable("PATH"), OperatingSystem.IsWindows());
+
+    /// <summary>
+    /// What to start for <paramref name="program"/> (argv[0] is replaced by it): on Windows, for an npm .cmd shim
+    /// (<see cref="ResolveNpmShim"/>, node looked up on <paramref name="pathVar"/>) its node.exe and script, so cmd.exe
+    /// never parses the arguments again (a folder named <c>R&amp;D</c>); for the Azure CLI's launcher its Python;
+    /// else the program itself. Any other .cmd still runs through cmd.exe.
+    /// </summary>
+    internal static ProcessStartInfo StartInfo(string program, IReadOnlyList<string> argv, string? pathVar, bool windows)
     {
+        if (ResolveNpmShim(program, pathVar, windows) is { } shim)
+        {
+            var direct = new ProcessStartInfo(shim.Program) { UseShellExecute = false };
+            foreach (string a in shim.Argv(argv).Skip(1)) direct.ArgumentList.Add(a);
+            return direct;
+        }
         string? python = AzurePython(program);
         var psi = new ProcessStartInfo(python ?? program) { UseShellExecute = false };
         if (python is not null)
