@@ -71,6 +71,17 @@ internal static class LinkOpener
         return web ? browser.Trim() : null;
     }
 
+    /// <summary>
+    /// The program file $BROWSER names on Windows: a bare name looked up on PATH; a path as it is, or with .exe added when
+    /// only that exists (CreateProcess adds .exe to a bare name, never to a path); null when there is none.
+    /// </summary>
+    internal static string? BrowserProgram(string browser)
+    {
+        if (Path.GetFileName(browser) == browser) return Integrations.ToolRunner.Find(browser);
+        if (!Path.HasExtension(browser) && File.Exists(browser + ".exe")) return browser + ".exe";
+        return File.Exists(browser) ? browser : null;
+    }
+
     /// <summary>The opener (<see cref="SystemOpener"/>) started with the link as its one argument, no shell.</summary>
     internal static ProcessStartInfo OpenerStartInfo(string opener, string target)
     {
@@ -90,7 +101,7 @@ internal static class LinkOpener
         {
             ProcessStartInfo psi;
             if (shell && Browser(target, Environment.GetEnvironmentVariable("BROWSER")) is { } browser
-                && Integrations.ToolRunner.ProgramPath(browser) is { } browserPath)
+                && BrowserProgram(browser) is { } browserPath)
                 psi = OpenerStartInfo(browserPath, target);
             else if (shell) psi = new ProcessStartInfo(target) { UseShellExecute = true };
             else if (Integrations.ToolRunner.ProgramPath(program) is { } path) psi = OpenerStartInfo(path, target);

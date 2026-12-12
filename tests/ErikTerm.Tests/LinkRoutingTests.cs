@@ -324,4 +324,29 @@ public class LinkRoutingTests
         await Assert.That(unset).IsNull();
         await Assert.That(empty).IsNull();
     }
+
+    [Test]
+    public async Task ABrowserPathWithoutExtensionStartsTheExeBesideIt()
+    {
+        // Arrange
+        string dir = Path.Combine(Path.GetTempPath(), "erikterm-browser-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string script = Path.Combine(dir, "browser"), exe = script + ".exe", other = Path.Combine(dir, "other.cmd");
+        File.WriteAllText(script, "#!/bin/sh\n");
+        File.WriteAllText(exe, "");
+        File.WriteAllText(other, "");
+        try
+        {
+            // Act
+            string? withExe = LinkOpener.BrowserProgram(script);
+            string? asIs = LinkOpener.BrowserProgram(other);
+            string? missing = LinkOpener.BrowserProgram(Path.Combine(dir, "nothing"));
+
+            // Assert
+            await Assert.That(withExe).IsEqualTo(exe);
+            await Assert.That(asIs).IsEqualTo(other);
+            await Assert.That(missing).IsNull();
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
 }
