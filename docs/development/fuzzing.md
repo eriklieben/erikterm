@@ -16,7 +16,7 @@ which branches an input reached.
 | `png` | `Png.Decode` | RGBA, palette with transparency, 16-bit gray Adam7, APNG |
 | `gif` | `Gif.Decode` | 1×1, two frames with a transparent color |
 | `jpeg` | `Jpeg.Decode` | baseline 4:2:0, progressive gray, restart markers |
-| `sixel` | the sixel decoder | color registers, raster attributes, repeats |
+| `sixel` | the sixel decoder | color registers, raster attributes, repeats, the out-of-memory finding of 2026-12-12 |
 | `toml` | `Toml.Parse` on valid UTF-8 | a settings file, the syntax corners erikterm's reader supports |
 
 The decoders are called below their catch-all wrappers (`ImageDecoder.Decode` and `Sixel.Decode` turn any exception
@@ -33,7 +33,8 @@ into `ImageDecodeException`), so a bug the wrapper would hide still shows. A fin
 The seeds in [fuzz/seeds](../../fuzz/seeds) are tiny valid samples (under 3 KB together) made for this: the images are
 generated (the JPEGs with ImageMagick, `-strip`, so no metadata), the escape sequences and TOML written by hand.
 
-So far fuzzing found two bugs, both fixed: sixel memory growing across raster declarations, and the TOML `\U` escape.
+So far fuzzing found three bugs, all fixed: sixel memory growing across raster declarations, sixel canvases allocated
+for declared sizes and grown near the pixel limit until the heap ran out, and the TOML `\U` escape.
 
 ## In CI
 

@@ -88,9 +88,13 @@ public static class Program
         catch (TError) { }
     }
 
-    // Sixel.Decode catches everything; DecodeCore is what it wraps.
-    private static readonly SpanDecoder SixelCore =
-        typeof(Sixel).GetMethod("DecodeCore", BindingFlags.NonPublic | BindingFlags.Static)!.CreateDelegate<SpanDecoder>();
+    // Sixel.Decode catches everything; DecodeWithin is what it wraps (internal, so found by name).
+    private delegate DecodedImage BudgetDecoder(ReadOnlySpan<byte> data, long maxPixels, out long canvasPixels);
+
+    private static readonly BudgetDecoder SixelWithin =
+        typeof(Sixel).GetMethod("DecodeWithin", BindingFlags.NonPublic | BindingFlags.Static)!.CreateDelegate<BudgetDecoder>();
+
+    private static readonly SpanDecoder SixelCore = data => SixelWithin(data, Sixel.MaxPixels, out _);
 
     private static void ParseToml(ReadOnlySpan<byte> data)
     {
