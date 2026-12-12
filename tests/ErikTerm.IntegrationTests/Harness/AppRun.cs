@@ -132,7 +132,23 @@ internal sealed class AppRun : IAsyncDisposable
             if (ready(panes)) return panes;
             await Task.Delay(150);
         }
-        throw new TimeoutException($"the panes never got there; last:\n{string.Join("\n", panes.Select(p => p.ToString()))}\nlog:\n{Output}");
+        throw new TimeoutException($"the panes never got there; last:\n{string.Join("\n", panes.Select(p => p.ToString()))}\n"
+            + $"text:\n{await PaneTextsAsync(panes)}log:\n{Output}");
+    }
+
+    /// <summary>Each pane's text, for a failure message: whether typed input reached the shell, and what it printed.</summary>
+    private async Task<string> PaneTextsAsync(System.Text.Json.JsonElement[] panes)
+    {
+        var texts = new StringBuilder();
+        foreach (var pane in panes)
+        {
+            string id = pane.TryGetProperty("pane_id", out var p) ? p.ToString() : "?";
+            string text;
+            try { text = await CliAsync("get-text", "--pane-id", id); }
+            catch (InvalidOperationException ex) { text = "(couldn't read it: " + ex.Message + ")"; }
+            texts.Append("pane ").Append(id).Append(":\n").Append(text.TrimEnd()).Append('\n');
+        }
+        return texts.ToString();
     }
 
     /// <summary>The erikterm executable (the apphost, so Environment.ProcessPath is erikterm itself: the tmux shim,

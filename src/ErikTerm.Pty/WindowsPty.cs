@@ -60,16 +60,25 @@ internal sealed unsafe class WindowsPty : IPtyBackend
     public int ProcessId { get; }
 
     /// <summary>The pane's console host: every process on its pseudoconsole is attached to it, whoever started it.</summary>
-    public int SessionId
+    public int SessionId => ConsoleHost();
+
+    /// <summary>How long after its start the child's console host is taken as final (2 s, in FILETIME ticks).</summary>
+    private const long ConsoleHostSettledTicks = 2000 * TimeSpan.TicksPerMillisecond;
+
+    /// <summary>
+    /// The child's console host (0: not known yet). Asked until the child is <see cref="ConsoleHostSettledTicks"/> old
+    /// and kept from then on: right after the spawn it may not have connected to its pseudoconsole yet and can report
+    /// another host or none, and kept, that answer would hide every program MSYS2's fork + exec starts in the pane from
+    /// <see cref="WindowsProcessTree"/> for good. A pane restarted in place (Switch Pane To, Restart Pane) is asked at
+    /// once, while its new shell is still starting.
+    /// </summary>
+    private int ConsoleHost()
     {
-        get
-        {
-            int host = Volatile.Read(ref _consoleHost);
-            if (host != 0 || Volatile.Read(ref _disposed) != 0) return host;
-            host = WindowsProcesses.ConsoleHostProcessId(_process);
-            Volatile.Write(ref _consoleHost, host);
-            return host;
-        }
+        int host = Volatile.Read(ref _consoleHost);
+        if (host != 0 || Volatile.Read(ref _disposed) != 0) return host;
+        host = WindowsProcesses.ConsoleHostProcessId(_process);
+        if (_created > 0 && DateTime.UtcNow.ToFileTimeUtc() - _created >= ConsoleHostSettledTicks) Volatile.Write(ref _consoleHost, host);
+        return host;
     }
     public int MasterFd => -1;
     public string? SlavePath => null;
@@ -97,14 +106,7 @@ internal sealed unsafe class WindowsPty : IPtyBackend
         var pick = Volatile.Read(ref _pick);
         if (pick is not null && pick.Snapshot == snapshot.Version) return pick.Entry;
         // Every process on the pane's console reports this host, also one whose parent is gone (MSYS2's fork + exec).
-        // It doesn't change once the child has connected; until then (right after the spawn) it is asked again.
-        int host = Volatile.Read(ref _consoleHost);
-        if (host == 0)
-        {
-            host = WindowsProcesses.ConsoleHostProcessId(_process);
-            Volatile.Write(ref _consoleHost, host);
-        }
-        var entry = snapshot.Foreground(ProcessId, _created, host);
+        var entry = snapshot.Foreground(ProcessId, _created, ConsoleHost());
         Volatile.Write(ref _pick, new ForegroundPick(snapshot.Version, entry));
         return entry;
     }
