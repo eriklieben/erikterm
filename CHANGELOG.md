@@ -24,52 +24,10 @@ good commit message instead. Versions follow [Semantic Versioning](https://semve
 
 ## [1.6.0](https://github.com/eriklieben/erikterm/compare/v1.5.0...v1.6.0) (2026-12-09)
 
-### ⚠ BREAKING CHANGES
-
-* **deps-dev:** in the header (<a
-href="https://redirect.github.com/conventional-changelog/commitlint/issues/5104">#5104</a>)
-(<a
-href="https://github.com/conventional-changelog/commitlint/commit/2229164b28a1e34b4ba6b7c6a735a6bbae206895">2229164</a>)</li>
-</ul>
-</blockquote>
-</details>
-<details>
-<summary>Commits</summary>
-<ul>
-<li><a
-href="https://github.com/conventional-changelog/commitlint/commit/c0bce295b8c1fbc4f692ec05fb760c8b157fb708"><code>c0bce29</code></a>
-v21.3.0</li>
-<li><a
-href="https://github.com/conventional-changelog/commitlint/commit/1b8d3293cad79ed27c88eca59cbd07cf59b944d4"><code>1b8d329</code></a>
-feat(ensure): ignore email trailer lines in max-line-length (<a
-href="https://github.com/conventional-changelog/commitlint/tree/HEAD/@commitlint/config-conventional/issues/5160">#5160</a>)</li>
-<li><a
-href="https://github.com/conventional-changelog/commitlint/commit/411e8998ca34bcdbae464cacc5563e873de85ae6"><code>411e899</code></a>
-fix(parse): parse commit types in any script (<a
-href="https://github.com/conventional-changelog/commitlint/tree/HEAD/@commitlint/config-conventional/issues/5137">#5137</a>)</li>
-<li><a
-href="https://github.com/conventional-changelog/commitlint/commit/2229164b28a1e34b4ba6b7c6a735a6bbae206895"><code>2229164</code></a>
-feat(rules): add header-breaking-change to reject BREAKING CHANGE in the
-head...</li>
-<li>See full diff in <a
-href="https://github.com/conventional-changelog/commitlint/commits/v21.3.0/@commitlint/config-conventional">compare
-view</a></li>
-</ul>
-</details>
-<br />
-
-
-Dependabot will resolve any conflicts with this PR as long as you don't
-alter it yourself. You can also trigger a rebase manually by commenting
-`@dependabot rebase`.
-
-[//]: # (dependabot-automerge-start)
-[//]: # (dependabot-automerge-end)
-
 ### Features
 
 * **agents:** set up the status line in claude code and copilot cli settings ([#67](https://github.com/eriklieben/erikterm/issues/67)) ([522932b](https://github.com/eriklieben/erikterm/commit/522932ba82c912606fbb5c0f51fa8840d1644343))
-* **ci:** watch a pull request until it merges, sending failures to the agent ([#60](https://github.com/eriklieben/erikterm/issues/60)) ([ba96fa8](https://github.com/eriklieben/erikterm/commit/ba96fa8fd5cdf371ecdb1b1c20d2394c08eb9871)), closes [#N](https://github.com/eriklieben/erikterm/issues/N)
+* **ci:** watch a pull request until it merges, sending failures to the agent ([#60](https://github.com/eriklieben/erikterm/issues/60)) ([ba96fa8](https://github.com/eriklieben/erikterm/commit/ba96fa8fd5cdf371ecdb1b1c20d2394c08eb9871))
 * **shell:** add erikterm's own shell prompt and status line segments ([#71](https://github.com/eriklieben/erikterm/issues/71)) ([4cf7d25](https://github.com/eriklieben/erikterm/commit/4cf7d25b85f35e3b67bf53d6c5dbbee8ef5ca882))
 * **shell:** make the prompt answer in about a millisecond, also outside erikterm ([#74](https://github.com/eriklieben/erikterm/issues/74)) ([69adfde](https://github.com/eriklieben/erikterm/commit/69adfde7209b40a68e00857ac527402ecc675b4a))
 * **shell:** open file links in the editor and refuse programs from links ([#68](https://github.com/eriklieben/erikterm/issues/68)) ([2de749f](https://github.com/eriklieben/erikterm/commit/2de749f3493ac97363ecc88ef2305bc24668f46d))
@@ -82,10 +40,6 @@ alter it yourself. You can also trigger a rebase manually by commenting
 ### Dependencies
 
 * **deps:** Bump the tunit group with 1 update ([#63](https://github.com/eriklieben/erikterm/issues/63)) ([f4865b1](https://github.com/eriklieben/erikterm/commit/f4865b1dedd7b9f52c614e71b82673139ba9fe77))
-
-### Build
-
-* **deps-dev:** Bump the release-tooling group with 2 updates ([#62](https://github.com/eriklieben/erikterm/issues/62)) ([65690f0](https://github.com/eriklieben/erikterm/commit/65690f0543f25a43b886308a26ee263e402e0a3c))
 
 ## [1.5.0](https://github.com/eriklieben/erikterm/compare/v1.4.1...v1.5.0) (2026-12-08)
 
@@ -137,87 +91,6 @@ alter it yourself. You can also trigger a rebase manually by commenting
 
 ## [1.2.0](https://github.com/eriklieben/erikterm/compare/v1.1.0...v1.2.0) (2026-12-05)
 
-### ⚠ BREAKING CHANGES
-
-* **deps-dev:** at <a
-href="https://github.com/npm/cli/releases/tag/v12.0.0">https://github.com/npm/cli/releases/tag/v12.0.0</a></li>
-<li><code>semantic-release</code> now checks if your local branch is
-up-to-date with your remote repo branch after of push permission
-verification.</li>
-</ul>
-<h2>v26.0.0-beta.7</h2>
-<h1><a
-href="https://github.com/semantic-release/semantic-release/compare/v26.0.0-beta.6...v26.0.0-beta.7">26.0.0-beta.7</a>
-(2026-11-13)</h1>
-<h3>Features</h3>
-<ul>
-<li>integrate <code>@​semantic-release/core</code> engine (<a
-href="https://redirect.github.com/semantic-release/semantic-release/issues/4334">#4334</a>)
-(<a
-href="https://github.com/semantic-release/semantic-release/commit/ff9aa0aa68fa1c09457930dcc78adf667b418411">ff9aa0a</a>)</li>
-</ul>
-<!-- raw HTML omitted -->
-</blockquote>
-<p>... (truncated)</p>
-</details>
-<details>
-<summary>Commits</summary>
-<ul>
-<li><a
-href="https://github.com/semantic-release/semantic-release/commit/687aae5bc0a62f5526096a0a3e755b2e63d25fe3"><code>687aae5</code></a>
-fix(deps): update dependency execa to v10 (<a
-href="https://redirect.github.com/semantic-release/semantic-release/issues/4258">#4258</a>)</li>
-<li><a
-href="https://github.com/semantic-release/semantic-release/commit/36651cda098fee09bc32e7f029717fbe9519beaf"><code>36651cd</code></a>
-chore(deps): pin dependencies (<a
-href="https://redirect.github.com/semantic-release/semantic-release/issues/4338">#4338</a>)</li>
-<li><a
-href="https://github.com/semantic-release/semantic-release/commit/c3f59b4325a5a394f49d5c80b3a5b3abe8e063ed"><code>c3f59b4</code></a>
-promote v26.0.0-beta to stable (<a
-href="https://redirect.github.com/semantic-release/semantic-release/issues/4335">#4335</a>)</li>
-<li><a
-href="https://github.com/semantic-release/semantic-release/commit/f575d774ee4d4af77b9bf05048175ea2cbb736eb"><code>f575d77</code></a>
-chore(deps): clean/reorganize redundant dependencies (<a
-href="https://redirect.github.com/semantic-release/semantic-release/issues/4336">#4336</a>)</li>
-<li><a
-href="https://github.com/semantic-release/semantic-release/commit/5d0791a73c13236da708e95b0935c3116dbe9ca4"><code>5d0791a</code></a>
-chore(deps): update <code>@​semantic-release/core</code> to version
-1.0.0-beta.13</li>
-<li><a
-href="https://github.com/semantic-release/semantic-release/commit/ff9aa0aa68fa1c09457930dcc78adf667b418411"><code>ff9aa0a</code></a>
-feat: integrate <code>@​semantic-release/core</code> engine (<a
-href="https://redirect.github.com/semantic-release/semantic-release/issues/4334">#4334</a>)</li>
-<li><a
-href="https://github.com/semantic-release/semantic-release/commit/db5da4d388c2b7b3a5d56928bdfa48feed7122f0"><code>db5da4d</code></a>
-Merge branch 'master' of <a
-href="https://github.com/semantic-release/semantic-release">https://github.com/semantic-release/semantic-release</a>...</li>
-<li><a
-href="https://github.com/semantic-release/semantic-release/commit/f20d711cb5d69a69139efa9598afefc2ed236919"><code>f20d711</code></a>
-feat(node-versions): drop support for node versions before the promotion
-of v...</li>
-<li><a
-href="https://github.com/semantic-release/semantic-release/commit/00fa2b1f0b8dcdadf6483b668a18cc1823a6dbcd"><code>00fa2b1</code></a>
-fix(deprecation): address DEP0169 (<a
-href="https://redirect.github.com/semantic-release/semantic-release/issues/4320">#4320</a>)</li>
-<li><a
-href="https://github.com/semantic-release/semantic-release/commit/c46a061bc5f85c3a09979fdfb602cc7d0b10cf6a"><code>c46a061</code></a>
-fix(deps): upgrade to the new beta of the npm plugin (<a
-href="https://redirect.github.com/semantic-release/semantic-release/issues/4319">#4319</a>)</li>
-<li>Additional commits viewable in <a
-href="https://github.com/semantic-release/semantic-release/compare/v25.0.9...v26.0.1">compare
-view</a></li>
-</ul>
-</details>
-<br />
-
-
-Dependabot will resolve any conflicts with this PR as long as you don't
-alter it yourself. You can also trigger a rebase manually by commenting
-`@dependabot rebase`.
-
-[//]: # (dependabot-automerge-start)
-[//]: # (dependabot-automerge-end)
-
 ### Features
 
 * **agents:** agent usage panel with daily cost and usage limit warnings ([#40](https://github.com/eriklieben/erikterm/issues/40)) ([10900b7](https://github.com/eriklieben/erikterm/commit/10900b7ff45784ddb8cded08e515a95764f1b3da))
@@ -246,10 +119,6 @@ alter it yourself. You can also trigger a rebase manually by commenting
 
 * **deps:** Bump cross-spawn from 7.0.6 to 7.1.2 ([#29](https://github.com/eriklieben/erikterm/issues/29)) ([e7a48d3](https://github.com/eriklieben/erikterm/commit/e7a48d3bc06386a0a8bd0a511fc7382243580dd1))
 * **deps:** Bump the tunit group with 1 update ([#14](https://github.com/eriklieben/erikterm/issues/14)) ([239087d](https://github.com/eriklieben/erikterm/commit/239087df9dc3d9d33a6763f4245b97c2e5f6d5d0))
-
-### Build
-
-* **deps-dev:** Bump the release-tooling group across 1 directory with 2 updates ([#13](https://github.com/eriklieben/erikterm/issues/13)) ([cead95a](https://github.com/eriklieben/erikterm/commit/cead95a1ac92970af9011dc9d668d785bd3a61cf))
 
 ## [1.1.0](https://github.com/eriklieben/erikterm/compare/v1.0.0...v1.1.0) (2026-12-03)
 

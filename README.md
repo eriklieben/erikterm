@@ -156,10 +156,11 @@ icons, shell integration and terminfo entry.
 
 ### macOS
 
-Install the libraries with `brew install sdl3 freetype harfbuzz`, then unpack `erikterm-osx-arm64.tar.gz` from the
+Install the libraries with `brew install sdl3 freetype harfbuzz`, then unpack `erikterm-osx-arm64.tar.gz` (Apple
+silicon) or `erikterm-osx-x64.tar.gz` (Intel) from the
 [latest release](https://github.com/eriklieben/erikterm/releases/latest), or [build from source](#build-from-source).
 The binary isn't notarized yet: run `xattr -dr com.apple.quarantine erikterm` in its folder once. Apple silicon is
-built and tested in CI.
+built and tested in CI; Intel is built and smoke-tested.
 
 ## Build from source
 

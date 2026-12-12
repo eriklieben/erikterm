@@ -228,7 +228,10 @@ feat(config)!: rename tab_bar to tabs
 BREAKING CHANGE: the tab_bar setting is now tabs; rename it in erikterm.toml.
 ```
 
-It releases the next major version (1.3.0 → 2.0.0), whatever its type.
+It releases the next major version (1.3.0 → 2.0.0), whatever its type. Not with the scope `deps` or `deps-dev`:
+their bodies (Dependabot's quote the dependency's own release notes) never make a breaking change or a note
+([`eng/dependency-commits.mjs`](../../eng/dependency-commits.mjs)); a dependency update that breaks something for users
+gets the scope of what it breaks.
 
 **Pull requests** are squash merged with their title as the commit message, so the title is what has to follow the
 format (the *Commit messages* workflow checks it; the commits inside are only checked as a warning). Commits pushed

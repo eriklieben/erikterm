@@ -1,8 +1,8 @@
 // semantic-release configuration. A green push to main whose release gate opens (a pull request merged since the last
 // release tag has the label cut-release or security, see eng/release-gate.mjs), or a hand-started run of the Release
 // workflow, looks at the commits since the last release tag and, when one of them is a feat / fix / perf / revert (or a
-// breaking change), releases the next version: the binaries for linux-x64, osx-arm64 and win-x64 (built with that
-// version by .github/workflows/build-binaries.yml), their SBOMs and SHA256SUMS on a GitHub release v<version>, the
+// breaking change), releases the next version: the binaries for linux-x64, osx-arm64, osx-x64 and win-x64 (built with
+// that version by .github/workflows/build-binaries.yml), their SBOMs and SHA256SUMS on a GitHub release v<version>, the
 // tag, CHANGELOG.md (only with the GitHub App, see below) and the packages in eriklieben/packages. How to write the
 // commits: docs/development/README.md, "Commit messages and releases". How a release works: docs/releasing.md.
 //
@@ -10,6 +10,8 @@
 //
 // Commits not in this format have no type: the analyzer ignores them,
 // so they never release anything and aren't in the notes.
+
+import { dependencyReleaseRules, withoutDependencyNotes } from "./eng/dependency-commits.mjs";
 
 // The Angular commit format (type(scope): subject), plus the `!` breaking-change marker from Conventional Commits
 // (`feat!: ...`, `fix(pty)!: ...`). Same as the conventionalcommits preset's parser, plus the plural `BREAKING CHANGES`
@@ -46,7 +48,18 @@ const presetConfig = {
 // The preset orders sections by their first entry in `types`, which would put Dependencies above Bug Fixes.
 const sectionOrder = ["Features", "Bug Fixes", "Performance", "Reverts", "Dependencies"];
 const rank = (title) => (sectionOrder.includes(title) ? sectionOrder.indexOf(title) : sectionOrder.length);
-const writerOpts = { commitGroupsSort: (a, b) => rank(a.title) - rank(b.title) };
+// Dependency commits (scope deps or deps-dev) without their notes: Dependabot's body quotes the dependency's release
+// notes, which may hold a line starting with "BREAKING CHANGE" (eng/dependency-commits.mjs). The preset's own transform
+// does the rest; it's loaded on first use, so this file can be imported without node_modules (the tests in eng/).
+let presetTransform;
+const transform = withoutDependencyNotes(async (commit, context) => {
+  if (!presetTransform) {
+    const { default: createPreset } = await import("conventional-changelog-conventionalcommits");
+    presetTransform = createPreset(presetConfig).writer.transform;
+  }
+  return presetTransform(commit, context);
+});
+const writerOpts = { commitGroupsSort: (a, b) => rank(a.title) - rank(b.title), transform };
 
 // Kept at the top of CHANGELOG.md; @semantic-release/changelog adds each release below it. Must match the file.
 const changelogTitle = `# Changelog
@@ -91,7 +104,9 @@ export default {
         presetConfig,
         parserOpts,
         // The analyzer's defaults: a breaking change -> major, feat -> minor, fix / perf / revert -> patch; docs, chore,
-        // refactor, test, ci, build and style -> no release, whatever their scope.
+        // refactor, test, ci, build and style -> no release, whatever their scope. Except for the scopes deps and
+        // deps-dev: never a breaking change, whatever their body says (eng/dependency-commits.mjs).
+        releaseRules: dependencyReleaseRules,
       },
     ],
     ...firstRelease,
@@ -120,6 +135,7 @@ export default {
         assets: [
           { path: "dist/erikterm-linux-x64.tar.gz", label: "Linux x64 (tar.gz)" },
           { path: "dist/erikterm-osx-arm64.tar.gz", label: "macOS Apple silicon (tar.gz)" },
+          { path: "dist/erikterm-osx-x64.tar.gz", label: "macOS Intel (tar.gz)" },
           { path: "dist/erikterm-win-x64.zip", label: "Windows x64 (zip)" },
           { path: "dist/erikterm-win-x64-setup.exe", label: "Windows x64 installer, no administrator rights needed" },
           { path: "dist/*.spdx.json", label: "SBOM (SPDX 2.3) of a download" },
