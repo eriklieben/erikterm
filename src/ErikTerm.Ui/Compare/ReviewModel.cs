@@ -62,6 +62,11 @@ public sealed record ReviewSnapshot
     /// ("the start of Claude's last turn"). Commits, the base, fetch, finish and the merge prediction are off then.
     /// </summary>
     public string? Turn { get; init; }
+    /// <summary>
+    /// Set for a pull request's review (<c>erikterm review --pr</c>): its fetched head against its target branch, with
+    /// no uncommitted changes; voting and its worktree are on its own keys (<see cref="ReviewPullRequestActions"/>).
+    /// </summary>
+    public ReviewPullRequest? PullRequest { get; init; }
 
     public static ReviewSnapshot Failed(ReviewState state, string problem) => new() { State = state, Problem = problem };
 }
@@ -205,6 +210,17 @@ public static class ReviewParser
 /// <summary>The rules of a review that don't need git to test.</summary>
 public static class ReviewRules
 {
+    /// <summary>
+    /// What gh's <c>pr view</c> is given for the review threads: the branch (its open pull request), a pull request's
+    /// number in its review, or null when there is nothing on GitHub to load (an agent turn, an Azure DevOps pull request).
+    /// </summary>
+    public static string? GitHubSelector(ReviewSnapshot snapshot)
+    {
+        if (snapshot.Turn is not null) return null;
+        if (snapshot.PullRequest is not { } pr) return snapshot.Branch;
+        return pr.IsGitHub ? pr.Number.ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
+    }
+
     /// <summary>
     /// Which ref to compare against: an explicit request as given; else the repository's default branch, as a local
     /// branch when it exists (that's what a PR would target here), else its remote-tracking ref. Null when there is
@@ -354,6 +370,9 @@ public static class ReviewTabs
             if (pane.Root.Length > 0 && string.Equals(Normalize(pane.Root), wanted, comparison)) return pane.PaneId;
         return null;
     }
+
+    /// <summary>What a pull request's review sets <see cref="UserVariable"/> to: not a path, so Compare with main never takes it for the checkout's own review.</summary>
+    public static string PullRequestKey(string root, ReviewPullRequest pr) => $"{Normalize(root)}#{pr.Repo}{pr.Reference}";
 
     private static string Normalize(string path) => path.Replace('\\', '/').TrimEnd('/');
 }

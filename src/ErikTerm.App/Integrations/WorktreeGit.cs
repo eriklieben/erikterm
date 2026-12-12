@@ -72,7 +72,7 @@ internal static class WorktreeGit
         if (Directory.Exists(request.Directory) || File.Exists(request.Directory)) return $"{request.Directory} already exists";
 
         var remotes = Git(cwd, ProbeTimeoutMs, "config", "--get-regexp", @"^remote\..*\.url$"); // as configured, before any insteadOf
-        if (IssueLink.RemoteFor(remotes.Ok ? remotes.Stdout : "", pr.Url) is not { } remote)
+        if (RemoteOf(remotes.Ok ? remotes.Stdout : "", pr) is not { } remote)
             return $"No remote of this repository points at {IssueLink.RepoOf(pr.Url) ?? "the pull request's repository"}";
         string tracking = $"refs/remotes/{remote}/{branch}";
         var fetch = Git(cwd, CreateTimeoutMs, "fetch", "--no-tags", "--", remote, $"+refs/heads/{branch}:{tracking}");
@@ -98,6 +98,14 @@ internal static class WorktreeGit
         bool tracked = Git(cwd, ProbeTimeoutMs, "config", $"branch.{branch}.remote", remote).Ok
             && Git(cwd, ProbeTimeoutMs, "config", $"branch.{branch}.merge", Heads + branch).Ok;
         return tracked ? null : $"The worktree is at {directory}, but {branch} doesn't track {remote}/{branch}";
+    }
+
+    /// <summary>The pull request's remote: the one it names when that is configured here, else the one its URL points at.</summary>
+    internal static string? RemoteOf(string remoteUrls, PullRequestCheckout pr)
+    {
+        if (pr.Remote is not { } named) return IssueLink.RemoteFor(remoteUrls, pr.Url);
+        string key = $"remote.{named}.url ";
+        return remoteUrls.Split('\n').Any(line => line.TrimStart().StartsWith(key, StringComparison.Ordinal)) ? named : null;
     }
 
     private static bool BranchExists(string cwd, string branch) => Git(cwd, ProbeTimeoutMs, "show-ref", "--verify", Quiet, Heads + branch).Ok;

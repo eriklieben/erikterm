@@ -1,10 +1,12 @@
 using ErikTerm.App.Compare;
 using ErikTerm.App.Integrations;
+using ErikTerm.App.Ipc;
 using ErikTerm.App.Panes;
 using ErikTerm.App.Rendering;
 using ErikTerm.App.Ui;
 using ErikTerm.Config;
 using ErikTerm.Ui;
+using ErikTerm.Ui.Compare;
 
 namespace ErikTerm.App.WindowFeatures;
 
@@ -28,6 +30,12 @@ internal interface IInboxWindow : IWindowChrome
     InboxHere? InboxHere { get; }
     /// <summary>inbox_bot_branches: pull requests from these branches go under "Bot updates".</summary>
     IReadOnlyList<string> InboxBotBranches { get; }
+    /// <summary>Where Enter on a pull request looks for a checkout: the focused pane's repository first (main thread).</summary>
+    PullRequestPlaces PullRequestPlaces();
+    /// <summary>The window's info bar: a vote and a clone are asked there, with their command.</summary>
+    InfoBar InfoBar { get; }
+    /// <summary>A tab running <c>erikterm</c> with <paramref name="args"/> in <paramref name="root"/>, or the one already reviewing <paramref name="key"/>.</summary>
+    void OpenPullRequestReview(string root, string[] args, string key, string title);
 }
 
 /// <summary>
@@ -37,10 +45,16 @@ internal interface IInboxWindow : IWindowChrome
 /// side, and cached for a minute, so opening it again shows the list at once; one provider's failure is a quiet line
 /// that leaves the other's items.
 /// <para>
-/// Enter on a pull request opens erikterm's review when a local worktree has its branch checked out (looked up with
-/// <c>git worktree list</c> in a checkout a pane is in), else its page; Enter on an issue or work item, or <c>n</c> on
-/// anything, opens New Agent Worktree in that checkout: with <c>#N</c> for GitHub, where the form looks the number up,
-/// and with <c>AB#N</c> and the title for an Azure DevOps work item.
+/// Enter on a pull request opens erikterm's review: of the worktree that has its branch checked out (looked up with
+/// <c>git worktree list</c> in a checkout a pane is in), else of the pull request fetched into a checkout of its
+/// repository found on this computer (<see cref="PullRequestCheckouts"/>; your working tree and branches stay as they
+/// are), else, with <c>repos_root</c> set, after a clone you confirm, else its page. Enter on an issue or work item, or
+/// <c>n</c> on anything, opens New Agent Worktree in that checkout: with <c>#N</c> for GitHub, where the form looks the
+/// number up, and with <c>AB#N</c> and the title for an Azure DevOps work item.
+/// </para>
+/// <para>
+/// A vote cast from that review (<c>pr-vote</c>, <see cref="IpcVote"/>) is asked in the info bar with its exact command,
+/// run in the background once confirmed, and shown on the item in the list.
 /// </para>
 /// TermWindow forwards its hook points here: the action, keys, text, mouse, drawing and the palette.
 /// </summary>
@@ -53,19 +67,34 @@ internal sealed class WindowInbox
     private readonly InboxProviders _inbox;
     private readonly Func<InboxScope> _scopeSource;
     private readonly Func<string, string, string?> _findWorktree;
+    private readonly PullRequestCheckouts _checkouts;
+    private readonly Func<string[], ToolResult> _tool;
     private readonly InboxOverlay _overlay = new();
     private readonly Dictionary<string, int> _generation = new(StringComparer.Ordinal);
     private InboxScope _scope = InboxScope.Empty;
 
-    private sealed record WorktreePath(string? Path);
+    private const string VoteKey = "inbox-vote", CloneKey = "inbox-clone";
+    private const int VoteTimeoutMs = 30_000;
+
+    /// <summary>Where a pull request can be reviewed: a worktree with its branch, or a checkout of its repository.</summary>
+    private sealed record PullRequestFound(string? Worktree, PullRequestCheckoutAt? Checkout);
+
+    private sealed record ToolAnswer(ToolResult Result);
+
+    private sealed record CloneOutcome(PullRequestCheckoutAt? At, string? Error);
 
     /// <param name="findWorktree">(a checkout's root, branch) → the worktree with that branch checked out, or null; git by default.</param>
-    public WindowInbox(IInboxWindow window, InboxProviders inbox, Func<InboxScope> scope, Func<string, string, string?>? findWorktree = null)
+    /// <param name="checkouts">Finding, fetching and cloning a pull request's checkout; git by default.</param>
+    /// <param name="tool">Runs a vote's gh or az argv; ToolRunner by default.</param>
+    public WindowInbox(IInboxWindow window, InboxProviders inbox, Func<InboxScope> scope, Func<string, string, string?>? findWorktree = null,
+        PullRequestCheckouts? checkouts = null, Func<string[], ToolResult>? tool = null)
     {
         _window = window;
         _inbox = inbox;
         _scopeSource = scope;
         _findWorktree = findWorktree ?? WorktreeWithBranch;
+        _checkouts = checkouts ?? new PullRequestCheckouts();
+        _tool = tool ?? (argv => ToolRunner.Run(argv, null, VoteTimeoutMs));
         _overlay.Activate = Activate;
         _overlay.NewWorktree = StartWorktree;
         _overlay.Browse = Browse;
@@ -136,23 +165,155 @@ internal sealed class WindowInbox
     // ---- What a row does ----------------------------------------------------------------------------------------
 
     /// <summary>
-    /// Enter: a pull request in the review when its branch is checked out here, else in the browser; an issue or work
-    /// item in New Agent Worktree.
+    /// Enter: a pull request in the review (of the worktree with its branch, else fetched into a checkout of its
+    /// repository, else after a clone into repos_root), else in the browser; an issue or work item in New Agent Worktree.
     /// </summary>
     private void Activate(InboxItem item)
     {
         if (!item.IsPullRequest) { StartWorktree(item); return; }
-        if (item.CrossRepository || item.HeadBranch is not { Length: > 0 } branch || _scope.CheckoutOf(item) is not { } root)
-        {
-            Browse(item);
-            _overlay.Close(Now);
-            return;
-        }
         _overlay.Close(Now);
-        _window.RunInBackground(() => new WorktreePath(_findWorktree(root, branch)), found =>
+        string? root = _scope.CheckoutOf(item);
+        string? branch = item.CrossRepository ? null : item.HeadBranch;
+        var places = _window.PullRequestPlaces();
+        _window.RunInBackground(() => Find(item, root, branch, places), found => Found(item, found, places), wake: true);
+    }
+
+    /// <summary>Off the main thread: a worktree with the branch checked out, else a checkout of the repository.</summary>
+    private PullRequestFound Find(InboxItem item, string? root, string? branch, PullRequestPlaces places)
+    {
+        if (root is not null && branch is { Length: > 0 } && _findWorktree(root, branch) is { } path) return new PullRequestFound(path, null);
+        // An Azure DevOps fork's branch is in the fork, which has no ref here to fetch it from.
+        if ((item.IsAzureDevOps && item.CrossRepository) || PullRequestCheckouts.RepoSpec(item) is null) return new PullRequestFound(null, null);
+        return new PullRequestFound(null, _checkouts.Locate(item, _checkouts.Candidates(places, item)));
+    }
+
+    private void Found(InboxItem item, PullRequestFound? found, PullRequestPlaces places)
+    {
+        if (found?.Worktree is { } path) _window.OpenReviewAt(path);
+        else if (found?.Checkout is { } at) FetchAndReview(item, at);
+        else if (!OfferClone(item, places.ReposRoot)) Browse(item);
+    }
+
+    /// <summary>Fetches the pull request into the checkout (a toast says so), then opens its review.</summary>
+    private void FetchAndReview(InboxItem item, PullRequestCheckoutAt at)
+    {
+        string reference = InboxText.Reference(item);
+        _window.Toast(ToastKind.Info, $"Fetching {reference}", $"into {PullRequestCheckouts.RefOf(item.Number)} of {at.Root}");
+        var keep = ListedNumbers(item);
+        _window.RunInBackground(() => _checkouts.Fetch(at, item, keep), fetched =>
         {
-            if (found?.Path is { } path) _window.OpenReviewAt(path);
-            else Browse(item);
+            if (fetched is not { Error: null } ok)
+            {
+                _window.Toast(ToastKind.Error, $"Couldn't fetch {reference}", fetched?.Error ?? "git fetch failed");
+                return;
+            }
+            string spec = PullRequestCheckouts.RepoSpec(item)!;
+            var pr = new ReviewPullRequest(spec, item.Number, item.Title, item.HeadBranch ?? "", at.Remote, ok.Base);
+            _window.OpenPullRequestReview(at.Root, PullRequestCheckouts.ReviewArgs(item, spec, at, ok.Base), ReviewTabs.PullRequestKey(at.Root, pr), "review: " + pr.Label);
+        }, wake: true);
+    }
+
+    /// <summary>The numbers of the pull requests of the item's repository in the list: their refs stay when another one is fetched.</summary>
+    private List<int> ListedNumbers(InboxItem item)
+    {
+        var items = _inbox.Of(item.Provider).Kept?.Items ?? [];
+        return [.. items.Where(i => i.IsPullRequest && SameRepository(i, item)).Select(i => i.Number)];
+    }
+
+    internal static bool SameRepository(InboxItem a, InboxItem b) =>
+        a.Provider == b.Provider && string.Equals(a.Repo, b.Repo, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(a.Organization, b.Organization, StringComparison.OrdinalIgnoreCase) && string.Equals(a.Project, b.Project, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// No checkout: with repos_root set, the info bar offers to clone the repository there (showing the command), then
+    /// fetch and review; false when there is nowhere to clone to.
+    /// </summary>
+    private bool OfferClone(InboxItem item, string? reposRoot)
+    {
+        if (reposRoot is null || (item.IsAzureDevOps && item.CrossRepository) || PullRequestCheckouts.CloneDirectory(reposRoot, item) is not { } directory
+            || PullRequestCheckouts.CloneArgv(item, directory) is not { } argv) return false;
+        string reference = InboxText.Reference(item);
+        void Remove() => _window.InfoBar.Remove(CloneKey, Now);
+        _window.InfoBar.Show(new InfoBarMessage
+        {
+            Key = CloneKey,
+            Priority = 5,
+            Tone = InfoBarTone.Accent,
+            Icon = RepoBadge.PullRequestIcon,
+            Label = reference,
+            Text = $"No checkout of {CheckoutName(item)} on this computer. Clone it into {directory}?",
+            Detail = $"erikterm runs: {PullRequestVotes.CommandText(argv)}, then fetches {reference} and opens its review.",
+            Buttons =
+            [
+                new InfoBarButton("Clone and Review", () => { Remove(); Clone(item, reposRoot); }, primary: true),
+                new InfoBarButton("Open in Browser", () => { Remove(); Browse(item); }),
+                new InfoBarButton("Cancel", Remove),
+            ],
+            Dismissed = Remove,
+        }, _window.Theme, Now);
+        _window.Redraw();
+        return true;
+    }
+
+    private void Clone(InboxItem item, string reposRoot)
+    {
+        _window.Toast(ToastKind.Info, $"Cloning {CheckoutName(item)}", $"into {reposRoot}");
+        _window.RunInBackground(() =>
+        {
+            var (at, error) = _checkouts.Clone(item, reposRoot);
+            return new CloneOutcome(at, error);
+        }, cloned =>
+        {
+            if (cloned?.At is { } at) FetchAndReview(item, at);
+            else _window.Toast(ToastKind.Error, $"Couldn't clone {CheckoutName(item)}", cloned?.Error ?? "the clone failed");
+        }, wake: true);
+    }
+
+    // ---- Voting from a pull request's review --------------------------------------------------------------------
+
+    /// <summary>
+    /// <c>pr-vote</c> from a pull request's review: the info bar asks, showing the exact command; nothing runs until
+    /// its button is pressed.
+    /// </summary>
+    public IpcResponse IpcVote(IpcRequest r)
+    {
+        if (PullRequestVotes.From(r, out string? error) is not { } vote) return IpcResponse.Failure(error ?? "not a vote");
+        var argv = PullRequestVotes.Argv(vote);
+        void Remove() => _window.InfoBar.Remove(VoteKey, Now);
+        _window.InfoBar.Show(new InfoBarMessage
+        {
+            Key = VoteKey,
+            Priority = 5,
+            Tone = InfoBarTone.Accent,
+            Icon = RepoBadge.PullRequestIcon,
+            Label = vote.Label,
+            Text = PullRequestVotes.Question(vote),
+            Detail = $"{(vote.Title.Length > 0 ? vote.Title + ". " : "")}erikterm runs: {PullRequestVotes.CommandText(argv)}",
+            Buttons =
+            [
+                new InfoBarButton(PullRequestVotes.Button(vote), () => { Remove(); CastVote(vote, argv); }, primary: true),
+                new InfoBarButton("Cancel", Remove),
+            ],
+            Dismissed = Remove,
+        }, _window.Theme, Now);
+        _window.Redraw();
+        return IpcResponse.Success();
+    }
+
+    /// <summary>Runs the vote in the background; a toast says how it went, and the list shows your vote.</summary>
+    private void CastVote(PullRequestVote vote, string[] argv)
+    {
+        _window.RunInBackground(() => new ToolAnswer(_tool(argv)), answer =>
+        {
+            if (answer is not { Result.Ok: true })
+            {
+                _window.Toast(ToastKind.Error, $"{vote.Label}: the vote didn't go through",
+                    answer is null ? "it couldn't run" : PullRequestVotes.Failure(vote, answer.Result));
+                return;
+            }
+            _window.Toast(ToastKind.Success, PullRequestVotes.Done(vote), vote.Title.Length > 0 ? vote.Title : null);
+            if (_inbox.Of(vote.Provider).RecordVote(vote.Is, PullRequestVotes.MyVote(vote)) is { } report && _overlay.IsOpen) _overlay.Show(report);
+            _window.Redraw();
         }, wake: true);
     }
 

@@ -20,7 +20,7 @@ internal interface IIpcWindow : IFeatureWindow
 /// <summary>The feature classes a request may be for, besides the panes and tabs themselves.</summary>
 internal sealed record IpcHandlers(
     WindowTmux Tmux, WindowAgents<Pane> Agents, WindowTeammates<Pane> Teammates, WindowWorktrees<Pane> Worktrees,
-    WindowTabColors<Tab> TabColors, WindowVim<Pane> Vim, WindowPaneAccess PaneAccess);
+    WindowTabColors<Tab> TabColors, WindowVim<Pane> Vim, WindowPaneAccess PaneAccess, Func<IpcRequest, IpcResponse>? PullRequestVote = null);
 
 /// <summary>
 /// `erikterm cli` requests for one window (App.Ipc.cs routes each request to the window holding its pane / tab, or
@@ -53,6 +53,7 @@ internal sealed class WindowIpc(IIpcWindow window, IPaneLauncher launcher, IPane
                 "set-tab-title" => IpcSetTabTitle(r),
                 "set-tab-color" => handlers.TabColors.IpcSet(targets.Tab(r), r), // Tabs/WindowTabColors.cs
                 "finish-worktree" => IpcFinishWorktree(r), // from a review pane (WindowReview)
+                "pr-vote" => handlers.PullRequestVote?.Invoke(r) ?? IpcResponse.Failure("this window can't vote"), // from a pull request's review (WindowFeatures/WindowInbox.cs)
                 "new-worktree" => handlers.Worktrees.IpcNewWorktree(targets.Target(r).Pane, r), // Worktrees/WindowWorktrees.cs
                 "set-window-title" => IpcSetWindowTitle(r),
                 "set-agent-status" => handlers.Agents.IpcSetStatus(targets.Target(r).Pane, r), // Agents/WindowAgents.cs

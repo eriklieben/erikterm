@@ -609,6 +609,11 @@ public class InboxOverlayTests
         public void OpenLink(string url) => Links.Add(url);
         public void OpenAgentWorktree(string cwd, string prompt) => Forms.Add((cwd, prompt));
         public void OpenReviewAt(string root) => Reviews.Add(root);
+        public InfoBar InfoBar { get; } = new();
+        public PullRequestPlaces Places { get; set; } = ErikTerm.App.Integrations.PullRequestPlaces.None;
+        public PullRequestPlaces PullRequestPlaces() => Places;
+        public readonly List<(string Root, string[] Args, string Key, string Title)> PrReviews = [];
+        public void OpenPullRequestReview(string root, string[] args, string key, string title) => PrReviews.Add((root, args, key, title));
 
         public int Pending => _background.Count;
 
@@ -632,6 +637,10 @@ public class InboxOverlayTests
         public long Clock = 1000;
         public ToolResult Answer = new(0, GitHubInboxTests.Answer, "", false, null);
         public bool Throw;
+        /// <summary>git in the checkouts: no folder is a repository unless <see cref="FakeGit.Remotes"/> says so.</summary>
+        public readonly FakeGit Git = new();
+        public readonly List<string[]> Tools = [];
+        public ToolResult ToolAnswer = new(0, "", "", false, null);
 
         public WindowHarness()
         {
@@ -641,7 +650,9 @@ public class InboxOverlayTests
                 return Throw ? throw new InvalidOperationException("broken") : Answer;
             }, () => Clock, () => true);
             Azure = new AzureDevOpsInbox(Az.Run, () => Clock, () => true);
-            Sut = new WindowInbox(Window, new InboxProviders(Inbox, Azure), () => Scope, (root, branch) => { Lookups.Add((root, branch)); return Worktree; });
+            var checkouts = new PullRequestCheckouts(Git.Run, _ => [], (argv, _) => { Tools.Add(argv); return ToolAnswer; });
+            Sut = new WindowInbox(Window, new InboxProviders(Inbox, Azure), () => Scope, (root, branch) => { Lookups.Add((root, branch)); return Worktree; },
+                checkouts, argv => { Tools.Add(argv); return ToolAnswer; });
         }
 
         public void OpenAndLoad()
@@ -852,7 +863,7 @@ public class InboxOverlayTests
     }
 
     [Test]
-    public async Task AForksPullRequestGoesStraightToTheBrowser()
+    public async Task AForksPullRequestWithoutACheckoutOpensItsPage()
     {
         // Arrange
         var h = new WindowHarness();
@@ -861,11 +872,113 @@ public class InboxOverlayTests
 
         // Act
         h.Sut.KeyDown(Sdl.K_RETURN, None, 0);
+        h.Window.Drain();
 
         // Assert
-        await Assert.That(h.Lookups).IsEmpty();
+        await Assert.That(h.Lookups).IsEmpty(); // a fork's branch is never checked out here
         await Assert.That(h.Window.Links).IsEquivalentTo(["https://github.com/acme/lib/pull/9"]);
         await Assert.That(h.Sut.IsOpen).IsFalse();
+    }
+
+    [Test]
+    public async Task EnterOnAPullRequestWithoutAWorktreeFetchesItIntoACheckoutAndReviewsIt()
+    {
+        // Arrange
+        var h = new WindowHarness { Worktree = null };
+        h.Git.Remotes["/home/me/code/app"] = "remote.origin.url git@github.com:acme/app.git\n";
+        h.Git.PrRefs = "refs/erikterm/pr/3\nrefs/erikterm/pr/46\n";
+        h.Window.Places = new PullRequestPlaces(null, ["/src/other"], ["/home/me/code/app"], null);
+        h.OpenAndLoad();
+        h.Select(46);
+
+        // Act
+        h.Sut.KeyDown(Sdl.K_RETURN, None, 0);
+        h.Window.Drain();
+
+        // Assert
+        var review = h.Window.PrReviews.Single();
+        await Assert.That(review.Root).IsEqualTo("/home/me/code/app");
+        await Assert.That(review.Args[..3]).IsEquivalentTo(["review", "--pr", "46"], CollectionOrdering.Matching);
+        await Assert.That(review.Args[^2..]).IsEquivalentTo(["--base", "origin/main"], CollectionOrdering.Matching);
+        await Assert.That(review.Key).IsEqualTo("/home/me/code/app#acme/app#46");
+        await Assert.That(h.Git.Of("fetch").Single()).Contains("+refs/pull/46/head:refs/erikterm/pr/46");
+        await Assert.That(h.Git.Of("update-ref").Select(a => a[2])).IsEquivalentTo(["refs/erikterm/pr/3"]); // 46 is listed
+        await Assert.That(h.Window.Toasts).Contains("Fetching acme/app #46");
+        await Assert.That(h.Window.Links).IsEmpty();
+    }
+
+    [Test]
+    public async Task WithoutACheckoutReposRootOffersACloneFirst()
+    {
+        // Arrange
+        var reposRoot = Directory.CreateTempSubdirectory("etclone");
+        string target = Path.Join(reposRoot.FullName, "app");
+        var h = new WindowHarness { Worktree = null };
+        h.Window.Places = new PullRequestPlaces(null, [], [], reposRoot.FullName);
+        h.OpenAndLoad();
+        h.Select(46);
+
+        try
+        {
+            // Act
+            h.Sut.KeyDown(Sdl.K_RETURN, None, 0);
+            h.Window.Drain();
+            var offer = h.Window.InfoBar.Current;
+            offer!.Buttons[0].Run(); // Clone and Review
+            h.Git.Remotes[target] = "remote.origin.url https://github.com/acme/app\n";
+            h.Window.Drain();
+
+            // Assert
+            await Assert.That(offer.Text).Contains($"Clone it into {target}?");
+            await Assert.That(offer.Detail).Contains(PullRequestVotes.CommandText(["gh", "repo", "clone", "acme/app", target]));
+            await Assert.That(h.Tools.Single()).IsEquivalentTo(["gh", "repo", "clone", "acme/app", target], CollectionOrdering.Matching);
+            await Assert.That(h.Window.PrReviews.Single().Root).IsEqualTo(target);
+            await Assert.That(h.Window.Links).IsEmpty();
+        }
+        finally { reposRoot.Delete(recursive: true); }
+    }
+
+    [Test]
+    public async Task AVoteFromTheReviewIsAskedWithItsCommandThenCastAndShownInTheList()
+    {
+        // Arrange
+        var h = new WindowHarness();
+        h.OpenAndLoad();
+        var request = new ErikTerm.App.Ipc.IpcRequest { Command = "pr-vote", Repository = "acme/app", PullRequest = 7, Title = "Fix the parser", Vote = "approve" };
+
+        // Act
+        var response = h.Sut.IpcVote(request);
+        var question = h.Window.InfoBar.Current;
+        int ranBefore = h.Tools.Count;
+        question!.Buttons[0].Run();
+        h.Window.Drain();
+
+        // Assert
+        await Assert.That(response.Ok).IsTrue();
+        await Assert.That(question.Text).IsEqualTo("Approve acme/app #7?");
+        await Assert.That(question.Detail).Contains("erikterm runs: gh pr review 7 -R acme/app --approve");
+        await Assert.That(ranBefore).IsEqualTo(0); // nothing runs before the button
+        await Assert.That(h.Tools.Single()).IsEquivalentTo(["gh", "pr", "review", "7", "-R", "acme/app", "--approve"], CollectionOrdering.Matching);
+        await Assert.That(h.Window.Toasts).Contains("Approved acme/app #7");
+        await Assert.That(h.Sut.Overlay.Lines.Where(l => l.Item?.Number == 7).Select(l => l.Item!.MyVote)).Contains(InboxVote.Approved);
+        await Assert.That(h.Window.InfoBar.IsShown).IsFalse();
+    }
+
+    [Test]
+    public async Task AVoteThatFailsSaysWhyAndLeavesTheListAlone()
+    {
+        // Arrange
+        var h = new WindowHarness { ToolAnswer = new ToolResult(1, "", "GraphQL: Can not approve your own pull request", false, null) };
+        h.OpenAndLoad();
+
+        // Act
+        h.Sut.IpcVote(new ErikTerm.App.Ipc.IpcRequest { Command = "pr-vote", Repository = "acme/app", PullRequest = 46, Vote = "approve" });
+        h.Window.InfoBar.Current!.Buttons[0].Run();
+        h.Window.Drain();
+
+        // Assert
+        await Assert.That(h.Window.Toasts).Contains("acme/app #46: the vote didn't go through");
+        await Assert.That(h.Inbox.Kept!.Items.Where(i => i.Number == 46).All(i => i.MyVote is null)).IsTrue();
     }
 
     [Test]
@@ -1156,7 +1269,7 @@ public class InboxOverlayTests
     }
 
     [Test]
-    public async Task AnAzurePullRequestOfAnotherRepositoryOpensItsPage()
+    public async Task AnAzurePullRequestOfARepositoryWithoutACheckoutOpensItsPage()
     {
         // Arrange
         var h = new WindowHarness();
@@ -1166,6 +1279,7 @@ public class InboxOverlayTests
 
         // Act
         h.Sut.KeyDown(Sdl.K_RETURN, None, 0);
+        h.Window.Drain();
 
         // Assert
         await Assert.That(h.Lookups).IsEmpty();

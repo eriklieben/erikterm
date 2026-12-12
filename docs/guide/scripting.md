@@ -94,7 +94,7 @@ with a `GROUP` column and a line per host that failed after it; `--format json` 
 request, when it was opened), `is_draft`, `checks` (`pass`, `fail` or `pending`), `review_decision` (everyone's; Azure
 DevOps votes give `APPROVED`, `WAITING_FOR_AUTHOR` or `REJECTED`), `my_vote` (your own: `APPROVED`,
 `WAITING_FOR_AUTHOR`, `REJECTED` or, on GitHub, `CHANGES_REQUESTED`; left out when you haven't voted), `head_branch`
-(the source branch, without `refs/heads/`), `bot` (the branch matches `inbox_bot_branches`), `cross_repository` and
+(the source branch, without `refs/heads/`), `base_branch` (the target branch, the same way), `bot` (the branch matches `inbox_bot_branches`), `cross_repository` and
 `team` (listed through the configured team); Azure DevOps items also have `organization`, `project`, and for a work item
 `work_item_type`, `state` and `assigned_to`. GitHub needs `gh`, Azure DevOps `az`; an answer less than a minute old is
 reused. When every host failed, it exits 1 with the reasons on stderr.

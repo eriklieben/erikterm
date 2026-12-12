@@ -91,6 +91,28 @@ are resolved, all of them show and the note line says so.
 The header shows whether the branch would merge cleanly, and notes when your local base is behind `origin/<base>`.
 **erikterm never fetches on its own**, and the review changes nothing in the repository.
 
+### A pull request from Issues & PRs
+
+`Enter` on a pull request in [Issues & PRs](developer-tools.md#reviewing-a-pull-request-in-your-checkout) reviews it in
+a checkout you already have, even when its branch isn't checked out anywhere: erikterm fetches its head into
+`refs/erikterm/pr/N` and its target into the remote's tracking branch, then opens this review in a tab named
+*review: acme/app #42*. It compares `merge-base(target, head)...refs/erikterm/pr/N`, the same changes as the pull
+request's own page, and nothing of your working tree: there are no uncommitted changes (`u` says so), and your branch
+stays checked out. The header shows the repository, the number and the title. (Issues & PRs runs `erikterm review
+--pr N --pr-repo REPO --pr-head BRANCH --pr-remote REMOTE --base REMOTE/TARGET` for you.)
+
+| Key | |
+|---|---|
+| `A` | approve |
+| `W` | request changes (GitHub, after typing a message) or wait for the author (Azure DevOps) |
+| `X` | reject (Azure DevOps) |
+| `w` | a worktree of the pull request's branch, in a new tab |
+| `F` | fetch the pull request and its target again |
+
+A vote is asked for in erikterm's info bar with its exact command, and only runs when you confirm it there (see
+[Voting from the review](developer-tools.md#voting-from-the-review)). On GitHub the review threads load by the pull
+request's number. The other keys work as above; `f` (Finish Worktree) is for your own branches.
+
 ## Resolving conflicts
 
 ```sh

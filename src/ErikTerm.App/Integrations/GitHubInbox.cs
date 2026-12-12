@@ -67,6 +67,8 @@ internal sealed class InboxItem
     public string? ReviewDecision { get; set; }
     /// <summary>A pull request's head branch.</summary>
     public string? HeadBranch { get; set; }
+    /// <summary>A pull request's target branch (without refs/heads/): the base its review compares with.</summary>
+    public string? BaseBranch { get; set; }
     /// <summary>A pull request from a fork: its branch isn't on this repository's remote.</summary>
     public bool CrossRepository { get; set; }
     /// <summary>An Azure DevOps work item's type: Bug, Task, User Story, ….</summary>
@@ -318,7 +320,7 @@ internal sealed class GitHubInbox(Func<string[], ToolResult>? gh = null, Func<lo
     // ---- The query --------------------------------------------------------------------------------------------
 
     private const string PullRequestFields =
-        "fragment P on PullRequest{number title url isDraft updatedAt headRefName isCrossRepository reviewDecision viewerLatestReview{state} author{login} " +
+        "fragment P on PullRequest{number title url isDraft updatedAt headRefName baseRefName isCrossRepository reviewDecision viewerLatestReview{state} author{login} " +
         "repository{nameWithOwner} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}";
     private const string IssueFields = "fragment I on Issue{number title url updatedAt author{login} repository{nameWithOwner}}";
 
@@ -470,6 +472,7 @@ internal sealed class GitHubInbox(Func<string[], ToolResult>? gh = null, Func<lo
             ReviewDecision = Str(Get(node, "reviewDecision")) is { Length: > 0 } decision ? decision : null,
             MyVote = MyReview(Str(Get(node, "viewerLatestReview", "state"))),
             HeadBranch = Str(Get(node, "headRefName")),
+            BaseBranch = Str(Get(node, "baseRefName")),
             CrossRepository = Get(node, "isCrossRepository") is { ValueKind: JsonValueKind.True },
         };
     }

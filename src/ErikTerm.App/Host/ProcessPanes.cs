@@ -204,6 +204,16 @@ internal sealed class ProcessPanes(WindowSet<TermWindow, Tab> windows)
         return Integrations.InboxScope.For(settings, repos, azure);
     }
 
+    /// <summary>The repositories (work tree roots) the panes of every window are in, the focused window's first.</summary>
+    public List<string> RepoRoots()
+    {
+        var roots = new List<string>();
+        if (windows.Focused is { CloseRequested: false } focused) focused.CollectRepoRoots(roots);
+        for (int i = 0; i < windows.Count; i++)
+            if (!windows[i].CloseRequested && !ReferenceEquals(windows[i], windows.Focused)) windows[i].CollectRepoRoots(roots);
+        return roots;
+    }
+
     /// <summary>The repository of pane <paramref name="paneId"/> for Issues &amp; PRs' "This repository"; null without one.</summary>
     public InboxHere? InboxHere(int? paneId)
     {

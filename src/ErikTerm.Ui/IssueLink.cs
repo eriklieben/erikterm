@@ -11,8 +11,11 @@ public sealed record GitHubItem(GitHubItemKind Kind, int Number, string Title, s
     public bool IsPullRequest => Kind == GitHubItemKind.PullRequest;
 }
 
-/// <summary>A launch that checks out a pull request's head branch instead of creating a new branch.</summary>
-public sealed record PullRequestCheckout(int Number, string HeadBranch, string Url);
+/// <summary>
+/// A launch that checks out a pull request's head branch instead of creating a new branch. <see cref="Remote"/>: the
+/// remote its branch is on when that is known already (a pull request's review); else the one <see cref="Url"/> points at.
+/// </summary>
+public sealed record PullRequestCheckout(int Number, string HeadBranch, string Url, string? Remote = null);
 
 /// <summary>A <c>#123</c> at the start of the prompt, and what the user typed after it.</summary>
 public readonly record struct IssueReference(int Number, string Rest);

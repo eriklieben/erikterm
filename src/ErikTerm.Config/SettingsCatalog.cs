@@ -299,6 +299,9 @@ public static class SettingsCatalog
             "Issues & PRs (Ctrl+Shift+I) looks in the open panes' GitHub repositories and these, as owner/name."),
         List(Git, "inbox_bot_branches", "Issues & PRs: bot branches", "renovate/**, dependabot/**",
             "Pull requests whose source branch matches one of these go under Bot updates, folded by title. * matches within one part of the branch name, ** any number of parts: dependabot/** matches dependabot/npm_and_yarn/lodash-4.17.21."),
+        Text(Git, "repos_root", "Issues & PRs: where your repositories are", null,
+            "A folder with your checkouts, one level deep, like ~/Repository. Enter on a pull request looks there for a checkout to review it in, and offers to clone it there when there is none.")
+            with { DefaultLabel = "not set" },
         InFile(Git, "inbox_azure_devops", "Issues & PRs: Azure DevOps projects",
             "[[inbox_azure_devops]] tables with organization, project and optionally team: Issues & PRs lists their pull requests and work items for you (and the team), through az. Open panes' Azure DevOps projects count too."),
         Toggle(Git, "git_conflict_check", "Conflict warning", true,

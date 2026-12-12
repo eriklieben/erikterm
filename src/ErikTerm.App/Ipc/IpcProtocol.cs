@@ -115,6 +115,15 @@ internal sealed class IpcRequest
     public int? PullRequest { get; set; }
     /// <summary>new-worktree from an automation: a taken <see cref="Branch"/> becomes branch-2, branch-3, …; never from a client.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool UniqueBranch { get; set; }
+    /// <summary>
+    /// new-worktree from a pull request's review: the remote its <see cref="Branch"/> is on, so nothing is looked up
+    /// (GitHub and Azure DevOps alike).
+    /// </summary>
+    public string? Remote { get; set; }
+    /// <summary>pr-vote: the pull request's repository, "owner/name" (GitHub) or "organization/project/repository" (Azure DevOps).</summary>
+    public string? Repository { get; set; }
+    /// <summary>pr-vote: "approve", "wait-for-author" (GitHub: request changes, <see cref="Text"/> the message) or "reject" (Azure DevOps).</summary>
+    public string? Vote { get; set; }
     /// <summary>new-worktree: "tab" or "split"; null = worktree_open_in.</summary>
     public string? Placement { get; set; }
     /// <summary>wait-for-state: how long to wait; null = until the state is reached or the pane closes.</summary>
