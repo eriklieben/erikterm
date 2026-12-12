@@ -30,6 +30,7 @@ internal sealed class ReviewCommentController(IBackground background, IReviewSou
     private int _githubGeneration;
     private long _nextId = 1;
     private (string Root, string Branch)? _key;
+    private string? _githubSelector;
 
     private CommentEditor? _editor;
     private Draft? _draft;
@@ -72,7 +73,8 @@ internal sealed class ReviewCommentController(IBackground background, IReviewSou
         _github.Clear();
         _githubGeneration++;
         Publish();
-        if (snapshot.Turn is null) LoadGitHub(quiet: true);
+        _githubSelector = ReviewRules.GitHubSelector(snapshot);
+        if (_githubSelector is not null) LoadGitHub(quiet: true);
     }
 
     // ---- GitHub -----------------------------------------------------------------------------------
@@ -84,9 +86,14 @@ internal sealed class ReviewCommentController(IBackground background, IReviewSou
     private void LoadGitHub(bool quiet)
     {
         if (_key is not { } key) return;
+        if (_githubSelector is not { } selector)
+        {
+            if (!quiet) view.Say("Pull request comments come from GitHub; this one is on Azure DevOps");
+            return;
+        }
         int generation = ++_githubGeneration;
         if (!quiet) view.Say("Loading the pull request's comments from GitHub...");
-        background.Run(() => host.LoadGitHub(key.Root, key.Branch), load =>
+        background.Run(() => host.LoadGitHub(key.Root, selector), load =>
         {
             if (generation != _githubGeneration) return; // another branch, or a newer load
             if (load.Problem is { } problem)

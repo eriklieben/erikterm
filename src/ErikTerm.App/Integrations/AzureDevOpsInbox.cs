@@ -16,6 +16,7 @@ internal sealed class AdoInboxPr
     public string? Title { get; set; }
     public bool? IsDraft { get; set; }
     public string? SourceRefName { get; set; }
+    public string? TargetRefName { get; set; }
     public string? CreationDate { get; set; }
     public AdoInboxRepository? Repository { get; set; }
     public AdoInboxIdentity? CreatedBy { get; set; }
@@ -367,6 +368,7 @@ internal sealed class AzureDevOpsInbox(Func<string[], ToolResult>? az = null, Fu
             ReviewDecision = Vote(pr.Reviewers),
             MyVote = MyVote(pr.Reviewers, me),
             HeadBranch = pr.SourceRefName is { } source && source.StartsWith("refs/heads/", StringComparison.Ordinal) ? CiText.ShortRef(source) : null,
+            BaseBranch = pr.TargetRefName is { } target && target.StartsWith("refs/heads/", StringComparison.Ordinal) ? CiText.ShortRef(target) : null,
             CrossRepository = pr.ForkSource is not null,
         };
     }

@@ -366,6 +366,11 @@ public sealed record Settings
     public IReadOnlyList<string> InboxBotBranches { get; init; } = ["renovate/**", "dependabot/**"];
     /// <summary>[[inbox_azure_devops]]: Azure DevOps projects (and teams) Issues &amp; PRs looks in, as well as those of the open panes.</summary>
     public IReadOnlyList<InboxAzureDevOpsSettings> InboxAzureDevOps { get; init; } = [];
+    /// <summary>
+    /// Where your repositories are (one level deep, ~ expanded): Enter on a pull request in Issues &amp; PRs also looks
+    /// there for a checkout, and offers to clone into it when there is none. Null: neither.
+    /// </summary>
+    public string? ReposRoot { get; init; }
 
     /// <summary>[prompt]: the shell prompt <c>erikterm prompt</c> draws (PromptConfig.cs).</summary>
     public PromptSettings Prompt { get; init; } = new();

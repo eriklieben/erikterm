@@ -108,7 +108,7 @@ inbox_show_azure_devops = false   # Azure DevOps pull requests and work items
 | `←` / `→` | Fold / unfold the group, or the bot fold, under the cursor; on a row, `←` folds what it is in. `Space` toggles. Folds stay as you leave them while the window is open. |
 | `1`–`9` | Jump to the first to ninth group's heading |
 | `/` | Filter: every word must match the title, repository or project, `#number` or `!number`, a work item's type, the author, the source branch, the vote (*approved*), *team*, *bot*, *draft*, or the group (*needs*, *waiting*) or section's name. While filtering every group and fold is open. `Esc` clears it. |
-| `Enter` | On a heading or a bot fold: fold or unfold it. A pull request: erikterm's [review](compare-and-merge.md) when a worktree of that repository has its branch checked out, else its page in the browser. An issue or work item: [New Agent Worktree](coding-agents.md#from-an-issue-or-pull-request) in a checkout of that repository (GitHub, with `#N` typed in) or project (Azure DevOps, with `AB#N`, the type and the title). |
+| `Enter` | On a heading or a bot fold: fold or unfold it. A pull request: erikterm's [review](compare-and-merge.md): of the worktree that has its branch checked out, else of the pull request fetched into a checkout of its repository on this computer ([below](#reviewing-a-pull-request-in-your-checkout)), else its page in the browser. An issue or work item: [New Agent Worktree](coding-agents.md#from-an-issue-or-pull-request) in a checkout of that repository (GitHub, with `#N` typed in) or project (Azure DevOps, with `AB#N`, the type and the title). |
 | `n` | New Agent Worktree, for a pull request too (on GitHub it checks out its branch) |
 | `o` | Open the page in the browser; the list stays open |
 | `r` | Refresh |
@@ -120,6 +120,63 @@ Worktree needs a pane in a checkout of the repository (or, for a work item, of a
 repository you only listed in `inbox_repos`, `o` opens the page instead. When `gh` or `az` isn't installed or signed
 in, or a host doesn't answer, one quiet line per host says so and the other host's items stay. From a script,
 `erikterm cli inbox` prints the same list (see [Scripting](scripting.md#inbox)).
+
+#### Reviewing a pull request in your checkout
+
+When no worktree has the pull request's branch checked out, `Enter` looks for a checkout of its repository on this
+computer and reviews the pull request there, without touching your working tree or your branches. It looks, in this
+order, in the repository of the pane you opened the list from, the repositories of the other open panes, the folders
+your panes were in lately (the recent directories, while `remember_commands` is on), and the repositories one level
+under `repos_root`. A checkout counts when one of its remotes points at the pull request's repository: the same GitHub
+`owner/name`, or the same Azure DevOps organization, project and repository, in any URL form (https, ssh, the old
+`visualstudio.com` addresses), ignoring case. `origin` wins over `upstream`, which wins over any other remote.
+
+Then, and only then (erikterm never fetches on its own otherwise), it fetches the pull request into a ref of its own,
+with a toast while it runs, and opens the review in a tab named *review: acme/app #42*:
+
+| | Head | Target |
+|---|---|---|
+| GitHub | `git fetch --no-tags -- REMOTE +refs/pull/N/head:refs/erikterm/pr/N` (also a fork's) | `+refs/heads/TARGET:refs/remotes/REMOTE/TARGET`, in the same fetch |
+| Azure DevOps | the source branch: `+refs/heads/SOURCE:refs/erikterm/pr/N` | the same |
+
+Azure DevOps has no ref like GitHub's `refs/pull/N/head`; its `refs/pull/N/merge` is a trial merge into the target,
+which has no commits of its own and is missing while the pull request conflicts. The source branch, compared from its
+merge base with the target, shows what the pull request's own *Files* page shows. A pull request from an Azure DevOps
+fork opens in the browser, as its branch isn't in the repository you have.
+
+`Enter` on the same pull request again fetches again and goes back to its tab. Refs under `refs/erikterm/pr/` belong to
+erikterm: each fetch deletes those of the repository's pull requests that are no longer in the list.
+
+With no checkout anywhere, and `repos_root` set, the info bar offers to clone the repository into `repos_root/NAME`,
+showing the command (`gh repo clone owner/name DIR` on GitHub, `git clone -- https://dev.azure.com/… DIR` on Azure
+DevOps), then fetches and reviews as above. Without `repos_root`, the page opens in the browser.
+
+```toml
+repos_root = "~/Repository"   # where your checkouts are, one level deep; not set by default
+```
+
+#### Voting from the review
+
+The list itself never votes. In a pull request's review, after looking at its changes:
+
+| Key | |
+|---|---|
+| `A` | Approve |
+| `W` | GitHub: request changes, with a message you type first (GitHub needs one). Azure DevOps: wait for the author |
+| `X` | Reject (Azure DevOps only) |
+| `w` | A worktree of the pull request's branch in that checkout, opened in a new tab (a fork's as a branch `pr-N`) |
+
+A vote doesn't run from the review: erikterm's info bar asks first, with the exact command, and runs it in the
+background only when you click its button. A toast says how it went, and the list shows your vote on the item:
+
+```sh
+gh pr review 42 -R acme/app --approve
+gh pr review 42 -R acme/app --request-changes -b "Please add a test"
+az repos pr set-vote --id 128 --vote approve --org https://dev.azure.com/contoso --detect false   # or wait-for-author, reject
+```
+
+Nothing else is ever run for you: no merge, and never an admin or policy bypass. Only `gh` and `az` run, signed in as
+you; erikterm doesn't read their tokens.
 
 #### Azure DevOps in Issues & PRs
 
@@ -271,7 +328,8 @@ a fix round) and the expanded box has a *Watching until merged* line with what i
 - **Merge conflicts**, or a branch that must be **up to date** with the base branch: the agent is asked to bring it
   up to date with the base branch, check the build and tests, and push. This counts as a round too.
 - **Checks passed, waiting for a review** or another rule (a draft, branch protection, an Azure DevOps policy): it
-  waits and says what for. It never approves anything.
+  waits and says what for. The watch never votes: a vote is only ever cast by you, from a pull request's review
+  ([Voting](#voting-from-the-review)), after you confirm its command.
 - **Checks passed and the host allows the merge**: it runs the merge command in the background. On GitHub,
   `--match-head-commit` makes gh refuse when the head moved on since the checks passed. When the merge goes
   through, a *Merged #44* toast shows and the box follows the base branch's build, as after any merge.

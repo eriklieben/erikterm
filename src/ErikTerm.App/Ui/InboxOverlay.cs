@@ -652,6 +652,9 @@ internal sealed class InboxOverlay
         _ => null,
     };
 
+    /// <summary>What Enter does to the row under the cursor: a pull request opens in the review.</summary>
+    internal string EnterHint => Selected is { IsPullRequest: true } ? "review" : "open";
+
     private void DrawFooter(DrawList dl, Theme th, RectF panel, float footerH, float pad, float v)
     {
         float fy = panel.Bottom - footerH;
@@ -662,14 +665,14 @@ internal sealed class InboxOverlay
         hints.Add(InboxOverlayKeys.Arrows, "move");
         if (_filtering)
         {
-            hints.Add(InboxOverlayKeys.Enter, "open");
+            hints.Add(InboxOverlayKeys.Enter, EnterHint);
             hints.Add(InboxOverlayKeys.Esc, "clear filter");
         }
         else
         {
             hints.Add(InboxOverlayKeys.Fold, "fold");
             hints.Add(InboxOverlayKeys.Groups, "group");
-            hints.Add(InboxOverlayKeys.Enter, "open");
+            hints.Add(InboxOverlayKeys.Enter, EnterHint);
             hints.Add(InboxOverlayKeys.New, "worktree");
             hints.Add(InboxOverlayKeys.Browser, "browser");
             hints.Add(InboxOverlayKeys.Slash, "filter");

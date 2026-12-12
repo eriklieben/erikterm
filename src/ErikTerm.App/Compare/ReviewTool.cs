@@ -14,9 +14,14 @@ internal static class ReviewTool
     public const string Usage = """
         usage: erikterm review [--base BRANCH]
                erikterm review --turn TREE [--turn-label TEXT]
+               erikterm review --pr N --pr-repo REPO --pr-head BRANCH --pr-remote REMOTE --base REMOTE/TARGET [--pr-title TEXT] [--pr-fork]
           review this branch against its base, merge-base diff, like a pull request;
-          --turn: the working tree against a snapshot of it (an agent's turn, from the palette)
+          --turn: the working tree against a snapshot of it (an agent's turn, from the palette);
+          --pr: a pull request fetched into refs/erikterm/pr/N against its target (Issues & PRs opens it)
         """;
+
+    /// <summary>The options that take a value.</summary>
+    private static readonly string[] ValueOptions = ["--base", "--turn", "--turn-label", "--pr", "--pr-repo", "--pr-title", "--pr-head", "--pr-remote"];
 
     public static int Start(string[] args)
     {
@@ -33,35 +38,51 @@ internal static class ReviewTool
             return 2;
         }
         var turn = TurnOf(parsed.TurnTree, parsed.TurnLabel);
+        if (parsed.PullRequest is not null) return TuiHost.Run(console => Run(console, null, cwd, console, pullRequest: parsed.PullRequest), "review");
         return TuiHost.Run(console => Run(console, parsed.Base, cwd, console, parsed.PickBase, turn), "review");
     }
 
     /// <summary>What <c>erikterm review</c> was asked for.</summary>
-    internal sealed record ReviewArgs(string? Base, bool PickBase, string? TurnTree, string? TurnLabel);
+    internal sealed record ReviewArgs(string? Base, bool PickBase, string? TurnTree, string? TurnLabel, ReviewPullRequest? PullRequest = null);
 
-    /// <summary>The arguments; null, with <paramref name="unknown"/> set, at the first one it doesn't know.</summary>
+    /// <summary>The arguments; null, with <paramref name="unknown"/> set, at the first one it doesn't know (or a --pr without its parts).</summary>
     internal static ReviewArgs? Parse(string[] args, out string? unknown)
     {
         unknown = null;
-        string? @base = null;
-        bool pickBase = false;
-        string? turnTree = null, turnLabel = null;
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        bool pickBase = false, fork = false;
         int i = 0;
         while (i < args.Length)
         {
             string arg = args[i++];
-            if (arg == "--base" && i < args.Length) @base = args[i++];
-            else if (arg.StartsWith("--base=", StringComparison.Ordinal)) @base = arg["--base=".Length..];
+            if (ValueOptions.Contains(arg) && i < args.Length) values[arg] = args[i++];
+            else if (arg.StartsWith("--base=", StringComparison.Ordinal)) values["--base"] = arg["--base=".Length..];
             else if (arg == "--pick-base") pickBase = true;
-            else if (arg == "--turn" && i < args.Length) turnTree = args[i++];
-            else if (arg == "--turn-label" && i < args.Length) turnLabel = args[i++];
+            else if (arg == "--pr-fork") fork = true;
             else
             {
                 unknown = arg;
                 return null;
             }
         }
-        return new ReviewArgs(@base, pickBase, turnTree, turnLabel);
+        var pr = values.ContainsKey("--pr") ? PullRequestOf(values, fork) : null;
+        if (values.ContainsKey("--pr") && pr is null)
+        {
+            unknown = "--pr (it needs a number, --pr-repo, --pr-head, --pr-remote and --base)";
+            return null;
+        }
+        return new ReviewArgs(values.GetValueOrDefault("--base"), pickBase, values.GetValueOrDefault("--turn"), values.GetValueOrDefault("--turn-label"), pr);
+    }
+
+    /// <summary>The pull request of --pr and its parts; null when one is missing or can't be one.</summary>
+    private static ReviewPullRequest? PullRequestOf(Dictionary<string, string> values, bool fork)
+    {
+        if (!int.TryParse(values["--pr"], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int number) || number <= 0) return null;
+        string repo = values.GetValueOrDefault("--pr-repo") ?? "";
+        string head = values.GetValueOrDefault("--pr-head") ?? "", remote = values.GetValueOrDefault("--pr-remote") ?? "", @base = values.GetValueOrDefault("--base") ?? "";
+        if (repo.Split('/').Length is not (2 or 3) || !PullRequestCheckouts.IsRefName(head) || !PullRequestCheckouts.IsRefName(remote) || !PullRequestCheckouts.IsRefName(@base))
+            return null;
+        return new ReviewPullRequest(repo, number, GitHubInbox.Flatten(values.GetValueOrDefault("--pr-title") ?? ""), head, remote, @base) { Fork = fork };
     }
 
     /// <summary>The turn to review (--turn), labelled "the turn's start" unless --turn-label says otherwise; null without --turn.</summary>
@@ -72,16 +93,19 @@ internal static class ReviewTool
     }
 
     /// <summary>The program behind a terminal, testable with a fake one.</summary>
-    public static int Run(ITuiTerminal terminal, string? @base, string cwd, TuiConsole? console = null, bool pickBase = false, ReviewTurn? turn = null)
+    public static int Run(ITuiTerminal terminal, string? @base, string cwd, TuiConsole? console = null, bool pickBase = false, ReviewTurn? turn = null,
+        ReviewPullRequest? pullRequest = null)
     {
         var loop = new TuiLoop(terminal);
         console?.CatchSignals(loop.Stop);
-        var source = new GitReviewSource(cwd, turn);
-        var screen = new ReviewScreen(loop, source, @base, pickBase, new ReviewCommentHost());
+        var source = new GitReviewSource(cwd, turn, pullRequest);
+        var screen = new ReviewScreen(loop, source, @base, pickBase, new ReviewCommentHost(), new ReviewPullRequestHost());
         screen.Start();
         loop.Attach(screen);
-        // A turn review isn't the branch's review: "Compare with main" opens its own tab rather than jumping here.
+        // A turn review isn't the branch's review: "Compare with main" opens its own tab rather than jumping here. A pull
+        // request's review is found by its own key, so Enter in Issues & PRs comes back to it.
         string? root = turn is null ? GitTool.TopLevel(cwd) : null;
+        if (root is not null && pullRequest is not null) root = ReviewTabs.PullRequestKey(root, pullRequest);
         if (root is not null) SetReviewVariable(terminal, root);
         try { loop.Run(); }
         finally
@@ -109,7 +133,7 @@ internal sealed record ReviewTurn(string Tree, string Label);
 /// the index refresh turned off, so nothing here writes to the repository: <see cref="Predict"/> keeps merge-tree's
 /// objects in a temporary directory, and only <see cref="Fetch"/>, on request, changes anything.
 /// </summary>
-internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null) : IReviewSource
+internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null, ReviewPullRequest? pullRequest = null) : IReviewSource
 {
     private const string RevParse = "rev-parse";
     private const string Quiet = "--quiet";
@@ -140,6 +164,7 @@ internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null) : IRe
         if (GitTool.TopLevel(cwd) is not { } root) return ReviewSnapshot.Failed(ReviewState.NotARepository, $"Not in a git repository: {cwd}");
 
         if (turn is not null) return LoadTurn(root, turn);
+        if (pullRequest is not null) return LoadPullRequest(root, pullRequest, baseOverride);
 
         var head = Git(root, RevParse, "--verify", Quiet, "HEAD^{commit}");
         if (!head.Ok) return ReviewSnapshot.Failed(ReviewState.NoCommits, "This repository has no commits yet.");
@@ -216,6 +241,40 @@ internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null) : IRe
             WithUncommitted = files,
             UncommittedCount = files.Count,
             Turn = turn.Label,
+        };
+    }
+
+    /// <summary>
+    /// A pull request fetched into <see cref="ReviewPullRequest.Ref"/> against its target (or the branch picked with b):
+    /// <c>git diff merge-base(target, head)..head</c>, like the pull request's own page. Nothing of the working tree is
+    /// read, so there are no uncommitted changes.
+    /// </summary>
+    private static ReviewSnapshot LoadPullRequest(string root, ReviewPullRequest pr, string? baseOverride)
+    {
+        ReviewSnapshot Failed(string problem) => ReviewSnapshot.Failed(ReviewState.UnknownBase, problem) with { Root = root, PullRequest = pr, HasOrigin = true };
+        var head = Git(root, RevParse, "--verify", Quiet, EndOfOptions, pr.Ref + "^{commit}");
+        if (!head.Ok) return Failed($"{pr.Label} isn't fetched here: F fetches it from {pr.Remote}");
+        string @base = baseOverride ?? pr.Base;
+        var baseRev = Git(root, RevParse, "--verify", Quiet, EndOfOptions, @base + "^{commit}");
+        if (!baseRev.Ok) return Failed($"No such branch: {@base} (F fetches it)");
+        var mergeBase = Git(root, "merge-base", baseRev.Text, head.Text);
+        if (!mergeBase.Ok) return ReviewSnapshot.Failed(ReviewState.Unrelated, $"{pr.Label} and {@base} share no history.") with { Root = root, PullRequest = pr };
+        string common = mergeBase.Text.Split('\n')[0];
+        var files = Diff(root, common, head.Text);
+        return new ReviewSnapshot
+        {
+            State = ReviewState.Ok,
+            Root = root,
+            Branch = pr.HeadBranch.Length > 0 ? pr.HeadBranch : "pr-" + pr.Number,
+            HeadOid = head.Text,
+            Base = @base,
+            BaseOid = baseRev.Text,
+            MergeBase = common,
+            Committed = files,
+            WithUncommitted = files,
+            Commits = Commits(root, baseRev.Text, head.Text),
+            HasOrigin = true,
+            PullRequest = pr,
         };
     }
 
@@ -423,15 +482,34 @@ internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null) : IRe
 
     public string? Fetch(ReviewSnapshot snapshot)
     {
+        if (snapshot.PullRequest is { } pr) return FetchPullRequest(snapshot.Root, pr);
         string branch = snapshot.Base.StartsWith("origin/", StringComparison.Ordinal) ? snapshot.Base["origin/".Length..] : snapshot.Base;
-        var environment = new Dictionary<string, string>();
-        // ssh must not prompt on the terminal this screen is drawing on: it fails and says so instead.
-        if (Environment.GetEnvironmentVariable("GIT_SSH_COMMAND") is null && !Git(snapshot.Root, "config", "core.sshCommand").Ok)
-            environment["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes";
-        var r = GitTool.Run(snapshot.Root, ["fetch", "origin", EndOfOptions, branch], environment, FetchTimeoutMs);
+        var r = GitTool.Run(snapshot.Root, ["fetch", "origin", EndOfOptions, branch], FetchEnvironment(snapshot.Root), FetchTimeoutMs);
         if (r.Ok) return null;
         if (r.ExitCode == GitTool.TimedOut) return $"git fetch origin {branch} timed out";
         return FirstLine(r.Stderr) ?? $"git fetch origin {branch} failed";
+    }
+
+    /// <summary>ssh must not prompt on the terminal this screen is drawing on: it fails and says so instead.</summary>
+    private static Dictionary<string, string> FetchEnvironment(string root)
+    {
+        var environment = new Dictionary<string, string>();
+        if (Environment.GetEnvironmentVariable("GIT_SSH_COMMAND") is null && !Git(root, "config", "core.sshCommand").Ok)
+            environment["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes";
+        return environment;
+    }
+
+    /// <summary>F in a pull request's review: its head and target again, as Enter in Issues &amp; PRs fetched them.</summary>
+    private static string? FetchPullRequest(string root, ReviewPullRequest pr)
+    {
+        string prefix = pr.Remote + "/";
+        string? target = pr.Base.StartsWith(prefix, StringComparison.Ordinal) ? pr.Base[prefix.Length..] : null;
+        if (PullRequestCheckouts.FetchArgs(!pr.IsGitHub, pr.Number, pr.HeadBranch, pr.Remote, target) is not { } args)
+            return $"{pr.Label} can't be fetched from here";
+        var r = GitTool.Run(root, args, FetchEnvironment(root), FetchTimeoutMs);
+        if (r.Ok) return null;
+        if (r.ExitCode == GitTool.TimedOut) return $"git fetch {pr.Remote} timed out";
+        return FirstLine(r.Stderr) ?? $"git fetch {pr.Remote} failed";
     }
 
     public string? RequestFinish(ReviewSnapshot snapshot)

@@ -17,6 +17,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
     private readonly IReviewSource _source;
     private readonly ComparePane _pane;
     private readonly ReviewCommentController _comments;
+    private readonly ReviewPullRequestActions _pr;
     private TuiTheme _theme = TuiTheme.Dark;
 
     private string? _baseOverride;
@@ -52,7 +53,8 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
 
     private (int X, int Y, int W, int H) _listRect;
 
-    public ReviewScreen(IBackground background, IReviewSource source, string? baseOverride = null, bool pickBase = false, IReviewCommentHost? comments = null)
+    public ReviewScreen(IBackground background, IReviewSource source, string? baseOverride = null, bool pickBase = false, IReviewCommentHost? comments = null,
+        IReviewPullRequestHost? pullRequests = null)
     {
         _background = background;
         _source = source;
@@ -61,6 +63,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
         _pane = new ComparePane(background, CompareFilter.Context) { IdleMessage = "" };
         _pane.Computed = OnComputed;
         _comments = new ReviewCommentController(background, source, comments ?? new NoReviewCommentHost(), _pane, this);
+        _pr = new ReviewPullRequestActions(background, pullRequests ?? new NoPullRequestHost(), this);
     }
 
     ReviewScope IReviewCommentView.Scope => CurrentScope;
@@ -72,7 +75,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
     public ReviewSnapshot? Snapshot => _snapshot;
     public IReadOnlyList<ReviewFile> Files => _list.Files;
     public ReviewFile? Selected => _selected >= 0 && _selected < _list.Count ? _list.Files[_selected] : null;
-    public bool Uncommitted => _uncommitted;
+    public bool Uncommitted => ShowUncommitted;
     public bool CommitsOpen => _commitsOpen;
     public ReviewCommit? Commit => _commit;
     public bool FocusOnList => _focusList;
@@ -83,14 +86,22 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
     public GitHubThreadSet GitHubThreads => _comments.GitHub;
     public bool CommentEditorOpen => _comments.EditorOpen;
     public bool SendConfirmOpen => _comments.SendOpen;
+    /// <summary>The message of a request for changes is being typed.</summary>
+    public bool VoteEditorOpen => _pr.EditorOpen;
     public bool WantsPaste => true;
     /// <summary>One agent turn against the working tree (<see cref="ReviewSnapshot.Turn"/>), not a branch.</summary>
     public bool TurnMode => _snapshot?.Turn is not null;
+    /// <summary>A pull request fetched from its host (<see cref="ReviewSnapshot.PullRequest"/>), not a branch of this worktree.</summary>
+    public bool PullRequestMode => _snapshot?.PullRequest is not null;
+
+    /// <summary>Uncommitted changes are shown: on with u, and never in a pull request's review (it isn't checked out).</summary>
+    private bool ShowUncommitted => _uncommitted && !PullRequestMode;
 
     /// <summary>A paste is text for what's being typed in, and never a series of commands.</summary>
     public void OnPaste(string text)
     {
         if (_comments.EditorOpen) _comments.OnPaste(text);
+        else if (_pr.EditorOpen) _pr.OnPaste(text);
         else if (_pickerOpen) { _pickerFilter += text.ReplaceLineEndings("").Trim(); _pickerCursor = 0; }
     }
 
@@ -143,7 +154,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
     {
         if (_commit is not null) return _commitFiles;
         if (_snapshot is not { State: ReviewState.Ok } s) return [];
-        return _uncommitted ? s.WithUncommitted : s.Committed;
+        return ShowUncommitted ? s.WithUncommitted : s.Committed;
     }
 
     private ReviewScope CurrentScope
@@ -151,7 +162,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
         get
         {
             if (_commit is { } commit) return new ReviewScope(ReviewScopeKind.Commit, commit);
-            return new ReviewScope(_uncommitted ? ReviewScopeKind.Uncommitted : ReviewScopeKind.Branch);
+            return new ReviewScope(ShowUncommitted ? ReviewScopeKind.Uncommitted : ReviewScopeKind.Branch);
         }
     }
 
@@ -338,6 +349,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
     private bool OnModalKey(KeyEvent key)
     {
         if (_comments.ModalOpen) { _comments.OnModalKey(key); return true; }
+        if (_pr.EditorOpen) { _pr.OnEditorKey(key); return true; }
         if (_pickerOpen) { OnPickerKey(key); return true; }
         return _pane.RulesOpen && _pane.OnKey(key);
     }
@@ -369,6 +381,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
                 : "This review shows one agent turn: branch, commits and finish are in Compare with main");
             return true;
         }
+        if (PullRequestMode && OnPullRequestKey(letter)) return true;
         switch (letter)
         {
             case ']' or 'n': StepChange(+1); return true;
@@ -383,6 +396,17 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
             case 'r': Say("Refreshing..."); Reload(); return true;
         }
         return false;
+    }
+
+    /// <summary>A pull request's review: its own keys, and why the ones about this worktree's own branch don't apply.</summary>
+    private bool OnPullRequestKey(char letter)
+    {
+        switch (letter)
+        {
+            case 'u': Say("A pull request's review shows what it changes, not your working tree"); return true;
+            case 'f': Say("Finish Worktree is for your own branches: w starts a worktree of this pull request"); return true;
+        }
+        return _pr.OnCommandKey(letter);
     }
 
     private bool OnListKey(KeyEvent key)
@@ -606,16 +630,18 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
         _pane.RenderPopups(f, y);
         if (_pickerOpen) DrawPicker(f);
         _comments.RenderPopups(f);
+        _pr.RenderPopup(f);
     }
 
     private string? NoteText(out bool error)
     {
         error = false;
         if (_snapshot is not { } s) return null;
-        if (_fetching) return $"Fetching: git fetch origin {FetchName(s)} ...";
+        if (_fetching) return s.PullRequest is { } fetching ? $"Fetching {fetching.Label} from {fetching.Remote} ..." : $"Fetching: git fetch origin {FetchName(s)} ...";
         if (_fetchError is { } problem) { error = true; return $"Fetch failed: {problem}"; }
         if (s.Turn is not null) return s.State == ReviewState.Ok ? "Untracked files included   ·   Undo This Turn… in the palette puts these files back" : null;
         var parts = new List<string>();
+        if (s.PullRequest is { } pr) parts.Add($"{pr.Label} as fetched from {pr.Remote} into {pr.Ref}  (F fetches it again)");
         if (ReviewRules.BehindNote(s.Base, s.BehindCount) is { } behind)
             parts.Add($"{behind}  (F fetch{(s.RemoteBase is { } r ? $", b compare with {r}" : "")})");
         if (s.Operation is { } operation) parts.Add(operation);
@@ -649,14 +675,14 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
             return;
         }
 
-        if (s.LinkedWorktree) right = RightPill(f, right, "f Finish worktree", _theme.AutoBg, _theme.Green, ActFinish);
+        if (s.LinkedWorktree && s.PullRequest is null) right = RightPill(f, right, "f Finish worktree", _theme.AutoBg, _theme.Green, ActFinish);
         if (_comments.Count > 0) right = RightPill(f, right, $"s send {Counted.Of(_comments.Count, "comment")}", _theme.CustomBg, _theme.Mauve, ActSend);
         right = DrawConflictPill(f, right);
 
         int x = 1;
         x = f.Text(x, 0, right - x, s.Base, _theme.Blue, _theme.Mantle, CellAttrs.Bold);
         x = f.Text(x, 0, right - x, " ← ", _theme.Overlay, _theme.Mantle);
-        x = f.Text(x, 0, right - x, s.Branch, _theme.Peach, _theme.Mantle, CellAttrs.Bold);
+        x = DrawHead(f, x, right, s);
         if (_commit is { } c)
         {
             x = f.Text(x, 0, right - x, "  commit ", _theme.Overlay, _theme.Mantle);
@@ -666,6 +692,14 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
 
         x = DrawCounts(f, x + 2, right);
         DrawViewPills(f, s, x, right);
+    }
+
+    /// <summary>The compared head: the branch, or a pull request's repository, number and title.</summary>
+    private int DrawHead(Frame f, int x, int right, ReviewSnapshot s)
+    {
+        if (s.PullRequest is not { } pr) return f.Text(x, 0, right - x, s.Branch, _theme.Peach, _theme.Mantle, CellAttrs.Bold);
+        x = f.Text(x, 0, right - x, pr.Label, _theme.Peach, _theme.Mantle, CellAttrs.Bold);
+        return f.Text(x + 1, 0, Math.Max(0, right - x - 1), Trim(pr.Title, 48), _theme.Subtext, _theme.Mantle);
     }
 
     /// <summary>A turn's review: "the turn's start ← working tree" and the counts.</summary>
@@ -681,7 +715,9 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
     /// <summary>The u (uncommitted, not while a commit is shown) and c (commits) pills after the counts.</summary>
     private void DrawViewPills(Frame f, ReviewSnapshot s, int x, int right)
     {
-        if (_commit is null) x = Pill(f, x, right, _uncommitted ? $"u uncommitted on ({s.UncommittedCount})" : "u uncommitted off", _uncommitted ? _theme.Peach : _theme.Surface0, _uncommitted ? _theme.OnAccent : _theme.Text, ActUncommitted);
+        bool on = ShowUncommitted;
+        if (_commit is null && s.PullRequest is null)
+            x = Pill(f, x, right, on ? $"u uncommitted on ({s.UncommittedCount})" : "u uncommitted off", on ? _theme.Peach : _theme.Surface0, on ? _theme.OnAccent : _theme.Text, ActUncommitted);
         Pill(f, x, right, $"c {Counted.Of(s.Commits.Count, "commit")}", _commitsOpen || _commit is not null ? _theme.Mauve : _theme.Surface0, _commitsOpen || _commit is not null ? _theme.OnAccent : _theme.Text, ActCommits);
     }
 
@@ -757,9 +793,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
     {
         int y = f.Height - 1;
         f.Fill(0, y, f.Width, 1, _theme.Subtext, _theme.Crust);
-        string[] items = TurnMode
-            ? ["] [ change", "J K file", "Tab list", "a comment", "v range", "x delete", "s send", "d view", "i ignore", "r refresh", "q close"]
-            : ["] [ change", "J K file", "Tab list", "a comment", "v range", "x delete", "s send", "R GitHub", "H resolved", "u uncommitted", "c commits", "b base", "F fetch", "f finish", "d view", "i ignore", "r refresh", "q close"];
+        string[] items = FooterItems();
         int limit = _status.Length > 0 ? Math.Max(1, f.Width - _status.Length - 3) : f.Width;
         int x = 1;
         foreach (string item in items)
@@ -772,6 +806,17 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
             int sx = Math.Max(1, f.Width - _status.Length - 2);
             f.Text(sx, y, f.Width - sx - 1, _status, _statusIsError ? _theme.Red : _theme.Text, _theme.Crust);
         }
+    }
+
+    private string[] FooterItems()
+    {
+        if (TurnMode) return ["] [ change", "J K file", "Tab list", "a comment", "v range", "x delete", "s send", "d view", "i ignore", "r refresh", "q close"];
+        if (_snapshot?.PullRequest is { } pr)
+        {
+            string[] github = pr.IsGitHub ? ["R GitHub", "H resolved"] : [];
+            return ["] [ change", "J K file", .. ReviewPullRequestActions.FooterItems(pr), "a comment", "x delete", .. github, "c commits", "F fetch", "Tab list", "d view", "r refresh", "q close"];
+        }
+        return ["] [ change", "J K file", "Tab list", "a comment", "v range", "x delete", "s send", "R GitHub", "H resolved", "u uncommitted", "c commits", "b base", "F fetch", "f finish", "d view", "i ignore", "r refresh", "q close"];
     }
 
     private void DrawCentered(Frame f, int top, int rows, string message)

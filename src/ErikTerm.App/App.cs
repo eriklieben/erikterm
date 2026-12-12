@@ -519,6 +519,8 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
 
     /// <summary>What Issues &amp; PRs looks in: the panes' repositories, inbox_repos and [[inbox_azure_devops]].</summary>
     internal Integrations.InboxScope InboxScope() => _panes.InboxScope(_config.Settings);
+    /// <summary>The repositories the panes of every window are in: where Enter on a pull request looks first.</summary>
+    internal List<string> RepoRoots() => _panes.RepoRoots();
     public Dictionary<KeyChord, ActionSpec> Keys => _config.Keys;
     public string ConfigPath => _config.ConfigPath;
     /// <summary>A theme chosen from the palette (any window); applies to all windows until the config reloads.</summary>

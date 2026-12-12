@@ -98,6 +98,22 @@ internal sealed class WindowReview(IReviewWindow window, BackgroundJobs jobs, Pa
         window.Redraw();
     }
 
+    /// <summary>
+    /// A pull request's review from Issues &amp; PRs: <c>erikterm review --pr …</c> (<paramref name="args"/>) in the checkout
+    /// it was fetched into, in a tab titled <paramref name="title"/>; the tab already showing it (<paramref name="key"/>,
+    /// <see cref="ReviewTabs.PullRequestKey"/>) when there is one, which reads the fresh fetch as it comes forward.
+    /// </summary>
+    public void OpenPullRequest(string root, string[] args, string key, string title)
+    {
+        window.CloseMenus(Now);
+        if (window.JumpToReview(key)) return;
+        if (Environment.ProcessPath is not { } self) return;
+        if (launches.SpawnToolTab([self, .. args], root, "Couldn't open the review") is not { } tab) return;
+        tab.CustomTitle = title;
+        tab.TransientTitle = true;
+        window.Redraw();
+    }
+
     /// <summary>Hook from App.ReviewPanes: panes of this window showing a review.</summary>
     public void CollectPanes(List<ReviewPaneRef> into)
     {
