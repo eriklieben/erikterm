@@ -43,14 +43,24 @@ internal static class ToolRunner
     /// <summary>The program <paramref name="candidate"/> (a PATH directory plus the name) names, or null when there is none.</summary>
     private static string? InDirectory(string candidate, bool windows)
     {
-        if (windows)
-        {
-            if (File.Exists(candidate + ".exe")) return candidate + ".exe"; // before a same-named script CreateProcess can't start
-            if (AzurePython(candidate + ".cmd") is not null) return candidate + ".cmd"; // before az's bash script for Git Bash
-            return File.Exists(candidate) ? candidate : null;
-        }
+        if (windows) return InWindowsDirectory(candidate);
+        if (OperatingSystem.IsWindows()) return File.Exists(candidate) ? candidate : null; // a Unix lookup run on Windows: no execute bit to read
         const UnixFileMode Executable = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
         return File.Exists(candidate) && (File.GetUnixFileMode(candidate) & Executable) != 0 ? candidate : null;
+    }
+
+    /// <summary>
+    /// On Windows only what CreateProcess can start (<see cref="WindowsLaunch"/>): name.exe; for a name without an
+    /// extension then name.cmd or name.bat (which run through cmd.exe); a name with an extension as it is. Never an
+    /// extensionless file: npm, VS Code and the Azure CLI put a bash script for Git Bash beside their .cmd launcher.
+    /// </summary>
+    private static string? InWindowsDirectory(string candidate)
+    {
+        if (File.Exists(candidate + ".exe")) return candidate + ".exe"; // before a same-named script CreateProcess can't start
+        if (Path.HasExtension(candidate)) return File.Exists(candidate) ? candidate : null;
+        foreach (string batch in (ReadOnlySpan<string>)[".cmd", ".bat"])
+            if (File.Exists(candidate + batch)) return candidate + batch;
+        return null;
     }
 
     /// <summary>
@@ -145,7 +155,23 @@ internal static class ToolRunner
 
     /// <summary>Never the bare name: Process.Start would also look in the current directory, which may be a repository being reviewed.</summary>
     public static string? ProgramPath(string name) =>
-        Path.GetFileName(name) != name ? name : Find(name) ?? Search(name, Environment.GetEnvironmentVariable("PATH"));
+        IsBareName(name, OperatingSystem.IsWindows())
+            ? Find(name) ?? Search(name, Environment.GetEnvironmentVariable("PATH"))
+            : GivenPath(name, OperatingSystem.IsWindows());
+
+    /// <summary><see cref="ProgramPath(string)"/> without the cache, for <paramref name="pathVar"/>, as on Windows when <paramref name="windows"/>.</summary>
+    internal static string? ProgramPath(string name, string? pathVar, bool windows) =>
+        IsBareName(name, windows) ? Search(name, pathVar, windows) : GivenPath(name, windows);
+
+    private static bool IsBareName(string name, bool windows) =>
+        windows ? name.AsSpan().IndexOfAny('/', '\\') < 0 && !(name.Length >= 2 && name[1] == ':') : !name.Contains('/');
+
+    /// <summary>
+    /// A program given by its path: as it is, but on Windows the .exe beside a path without an extension when there is
+    /// one. CreateProcess adds .exe to a bare name, never to a path, so <c>C:\tools\hx</c> would start nothing.
+    /// </summary>
+    private static string GivenPath(string path, bool windows) =>
+        windows && !Path.HasExtension(path) && File.Exists(path + ".exe") ? path + ".exe" : path;
 
     /// <summary>
     /// Reads the stream to its end on a thread of its own. Not async reads on the thread pool: when the pool is busy

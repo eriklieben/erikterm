@@ -61,25 +61,28 @@ internal static class TmuxHandoff
     /// The real tmux on <paramref name="path"/> (already scrubbed of shim directories): the first executable
     /// <c>tmux</c> that isn't erikterm itself.
     /// </summary>
-    public static string? FindReal(string? path, string? selfExecutable)
+    public static string? FindReal(string? path, string? selfExecutable) => FindReal(path, selfExecutable, OperatingSystem.IsWindows());
+
+    /// <summary><see cref="FindReal(string?, string?)"/>, looking as on Windows (tmux.exe, no execute bit, hard-linked shims) when <paramref name="windows"/>.</summary>
+    internal static string? FindReal(string? path, string? selfExecutable, bool windows)
     {
         if (string.IsNullOrEmpty(path)) return null;
         string? self = Canonical(selfExecutable);
         foreach (string dir in path.Split(Path.PathSeparator))
         {
             if (dir.Length == 0 || TmuxEnvironment.IsShimDirectory(dir)) continue;
-            string candidate = Path.Combine(dir, OperatingSystem.IsWindows() ? "tmux.exe" : "tmux");
-            if (IsRealTmux(candidate, self, selfExecutable)) return candidate;
+            string candidate = Path.Combine(dir, windows ? "tmux.exe" : "tmux");
+            if (IsRealTmux(candidate, self, selfExecutable, windows)) return candidate;
         }
         return null;
     }
 
-    private static bool IsRealTmux(string candidate, string? self, string? selfExecutable)
+    private static bool IsRealTmux(string candidate, string? self, string? selfExecutable, bool windows)
     {
         if (!File.Exists(candidate)) return false;
-        if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(candidate) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) == 0) return false;
+        if (!windows && !OperatingSystem.IsWindows() && (File.GetUnixFileMode(candidate) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) == 0) return false;
         if (self is not null && Canonical(candidate) == self) return false;
-        return !IsThisExecutable(candidate, selfExecutable);
+        return !IsThisExecutable(candidate, selfExecutable, windows);
     }
 
     /// <summary>
@@ -87,9 +90,9 @@ internal static class TmuxHandoff
     /// no target to resolve and looks like an ordinary file, so running it as "real tmux" would recurse forever;
     /// same size and timestamps is close enough to be sure, since both are copies or links of one build.
     /// </summary>
-    private static bool IsThisExecutable(string candidate, string? selfExecutable)
+    private static bool IsThisExecutable(string candidate, string? selfExecutable, bool windows)
     {
-        if (!OperatingSystem.IsWindows() || selfExecutable is null) return false;
+        if (!windows || selfExecutable is null) return false;
         try
         {
             var a = new FileInfo(candidate);

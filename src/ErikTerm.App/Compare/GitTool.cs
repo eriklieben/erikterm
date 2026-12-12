@@ -57,9 +57,13 @@ internal static class GitTool
     /// The full path from <paramref name="pathVariable"/>, or null when git isn't there: given a bare name, Process.Start
     /// also looks in the program's own folder and the current directory, and a repository can ship a file named git.
     /// </summary>
-    internal static ProcessStartInfo? StartInfo(string? workingDirectory, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment, string? pathVariable)
+    internal static ProcessStartInfo? StartInfo(string? workingDirectory, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment, string? pathVariable) =>
+        StartInfo(workingDirectory, arguments, environment, pathVariable, OperatingSystem.IsWindows());
+
+    /// <summary><see cref="StartInfo(string?, IReadOnlyList{string}, IReadOnlyDictionary{string, string}?, string?)"/>, looked up as on Windows when <paramref name="windows"/>.</summary>
+    internal static ProcessStartInfo? StartInfo(string? workingDirectory, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment, string? pathVariable, bool windows)
     {
-        if (ToolRunner.Search("git", pathVariable) is not { } git) return null;
+        if (ToolRunner.Search("git", pathVariable, windows) is not { } git) return null;
         var psi = new ProcessStartInfo(git)
         {
             RedirectStandardOutput = true,

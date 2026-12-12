@@ -331,11 +331,17 @@ internal static class SshCommand
             Console.Error.WriteLine($"erikterm ssh: {plan.Argv[0]}: not found");
             return 127;
         }
+        using var p = Process.Start(ChildStartInfo(program, plan))!;
+        p.WaitForExit();
+        return p.ExitCode;
+    }
+
+    /// <summary><see cref="RunChild"/>'s start: <paramref name="program"/> (ssh's full path) with the plan's arguments and TERM.</summary>
+    internal static ProcessStartInfo ChildStartInfo(string program, Plan plan)
+    {
         var psi = new ProcessStartInfo(program) { UseShellExecute = false };
         for (int i = 1; i < plan.Argv.Count; i++) psi.ArgumentList.Add(plan.Argv[i]);
         if (plan.Term is { } t) psi.Environment["TERM"] = t;
-        using var p = Process.Start(psi)!;
-        p.WaitForExit();
-        return p.ExitCode;
+        return psi;
     }
 }
