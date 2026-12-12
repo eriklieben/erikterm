@@ -2922,7 +2922,7 @@ internal sealed unsafe class TermWindow
     private Ipc.IpcResponse InboxVote(Ipc.IpcRequest r) => _inbox.IpcVote(r);
     void IInboxWindow.OpenPullRequestReview(string root, string[] args, string key, string title) => _review.OpenPullRequest(root, args, key, title);
 
-    Integrations.PullRequestPlaces IInboxWindow.PullRequestPlaces => new(
+    Integrations.PullRequestPlaces IInboxWindow.PullRequestPlaces() => new(
         _tracks.Of(_focused)?.Repo?.Root,
         _app.RepoRoots(),
         _app.Recent?.Directories.Select(d => d.Text).ToList() ?? [],

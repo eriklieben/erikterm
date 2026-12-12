@@ -20,8 +20,10 @@ internal static class ReviewTool
           --pr: a pull request fetched into refs/erikterm/pr/N against its target (Issues & PRs opens it)
         """;
 
+    private const string BaseOption = "--base";
+
     /// <summary>The options that take a value.</summary>
-    private static readonly string[] ValueOptions = ["--base", "--turn", "--turn-label", "--pr", "--pr-repo", "--pr-title", "--pr-head", "--pr-remote"];
+    private static readonly string[] ValueOptions = [BaseOption, "--turn", "--turn-label", "--pr", "--pr-repo", "--pr-title", "--pr-head", "--pr-remote"];
 
     public static int Start(string[] args)
     {
@@ -56,7 +58,7 @@ internal static class ReviewTool
         {
             string arg = args[i++];
             if (ValueOptions.Contains(arg) && i < args.Length) values[arg] = args[i++];
-            else if (arg.StartsWith("--base=", StringComparison.Ordinal)) values["--base"] = arg["--base=".Length..];
+            else if (arg.StartsWith("--base=", StringComparison.Ordinal)) values[BaseOption] = arg[(BaseOption.Length + 1)..];
             else if (arg == "--pick-base") pickBase = true;
             else if (arg == "--pr-fork") fork = true;
             else
@@ -71,7 +73,7 @@ internal static class ReviewTool
             unknown = "--pr (it needs a number, --pr-repo, --pr-head, --pr-remote and --base)";
             return null;
         }
-        return new ReviewArgs(values.GetValueOrDefault("--base"), pickBase, values.GetValueOrDefault("--turn"), values.GetValueOrDefault("--turn-label"), pr);
+        return new ReviewArgs(values.GetValueOrDefault(BaseOption), pickBase, values.GetValueOrDefault("--turn"), values.GetValueOrDefault("--turn-label"), pr);
     }
 
     /// <summary>The pull request of --pr and its parts; null when one is missing or can't be one.</summary>
@@ -79,7 +81,7 @@ internal static class ReviewTool
     {
         if (!int.TryParse(values["--pr"], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int number) || number <= 0) return null;
         string repo = values.GetValueOrDefault("--pr-repo") ?? "";
-        string head = values.GetValueOrDefault("--pr-head") ?? "", remote = values.GetValueOrDefault("--pr-remote") ?? "", @base = values.GetValueOrDefault("--base") ?? "";
+        string head = values.GetValueOrDefault("--pr-head") ?? "", remote = values.GetValueOrDefault("--pr-remote") ?? "", @base = values.GetValueOrDefault(BaseOption) ?? "";
         if (repo.Split('/').Length is not (2 or 3) || !PullRequestCheckouts.IsRefName(head) || !PullRequestCheckouts.IsRefName(remote) || !PullRequestCheckouts.IsRefName(@base))
             return null;
         return new ReviewPullRequest(repo, number, GitHubInbox.Flatten(values.GetValueOrDefault("--pr-title") ?? ""), head, remote, @base) { Fork = fork };
@@ -138,6 +140,8 @@ internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null, Revie
     private const string RevParse = "rev-parse";
     private const string Quiet = "--quiet";
     private const string EndOfOptions = "--end-of-options";
+    private const string Verify = "--verify";
+    private const string AsCommit = "^{commit}";
     private const string NoColor = "--no-color";
 
     private const int FetchTimeoutMs = 120_000, MergeTreeTimeoutMs = 20_000, MaxCommits = 2000;
@@ -166,21 +170,21 @@ internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null, Revie
         if (turn is not null) return LoadTurn(root, turn);
         if (pullRequest is not null) return LoadPullRequest(root, pullRequest, baseOverride);
 
-        var head = Git(root, RevParse, "--verify", Quiet, "HEAD^{commit}");
+        var head = Git(root, RevParse, Verify, Quiet, "HEAD" + AsCommit);
         if (!head.Ok) return ReviewSnapshot.Failed(ReviewState.NoCommits, "This repository has no commits yet.");
         string headOid = head.Text;
 
         var symbolic = Git(root, "symbolic-ref", Quiet, "--short", "HEAD");
         string branch = symbolic.Ok ? symbolic.Text : $"HEAD at {headOid[..7]}";
 
-        bool Exists(string name) => Git(root, RevParse, "--verify", Quiet, EndOfOptions, name + "^{commit}").Ok;
+        bool Exists(string name) => Git(root, RevParse, Verify, Quiet, EndOfOptions, name + AsCommit).Ok;
 
         string defaultBase = WorktreeGit.Probe(root, out _)?.DefaultBase ?? "HEAD";
         if (ReviewRules.ChooseBase(baseOverride, defaultBase, Exists) is not { } @base)
             return ReviewSnapshot.Failed(ReviewState.NoBase, "This repository has no main or master branch to compare with.");
         if (!Exists(@base)) return ReviewSnapshot.Failed(ReviewState.UnknownBase, $"No such branch: {@base}");
 
-        string baseOid = Git(root, RevParse, "--verify", Quiet, EndOfOptions, @base + "^{commit}").Text;
+        string baseOid = Git(root, RevParse, Verify, Quiet, EndOfOptions, @base + AsCommit).Text;
         var mergeBase = Git(root, "merge-base", baseOid, headOid);
         if (!mergeBase.Ok) return ReviewSnapshot.Failed(ReviewState.Unrelated, $"{branch} and {@base} share no history.");
         string baseCommon = mergeBase.Text.Split('\n')[0];
@@ -252,10 +256,10 @@ internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null, Revie
     private static ReviewSnapshot LoadPullRequest(string root, ReviewPullRequest pr, string? baseOverride)
     {
         ReviewSnapshot Failed(string problem) => ReviewSnapshot.Failed(ReviewState.UnknownBase, problem) with { Root = root, PullRequest = pr, HasOrigin = true };
-        var head = Git(root, RevParse, "--verify", Quiet, EndOfOptions, pr.Ref + "^{commit}");
+        var head = Git(root, RevParse, Verify, Quiet, EndOfOptions, pr.Ref + AsCommit);
         if (!head.Ok) return Failed($"{pr.Label} isn't fetched here: F fetches it from {pr.Remote}");
         string @base = baseOverride ?? pr.Base;
-        var baseRev = Git(root, RevParse, "--verify", Quiet, EndOfOptions, @base + "^{commit}");
+        var baseRev = Git(root, RevParse, Verify, Quiet, EndOfOptions, @base + AsCommit);
         if (!baseRev.Ok) return Failed($"No such branch: {@base} (F fetches it)");
         var mergeBase = Git(root, "merge-base", baseRev.Text, head.Text);
         if (!mergeBase.Ok) return ReviewSnapshot.Failed(ReviewState.Unrelated, $"{pr.Label} and {@base} share no history.") with { Root = root, PullRequest = pr };

@@ -75,7 +75,8 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
     public ReviewSnapshot? Snapshot => _snapshot;
     public IReadOnlyList<ReviewFile> Files => _list.Files;
     public ReviewFile? Selected => _selected >= 0 && _selected < _list.Count ? _list.Files[_selected] : null;
-    public bool Uncommitted => ShowUncommitted;
+    /// <summary>Uncommitted changes are shown: on with u, and never in a pull request's review (it isn't checked out).</summary>
+    public bool Uncommitted => _uncommitted && !PullRequestMode;
     public bool CommitsOpen => _commitsOpen;
     public ReviewCommit? Commit => _commit;
     public bool FocusOnList => _focusList;
@@ -93,9 +94,6 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
     public bool TurnMode => _snapshot?.Turn is not null;
     /// <summary>A pull request fetched from its host (<see cref="ReviewSnapshot.PullRequest"/>), not a branch of this worktree.</summary>
     public bool PullRequestMode => _snapshot?.PullRequest is not null;
-
-    /// <summary>Uncommitted changes are shown: on with u, and never in a pull request's review (it isn't checked out).</summary>
-    private bool ShowUncommitted => _uncommitted && !PullRequestMode;
 
     /// <summary>A paste is text for what's being typed in, and never a series of commands.</summary>
     public void OnPaste(string text)
@@ -154,7 +152,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
     {
         if (_commit is not null) return _commitFiles;
         if (_snapshot is not { State: ReviewState.Ok } s) return [];
-        return ShowUncommitted ? s.WithUncommitted : s.Committed;
+        return Uncommitted ? s.WithUncommitted : s.Committed;
     }
 
     private ReviewScope CurrentScope
@@ -162,7 +160,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
         get
         {
             if (_commit is { } commit) return new ReviewScope(ReviewScopeKind.Commit, commit);
-            return new ReviewScope(ShowUncommitted ? ReviewScopeKind.Uncommitted : ReviewScopeKind.Branch);
+            return new ReviewScope(Uncommitted ? ReviewScopeKind.Uncommitted : ReviewScopeKind.Branch);
         }
     }
 
@@ -637,9 +635,18 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
     {
         error = false;
         if (_snapshot is not { } s) return null;
-        if (_fetching) return s.PullRequest is { } fetching ? $"Fetching {fetching.Label} from {fetching.Remote} ..." : $"Fetching: git fetch origin {FetchName(s)} ...";
+        if (_fetching) return FetchingText(s);
         if (_fetchError is { } problem) { error = true; return $"Fetch failed: {problem}"; }
         if (s.Turn is not null) return s.State == ReviewState.Ok ? "Untracked files included   ·   Undo This Turn… in the palette puts these files back" : null;
+        return NoteParts(s);
+    }
+
+    private static string FetchingText(ReviewSnapshot s) =>
+        s.PullRequest is { } pr ? $"Fetching {pr.Label} from {pr.Remote} ..." : $"Fetching: git fetch origin {FetchName(s)} ...";
+
+    /// <summary>The note line of a branch's or pull request's review: what it is, how far behind, what's going on.</summary>
+    private string? NoteParts(ReviewSnapshot s)
+    {
         var parts = new List<string>();
         if (s.PullRequest is { } pr) parts.Add($"{pr.Label} as fetched from {pr.Remote} into {pr.Ref}  (F fetches it again)");
         if (ReviewRules.BehindNote(s.Base, s.BehindCount) is { } behind)
@@ -715,7 +722,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
     /// <summary>The u (uncommitted, not while a commit is shown) and c (commits) pills after the counts.</summary>
     private void DrawViewPills(Frame f, ReviewSnapshot s, int x, int right)
     {
-        bool on = ShowUncommitted;
+        bool on = Uncommitted;
         if (_commit is null && s.PullRequest is null)
             x = Pill(f, x, right, on ? $"u uncommitted on ({s.UncommittedCount})" : "u uncommitted off", on ? _theme.Peach : _theme.Surface0, on ? _theme.OnAccent : _theme.Text, ActUncommitted);
         Pill(f, x, right, $"c {Counted.Of(s.Commits.Count, "commit")}", _commitsOpen || _commit is not null ? _theme.Mauve : _theme.Surface0, _commitsOpen || _commit is not null ? _theme.OnAccent : _theme.Text, ActCommits);

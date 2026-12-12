@@ -273,8 +273,9 @@ internal sealed class PullRequestCheckouts(Func<GitCall, ToolResult>? git = null
             ? _git(new GitCall(Path.GetDirectoryName(directory)!, argv[1..], CloneMs, Network: true))
             : _tool(argv, CloneMs);
         if (r.Ok) return (new PullRequestCheckoutAt(directory, "origin"), null);
-        string first = r.Stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "";
-        return (null, r.TimedOut ? "The clone timed out" : r.StartError ?? (first.Length > 0 ? first : "The clone failed"));
+        if (r.TimedOut) return (null, "The clone timed out");
+        string last = r.Stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "";
+        return (null, r.StartError ?? (last.Length > 0 ? last : "The clone failed"));
     }
 
     // ---- git ----------------------------------------------------------------------------------------------------

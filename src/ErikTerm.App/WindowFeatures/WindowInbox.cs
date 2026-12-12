@@ -31,7 +31,7 @@ internal interface IInboxWindow : IWindowChrome
     /// <summary>inbox_bot_branches: pull requests from these branches go under "Bot updates".</summary>
     IReadOnlyList<string> InboxBotBranches { get; }
     /// <summary>Where Enter on a pull request looks for a checkout: the focused pane's repository first (main thread).</summary>
-    PullRequestPlaces PullRequestPlaces { get; }
+    PullRequestPlaces PullRequestPlaces();
     /// <summary>The window's info bar: a vote and a clone are asked there, with their command.</summary>
     InfoBar InfoBar { get; }
     /// <summary>A tab running <c>erikterm</c> with <paramref name="args"/> in <paramref name="root"/>, or the one already reviewing <paramref name="key"/>.</summary>
@@ -174,7 +174,7 @@ internal sealed class WindowInbox
         _overlay.Close(Now);
         string? root = _scope.CheckoutOf(item);
         string? branch = item.CrossRepository ? null : item.HeadBranch;
-        var places = _window.PullRequestPlaces;
+        var places = _window.PullRequestPlaces();
         _window.RunInBackground(() => Find(item, root, branch, places), found => Found(item, found, places), wake: true);
     }
 

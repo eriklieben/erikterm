@@ -610,7 +610,8 @@ public class InboxOverlayTests
         public void OpenAgentWorktree(string cwd, string prompt) => Forms.Add((cwd, prompt));
         public void OpenReviewAt(string root) => Reviews.Add(root);
         public InfoBar InfoBar { get; } = new();
-        public PullRequestPlaces PullRequestPlaces { get; set; } = PullRequestPlaces.None;
+        public PullRequestPlaces Places { get; set; } = ErikTerm.App.Integrations.PullRequestPlaces.None;
+        public PullRequestPlaces PullRequestPlaces() => Places;
         public readonly List<(string Root, string[] Args, string Key, string Title)> PrReviews = [];
         public void OpenPullRequestReview(string root, string[] args, string key, string title) => PrReviews.Add((root, args, key, title));
 
@@ -886,7 +887,7 @@ public class InboxOverlayTests
         var h = new WindowHarness { Worktree = null };
         h.Git.Remotes["/home/me/code/app"] = "remote.origin.url git@github.com:acme/app.git\n";
         h.Git.PrRefs = "refs/erikterm/pr/3\nrefs/erikterm/pr/46\n";
-        h.Window.PullRequestPlaces = new PullRequestPlaces(null, ["/src/other"], ["/home/me/code/app"], null);
+        h.Window.Places = new PullRequestPlaces(null, ["/src/other"], ["/home/me/code/app"], null);
         h.OpenAndLoad();
         h.Select(46);
 
@@ -913,7 +914,7 @@ public class InboxOverlayTests
         var reposRoot = Directory.CreateTempSubdirectory("etclone");
         string target = Path.Join(reposRoot.FullName, "app");
         var h = new WindowHarness { Worktree = null };
-        h.Window.PullRequestPlaces = new PullRequestPlaces(null, [], [], reposRoot.FullName);
+        h.Window.Places = new PullRequestPlaces(null, [], [], reposRoot.FullName);
         h.OpenAndLoad();
         h.Select(46);
 
@@ -929,7 +930,7 @@ public class InboxOverlayTests
 
             // Assert
             await Assert.That(offer.Text).Contains($"Clone it into {target}?");
-            await Assert.That(offer.Detail).Contains($"gh repo clone acme/app {target}");
+            await Assert.That(offer.Detail).Contains(PullRequestVotes.CommandText(["gh", "repo", "clone", "acme/app", target]));
             await Assert.That(h.Tools.Single()).IsEquivalentTo(["gh", "repo", "clone", "acme/app", target], CollectionOrdering.Matching);
             await Assert.That(h.Window.PrReviews.Single().Root).IsEqualTo(target);
             await Assert.That(h.Window.Links).IsEmpty();

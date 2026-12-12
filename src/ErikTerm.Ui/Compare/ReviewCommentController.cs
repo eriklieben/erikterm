@@ -93,18 +93,20 @@ internal sealed class ReviewCommentController(IBackground background, IReviewSou
         }
         int generation = ++_githubGeneration;
         if (!quiet) view.Say("Loading the pull request's comments from GitHub...");
-        background.Run(() => host.LoadGitHub(key.Root, selector), load =>
+        background.Run(() => host.LoadGitHub(key.Root, selector), load => GitHubLoaded(load, generation, quiet));
+    }
+
+    private void GitHubLoaded(GitHubReviewLoad load, int generation, bool quiet)
+    {
+        if (generation != _githubGeneration) return; // another branch, or a newer load
+        if (load.Problem is { } problem)
         {
-            if (generation != _githubGeneration) return; // another branch, or a newer load
-            if (load.Problem is { } problem)
-            {
-                if (!quiet) view.Say($"GitHub comments: {problem}", error: true);
-                return;
-            }
-            _github.Apply(load);
-            Publish();
-            if (!quiet) view.Say(load.PrNumber > 0 ? $"PR #{load.PrNumber}: {Counted.Of(_github.Visible.Count, "GitHub thread")}" : "This branch has no open pull request on GitHub");
-        });
+            if (!quiet) view.Say($"GitHub comments: {problem}", error: true);
+            return;
+        }
+        _github.Apply(load);
+        Publish();
+        if (!quiet) view.Say(load.PrNumber > 0 ? $"PR #{load.PrNumber}: {Counted.Of(_github.Visible.Count, "GitHub thread")}" : "This branch has no open pull request on GitHub");
     }
 
     private void ToggleResolved()
