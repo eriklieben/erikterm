@@ -187,6 +187,19 @@ public class PullRequestReviewTests
     }
 
     [Test]
+    public async Task AReposRootThatIsntThereHasNoRepositories()
+    {
+        // Arrange
+        string missing = Path.Join(Path.GetTempPath(), "etrepos-" + Guid.NewGuid().ToString("N"));
+
+        // Act
+        var found = new PullRequestCheckouts(new FakeGit().Run).ReposUnder(missing, GitHubPr()).ToList();
+
+        // Assert
+        await Assert.That(found).IsEmpty();
+    }
+
+    [Test]
     public async Task ATildeInReposRootIsTheHomeFolder()
     {
         // Arrange
@@ -381,6 +394,64 @@ public class PullRequestReviewTests
         await Assert.That(snapshot.PullRequest).IsEqualTo(pr);
     }
 
+    private const string Branch = "feature/x";
+
+    private static string Oid(TempRepo repo, string rev) => repo.Git("rev-parse", rev).Trim();
+
+    [Test]
+    [NotInParallel(Isolation.Processes)]
+    public async Task FInAPullRequestsReviewFetchesItsHeadAndTargetFromItsRemote()
+    {
+        // Arrange: the host's repository with a pull request's head (GitHub's refs/pull/N/head) and an Azure DevOps branch.
+        using var host = new TempRepo();
+        host.Write("a.txt", "one\n");
+        host.CommitAll("base");
+        host.Git("branch", "-M", "main");
+        host.Git("switch", "-q", "-c", Branch);
+        host.Write("pr.txt", "from the pull request\n");
+        host.CommitAll("the pull request");
+        host.Git("update-ref", "refs/pull/9/head", "HEAD");
+        host.Git("switch", "-q", "main");
+        using var checkout = new TempRepo();
+        checkout.Git("remote", "add", "upstream", host.Dir);
+        var github = new ReviewPullRequest("acme/app", 9, "Add pr.txt", Branch, "upstream", "upstream/main");
+        var azure = new ReviewPullRequest("contoso/web/app", 10, "Add pr.txt", Branch, "upstream", "upstream/main");
+        var snapshot = new ReviewSnapshot { State = ReviewState.Ok, Root = checkout.Dir, Base = "upstream/main" };
+
+        // Act
+        string? githubError = new GitReviewSource(checkout.Dir, pullRequest: github).Fetch(snapshot with { PullRequest = github });
+        string? azureError = new GitReviewSource(checkout.Dir, pullRequest: azure).Fetch(snapshot with { PullRequest = azure });
+
+        // Assert
+        string head = Oid(host, Branch);
+        await Assert.That(githubError).IsNull();
+        await Assert.That(azureError).IsNull();
+        await Assert.That(Oid(checkout, "refs/erikterm/pr/9")).IsEqualTo(head);
+        await Assert.That(Oid(checkout, "refs/erikterm/pr/10")).IsEqualTo(head);
+        await Assert.That(Oid(checkout, "refs/remotes/upstream/main")).IsEqualTo(Oid(host, "main"));
+    }
+
+    [Test]
+    [NotInParallel(Isolation.Processes)]
+    public async Task FInAPullRequestsReviewSaysWhyItCouldntFetch()
+    {
+        // Arrange: a remote that isn't there, and a pull request whose remote can't be in a refspec.
+        using var checkout = new TempRepo();
+        checkout.Git("remote", "add", "origin", Path.Join(checkout.Dir, "no-such-remote"));
+        var pr = new ReviewPullRequest("acme/app", 9, "t", "fix", "origin", "origin/main");
+        var odd = pr with { Remote = "-oops" };
+        var snapshot = new ReviewSnapshot { State = ReviewState.Ok, Root = checkout.Dir, Base = "origin/main" };
+
+        // Act
+        string? missing = new GitReviewSource(checkout.Dir, pullRequest: pr).Fetch(snapshot with { PullRequest = pr });
+        string? refused = new GitReviewSource(checkout.Dir, pullRequest: odd).Fetch(snapshot with { PullRequest = odd });
+
+        // Assert
+        await Assert.That(missing).IsNotNull();
+        await Assert.That(missing!).DoesNotContain("\n");
+        await Assert.That(refused).IsEqualTo("acme/app #9 can't be fetched from here");
+    }
+
     // ---- Voting --------------------------------------------------------------------------------------------------
 
     private static PullRequestVote Vote(string repo, ReviewVote vote, string? text = null)
@@ -430,6 +501,24 @@ public class PullRequestReviewTests
         // Assert
         await Assert.That(parsed).IsNull();
         await Assert.That(error).Contains(reason);
+    }
+
+    [Test]
+    [Arguments("acme/app", ReviewVote.Approve, "Approve acme/app #42?", "Approve", "Approved acme/app #42", InboxVote.Approved)]
+    [Arguments("acme/app", ReviewVote.WaitForAuthor, "Request changes on acme/app #42?", "Request Changes", "Requested changes on acme/app #42", InboxVote.ChangesRequested)]
+    [Arguments("contoso/web/shop", ReviewVote.Approve, "Approve web/shop !42?", "Approve", "Approved web/shop !42", InboxVote.Approved)]
+    [Arguments("contoso/web/shop", ReviewVote.WaitForAuthor, "Wait for the author on web/shop !42?", "Wait for Author", "Waiting for the author on web/shop !42", InboxVote.WaitingForAuthor)]
+    [Arguments("contoso/web/shop", ReviewVote.Reject, "Reject web/shop !42?", "Reject", "Rejected web/shop !42", InboxVote.Rejected)]
+    public async Task EachVoteHasItsQuestionButtonToastAndKeptVote(string repo, ReviewVote vote, string question, string button, string done, string kept)
+    {
+        // Arrange
+        var v = Vote(repo, vote, vote == ReviewVote.WaitForAuthor ? "Add a test" : null);
+
+        // Act
+        string[] said = [PullRequestVotes.Question(v), PullRequestVotes.Button(v), PullRequestVotes.Done(v), PullRequestVotes.MyVote(v)];
+
+        // Assert
+        await Assert.That(said).IsEquivalentTo([question, button, done, kept], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -504,6 +593,74 @@ public class PullRequestReviewTests
         await Assert.That(githubDir).IsEqualTo(Path.Join("/r", "app"));
         await Assert.That(github).IsEquivalentTo(["gh", "repo", "clone", "acme/app", Path.Join("/r", "app")], CollectionOrdering.Matching);
         await Assert.That(azure).IsEquivalentTo(["git", "clone", "--", "https://dev.azure.com/contoso/web/_git/pricing%20service", "/r/pricing service"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    [NotInParallel(Isolation.Processes)]
+    public async Task CloneRunsGhForGitHubAndGitInReposRootForAzureDevOps()
+    {
+        // Arrange
+        var root = Directory.CreateTempSubdirectory("etclone");
+        try
+        {
+            string reposRoot = Path.Join(root.FullName, "repos");
+            var git = new FakeGit();
+            var tools = new List<string[]>();
+            var checkouts = new PullRequestCheckouts(git.Run, tool: (argv, _) => { tools.Add(argv); return FakeGit.Ok(""); });
+
+            // Act
+            var github = checkouts.Clone(GitHubPr(), reposRoot);
+            var azure = checkouts.Clone(AzurePr(), reposRoot);
+
+            // Assert
+            await Assert.That(github).IsEqualTo((new PullRequestCheckoutAt(Path.Join(reposRoot, "app"), "origin"), (string?)null));
+            await Assert.That(azure).IsEqualTo((new PullRequestCheckoutAt(Path.Join(reposRoot, "shop"), "origin"), (string?)null));
+            await Assert.That(Directory.Exists(reposRoot)).IsTrue();
+            await Assert.That(tools.Single()).IsEquivalentTo(["gh", "repo", "clone", "acme/app", Path.Join(reposRoot, "app")], CollectionOrdering.Matching);
+            var clone = git.Calls.Single();
+            await Assert.That(clone.Cwd).IsEqualTo(reposRoot);
+            await Assert.That(clone.Network).IsTrue();
+            await Assert.That(clone.Args).IsEquivalentTo(["clone", "--", "https://dev.azure.com/contoso/web/_git/shop", Path.Join(reposRoot, "shop")], CollectionOrdering.Matching);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Test]
+    [NotInParallel(Isolation.Processes)]
+    public async Task CloneLeavesAFolderThatIsThereAloneAndSaysWhyAFailedCloneFailed()
+    {
+        // Arrange
+        var root = Directory.CreateTempSubdirectory("etclone");
+        try
+        {
+            Directory.CreateDirectory(Path.Join(root.FullName, "app"));
+            ToolResult answer = default;
+            var checkouts = new PullRequestCheckouts(new FakeGit().Run, tool: (_, _) => answer);
+            var unnamed = GitHubPr(repo: "acme/..");
+
+            // Act
+            var there = checkouts.Clone(GitHubPr(), root.FullName);
+            var bad = checkouts.Clone(unnamed, root.FullName);
+            var outcomes = new List<string?>();
+            foreach (var r in new ToolResult[]
+            {
+                new(-2, "", "", true, null),
+                new(-1, "", "gh: not found", false, "gh: not found"),
+                new(1, "", "Cloning into 'lib'...\nfatal: repository not found\n\n", false, null),
+                new(1, "", "", false, null),
+            })
+            {
+                answer = r;
+                outcomes.Add(checkouts.Clone(GitHubPr(repo: "acme/lib"), root.FullName).Error);
+            }
+
+            // Assert
+            await Assert.That(there.At).IsNull();
+            await Assert.That(there.Error).IsEqualTo($"{Path.Join(root.FullName, "app")} is there already, but isn't a checkout of acme/app");
+            await Assert.That(bad.Error).IsEqualTo($"acme/.. can't be cloned into {root.FullName}");
+            await Assert.That(outcomes).IsEquivalentTo(new string?[] { "The clone timed out", "gh: not found", "fatal: repository not found", "The clone failed" }, CollectionOrdering.Matching);
+        }
+        finally { root.Delete(recursive: true); }
     }
 
     // ---- The setting -------------------------------------------------------------------------------------------

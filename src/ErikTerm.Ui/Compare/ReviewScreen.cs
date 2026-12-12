@@ -458,7 +458,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
         {
             _fetching = false;
             _fetchError = error;
-            if (error is null) Say($"Fetched origin {s.Base}");
+            if (error is null) Say(s.PullRequest is { } pr ? $"Fetched {pr.Label} from {pr.Remote}" : $"Fetched origin {s.Base}");
             Reload();
         });
     }

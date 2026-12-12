@@ -94,10 +94,11 @@ internal sealed class ScriptSteps(IWindowHost window, Lock gate, TabBar bar, Win
         window.MouseUp(Sdl.BUTTON_LEFT, x, y, now);
     }
 
-    /// <summary>A key by its script name: down, up, enter, escape, tab, or a single character.</summary>
+    /// <summary>A key by its script name: down, up, enter, escape, tab, space, pageup, pagedown, home, end, or a single character.</summary>
     public static uint Key(string name) => name switch
     {
         "down" => Sdl.K_DOWN, "up" => Sdl.K_UP, "left" => Sdl.K_LEFT, "right" => Sdl.K_RIGHT, "enter" => Sdl.K_RETURN, "escape" => Sdl.K_ESCAPE, "tab" => Sdl.K_TAB,
+        "space" => Sdl.K_SPACE, "pageup" => Sdl.K_PAGEUP, "pagedown" => Sdl.K_PAGEDOWN, "home" => Sdl.K_HOME, "end" => Sdl.K_END,
         _ => name.Length == 1 ? name[0] : 0u,
     };
 }
