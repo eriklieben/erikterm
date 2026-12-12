@@ -264,4 +264,45 @@ public class LinkRoutingTests
             Directory.Delete(dir, recursive: true);
         }
     }
+
+    [Test]
+    [Arguments("https://github.com/acme/app/pull/46?a=1,2#x")]
+    [Arguments("http://example.com")]
+    [Arguments("mailto:someone@example.com")]
+    [Arguments("ssh://host/repo")]
+    public async Task OnWindowsALinkGoesToTheShellNotExplorer(string target)
+    {
+        // Act
+        bool windows = LinkOpener.ShellOpens(target, windows: true);
+        bool elsewhere = LinkOpener.ShellOpens(target, windows: false);
+
+        // Assert
+        await Assert.That(windows).IsTrue();
+        await Assert.That(elsewhere).IsFalse();
+    }
+
+    [Test]
+    public async Task OnWindowsAFileLinkStillGoesToExplorer()
+    {
+        // Act
+        bool shell = LinkOpener.ShellOpens("FILE:///C:/Users/me/notes.txt", windows: true);
+
+        // Assert
+        await Assert.That(shell).IsFalse();
+    }
+
+    [Test]
+    public async Task TheOpenerGetsTheLinkAsOneArgumentWithoutAShell()
+    {
+        // Arrange
+        const string link = "file:///home/me/a b,c.txt";
+
+        // Act
+        var psi = LinkOpener.OpenerStartInfo("/usr/bin/xdg-open", link);
+
+        // Assert
+        await Assert.That(psi.UseShellExecute).IsFalse();
+        await Assert.That(psi.FileName).IsEqualTo("/usr/bin/xdg-open");
+        await Assert.That(psi.ArgumentList.ToArray()).IsEquivalentTo([link], CollectionOrdering.Matching);
+    }
 }

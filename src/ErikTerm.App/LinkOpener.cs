@@ -5,8 +5,9 @@ using ErikTerm.App.Panes;
 namespace ErikTerm.App;
 
 /// <summary>
-/// Opens a link with the desktop's handler: xdg-open (Linux), open (macOS), explorer (Windows).
-/// The URI is passed as a single argv entry — never through a shell — and only for schemes a
+/// Opens a link with the desktop's handler: xdg-open (Linux), open (macOS); on Windows the shell's handler for the
+/// link's scheme (the default browser for https), and explorer for <c>file:</c> links.
+/// The URI is passed as a single argv entry — never through a command shell — and only for schemes a
 /// terminal has business opening. A <c>file:</c> link is opened only when it names this machine and a file that
 /// wouldn't run as a program (<see cref="ProgramFiles"/>): the opener starts executables, scripts and shortcuts.
 /// </summary>
@@ -50,17 +51,36 @@ internal static class LinkOpener
         return OperatingSystem.IsMacOS() ? "open" : "xdg-open";
     }
 
+    /// <summary>
+    /// Whether Windows' shell opens <paramref name="target"/> itself (ShellExecute: the handler registered for its scheme,
+    /// the default browser for https). explorer.exe isn't used for those: it reads its command line by rules of its own
+    /// (a comma separates its arguments) and opens a folder window for what it doesn't take for a link. A <c>file:</c>
+    /// link still goes to explorer, after <see cref="Refusal"/>.
+    /// </summary>
+    internal static bool ShellOpens(string target, bool windows) =>
+        windows && !target.StartsWith("file:", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The opener (<see cref="SystemOpener"/>) started with the link as its one argument, no shell.</summary>
+    internal static ProcessStartInfo OpenerStartInfo(string opener, string target)
+    {
+        var psi = new ProcessStartInfo(opener) { UseShellExecute = false };
+        psi.ArgumentList.Add(target);
+        return psi;
+    }
+
     /// <summary>Starts the opener; returns an error message, or null on success.</summary>
     public static string? Open(string uri)
     {
         if (Normalize(uri) is not { } target) return "Not a link erikterm opens";
         if (Refusal(target, PaneCwd.IsLocalHost, OperatingSystem.IsWindows(), ProgramFiles.RunsProgram) is { } refused) return refused;
-        string program = SystemOpener();
+        bool shell = ShellOpens(target, OperatingSystem.IsWindows());
+        string program = shell ? "Windows" : SystemOpener();
         try
         {
-            if (Integrations.ToolRunner.ProgramPath(program) is not { } path) return $"{program}: not found";
-            var psi = new ProcessStartInfo(path) { UseShellExecute = false };
-            psi.ArgumentList.Add(target);
+            ProcessStartInfo psi;
+            if (shell) psi = new ProcessStartInfo(target) { UseShellExecute = true };
+            else if (Integrations.ToolRunner.ProgramPath(program) is { } path) psi = OpenerStartInfo(path, target);
+            else return $"{program}: not found";
             Process.Start(psi)?.Dispose();
             return null;
         }
