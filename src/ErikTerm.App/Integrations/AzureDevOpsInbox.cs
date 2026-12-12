@@ -23,6 +23,8 @@ internal sealed class AdoInboxPr
     public List<AdoInboxReviewer>? Reviewers { get; set; }
     /// <summary>Set on a pull request from a fork: its branch isn't on this repository.</summary>
     public AdoInboxForkRef? ForkSource { get; set; }
+    /// <summary>The source branch's commit the pull request was last merged from: its head.</summary>
+    public AdoCommitRef? LastMergeSourceCommit { get; set; }
 }
 
 internal sealed class AdoInboxRepository
@@ -120,6 +122,8 @@ internal sealed class AzureDevOpsInbox(Func<string[], ToolResult>? az = null, Fu
     private readonly Func<string[], ToolResult> _az = az ?? (argv => ToolRunner.Run(argv, null, AzureDevOpsCi.TimeoutMs));
     private readonly Func<bool> _hasAz = hasAz ?? (() => ToolRunner.Has(Az));
     private readonly SemaphoreSlim _azGate = new(Parallelism, Parallelism);
+    /// <summary>Your identity's id per organization, from the last fetch's connection data (the details pane marks "you" with it).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _me = new(StringComparer.OrdinalIgnoreCase);
 
     public override string Provider => InboxProvider.AzureDevOps;
     public override bool HasScope(InboxScope scope) => scope.Projects.Count > 0;
@@ -136,6 +140,7 @@ internal sealed class AzureDevOpsInbox(Func<string[], ToolResult>? az = null, Fu
         }
         var orgs = scope.Projects.Select(p => p.Organization).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var who = RunAll([.. orgs.Select(ConnectionDataArgv)]);
+        for (int i = 0; i < orgs.Count; i++) RememberMe(orgs[i], who[i]);
         var parts = new (List<InboxItem> Items, string? Error)[scope.Projects.Count];
         Parallel.For(0, parts.Length, new ParallelOptions { MaxDegreeOfParallelism = Parallelism }, i =>
         {
@@ -148,8 +153,23 @@ internal sealed class AzureDevOpsInbox(Func<string[], ToolResult>? az = null, Fu
         return report;
     }
 
-    /// <summary>Runs <paramref name="calls"/> side by side (at most <see cref="Parallelism"/> az at once, over all projects); the answers in order.</summary>
-    private ToolResult[] RunAll(IReadOnlyList<string[]> calls)
+    /// <summary>Whether az is installed (the details pane asks before it runs az).</summary>
+    internal bool HasAz => _hasAz();
+
+    /// <summary>Your identity's id in <paramref name="org"/>, when a connection data answer gave it; else null.</summary>
+    internal string? KnownMe(string org) => _me.GetValueOrDefault(org);
+
+    /// <summary>Keeps your identity's id in <paramref name="org"/> from a connection data answer that has one.</summary>
+    internal void RememberMe(string org, ToolResult connectionData)
+    {
+        if (connectionData.Ok && AuthenticatedUser(connectionData.Stdout) is { } id) _me[org] = id;
+    }
+
+    /// <summary>
+    /// Runs <paramref name="calls"/> side by side (at most <see cref="Parallelism"/> az at once, over all projects and
+    /// the details pane's calls); the answers in order.
+    /// </summary>
+    internal ToolResult[] RunAll(IReadOnlyList<string[]> calls)
     {
         var results = new ToolResult[calls.Count];
         Parallel.For(0, calls.Count, new ParallelOptions { MaxDegreeOfParallelism = Parallelism }, i =>
@@ -370,6 +390,7 @@ internal sealed class AzureDevOpsInbox(Func<string[], ToolResult>? az = null, Fu
             HeadBranch = pr.SourceRefName is { } source && source.StartsWith("refs/heads/", StringComparison.Ordinal) ? CiText.ShortRef(source) : null,
             BaseBranch = pr.TargetRefName is { } target && target.StartsWith("refs/heads/", StringComparison.Ordinal) ? CiText.ShortRef(target) : null,
             CrossRepository = pr.ForkSource is not null,
+            HeadCommit = CiText.IsCommit(pr.LastMergeSourceCommit?.CommitId) ? pr.LastMergeSourceCommit!.CommitId : null,
         };
     }
 

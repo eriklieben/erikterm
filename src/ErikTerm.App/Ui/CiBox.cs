@@ -6,8 +6,8 @@ using ErikTerm.Ui.AgentStatus;
 
 namespace ErikTerm.App.Ui;
 
-/// <summary>What a line of the expanded CI box is.</summary>
-internal enum CiLineKind : byte { Title, Sub, Header, Row, Agent, Doing, More, Hint }
+/// <summary>What a line of the expanded CI box is; <see cref="CiLineKind.Body"/>: running text (Issues &amp; PRs' details pane).</summary>
+internal enum CiLineKind : byte { Title, Sub, Header, Row, Agent, Doing, More, Hint, Body }
 
 /// <summary>
 /// A line of the expanded CI box: its text, the text on its right (a duration, "1 of 2", "GitHub"), a row's mark and
@@ -186,7 +186,8 @@ internal sealed record CiBoxModel(IReadOnlyList<CiLine> Lines, string PrTab, CiM
         return t.Stale ? ago + " · offline" : ago;
     }
 
-    private static void AddRows(List<CiLine> lines, IReadOnlyList<CiRow> rows, DateTimeOffset now, bool sort = true)
+    /// <summary>The rows as lines (failing first unless <paramref name="sort"/> is false), at most <see cref="MaxRows"/>, then "+N more".</summary>
+    internal static void AddRows(List<CiLine> lines, IReadOnlyList<CiRow> rows, DateTimeOffset now, bool sort = true)
     {
         var list = sort ? CiOrder.Sorted(rows) : [.. rows];
         foreach (var r in list.Take(MaxRows)) lines.Add(RowLine(r, now));

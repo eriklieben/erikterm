@@ -163,7 +163,7 @@ internal sealed partial class AzureDevOpsCi(CiRun run) : ICiProvider
     private const string Az = "az";
     private const string Repos = "repos";
 
-    private static string[] Common(CiRemote r) => ["--org", r.OrgUrl, "--detect", "false", "--only-show-errors", "--output", "json"];
+    internal static string[] Common(CiRemote r) => ["--org", r.OrgUrl, "--detect", "false", "--only-show-errors", "--output", "json"];
 
     /// <summary>The argv for the PR: <c>pr show</c> by number (it takes no project or repository), else the branch's open one.</summary>
     public static string[] PrArgv(in CiQuery q) => q.Pr > 0

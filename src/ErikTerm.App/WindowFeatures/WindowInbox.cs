@@ -53,6 +53,10 @@ internal interface IInboxWindow : IWindowChrome
 /// number up, and with <c>AB#N</c> and the title for an Azure DevOps work item.
 /// </para>
 /// <para>
+/// → or Space on a pull request opens its details (<see cref="PullRequestDetailsLoader"/>): fetched then, in the
+/// background, never while moving through the list, and cached by its head commit; <c>r</c> there fetches them again.
+/// </para>
+/// <para>
 /// A vote cast from that review (<c>pr-vote</c>, <see cref="IpcVote"/>) is asked in the info bar with its exact command,
 /// run in the background once confirmed, and shown on the item in the list.
 /// </para>
@@ -70,7 +74,9 @@ internal sealed class WindowInbox
     private readonly PullRequestCheckouts _checkouts;
     private readonly Func<string[], ToolResult> _tool;
     private readonly InboxOverlay _overlay = new();
+    private readonly PullRequestDetailsLoader _details;
     private readonly Dictionary<string, int> _generation = new(StringComparer.Ordinal);
+    private int _detailsGeneration;
     private InboxScope _scope = InboxScope.Empty;
 
     private const string VoteKey = "inbox-vote", CloneKey = "inbox-clone";
@@ -99,6 +105,9 @@ internal sealed class WindowInbox
         _overlay.NewWorktree = StartWorktree;
         _overlay.Browse = Browse;
         _overlay.Refresh = () => Fetch(force: true);
+        _details = new PullRequestDetailsLoader(inbox);
+        _overlay.OpenDetails = item => ShowDetails(item, force: false);
+        _overlay.RefreshDetails = item => ShowDetails(item, force: true);
     }
 
     private static long Now => Environment.TickCount64;
@@ -157,9 +166,45 @@ internal sealed class WindowInbox
         {
             if (generation != _generation[provider]) return;
             _overlay.Show(report ?? new InboxReport { Provider = provider, Repos = [.. scope.Repos], Error = InboxProviders.FailedText(provider) });
+            if (report is not null) DetailsAfterList(report);
             _window.Redraw();
         }, wake: true);
         _window.Redraw();
+    }
+
+    // ---- A pull request's details ---------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The details of <paramref name="item"/>: the cached ones while its head is the same (unless <paramref name="force"/>,
+    /// <c>r</c>), else fetched in the background with a spinner; only the latest fetch is shown.
+    /// </summary>
+    private void ShowDetails(InboxItem item, bool force)
+    {
+        if (force) _details.Drop(item);
+        else if (_details.Cached(item) is { } cached)
+        {
+            _overlay.ShowDetails(item, cached, loading: false);
+            _window.Redraw();
+            return;
+        }
+        int generation = ++_detailsGeneration;
+        _overlay.ShowDetails(item, null, loading: true);
+        _window.RunInBackground(() => _details.Load(item), details =>
+        {
+            if (generation != _detailsGeneration) return;
+            _overlay.ShowDetails(item, details ?? PullRequestDetailsText.Failed(item, InboxProviders.FailedText(item.Provider)), loading: false);
+            _window.Redraw();
+        }, wake: true);
+        _window.Redraw();
+    }
+
+    /// <summary>The list came again: the open details are fetched again when it shows a new head for their pull request.</summary>
+    private void DetailsAfterList(InboxReport report)
+    {
+        if (_overlay.DetailsItem is not { } open || _overlay.DetailsLoading || _overlay.Details is not { } shown) return;
+        string key = PullRequestDetailsLoader.KeyOf(open);
+        var listed = report.Items.Find(i => i.IsPullRequest && PullRequestDetailsLoader.KeyOf(i) == key);
+        if (listed is not null && !PullRequestDetailsLoader.IsCurrent(shown, listed)) ShowDetails(listed, force: true);
     }
 
     // ---- What a row does ----------------------------------------------------------------------------------------
