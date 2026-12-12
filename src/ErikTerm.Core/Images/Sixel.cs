@@ -33,9 +33,6 @@ public static class Sixel
         catch (Exception e) when (e is not ThreadInterruptedException) { throw new ImageDecodeException("bad sixel data"); }
     }
 
-    // fuzz/ErikTerm.Fuzz calls this one by name: the decoder below the catch-all of Decode.
-    private static DecodedImage DecodeCore(ReadOnlySpan<byte> data) => DecodeWithin(data, MaxPixels, out _);
-
     /// <summary>
     /// Decodes like <see cref="Decode(ReadOnlySpan{byte}, long)"/> without its catch-all, and reports the pixels of all
     /// the canvases it allocated (also when the image is refused), which tests hold against the limits.
