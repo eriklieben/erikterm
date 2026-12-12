@@ -60,6 +60,17 @@ internal static class LinkOpener
     internal static bool ShellOpens(string target, bool windows) =>
         windows && !target.StartsWith("file:", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// The browser $BROWSER names for a web link (http or https) on Windows, or null: there the shell would otherwise
+    /// pick the default browser, and $BROWSER is how one is chosen by hand (and how a test catches the link).
+    /// </summary>
+    internal static string? Browser(string target, string? browserVariable)
+    {
+        if (browserVariable is not { Length: > 0 } browser || browser.AsSpan().ContainsAny('\0', '\n', '\r')) return null;
+        bool web = target.StartsWith("https:", StringComparison.OrdinalIgnoreCase) || target.StartsWith("http:", StringComparison.OrdinalIgnoreCase);
+        return web ? browser.Trim() : null;
+    }
+
     /// <summary>The opener (<see cref="SystemOpener"/>) started with the link as its one argument, no shell.</summary>
     internal static ProcessStartInfo OpenerStartInfo(string opener, string target)
     {
@@ -78,7 +89,10 @@ internal static class LinkOpener
         try
         {
             ProcessStartInfo psi;
-            if (shell) psi = new ProcessStartInfo(target) { UseShellExecute = true };
+            if (shell && Browser(target, Environment.GetEnvironmentVariable("BROWSER")) is { } browser
+                && Integrations.ToolRunner.ProgramPath(browser) is { } browserPath)
+                psi = OpenerStartInfo(browserPath, target);
+            else if (shell) psi = new ProcessStartInfo(target) { UseShellExecute = true };
             else if (Integrations.ToolRunner.ProgramPath(program) is { } path) psi = OpenerStartInfo(path, target);
             else return $"{program}: not found";
             Process.Start(psi)?.Dispose();

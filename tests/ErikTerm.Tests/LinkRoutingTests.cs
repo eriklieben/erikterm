@@ -305,4 +305,23 @@ public class LinkRoutingTests
         await Assert.That(psi.FileName).IsEqualTo("/usr/bin/xdg-open");
         await Assert.That(psi.ArgumentList.ToArray()).IsEquivalentTo([link], CollectionOrdering.Matching);
     }
+
+    [Test]
+    public async Task OnWindowsBrowserPicksTheProgramForWebLinksOnly()
+    {
+        // Arrange
+        const string browser = @"C:\Tools\browser.exe";
+
+        // Act
+        string? web = LinkOpener.Browser("https://example.com/a", browser);
+        string? mail = LinkOpener.Browser("mailto:someone@example.com", browser);
+        string? unset = LinkOpener.Browser("https://example.com/a", null);
+        string? empty = LinkOpener.Browser("https://example.com/a", "");
+
+        // Assert
+        await Assert.That(web).IsEqualTo(browser);
+        await Assert.That(mail).IsNull();
+        await Assert.That(unset).IsNull();
+        await Assert.That(empty).IsNull();
+    }
 }
