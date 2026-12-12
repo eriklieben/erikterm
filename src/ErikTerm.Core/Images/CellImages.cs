@@ -153,11 +153,14 @@ internal sealed class CellImages(ImageStore images, IImageGrid grid)
         return Math.Min(result, ImageStore.MaxTileColumns * (float)cellPx);
     }
 
-    /// <summary>A sixel image (the data after <c>DCS … q</c>), placed at the cursor; nothing for data that doesn't decode.</summary>
+    /// <summary>
+    /// A sixel image (the data after <c>DCS … q</c>), placed at the cursor; nothing for data that doesn't decode, or
+    /// for an image larger than <see cref="Sixel.MaxPixels"/> or than the terminal's image budget could keep.
+    /// </summary>
     public void PlaceSixel(ReadOnlySpan<byte> body)
     {
         DecodedImage decoded;
-        try { decoded = Sixel.Decode(body); }
+        try { decoded = Sixel.Decode(body, SixelPixelBudget); }
         catch (ImageDecodeException) { return; }
         var image = new TerminalImage(decoded) { OnAltScreen = grid.IsAlternateScreen };
         _images.Add(image);
@@ -166,4 +169,12 @@ internal sealed class CellImages(ImageStore images, IImageGrid grid)
         int cols = (decoded.Width + cw - 1) / cw, rows = (decoded.Height + ch - 1) / ch;
         grid.PlaceCellImage(new InlineImage(image, cols, rows, 0, 0, decoded.Width / (float)cw, decoded.Height / (float)ch), ImageCursor.NextLine);
     }
+
+    /// <summary>
+    /// Most pixels a sixel image may grow to while it is decoded: what the terminal's image budget can keep (4 bytes a
+    /// pixel; a larger image would be evicted as soon as it is added), and never more than <see cref="Sixel.MaxPixels"/>.
+    /// The DCS string is complete before it is decoded and one is decoded at a time, so a terminal never holds more
+    /// than its stored images plus this one image in progress, however many (partial) sixel images a program sends.
+    /// </summary>
+    private long SixelPixelBudget => Math.Min(Sixel.MaxPixels, _images.MemoryLimit / 4);
 }

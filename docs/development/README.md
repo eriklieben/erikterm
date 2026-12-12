@@ -135,7 +135,8 @@ keyed by the output of `ssh -G`. The install runs over a separate connection wit
 **Terminfo.** `share/terminfo/erikterm.terminfo` is generated from `src/ErikTerm.Core/TermCapabilities.cs`, the same
 table that answers XTGETTCAP, and a test keeps the two in step.
 
-**Images.** Each terminal keeps at most 320 MB of decoded images, dropping the least recently used first. Animation
+**Images.** Each terminal keeps at most 320 MB of decoded images, dropping the least recently used first. A sixel
+image is held to 4096×4096 pixels, and to what that budget can keep, while it is decoded. Animation
 frames are timed redraws. Claude Code detects image support through XTVERSION.
 
 **Notifications.** Desktop notification bodies are markup-escaped. A pane sends at most one desktop notification every

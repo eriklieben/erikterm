@@ -852,28 +852,46 @@ public class ImageTests
     {
         // Arrange: no raster attributes, so the canvas grows as it goes. The first band's width arrives in two steps, which
         // left the canvas wider than the image, and the spare width then used up the pixel limit.
-        var data = Encoding.ASCII.GetBytes("#1!1792~!608~-" + string.Concat(Enumerable.Repeat("#1!2400~-", 2999)));
+        var data = Encoding.ASCII.GetBytes("#1!1792~!608~-" + string.Concat(Enumerable.Repeat("#1!2400~-", 1163)));
 
         // Act
         var img = Sixel.Decode(data);
 
         // Assert
         await Assert.That(img.Width).IsEqualTo(2400);
-        await Assert.That(img.Height).IsEqualTo(18000);
+        await Assert.That(img.Height).IsEqualTo(6984);
     }
 
     [Test]
-    public async Task Sixel_raster_declarations_together_stay_within_the_pixel_limit()
+    public async Task Sixel_raster_declarations_together_over_the_pixel_limit_refuse_the_image()
     {
-        // Arrange: each declaration fits on its own, but the widest and the tallest together would be 20000x20000
-        // (1.6 GB of RGBA from 33 bytes).
-        var data = "\"1;1;20000;2500\"1;1;2500;20000#0~"u8.ToArray();
+        // Arrange: each declaration fits on its own, but the widest and the tallest together would be 8000x8000
+        // (256 MB of RGBA from 31 bytes).
+        var data = "\"1;1;8000;2000\"1;1;2000;8000#0~"u8.ToArray();
+
+        // Act
+        var decode = () => Sixel.Decode(data);
+
+        // Assert
+        await Assert.That(decode).ThrowsExactly<ImageDecodeException>();
+    }
+
+    [Test]
+    public async Task Sixel_decodes_a_sample_exactly_as_before_the_canvas_was_kept_in_bands()
+    {
+        // Arrange: the fuzz seeds (fuzz/seeds/sixel) and more: RGB and HLS registers, repeats, overprinting after $,
+        // bands skipped, painting past a declared size, a band whose top rows only are painted.
+        var data = Encoding.ASCII.GetBytes(
+            "#5!20~-!3$#3!10N\"1;1;8;12#0;2;100;0;0#1;2;0;100;0#2;1;120;50;100#0~~~~$#1!4?~~~~-#2!8~-#0@A!3BC$#1??"
+            + "\"1;1;40;30#7;1;300;40;80#7!13w$#4!5G--#7!33~$!2?#1!7_-#9;2;10;20;30#9C");
 
         // Act
         var img = Sixel.Decode(data);
 
         // Assert
-        await Assert.That((long)img.Width * img.Height).IsLessThanOrEqualTo(ImageLimits.MaxPixels);
+        await Assert.That((img.Width, img.Height)).IsEqualTo((40, 39));
+        await Assert.That(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(img.Rgba)))
+            .IsEqualTo("65E9623E155C5F727C3D6D4E7864B82CCB2173607B968A88710CF84605422D3A").Because("the RGBA the decoder made before its canvas was kept in bands");
     }
 
     [Test]

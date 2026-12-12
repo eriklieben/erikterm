@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace ErikTerm.Core.Images;
 
 /// <summary>
@@ -9,24 +11,56 @@ public static class Sixel
 {
     private const int MaxRegisters = 1024;
 
+    /// <summary>
+    /// Largest sixel image, in pixels: 4096×4096, 64 MB of RGBA (a 4K screen is 8.3 million). Lower than
+    /// <see cref="ImageLimits.MaxPixels"/> because a few bytes of sixel can declare or paint an image this large: the
+    /// bands being painted and the RGBA result together then stay a small part of what one image may cost.
+    /// An image declared or painted larger is refused, like a PNG whose header is over the limit.
+    /// </summary>
+    public const long MaxPixels = 4096L * 4096;
+
     /// <summary>Decodes sixel data; anything wrong with it (or too large) is an <see cref="ImageDecodeException"/>.</summary>
-    public static DecodedImage Decode(ReadOnlySpan<byte> data)
+    public static DecodedImage Decode(ReadOnlySpan<byte> data) => Decode(data, MaxPixels);
+
+    /// <summary>
+    /// Decodes sixel data into an image of at most <paramref name="maxPixels"/> pixels (never more than
+    /// <see cref="MaxPixels"/>); anything wrong with it, or larger, is an <see cref="ImageDecodeException"/>.
+    /// </summary>
+    public static DecodedImage Decode(ReadOnlySpan<byte> data, long maxPixels)
     {
-        try { return DecodeCore(data); }
+        try { return DecodeWithin(data, maxPixels, out _); }
         catch (ImageDecodeException) { throw; }
         catch (Exception e) when (e is not ThreadInterruptedException) { throw new ImageDecodeException("bad sixel data"); }
     }
 
-    private static DecodedImage DecodeCore(ReadOnlySpan<byte> data)
+    // fuzz/ErikTerm.Fuzz calls this one by name: the decoder below the catch-all of Decode.
+    private static DecodedImage DecodeCore(ReadOnlySpan<byte> data) => DecodeWithin(data, MaxPixels, out _);
+
+    /// <summary>
+    /// Decodes like <see cref="Decode(ReadOnlySpan{byte}, long)"/> without its catch-all, and reports the pixels of all
+    /// the canvases it allocated (also when the image is refused), which tests hold against the limits.
+    /// </summary>
+    internal static DecodedImage DecodeWithin(ReadOnlySpan<byte> data, long maxPixels, out long canvasPixels)
     {
         var palette = new uint[MaxRegisters];
         DefaultPalette.CopyTo(palette);
         for (int r = 16; r < MaxRegisters; r++) palette[r] = DefaultPalette[r % 16];
 
-        var canvas = new Canvas(palette);
+        var canvas = new Canvas(palette, Math.Clamp(maxPixels, 0, MaxPixels));
+        try
+        {
+            Draw(data, canvas);
+            return canvas.ToImage();
+        }
+        finally { canvasPixels = canvas.AllocatedPixels; }
+    }
+
+    /// <summary>Draws the data on the canvas, until the data ends or the image goes over its limit.</summary>
+    private static void Draw(ReadOnlySpan<byte> data, Canvas canvas)
+    {
         Span<int> args = stackalloc int[5];
         int i = 0;
-        while (i < data.Length)
+        while (i < data.Length && !canvas.TooLarge)
         {
             byte b = data[i++];
             switch (b)
@@ -40,7 +74,6 @@ public static class Sixel
                 default: break; // whitespace, stray bytes
             }
         }
-        return canvas.ToImage();
     }
 
     private static void ReadRepeat(ReadOnlySpan<byte> data, ref int i, Canvas canvas)
@@ -74,118 +107,119 @@ public static class Sixel
             canvas.Declare(Math.Min(args[2], ImageLimits.MaxDimension), Math.Min(args[3], ImageLimits.MaxDimension));
     }
 
-    /// <summary>The pixels painted so far, with the sixel cursor and the extent of the image.</summary>
-    private sealed class Canvas(uint[] palette)
+    /// <summary>
+    /// The pixels painted so far, band by band, with the sixel cursor and the extent of the image. Memory follows the
+    /// data that actually arrives: a band (six rows) is allocated when something is painted in it, as wide as what is
+    /// painted (doubling as it gets wider, never wider than the pixel limit leaves room for), and nothing is allocated
+    /// up front for a declared size or a repeat count. Growing copies only that band; all bands together hold at most
+    /// about twice the pixel limit, and what they ever allocated (bands grown out of included) about four times.
+    /// </summary>
+    private sealed class Canvas(uint[] palette, long maxPixels)
     {
+        private const int BandRows = 6;
+
         public readonly uint[] Palette = palette;
         public uint Color = palette[0];
-        private int _capW, _capH, _stride;
-        private uint[] _pixels = [];
-        private int _width, _height; // extent actually painted (or declared by raster attributes)
+        private readonly long _maxPixels = maxPixels;
+        private uint[]?[] _bands = []; // per band: BandRows rows, the stride is the length / BandRows
+        private int _width, _height; // extent of the image: painted, or declared by raster attributes
         private int _x, _band;
+
+        /// <summary>The image is larger than its pixel limit: it is refused, and nothing more is drawn.</summary>
+        public bool TooLarge { get; private set; }
+
+        /// <summary>Pixels of all the band arrays allocated so far, those grown out of included.</summary>
+        public long AllocatedPixels { get; private set; }
 
         public void CarriageReturn() => _x = 0;
 
         public void NextBand()
         {
             _x = 0;
-            _band = Math.Min(_band + 1, ImageLimits.MaxDimension / 6 + 1);
+            _band = Math.Min(_band + 1, ImageLimits.MaxDimension / BandRows + 1);
         }
 
-        /// <summary>Raster attributes: reserves the declared size, if it is within the pixel limit.</summary>
+        /// <summary>
+        /// Raster attributes: the size of the image, whose unpainted pixels stay transparent. Nothing is allocated for
+        /// it; an image declared larger than the pixel limit is refused.
+        /// </summary>
         public void Declare(int w, int h)
         {
             // The image keeps the widest and the tallest declaration, so check them together: two that each fit can
             // still add up to far more than the limit.
             int nw = Math.Max(_width, w), nh = Math.Max(_height, h);
-            if ((long)nw * nh > ImageLimits.MaxPixels || !Ensure(nw, nh)) return;
+            if ((long)nw * nh > _maxPixels) { TooLarge = true; return; }
             _width = nw;
             _height = nh;
         }
 
         public void Paint(int bits, int repeat)
         {
-            int y0 = _band * 6;
-            // Positions past the largest image only move the cursor (saturating: x never overflows).
-            if (y0 >= ImageLimits.MaxDimension || _x >= ImageLimits.MaxDimension) { _x = Advance(_x, repeat); return; }
+            int y0 = _band * BandRows;
+            // Positions past the largest image only move the cursor (saturating: x never overflows), and a repeat paints
+            // no further than that.
+            if (y0 > ImageLimits.MaxDimension - BandRows || _x >= ImageLimits.MaxDimension) { _x = Advance(_x, repeat); return; }
             int x1 = Math.Min(_x + repeat, ImageLimits.MaxDimension);
             if (bits != 0)
             {
-                if (!Ensure(x1, y0 + 6)) { _x = Advance(_x, repeat); return; }
-                PaintBand(bits, y0, x1);
+                // Only the rows the sixel paints: the last band of an image at the limit can reach below it.
+                int width = Math.Max(_width, x1), height = Math.Max(_height, y0 + 32 - BitOperations.LeadingZeroCount((uint)bits));
+                if ((long)width * height > _maxPixels) { TooLarge = true; return; }
+                var band = BandFor(x1, (int)(_maxPixels / height));
+                int stride = band.Length / BandRows;
+                for (int k = 0; k < BandRows; k++)
+                    if ((bits & (1 << k)) != 0) band.AsSpan(k * stride + _x, x1 - _x).Fill(Color | 0xFF000000);
+                _width = width;
+                _height = height;
             }
             _x = Advance(_x, repeat);
-        }
-
-        private void PaintBand(int bits, int y0, int x1)
-        {
-            for (int k = 0; k < 6; k++)
-            {
-                if ((bits & (1 << k)) == 0) continue;
-                int row = (y0 + k) * _stride;
-                _pixels.AsSpan(row + _x, x1 - _x).Fill(Color | 0xFF000000);
-                _height = Math.Max(_height, y0 + k + 1);
-            }
-            _width = Math.Max(_width, x1);
         }
 
         private static int Advance(int x, int repeat) => (int)Math.Min((long)x + repeat, ImageLimits.MaxDimension);
 
         /// <summary>
-        /// Most pixels all the canvases of one image may add up to. Growing doubles, so an image that grows wider and
-        /// then taller (as sixel is painted) stays under it even at the pixel limit: less than twice its last canvas
-        /// before that, plus the last. Data that makes the canvas grow over and over (a column, then a band, then a
-        /// column...) stops growing here instead of allocating and copying up to the pixel limit again for every few bytes.
+        /// The current band, at least <paramref name="w"/> wide: allocated, or grown to twice its width (at most
+        /// <paramref name="maxW"/>, as wide as the image can still get, which is at least <paramref name="w"/>).
         /// </summary>
-        private const long GrowthBudget = 3 * ImageLimits.MaxPixels;
-
-        private long _allocated;
-
-        private bool Ensure(int w, int h)
+        private uint[] BandFor(int w, int maxW)
         {
-            if (w <= _capW && h <= _capH) return true;
-            int needW = Math.Max(_width, w), needH = Math.Max(_height, h);
-            if ((long)needW * needH > ImageLimits.MaxPixels) return false;
-            bool wider = w > _capW, taller = h > _capH;
-            int nw = wider ? Math.Min(ImageLimits.MaxDimension, Math.Max(w, _capW * 2)) : _capW;
-            int nh = taller ? Math.Min(ImageLimits.MaxDimension, Math.Max(h, _capH * 2)) : _capH;
-            if ((long)nw * nh > ImageLimits.MaxPixels)
-            {
-                // Doubling doesn't fit: the dimension that grows gets the spare room the limit leaves (still doubling at
-                // most), the other one only what is painted, so growing a column or a band at a time doesn't copy the
-                // canvas again for every one of them.
-                if (taller) { nw = needW; nh = (int)Math.Min(nh, ImageLimits.MaxPixels / nw); }
-                else { nh = needH; nw = (int)Math.Min(nw, ImageLimits.MaxPixels / nh); }
-                nw = Math.Max(nw, needW);
-                nh = Math.Max(nh, needH);
-            }
-            if (_allocated + (long)nw * nh > GrowthBudget) return false;
-            _allocated += (long)nw * nh;
-            var next = new uint[nw * nh];
-            int keepW = Math.Min(_capW, nw);
-            for (int y = 0; y < Math.Min(_capH, nh); y++) _pixels.AsSpan(y * _stride, keepW).CopyTo(next.AsSpan(y * nw));
-            _pixels = next;
-            _capW = _stride = nw;
-            _capH = nh;
-            return true;
+            if (_band >= _bands.Length) Array.Resize(ref _bands, Math.Max(_band + 1, _bands.Length * 2));
+            var band = _bands[_band] ?? [];
+            int stride = band.Length / BandRows;
+            if (w <= stride) return band;
+            int nw = Math.Max(w, Math.Min(stride * 2, Math.Min(maxW, ImageLimits.MaxDimension)));
+            var next = new uint[nw * BandRows];
+            for (int k = 0; k < BandRows; k++) band.AsSpan(k * stride, stride).CopyTo(next.AsSpan(k * nw));
+            AllocatedPixels += next.Length;
+            return _bands[_band] = next;
         }
 
         public DecodedImage ToImage()
         {
+            if (TooLarge) throw new ImageDecodeException("sixel image too large");
             if (_width == 0 || _height == 0) throw new ImageDecodeException("empty sixel image");
-            if ((long)_width * _height > ImageLimits.MaxPixels) throw new ImageDecodeException("sixel image too large");
             var rgba = new byte[(long)_width * _height * 4];
-            for (int y = 0; y < _height; y++)
-                for (int px = 0; px < _width; px++)
-                {
-                    uint c = y < _capH && px < _capW ? _pixels[y * _stride + px] : 0;
-                    long o = ((long)y * _width + px) * 4;
-                    rgba[o] = (byte)(c >> 16);
-                    rgba[o + 1] = (byte)(c >> 8);
-                    rgba[o + 2] = (byte)c;
-                    rgba[o + 3] = (byte)(c >> 24);
-                }
+            for (int b = 0; b < _bands.Length; b++)
+            {
+                if (_bands[b] is not { } band) continue;
+                int stride = band.Length / BandRows, rows = Math.Min(BandRows, _height - b * BandRows);
+                for (int k = 0; k < rows; k++)
+                    CopyRow(band.AsSpan(k * stride, Math.Min(stride, _width)), rgba.AsSpan((int)((long)(b * BandRows + k) * _width * 4)));
+            }
             return new DecodedImage(_width, _height, rgba);
+        }
+
+        private static void CopyRow(ReadOnlySpan<uint> row, Span<byte> rgba)
+        {
+            for (int px = 0; px < row.Length; px++)
+            {
+                uint c = row[px];
+                int o = px * 4;
+                rgba[o] = (byte)(c >> 16);
+                rgba[o + 1] = (byte)(c >> 8);
+                rgba[o + 2] = (byte)c;
+                rgba[o + 3] = (byte)(c >> 24);
+            }
         }
     }
 

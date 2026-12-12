@@ -9,7 +9,7 @@ images and sixel. There's nothing to set up, except for Claude Code (see below).
 |---|---|
 | **kitty graphics** | Full support, including placements under the text, Unicode placeholders, relative placements and animation. Sending images as a file path, temp file or shared memory is off by default. |
 | **iTerm2 inline images** | PNG, GIF (first frame) and JPEG, sized in cells, pixels, percent or `auto`. Other formats show an "unsupported image" box. |
-| **sixel** | Palettes (RGB and HLS). |
+| **sixel** | Palettes (RGB and HLS). Images over 16.7 megapixels (4096×4096) are refused. |
 
 Kitty images sent by file path, temp file or shared memory are off unless you turn them on, because anything printed
 in the terminal could otherwise make it read your local files:
