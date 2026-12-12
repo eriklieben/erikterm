@@ -33,12 +33,13 @@ In GitHub: *Actions → build → the latest run → Artifacts*, or with the Git
 ```sh
 gh run download --repo eriklieben/erikterm -n erikterm-win-x64     # Windows: a zip with erikterm.exe + SDL3/FreeType/HarfBuzz DLLs
 gh run download --repo eriklieben/erikterm -n erikterm-osx-arm64   # macOS (Apple silicon): a tar.gz with the binary
+gh run download --repo eriklieben/erikterm -n erikterm-osx-x64     # macOS (Intel): the same
 ```
 
 - Windows: unzip anywhere; the DLLs must stay next to `erikterm.exe` (erikterm loads them only from its own
   folder). Unsigned: SmartScreen may ask once.
-- macOS: `tar xzf erikterm-osx-arm64.tar.gz`, then `xattr -dr com.apple.quarantine erikterm` in that folder
-  (unsigned build), and install the native libraries below.
+- macOS: `tar xzf erikterm-osx-arm64.tar.gz` (Intel: `erikterm-osx-x64.tar.gz`), then
+  `xattr -dr com.apple.quarantine erikterm` in that folder (unsigned build), and install the native libraries below.
 
 **Build from source — Windows.** Native AOT can't cross-compile, so build on the Windows machine:
 

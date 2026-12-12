@@ -1,8 +1,9 @@
 name: build binaries
 
-# The downloads, one per platform: erikterm-linux-x64.tar.gz, erikterm-osx-arm64.tar.gz, erikterm-win-x64.zip and the
-# per-user installer erikterm-win-x64-setup.exe, each with its SBOM <asset>.spdx.json (eng/sbom.mjs). Native AOT can't
-# cross-compile, so every platform builds on its own runner. One artifact per platform: erikterm-<rid>.
+# The downloads, one per platform: erikterm-linux-x64.tar.gz, erikterm-osx-arm64.tar.gz (Apple silicon),
+# erikterm-osx-x64.tar.gz (Intel), erikterm-win-x64.zip and the per-user installer erikterm-win-x64-setup.exe, each
+# with its SBOM <asset>.spdx.json (eng/sbom.mjs). Native AOT can't cross-compile, so every platform builds on its own
+# runner. One artifact per platform: erikterm-<rid>.
 #
 # A reusable workflow, so CI and releases build the same way:
 # - build.yml (every push and pull request): no version, a development build (0.1.0, the default in
@@ -40,6 +41,10 @@ jobs:
             rid: win-x64
           - os: macos-15
             rid: osx-arm64
+          # Intel Macs: built and smoke-tested (the spawn helper below), not run through the tests (those run on Apple
+          # silicon only). macos-15-intel is GitHub's last Intel image.
+          - os: macos-15-intel
+            rid: osx-x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:

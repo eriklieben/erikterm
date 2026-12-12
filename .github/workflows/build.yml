@@ -5,6 +5,14 @@ name: build
 # pushed from a Windows machine) gets the same Linux/Windows/macOS build and tests as main, per commit; documentation-only
 # changes and Dependabot's pull requests run only the Linux jobs (the `scope` job).
 #
+# One run per push: a push to a branch with an open pull request runs nothing (the `trigger` job), because the pull
+# request's own run (pull_request, the merge with main) tests the same commit. Pushes to main always run.
+#
+# Windows only, for quick rounds on a Windows fix: the label ci:windows-only on the pull request (read when a run
+# starts: add it, then push) or the input "Windows only" of a run by hand runs just the Windows tests and integration
+# scenarios. Such a run fails on purpose (the job `full run`), so the pull request never looks green on partial CI;
+# remove the label and push again (an empty commit will do) for the full set. docs: CONTRIBUTING.md, "Build and test".
+#
 # Releases: when everything passed on a push to main, the last job (`release`) starts the Release workflow
 # (release.yml) if a pull request merged since the last release has the label cut-release or security
 # (eng/release-gate.mjs). See docs/releasing.md. Pushing a v* tag no longer does anything: semantic-release makes the
@@ -17,6 +25,11 @@ on:
     branches: ['**', '!dependabot/**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      windows_only:
+        description: Windows only (the Windows tests and integration scenarios; the run then fails on purpose)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,12 +47,77 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
 
 jobs:
+  # Whether this run builds anything, and whether only the Windows jobs. Every other job waits for it (no checkout, a
+  # few seconds).
+  # - A push to a branch other than main that has an open pull request in this repository: nothing runs (run=false).
+  #   The pull request's run tests the same commit merged with main; two runs per push doubled the wait. A push that
+  #   creates the branch waits 30 seconds first, as its pull request is usually opened right after. A failed lookup
+  #   runs everything.
+  # - The label ci:windows-only on the pull request (pull_request runs) or the input windows_only (runs by hand, not on
+  #   main): only test (windows) and integration (windows), and `full run` fails.
+  trigger:
+    name: trigger
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read # the open pull requests of a pushed branch
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+      windows_only: ${{ steps.decide.outputs.windows_only }}
+    steps:
+      - name: Decide
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BRANCH: ${{ github.ref_name }}
+          CREATED: ${{ github.event.created }}
+          LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'ci:windows-only') }}
+          INPUT: ${{ inputs.windows_only }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=true
+          if [ "$EVENT" = "push" ] && [ "$REF" != "refs/heads/main" ]; then
+            if [ "$CREATED" = "true" ]; then sleep 30; fi
+            if open=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq 'map(.number) | join(" ")'); then
+              if [ -n "$open" ]; then
+                run=false
+                echo "Nothing to do: the run of pull request #$open tests this commit." >> "$GITHUB_STEP_SUMMARY"
+              fi
+            else
+              echo "::warning::Couldn't look up the pull requests of $BRANCH: running everything."
+            fi
+          fi
+          windows_only=false
+          if { [ "$EVENT" = "pull_request" ] && [ "$LABELED" = "true" ]; } ||
+             { [ "$EVENT" = "workflow_dispatch" ] && [ "$INPUT" = "true" ] && [ "$REF" != "refs/heads/main" ]; }; then
+            windows_only=true
+            echo "Windows only: test (windows) and integration (windows); the rest is skipped and \`full run\` fails." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "windows_only=$windows_only" >> "$GITHUB_OUTPUT"
+
+  # Fails a Windows-only run, so a pull request with only part of CI never shows as passed. Skipped otherwise.
+  full-run:
+    name: full run
+    needs: trigger
+    if: needs.trigger.outputs.windows_only == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Windows only
+        run: |
+          echo "::error title=Windows only::This run tested Windows only (label ci:windows-only or the input windows_only). Remove the label and push again for the full run before merging."
+          exit 1
+
   # What this run needs: everything, or only the Linux jobs. Documentation-only changes (docs/, Markdown, LICENSE, the
   # issue and pull request templates) and Dependabot's pull requests skip macOS, Windows, coverage and the binaries:
   # on a private repository a macOS minute costs ten times a Linux one. The Linux jobs still run, so every commit gets
   # a green (or red) CI run that a release can check.
   scope:
     name: scope
+    needs: trigger
+    if: needs.trigger.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -95,6 +173,8 @@ jobs:
 
   test:
     name: test (linux)
+    needs: trigger
+    if: needs.trigger.outputs.run == 'true' && needs.trigger.outputs.windows_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -118,8 +198,8 @@ jobs:
   # The suite on a real Mac: the pty (spawn helper, controlling tty, libproc), IPC paths and font scan run for real.
   test-macos:
     name: test (macos)
-    needs: scope
-    if: needs.scope.outputs.full == 'true'
+    needs: [trigger, scope]
+    if: needs.scope.outputs.full == 'true' && needs.trigger.outputs.windows_only != 'true'
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -144,8 +224,8 @@ jobs:
   # tests run for real.
   test-windows:
     name: test (windows)
-    needs: scope
-    if: needs.scope.outputs.full == 'true'
+    needs: [trigger, scope]
+    if: needs.scope.outputs.full == 'true' || needs.trigger.outputs.windows_only == 'true'
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -188,6 +268,8 @@ jobs:
   # Cloud's C# rules on the lines a branch changed (build/sonar-way.globalconfig, scripts/check-sonar-new.py).
   quality:
     name: code quality
+    needs: trigger
+    if: needs.trigger.outputs.run == 'true' && needs.trigger.outputs.windows_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -217,6 +299,8 @@ jobs:
   # The release tooling in eng/ (release gate, API release commit, SBOMs, release assets, packages), against mocks.
   release-scripts:
     name: release scripts
+    needs: trigger
+    if: needs.trigger.outputs.run == 'true' && needs.trigger.outputs.windows_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -226,6 +310,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
+      # semantic-release and its plugins, for the tests that run release.config.mjs on real commits
+      # (eng/dependency-commits.test.mjs); without them those tests fail in CI.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          cache: true
+          cache_dependency_path: pnpm-lock.yaml
+      - name: Install the release tooling
+        run: pnpm install --frozen-lockfile --ignore-scripts
       # Line coverage for SonarQube Cloud (the sonar job): node's own, as lcov with paths from the checkout, without the
       # test files themselves.
       - name: Tests
@@ -259,8 +351,8 @@ jobs:
   # coverage and sonar jobs. Documentation-only changes skip it, like the macOS and Windows tests (the scope job).
   integration-linux:
     name: integration (linux)
-    needs: scope
-    if: needs.scope.outputs.full == 'true'
+    needs: [trigger, scope]
+    if: needs.scope.outputs.full == 'true' && needs.trigger.outputs.windows_only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     # archlinux:base-devel, the image index digest of 2026-11-10 (the same as packages.yml).
@@ -306,8 +398,8 @@ jobs:
   # integration-linux; documentation-only changes skip it.
   integration-windows:
     name: integration (windows)
-    needs: scope
-    if: needs.scope.outputs.full == 'true'
+    needs: [trigger, scope]
+    if: needs.scope.outputs.full == 'true' || needs.trigger.outputs.windows_only == 'true'
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -413,8 +505,8 @@ jobs:
   # Coverage like integration-linux; documentation-only changes skip it.
   integration-macos:
     name: integration (macos)
-    needs: scope
-    if: needs.scope.outputs.full == 'true'
+    needs: [trigger, scope]
+    if: needs.scope.outputs.full == 'true' && needs.trigger.outputs.windows_only != 'true'
     runs-on: macos-15
     timeout-minutes: 35
     steps:

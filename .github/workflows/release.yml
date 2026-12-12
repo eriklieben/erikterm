@@ -5,7 +5,7 @@ run-name: Release${{ inputs.first_release && ' (first release)' || '' }}${{ inpu
 # (Native AOT can't cross-compile), before anything is released:
 #   1. version   semantic-release --dry-run: the next version from the commit messages since the last tag (Angular
 #                format, see docs/development/README.md), e.g. 1.2.1. Nothing to release: the run ends here.
-#   2. build     build-binaries.yml with that version: the four downloads and their SBOMs (the same build as CI's).
+#   2. build     build-binaries.yml with that version: the five downloads and their SBOMs (the same build as CI's).
 #   3. release   semantic-release for real: checks the version is still the one just built and that dist/ is complete
 #                (eng/release-assets.mjs), with the GitHub App also commits CHANGELOG.md (signed, "Verified"), tags
 #                v<version>, creates the GitHub release with the downloads, their SBOMs and SHA256SUMS; then attests
@@ -317,6 +317,12 @@ jobs:
         with:
           subject-path: dist/erikterm-osx-arm64.tar.gz
           sbom-path: dist/erikterm-osx-arm64.tar.gz.spdx.json
+      - name: Attest the SBOM (osx-x64)
+        if: ${{ !cancelled() && steps.tag.outputs.tag != '' && !github.event.repository.private }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/erikterm-osx-x64.tar.gz
+          sbom-path: dist/erikterm-osx-x64.tar.gz.spdx.json
       - name: Attest the SBOM (win-x64 zip)
         if: ${{ !cancelled() && steps.tag.outputs.tag != '' && !github.event.repository.private }}
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2

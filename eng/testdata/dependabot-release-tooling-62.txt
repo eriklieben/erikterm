@@ -1,0 +1,488 @@
+build(deps-dev): Bump the release-tooling group with 2 updates (#62)
+
+Bumps the release-tooling group with 2 updates:
+[@commitlint/cli](https://github.com/conventional-changelog/commitlint/tree/HEAD/@commitlint/cli)
+and
+[@commitlint/config-conventional](https://github.com/conventional-changelog/commitlint/tree/HEAD/@commitlint/config-conventional).
+
+Updates `@commitlint/cli` from 21.2.4 to 21.3.0
+<details>
+<summary>Release notes</summary>
+<p><em>Sourced from <a
+href="https://github.com/conventional-changelog/commitlint/releases">@​commitlint/cli's
+releases</a>.</em></p>
+<blockquote>
+<h2>v21.3.0</h2>
+<h1><a
+href="https://github.com/conventional-changelog/commitlint/compare/v21.2.4...v21.3.0">21.3.0</a>
+(2026-11-28)</h1>
+<h3>Bug Fixes</h3>
+<ul>
+<li>fix(rules): reject explicit empty scopes with scope-empty always by
+<a href="https://github.com/azizu06"><code>@​azizu06</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5150">conventional-changelog/commitlint#5150</a></li>
+<li>fix(rules): match non-ASCII breaking types by <a
+href="https://github.com/anubhavlal07"><code>@​anubhavlal07</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5149">conventional-changelog/commitlint#5149</a></li>
+<li>fix(read): handle symlinked .git directories by <a
+href="https://github.com/ajth-in"><code>@​ajth-in</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5157">conventional-changelog/commitlint#5157</a></li>
+<li>fix(config-pnpm-scopes): respect workspace exclusion patterns by <a
+href="https://github.com/yxshee"><code>@​yxshee</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5142">conventional-changelog/commitlint#5142</a></li>
+<li>fix(lint): preserve original spacing in commit message by <a
+href="https://github.com/RYEmber07"><code>@​RYEmber07</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5091">conventional-changelog/commitlint#5091</a></li>
+<li>fix(cli): read core.commentString and handle core.commentChar=auto
+in edit mode by <a
+href="https://github.com/chinmayajha"><code>@​chinmayajha</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5101">conventional-changelog/commitlint#5101</a></li>
+<li>fix(rules): check subject-case when the subject starts with
+whitespace by <a
+href="https://github.com/chinmayajha"><code>@​chinmayajha</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5103">conventional-changelog/commitlint#5103</a></li>
+<li>fix(load): keep every local plugin instead of only the last one by
+<a href="https://github.com/chinmayajha"><code>@​chinmayajha</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5114">conventional-changelog/commitlint#5114</a></li>
+<li>fix(is-ignored): only match merge commits on the first line by <a
+href="https://github.com/yxshee"><code>@​yxshee</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5117">conventional-changelog/commitlint#5117</a></li>
+<li>fix(read): keep leading whitespace of the last commit message by <a
+href="https://github.com/yxshee"><code>@​yxshee</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5121">conventional-changelog/commitlint#5121</a></li>
+<li>fix(cli): read core.commentChar from the --cwd repository in edit
+mode by <a href="https://github.com/yxshee"><code>@​yxshee</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5119">conventional-changelog/commitlint#5119</a></li>
+<li>fix(rules): do not treat non-ASCII letters as scope delimiters by <a
+href="https://github.com/yxshee"><code>@​yxshee</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5120">conventional-changelog/commitlint#5120</a></li>
+<li>fix(rules): improve signed-off-by compatibility with agent commits
+by <a href="https://github.com/mzedel"><code>@​mzedel</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5118">conventional-changelog/commitlint#5118</a></li>
+<li>fix(resolve-extends): find presets installed with commitlint by <a
+href="https://github.com/yxshee"><code>@​yxshee</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5124">conventional-changelog/commitlint#5124</a></li>
+<li>fix(parse): parse commit types in any script by <a
+href="https://github.com/DeviousCardi"><code>@​DeviousCardi</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5137">conventional-changelog/commitlint#5137</a></li>
+<li>fix(ensure): don't treat apostrophes inside words as quotes in case
+checks by <a
+href="https://github.com/shivangithaker-0510"><code>@​shivangithaker-0510</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5140">conventional-changelog/commitlint#5140</a></li>
+<li>fix(cz-commitlint): skip the breaking body when the body must be
+empty by <a href="https://github.com/yxshee"><code>@​yxshee</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5141">conventional-changelog/commitlint#5141</a></li>
+<li>fix(config-workspace-scopes): read package patterns from workspace
+objects by <a href="https://github.com/yxshee"><code>@​yxshee</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5143">conventional-changelog/commitlint#5143</a></li>
+</ul>
+<h3>Features</h3>
+<ul>
+<li>feat(rules): support per-type scopes in scope-enum by <a
+href="https://github.com/elsycharles"><code>@​elsycharles</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5126">conventional-changelog/commitlint#5126</a></li>
+<li>feat(rules): add header-breaking-change to reject BREAKING CHANGE in
+the header by <a
+href="https://github.com/chinmayajha"><code>@​chinmayajha</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5104">conventional-changelog/commitlint#5104</a></li>
+<li>feat(cz-commitlint): follow references-empty in the footer prompt by
+<a href="https://github.com/elsycharles"><code>@​elsycharles</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5128">conventional-changelog/commitlint#5128</a></li>
+<li>feat(prompt-cli): add --config to load a custom config file by <a
+href="https://github.com/elsycharles"><code>@​elsycharles</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5125">conventional-changelog/commitlint#5125</a></li>
+<li>feat(ensure): ignore email trailer lines in max-line-length by <a
+href="https://github.com/yxshee"><code>@​yxshee</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5160">conventional-changelog/commitlint#5160</a></li>
+<li>feat(cli,read): support filtering git log commits by path by <a
+href="https://github.com/yxshee"><code>@​yxshee</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5161">conventional-changelog/commitlint#5161</a></li>
+</ul>
+<h3>CI, docs, etc.</h3>
+<ul>
+<li>test(lint): cover git trailers not counting as a commit body by <a
+href="https://github.com/compiler-segfault"><code>@​compiler-segfault</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5092">conventional-changelog/commitlint#5092</a></li>
+<li>test(parse): use numeric issue refs in inline reference fixture by
+<a href="https://github.com/escapedcat"><code>@​escapedcat</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5094">conventional-changelog/commitlint#5094</a></li>
+<li>docs(lint): pass the loaded plugins and ignores to lint in the
+examples by <a
+href="https://github.com/chinmayajha"><code>@​chinmayajha</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5105">conventional-changelog/commitlint#5105</a></li>
+<li>docs: describe the plugin rule contract and fix how plugin rules are
+named by <a
+href="https://github.com/chinmayajha"><code>@​chinmayajha</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5107">conventional-changelog/commitlint#5107</a></li>
+<li>docs: show how to load a local plugin from its own file by <a
+href="https://github.com/chinmayajha"><code>@​chinmayajha</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5111">conventional-changelog/commitlint#5111</a></li>
+<li>ci: time out the stock Ubuntu job when apt hangs by <a
+href="https://github.com/escapedcat"><code>@​escapedcat</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5123">conventional-changelog/commitlint#5123</a></li>
+<li>docs: show how to run commitlint with the pre-commit framework by <a
+href="https://github.com/elsycharles"><code>@​elsycharles</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5127">conventional-changelog/commitlint#5127</a></li>
+<li>docs: show how to customize messages with a formatter by <a
+href="https://github.com/escapedcat"><code>@​escapedcat</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5153">conventional-changelog/commitlint#5153</a></li>
+<li>chore: let lint-staged pass when only ignored files are staged by <a
+href="https://github.com/escapedcat"><code>@​escapedcat</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5154">conventional-changelog/commitlint#5154</a></li>
+<li>test(config-nx-scopes): drop the unused nx dependency from fixtures
+by <a href="https://github.com/escapedcat"><code>@​escapedcat</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5155">conventional-changelog/commitlint#5155</a></li>
+</ul>
+<h2>New Contributors</h2>
+<!-- raw HTML omitted -->
+</blockquote>
+<p>... (truncated)</p>
+</details>
+<details>
+<summary>Changelog</summary>
+<p><em>Sourced from <a
+href="https://github.com/conventional-changelog/commitlint/blob/master/@commitlint/cli/CHANGELOG.md">@​commitlint/cli's
+changelog</a>.</em></p>
+<blockquote>
+<h1><a
+href="https://github.com/conventional-changelog/commitlint/compare/v21.2.4...v21.3.0">21.3.0</a>
+(2026-11-28)</h1>
+<h3>Bug Fixes</h3>
+<ul>
+<li><strong>cli:</strong> read core.commentChar from the --cwd
+repository in edit mode (<a
+href="https://redirect.github.com/conventional-changelog/commitlint/issues/5119">#5119</a>)
+(<a
+href="https://github.com/conventional-changelog/commitlint/commit/741f660e867e9b4f98642ab291ca198ae96e4771">741f660</a>)</li>
+<li><strong>cli:</strong> read core.commentString and handle
+core.commentChar=auto in edit mode (<a
+href="https://redirect.github.com/conventional-changelog/commitlint/issues/5101">#5101</a>)
+(<a
+href="https://github.com/conventional-changelog/commitlint/commit/e0ca71c808ad9cba2dfc052dfa50b2b31be84fd6">e0ca71c</a>)</li>
+<li><strong>read:</strong> handle symlinked .git directories (<a
+href="https://redirect.github.com/conventional-changelog/commitlint/issues/5157">#5157</a>)
+(<a
+href="https://github.com/conventional-changelog/commitlint/commit/c3c08ed862b6e5c85714cf9612f359349e70f896">c3c08ed</a>)</li>
+<li><strong>resolve-extends:</strong> find presets installed with
+commitlint (<a
+href="https://redirect.github.com/conventional-changelog/commitlint/issues/5124">#5124</a>)
+(<a
+href="https://github.com/conventional-changelog/commitlint/commit/d360fa2021ec5ffa835f791329e00639fde35db8">d360fa2</a>)</li>
+</ul>
+<h3>Features</h3>
+<ul>
+<li><strong>cli,read:</strong> support filtering git log commits by path
+(<a
+href="https://redirect.github.com/conventional-changelog/commitlint/issues/5161">#5161</a>)
+(<a
+href="https://github.com/conventional-changelog/commitlint/commit/361f3d99bbeea52ce56d86efb5bf8e7d9e9f57d7">361f3d9</a>)</li>
+</ul>
+</blockquote>
+</details>
+<details>
+<summary>Commits</summary>
+<ul>
+<li><a
+href="https://github.com/conventional-changelog/commitlint/commit/c0bce295b8c1fbc4f692ec05fb760c8b157fb708"><code>c0bce29</code></a>
+v21.3.0</li>
+<li><a
+href="https://github.com/conventional-changelog/commitlint/commit/361f3d99bbeea52ce56d86efb5bf8e7d9e9f57d7"><code>361f3d9</code></a>
+feat(cli,read): support filtering git log commits by path (<a
+href="https://github.com/conventional-changelog/commitlint/tree/HEAD/@commitlint/cli/issues/5161">#5161</a>)</li>
+<li><a
+href="https://github.com/conventional-changelog/commitlint/commit/c3c08ed862b6e5c85714cf9612f359349e70f896"><code>c3c08ed</code></a>
+fix(read): handle symlinked .git directories (<a
+href="https://github.com/conventional-changelog/commitlint/tree/HEAD/@commitlint/cli/issues/5157">#5157</a>)</li>
+<li><a
+href="https://github.com/conventional-changelog/commitlint/commit/d360fa2021ec5ffa835f791329e00639fde35db8"><code>d360fa2</code></a>
+fix(resolve-extends): find presets installed with commitlint (<a
+href="https://github.com/conventional-changelog/commitlint/tree/HEAD/@commitlint/cli/issues/5124">#5124</a>)</li>
+<li><a
+href="https://github.com/conventional-changelog/commitlint/commit/741f660e867e9b4f98642ab291ca198ae96e4771"><code>741f660</code></a>
+fix(cli): read core.commentChar from the --cwd repository in edit mode
+(<a
+href="https://github.com/conventional-changelog/commitlint/tree/HEAD/@commitlint/cli/issues/5119">#5119</a>)</li>
+<li><a
+href="https://github.com/conventional-changelog/commitlint/commit/e0ca71c808ad9cba2dfc052dfa50b2b31be84fd6"><code>e0ca71c</code></a>
+fix(cli): read core.commentString and handle core.commentChar=auto in
+edit mo...</li>
+<li>See full diff in <a
+href="https://github.com/conventional-changelog/commitlint/commits/v21.3.0/@commitlint/cli">compare
+view</a></li>
+</ul>
+</details>
+<br />
+
+Updates `@commitlint/config-conventional` from 21.2.4 to 21.3.0
+<details>
+<summary>Release notes</summary>
+<p><em>Sourced from <a
+href="https://github.com/conventional-changelog/commitlint/releases">@​commitlint/config-conventional's
+releases</a>.</em></p>
+<blockquote>
+<h2>v21.3.0</h2>
+<h1><a
+href="https://github.com/conventional-changelog/commitlint/compare/v21.2.4...v21.3.0">21.3.0</a>
+(2026-11-28)</h1>
+<h3>Bug Fixes</h3>
+<ul>
+<li>fix(rules): reject explicit empty scopes with scope-empty always by
+<a href="https://github.com/azizu06"><code>@​azizu06</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5150">conventional-changelog/commitlint#5150</a></li>
+<li>fix(rules): match non-ASCII breaking types by <a
+href="https://github.com/anubhavlal07"><code>@​anubhavlal07</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5149">conventional-changelog/commitlint#5149</a></li>
+<li>fix(read): handle symlinked .git directories by <a
+href="https://github.com/ajth-in"><code>@​ajth-in</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5157">conventional-changelog/commitlint#5157</a></li>
+<li>fix(config-pnpm-scopes): respect workspace exclusion patterns by <a
+href="https://github.com/yxshee"><code>@​yxshee</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5142">conventional-changelog/commitlint#5142</a></li>
+<li>fix(lint): preserve original spacing in commit message by <a
+href="https://github.com/RYEmber07"><code>@​RYEmber07</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5091">conventional-changelog/commitlint#5091</a></li>
+<li>fix(cli): read core.commentString and handle core.commentChar=auto
+in edit mode by <a
+href="https://github.com/chinmayajha"><code>@​chinmayajha</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5101">conventional-changelog/commitlint#5101</a></li>
+<li>fix(rules): check subject-case when the subject starts with
+whitespace by <a
+href="https://github.com/chinmayajha"><code>@​chinmayajha</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5103">conventional-changelog/commitlint#5103</a></li>
+<li>fix(load): keep every local plugin instead of only the last one by
+<a href="https://github.com/chinmayajha"><code>@​chinmayajha</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5114">conventional-changelog/commitlint#5114</a></li>
+<li>fix(is-ignored): only match merge commits on the first line by <a
+href="https://github.com/yxshee"><code>@​yxshee</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5117">conventional-changelog/commitlint#5117</a></li>
+<li>fix(read): keep leading whitespace of the last commit message by <a
+href="https://github.com/yxshee"><code>@​yxshee</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5121">conventional-changelog/commitlint#5121</a></li>
+<li>fix(cli): read core.commentChar from the --cwd repository in edit
+mode by <a href="https://github.com/yxshee"><code>@​yxshee</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5119">conventional-changelog/commitlint#5119</a></li>
+<li>fix(rules): do not treat non-ASCII letters as scope delimiters by <a
+href="https://github.com/yxshee"><code>@​yxshee</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5120">conventional-changelog/commitlint#5120</a></li>
+<li>fix(rules): improve signed-off-by compatibility with agent commits
+by <a href="https://github.com/mzedel"><code>@​mzedel</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5118">conventional-changelog/commitlint#5118</a></li>
+<li>fix(resolve-extends): find presets installed with commitlint by <a
+href="https://github.com/yxshee"><code>@​yxshee</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5124">conventional-changelog/commitlint#5124</a></li>
+<li>fix(parse): parse commit types in any script by <a
+href="https://github.com/DeviousCardi"><code>@​DeviousCardi</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5137">conventional-changelog/commitlint#5137</a></li>
+<li>fix(ensure): don't treat apostrophes inside words as quotes in case
+checks by <a
+href="https://github.com/shivangithaker-0510"><code>@​shivangithaker-0510</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5140">conventional-changelog/commitlint#5140</a></li>
+<li>fix(cz-commitlint): skip the breaking body when the body must be
+empty by <a href="https://github.com/yxshee"><code>@​yxshee</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5141">conventional-changelog/commitlint#5141</a></li>
+<li>fix(config-workspace-scopes): read package patterns from workspace
+objects by <a href="https://github.com/yxshee"><code>@​yxshee</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5143">conventional-changelog/commitlint#5143</a></li>
+</ul>
+<h3>Features</h3>
+<ul>
+<li>feat(rules): support per-type scopes in scope-enum by <a
+href="https://github.com/elsycharles"><code>@​elsycharles</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5126">conventional-changelog/commitlint#5126</a></li>
+<li>feat(rules): add header-breaking-change to reject BREAKING CHANGE in
+the header by <a
+href="https://github.com/chinmayajha"><code>@​chinmayajha</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5104">conventional-changelog/commitlint#5104</a></li>
+<li>feat(cz-commitlint): follow references-empty in the footer prompt by
+<a href="https://github.com/elsycharles"><code>@​elsycharles</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5128">conventional-changelog/commitlint#5128</a></li>
+<li>feat(prompt-cli): add --config to load a custom config file by <a
+href="https://github.com/elsycharles"><code>@​elsycharles</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5125">conventional-changelog/commitlint#5125</a></li>
+<li>feat(ensure): ignore email trailer lines in max-line-length by <a
+href="https://github.com/yxshee"><code>@​yxshee</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5160">conventional-changelog/commitlint#5160</a></li>
+<li>feat(cli,read): support filtering git log commits by path by <a
+href="https://github.com/yxshee"><code>@​yxshee</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5161">conventional-changelog/commitlint#5161</a></li>
+</ul>
+<h3>CI, docs, etc.</h3>
+<ul>
+<li>test(lint): cover git trailers not counting as a commit body by <a
+href="https://github.com/compiler-segfault"><code>@​compiler-segfault</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5092">conventional-changelog/commitlint#5092</a></li>
+<li>test(parse): use numeric issue refs in inline reference fixture by
+<a href="https://github.com/escapedcat"><code>@​escapedcat</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5094">conventional-changelog/commitlint#5094</a></li>
+<li>docs(lint): pass the loaded plugins and ignores to lint in the
+examples by <a
+href="https://github.com/chinmayajha"><code>@​chinmayajha</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5105">conventional-changelog/commitlint#5105</a></li>
+<li>docs: describe the plugin rule contract and fix how plugin rules are
+named by <a
+href="https://github.com/chinmayajha"><code>@​chinmayajha</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5107">conventional-changelog/commitlint#5107</a></li>
+<li>docs: show how to load a local plugin from its own file by <a
+href="https://github.com/chinmayajha"><code>@​chinmayajha</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5111">conventional-changelog/commitlint#5111</a></li>
+<li>ci: time out the stock Ubuntu job when apt hangs by <a
+href="https://github.com/escapedcat"><code>@​escapedcat</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5123">conventional-changelog/commitlint#5123</a></li>
+<li>docs: show how to run commitlint with the pre-commit framework by <a
+href="https://github.com/elsycharles"><code>@​elsycharles</code></a> in
+<a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5127">conventional-changelog/commitlint#5127</a></li>
+<li>docs: show how to customize messages with a formatter by <a
+href="https://github.com/escapedcat"><code>@​escapedcat</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5153">conventional-changelog/commitlint#5153</a></li>
+<li>chore: let lint-staged pass when only ignored files are staged by <a
+href="https://github.com/escapedcat"><code>@​escapedcat</code></a> in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5154">conventional-changelog/commitlint#5154</a></li>
+<li>test(config-nx-scopes): drop the unused nx dependency from fixtures
+by <a href="https://github.com/escapedcat"><code>@​escapedcat</code></a>
+in <a
+href="https://redirect.github.com/conventional-changelog/commitlint/pull/5155">conventional-changelog/commitlint#5155</a></li>
+</ul>
+<h2>New Contributors</h2>
+<!-- raw HTML omitted -->
+</blockquote>
+<p>... (truncated)</p>
+</details>
+<details>
+<summary>Changelog</summary>
+<p><em>Sourced from <a
+href="https://github.com/conventional-changelog/commitlint/blob/master/@commitlint/config-conventional/CHANGELOG.md">@​commitlint/config-conventional's
+changelog</a>.</em></p>
+<blockquote>
+<h1><a
+href="https://github.com/conventional-changelog/commitlint/compare/v21.2.4...v21.3.0">21.3.0</a>
+(2026-11-28)</h1>
+<h3>Bug Fixes</h3>
+<ul>
+<li><strong>parse:</strong> parse commit types in any script (<a
+href="https://redirect.github.com/conventional-changelog/commitlint/issues/5137">#5137</a>)
+(<a
+href="https://github.com/conventional-changelog/commitlint/commit/411e8998ca34bcdbae464cacc5563e873de85ae6">411e899</a>),
+closes <a
+href="https://redirect.github.com/conventional-changelog/commitlint/issues/2674">#2674</a></li>
+</ul>
+<h3>Features</h3>
+<ul>
+<li><strong>ensure:</strong> ignore email trailer lines in
+max-line-length (<a
+href="https://redirect.github.com/conventional-changelog/commitlint/issues/5160">#5160</a>)
+(<a
+href="https://github.com/conventional-changelog/commitlint/commit/1b8d3293cad79ed27c88eca59cbd07cf59b944d4">1b8d329</a>)</li>
+<li><strong>rules:</strong> add header-breaking-change to reject
+BREAKING CHANGE in the header (<a
+href="https://redirect.github.com/conventional-changelog/commitlint/issues/5104">#5104</a>)
+(<a
+href="https://github.com/conventional-changelog/commitlint/commit/2229164b28a1e34b4ba6b7c6a735a6bbae206895">2229164</a>)</li>
+</ul>
+</blockquote>
+</details>
+<details>
+<summary>Commits</summary>
+<ul>
+<li><a
+href="https://github.com/conventional-changelog/commitlint/commit/c0bce295b8c1fbc4f692ec05fb760c8b157fb708"><code>c0bce29</code></a>
+v21.3.0</li>
+<li><a
+href="https://github.com/conventional-changelog/commitlint/commit/1b8d3293cad79ed27c88eca59cbd07cf59b944d4"><code>1b8d329</code></a>
+feat(ensure): ignore email trailer lines in max-line-length (<a
+href="https://github.com/conventional-changelog/commitlint/tree/HEAD/@commitlint/config-conventional/issues/5160">#5160</a>)</li>
+<li><a
+href="https://github.com/conventional-changelog/commitlint/commit/411e8998ca34bcdbae464cacc5563e873de85ae6"><code>411e899</code></a>
+fix(parse): parse commit types in any script (<a
+href="https://github.com/conventional-changelog/commitlint/tree/HEAD/@commitlint/config-conventional/issues/5137">#5137</a>)</li>
+<li><a
+href="https://github.com/conventional-changelog/commitlint/commit/2229164b28a1e34b4ba6b7c6a735a6bbae206895"><code>2229164</code></a>
+feat(rules): add header-breaking-change to reject BREAKING CHANGE in the
+head...</li>
+<li>See full diff in <a
+href="https://github.com/conventional-changelog/commitlint/commits/v21.3.0/@commitlint/config-conventional">compare
+view</a></li>
+</ul>
+</details>
+<br />
+
+
+Dependabot will resolve any conflicts with this PR as long as you don't
+alter it yourself. You can also trigger a rebase manually by commenting
+`@dependabot rebase`.
+
+[//]: # (dependabot-automerge-start)
+[//]: # (dependabot-automerge-end)
+
+---
+
+<details>
+<summary>Dependabot commands and options</summary>
+<br />
+
+You can trigger Dependabot actions by commenting on this PR:
+- `@dependabot rebase` will rebase this PR
+- `@dependabot recreate` will recreate this PR, overwriting any edits
+that have been made to it
+- `@dependabot show <dependency name> ignore conditions` will show all
+of the ignore conditions of the specified dependency
+- `@dependabot ignore <dependency name> major version` will close this
+group update PR and stop Dependabot creating any more for the specific
+dependency's major version (unless you unignore this specific
+dependency's major version or upgrade to it yourself)
+- `@dependabot ignore <dependency name> minor version` will close this
+group update PR and stop Dependabot creating any more for the specific
+dependency's minor version (unless you unignore this specific
+dependency's minor version or upgrade to it yourself)
+- `@dependabot ignore <dependency name>` will close this group update PR
+and stop Dependabot creating any more for the specific dependency
+(unless you unignore this specific dependency or upgrade to it yourself)
+- `@dependabot unignore <dependency name>` will remove all of the ignore
+conditions of the specified dependency
+- `@dependabot unignore <dependency name> <ignore condition>` will
+remove the ignore condition of the specified dependency and ignore
+conditions
+
+
+</details>
+
+Signed-off-by: dependabot[bot] <support@github.com>
+Co-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>

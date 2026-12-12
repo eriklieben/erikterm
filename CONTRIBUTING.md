@@ -51,6 +51,15 @@ CI runs the tests on Linux, macOS and Windows. Each pull request also has to pas
 - **Coverage:** at least 80% of the lines of ErikTerm.Core, ErikTerm.Config, ErikTerm.Ui and ErikTerm.Pty, merged over
   the three platforms (`scripts/merge-coverage.py`).
 
+A push to a branch with an open pull request is built once, by the pull request's run (the `build` workflow's
+`trigger` job skips the push's own run). Working on a Windows-only fix? Put the label **`ci:windows-only`** on the
+pull request and push: that run has only *test (windows)* and *integration (windows)*, skips the rest and fails on
+purpose in its *full run* job, so the pull request doesn't show as passed. The label is read when a run starts:
+remove it and push again (`git commit --allow-empty` will do) for the full run before merging. *Actions → build →
+Run workflow* on your branch with *Windows only* ticked does the same without a pull request. The repository requires
+no status checks, so it's that red *full run* that stops a merge on partial CI; if required checks are added, require
+*full run* too (skipped counts as passed there, failed doesn't).
+
 Tests follow Arrange / Act / Assert; see [Tests](bench/README.md#tests).
 
 ## Commit messages

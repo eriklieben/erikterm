@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 export const ASSETS = [
   "erikterm-linux-x64.tar.gz",
   "erikterm-osx-arm64.tar.gz",
+  "erikterm-osx-x64.tar.gz",
   "erikterm-win-x64.zip",
   "erikterm-win-x64-setup.exe",
 ];

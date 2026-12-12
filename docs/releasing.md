@@ -8,11 +8,12 @@ releases: [Commit messages and releases](development/README.md#commit-messages-a
 | --- | --- |
 | [`release.config.mjs`](../release.config.mjs) | Release branch `main`, tag format `v<version>`, plugins, release notes. |
 | [`.github/workflows/release.yml`](../.github/workflows/release.yml) | The release: next version, build, semantic-release, attestations, packages. |
-| [`.github/workflows/build-binaries.yml`](../.github/workflows/build-binaries.yml) | The four downloads and their SBOMs; used by CI (development build) and by releases (with the version). |
+| [`.github/workflows/build-binaries.yml`](../.github/workflows/build-binaries.yml) | The five downloads and their SBOMs; used by CI (development build) and by releases (with the version). |
 | [`.github/workflows/packages.yml`](../.github/workflows/packages.yml) | Publishes a release to [eriklieben/packages](https://github.com/eriklieben/packages) (pacman, signed; Scoop). |
 | [`packaging/winget/`](../packaging/winget) | The winget manifest templates and `fill.ps1`, used by the Release workflow's `winget` job ([winget](#winget)). |
 | [`.github/workflows/commit-messages.yml`](../.github/workflows/commit-messages.yml) | Checks PR titles (and, as a warning, PR commits) with [`commitlint.config.mjs`](../commitlint.config.mjs). |
 | [`eng/release-gate.mjs`](../eng/release-gate.mjs) | Whether a green push to `main` releases: the `cut-release` label. |
+| [`eng/dependency-commits.mjs`](../eng/dependency-commits.mjs) | Keeps `deps` / `deps-dev` commits (Dependabot's bodies) from making breaking changes or notes. |
 | [`eng/first-release.mjs`](../eng/first-release.mjs) | The Release workflow's *First release* option: releases 1.0.0 while there is no release tag yet. |
 | [`eng/release-commit.mjs`](../eng/release-commit.mjs) | The `CHANGELOG.md` commit through the GitHub API (signed, *Verified*). |
 | [`eng/release-assets.mjs`](../eng/release-assets.mjs) | Hands the version to the build; checks the assets; writes `SHA256SUMS`. |
@@ -93,10 +94,11 @@ version of development builds, and releases pass theirs in (`VersionPrefix` and,
 | Asset | What |
 | --- | --- |
 | `erikterm-linux-x64.tar.gz` | The binary, docs, desktop entry, icons, shell and editor integration, terminfo. SDL3, FreeType and HarfBuzz come from the system. |
-| `erikterm-osx-arm64.tar.gz` | The binary and docs. SDL3, FreeType and HarfBuzz come from Homebrew. |
+| `erikterm-osx-arm64.tar.gz` | The binary and docs, for Apple silicon. SDL3, FreeType and HarfBuzz come from Homebrew. |
+| `erikterm-osx-x64.tar.gz` | The same for Intel Macs (built and smoke-tested in CI; the tests run on Apple silicon). |
 | `erikterm-win-x64.zip` | The binary with the SDL3, FreeType, HarfBuzz DLLs (and the ones they need: libpng, zlib, bzip2, brotli), Microsoft's console host, and every DLL's license in `licenses/`. |
 | `erikterm-win-x64-setup.exe` | A per-user installer of the same files (Inno Setup); needs no administrator rights. |
-| `<asset>.spdx.json` | The SBOM of each of the four. |
+| `<asset>.spdx.json` | The SBOM of each of the five. |
 | `SHA256SUMS` | The SHA-256 of all of the above, for `sha256sum -c`. |
 
 ### SBOM

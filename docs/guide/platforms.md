@@ -10,7 +10,8 @@ from the desktop entry.
 
 ## macOS
 
-Builds exist for Apple silicon (`osx-arm64`) and Intel (`osx-x64`, not built in CI). Install the libraries with:
+Downloads exist for Apple silicon (`erikterm-osx-arm64.tar.gz`) and Intel (`erikterm-osx-x64.tar.gz`); CI builds
+both and runs the tests on Apple silicon. Install the libraries with:
 
 ```sh
 brew install sdl3 freetype harfbuzz
