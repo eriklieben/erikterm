@@ -3,7 +3,11 @@ using ErikTerm.App.Cli;
 using ErikTerm.App.Compare;
 using ErikTerm.App.Containers;
 using ErikTerm.App.Integrations;
+using ErikTerm.App.Panes;
 using ErikTerm.App.Tmux;
+using ErikTerm.App.Worktrees;
+using ErikTerm.Pty;
+using ErikTerm.Ui;
 
 namespace ErikTerm.Tests;
 
@@ -354,6 +358,266 @@ public class WindowsLaunchTests
         // Assert
         await Assert.That(found).IsEqualTo(At("real/tmux.exe"));
         await Assert.That(Plan(new ProcessStartInfo(found!)).How).IsEqualTo(WindowsStart.Direct);
+    }
+
+    // ---- npm .cmd shims (agents) ------------------------------------------------------------------------------
+
+    /// <summary>A prompt with every character cmd.exe would take as an operator, a variable or an escape.</summary>
+    private const string HostilePrompt = "fix \"the bug\" & echo pwned | more < in > out ^ 100% !PATH!";
+
+    private const string CopilotScript = @"node_modules\@github\copilot\index.js";
+
+    /// <summary>Writes <paramref name="text"/> to the shim (path relative to the root) exactly as given, and returns its full path.</summary>
+    private string PlaceShim(string relative, string text)
+    {
+        string path = At(relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text);
+        return path;
+    }
+
+    /// <summary>A global npm folder as npm 11 leaves it for Copilot CLI: the three launchers and the package, node.exe beside them or not.</summary>
+    private string NpmGlobalCopilot(string template = NpmShimFixtures.Shebang902, bool nodeBeside = false)
+    {
+        Place("npm/copilot", "npm/copilot.ps1", "npm/node_modules/@github/copilot/index.js");
+        if (nodeBeside) Place("npm/node.exe");
+        return PlaceShim("npm/copilot.cmd", NpmShimFixtures.Shim(template, CopilotScript));
+    }
+
+    /// <summary>A search directory as WindowsCommandLine joins it (dir + name), so a Linux temp folder works.</summary>
+    private string Dir(string relative) => At(relative) + Path.DirectorySeparatorChar;
+
+    private static Func<string, string?> OnPath(params string[] dirs) => name => WindowsCommandLine.ResolveProgram(name, dirs, File.Exists);
+
+    [Test]
+    [Arguments(NpmShimFixtures.Shebang902)]
+    [Arguments(NpmShimFixtures.Shebang500)]
+    public async Task AnNpmShimRunsTheNodeBesideItWithTheScript(string template)
+    {
+        // Arrange
+        string shim = NpmGlobalCopilot(template, nodeBeside: true);
+
+        // Act
+        var target = NpmShim.Resolve(shim, File.Exists, _ => null);
+
+        // Assert
+        await Assert.That(target).IsNotNull();
+        await Assert.That(target!.Program).IsEqualTo(At("npm/node.exe"));
+        await Assert.That(target.Arguments.ToArray()).IsEquivalentTo([At("npm/node_modules/@github/copilot/index.js")], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    [Arguments(NpmShimFixtures.Shebang902)]
+    [Arguments(NpmShimFixtures.Shebang500)]
+    public async Task AnNpmShimWithoutNodeBesideItRunsTheNodeOnPath(string template)
+    {
+        // Arrange
+        string shim = NpmGlobalCopilot(template);
+        Place("nodejs/node.exe");
+
+        // Act
+        var target = NpmShim.Resolve(shim, File.Exists, OnPath(Dir("nodejs")));
+
+        // Assert
+        await Assert.That(target?.Program).IsEqualTo(At("nodejs/node.exe"));
+    }
+
+    [Test]
+    public async Task AnNpmShimWhoseNodeIsNoExeIsNotResolved()
+    {
+        // Arrange: node on PATH only as a batch file (or not at all)
+        string shim = NpmGlobalCopilot();
+
+        // Act
+        var viaCmd = NpmShim.Resolve(shim, File.Exists, _ => At("nvm/node.cmd"));
+        var none = NpmShim.Resolve(shim, File.Exists, _ => null);
+
+        // Assert
+        await Assert.That(viaCmd).IsNull();
+        await Assert.That(none).IsNull();
+    }
+
+    [Test]
+    public async Task AShebangsArgumentsComeBeforeTheScript()
+    {
+        // Arrange: #!/usr/bin/env -S node --no-warnings
+        Place("npm/node.exe", "npm/node_modules/tool/cli.js");
+        string shim = PlaceShim("npm/tool.cmd", NpmShimFixtures.Shim(NpmShimFixtures.Shebang902, @"node_modules\tool\cli.js", args: "--no-warnings"));
+
+        // Act
+        var target = NpmShim.Resolve(shim, File.Exists, _ => null);
+
+        // Assert
+        await Assert.That(target!.Arguments.ToArray()).IsEquivalentTo(["--no-warnings", At("npm/node_modules/tool/cli.js")], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task AShimForAnExeRunsTheExe()
+    {
+        // Arrange
+        Place("npm/node_modules/tool/bin/tool.exe");
+        string shim = PlaceShim("npm/tool.cmd", NpmShimFixtures.Shim(NpmShimFixtures.Native, @"node_modules\tool\bin\tool.exe"));
+
+        // Act
+        var target = NpmShim.Resolve(shim, File.Exists, _ => null);
+
+        // Assert
+        await Assert.That(target?.Program).IsEqualTo(At("npm/node_modules/tool/bin/tool.exe"));
+        await Assert.That(target!.Arguments).IsEmpty();
+    }
+
+    [Test]
+    public async Task AShimWithLfLineEndsIsStillRecognised()
+    {
+        // Arrange: a checkout or copy that turned CRLF into LF
+        Place("npm/node.exe", "npm/node_modules/@github/copilot/index.js");
+        string shim = PlaceShim("npm/copilot.cmd", NpmShimFixtures.Shim(NpmShimFixtures.Shebang902, CopilotScript).Replace("\r\n", "\n", StringComparison.Ordinal));
+
+        // Act
+        var target = NpmShim.Resolve(shim, File.Exists, _ => null);
+
+        // Assert
+        await Assert.That(target?.Program).IsEqualTo(At("npm/node.exe"));
+    }
+
+    [Test]
+    [Arguments("@echo off\r\nnode \"%~dp0\\node_modules\\@github\\copilot\\index.js\" %*\r\n")] // hand-written
+    [Arguments("@ECHO off\r\nGOTO start\r\n")] // cut short
+    public async Task ACmdThatIsNoCmdShimIsNotResolved(string text)
+    {
+        // Arrange
+        Place("npm/node.exe", "npm/node_modules/@github/copilot/index.js");
+        string shim = PlaceShim("npm/copilot.cmd", text);
+
+        // Act
+        var target = NpmShim.Resolve(shim, File.Exists, _ => null);
+
+        // Assert
+        await Assert.That(target).IsNull();
+    }
+
+    [Test]
+    [Arguments("\"%_prog%\"  \"%dp0%", "\"%_prog%\"  & calc & \"%dp0%")] // a command slipped onto the last line
+    [Arguments("CALL :find_dp0\r\n", "CALL :find_dp0\r\nSET NODE_OPTIONS=--require=x\r\n")] // an extra line
+    [Arguments("SET \"_prog=node\"", "SET \"_prog=C:\\other\\node\"")] // another interpreter
+    [Arguments(" %*\r\n", " %* --extra\r\n")] // extra arguments
+    public async Task AnAlteredShimIsNotResolved(string find, string replace)
+    {
+        // Arrange
+        Place("npm/node.exe", "npm/node_modules/@github/copilot/index.js");
+        string text = NpmShimFixtures.Shim(NpmShimFixtures.Shebang902, CopilotScript).Replace(find, replace, StringComparison.Ordinal);
+        string shim = PlaceShim("npm/copilot.cmd", text);
+
+        // Act
+        var target = NpmShim.Resolve(shim, File.Exists, _ => null);
+
+        // Assert
+        await Assert.That(text).IsNotEqualTo(NpmShimFixtures.Shim(NpmShimFixtures.Shebang902, CopilotScript));
+        await Assert.That(target).IsNull();
+    }
+
+    [Test]
+    public async Task AShimWhoseScriptIsGoneOrThatIsTooLongIsNotResolved()
+    {
+        // Arrange
+        Place("npm/node.exe");
+        string gone = PlaceShim("npm/copilot.cmd", NpmShimFixtures.Shim(NpmShimFixtures.Shebang902, CopilotScript));
+        Place("npm/node_modules/@github/copilot/index.js");
+        string padded = PlaceShim("npm/big.cmd", NpmShimFixtures.Shim(NpmShimFixtures.Shebang902, CopilotScript) + new string('\n', NpmShim.MaxBytes));
+
+        // Act
+        var whenGone = NpmShim.Parse(File.ReadAllText(gone), At("npm/missing"), File.Exists, _ => null);
+        var whenPadded = NpmShim.Resolve(padded, File.Exists, _ => null);
+
+        // Assert
+        await Assert.That(whenGone).IsNull();
+        await Assert.That(whenPadded).IsNull();
+    }
+
+    [Test]
+    public async Task AnAgentPaneStartsTheShimsNodeDirectlyWithThePromptIntact()
+    {
+        // Arrange: New Agent Worktree runs ["copilot", "-i", prompt]; only copilot.cmd (and the bash script) are on PATH
+        NpmGlobalCopilot(nodeBeside: true);
+        string[] search = [Dir("npm")];
+        string[] argv = ["copilot", "-i", HostilePrompt];
+
+        // Act
+        var launch = WindowsCommandLine.Launch("copilot", argv, search, File.Exists,
+            shim => NpmShim.Resolve(shim, File.Exists, OnPath(search)), "C:\\Windows\\System32\\cmd.exe", _ => false);
+        var plan = WindowsLaunch.Resolve(launch!.Value.Application, [], File.Exists);
+
+        // Assert: node.exe starts (no cmd.exe), and the CRT splits the command line back into the same prompt
+        await Assert.That(plan.How).IsEqualTo(WindowsStart.Direct);
+        await Assert.That(plan.Program).IsEqualTo(At("npm/node.exe"));
+        await Assert.That(WindowsCommandLine.Parse(launch.Value.CommandLine).ToArray()).IsEquivalentTo(
+            [At("npm/node.exe"), At("npm/node_modules/@github/copilot/index.js"), "-i", HostilePrompt], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task AnyOtherBatchFileInAPaneStillRunsThroughCmd()
+    {
+        // Arrange
+        PlaceShim("bin/tool.cmd", "@echo off\r\nnode \"%~dp0\\tool.js\" %*\r\n");
+        string[] search = [Dir("bin")];
+
+        // Act
+        var launch = WindowsCommandLine.Launch("tool", ["tool", "x"], search, File.Exists,
+            shim => NpmShim.Resolve(shim, File.Exists, OnPath(search)), "C:\\Windows\\System32\\cmd.exe", _ => false);
+        var exe = WindowsCommandLine.Launch("tool.cmd", ["tool.cmd", "x"], search, File.Exists, _ => null, "C:\\Windows\\System32\\cmd.exe", _ => false);
+
+        // Assert: a bare name finds no .exe and the .cmd isn't a shim: nothing to start; by its name it goes through cmd
+        await Assert.That(launch).IsNull();
+        await Assert.That(exe!.Value.Application).IsEqualTo("C:\\Windows\\System32\\cmd.exe");
+    }
+
+    [Test]
+    public async Task AnExeOfTheSameNameWinsOverTheShim()
+    {
+        // Arrange
+        NpmGlobalCopilot(nodeBeside: true);
+        Place("bin/copilot.exe");
+        string[] search = [Dir("bin"), Dir("npm")];
+
+        // Act
+        var launch = WindowsCommandLine.Launch("copilot", ["copilot"], search, File.Exists,
+            shim => NpmShim.Resolve(shim, File.Exists, OnPath(search)), "C:\\Windows\\System32\\cmd.exe", _ => false);
+
+        // Assert
+        await Assert.That(launch!.Value.Application).IsEqualTo(At("bin/copilot.exe"));
+    }
+
+    [Test]
+    public async Task NpmInstalledAgentsAreOfferedAndAnyOtherBatchFileIsNot()
+    {
+        // Arrange: copilot from npm, codex as a hand-written .cmd
+        NpmGlobalCopilot(nodeBeside: true);
+        PlaceShim("npm/codex.cmd", "@echo off\r\nnode \"%~dp0\\codex.js\" %*\r\n");
+
+        // Act
+        var agents = WindowWorktrees<Pane>.AvailableAgents(WorktreeLauncher.BuiltIn, At("npm"), windows: true);
+
+        // Assert
+        await Assert.That(agents.Select(a => a.Command).ToArray()).IsEquivalentTo(["copilot"]);
+    }
+
+    [Test]
+    public async Task ResumeAcceptsAnExeOrAnNpmShimButNoOtherBatchFile()
+    {
+        // Arrange
+        string shim = NpmGlobalCopilot(nodeBeside: true);
+        string other = PlaceShim("npm/codex.cmd", "@echo off\r\nnode \"%~dp0\\codex.js\" %*\r\n");
+        string exe = Place("bin/claude.exe");
+
+        // Act
+        bool shimStarts = ToolRunner.StartsAgent(shim, At("npm"), windows: true);
+        bool otherStarts = ToolRunner.StartsAgent(other, At("npm"), windows: true);
+        bool exeStarts = ToolRunner.StartsAgent(exe, At("npm"), windows: true);
+
+        // Assert
+        await Assert.That(shimStarts).IsTrue();
+        await Assert.That(otherStarts).IsFalse();
+        await Assert.That(exeStarts).IsTrue();
     }
 
     // ---- The audit --------------------------------------------------------------------------------------------

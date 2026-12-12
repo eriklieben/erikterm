@@ -104,11 +104,12 @@ public static class WorktreeLauncher
     }
 
     /// <summary>
-    /// The agents that can be started here. On Windows a .cmd/.bat shim is never offered: cmd.exe would parse the
-    /// prompt again as a command line.
+    /// The agents that can be started here. On Windows a .cmd/.bat is offered only when <paramref name="npmShim"/> says
+    /// it is an npm shim whose node.exe erikterm starts directly: any other batch file runs through cmd.exe, which would
+    /// parse the prompt again as a command line.
     /// </summary>
-    public static List<WorktreeAgent> Available(IEnumerable<WorktreeAgent> agents, Func<string, string?> find, bool windows) =>
-        agents.Where(a => find(a.Command) is { } path && !(windows && IsBatchFile(path))).ToList();
+    public static List<WorktreeAgent> Available(IEnumerable<WorktreeAgent> agents, Func<string, string?> find, bool windows, Func<string, bool>? npmShim = null) =>
+        agents.Where(a => find(a.Command) is { } path && !(windows && IsBatchFile(path) && npmShim?.Invoke(path) != true)).ToList();
 
     private static bool IsBatchFile(string path) =>
         path.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);

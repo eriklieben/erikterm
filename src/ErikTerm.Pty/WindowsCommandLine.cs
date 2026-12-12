@@ -133,6 +133,39 @@ internal static class WindowsCommandLine
         }
     }
 
+    /// <summary>
+    /// What a pane's CreateProcess gets for <paramref name="argv"/> (the program <paramref name="program"/>), or null when
+    /// there is no such program:
+    /// <list type="bullet">
+    /// <item>an npm .cmd shim (<see cref="NpmShim"/>, through <paramref name="npmShim"/>), named by its path or by its bare
+    /// name when there is no .exe of that name: the program it runs (node.exe and the script), started directly with a
+    /// command line for the CRT, so the arguments reach it as they are and cmd.exe never parses them;</item>
+    /// <item>any other .bat / .cmd, and a program <paramref name="needsConsole"/> says needs cmd's console: through
+    /// <paramref name="cmdExe"/> (<see cref="BuildCmdLaunch"/>);</item>
+    /// <item>anything else: itself (<see cref="Build(IReadOnlyList{string})"/>).</item>
+    /// </list>
+    /// </summary>
+    public static (string Application, string CommandLine)? Launch(string program, IReadOnlyList<string> argv, IReadOnlyList<string> searchDirectories,
+        Func<string, bool> fileExists, Func<string, NpmShimTarget?> npmShim, string cmdExe, Func<string, bool> needsConsole)
+    {
+        string? application = ResolveProgram(program, searchDirectories, fileExists);
+        string? shim = application is null ? BareShim(program, searchDirectories, fileExists) : application;
+        if (shim is not null && IsBatchFile(shim) && npmShim(shim) is { } target)
+            return (target.Program, Build(target.Argv(argv)));
+        if (application is null) return null;
+        bool console = needsConsole(application);
+        if (console || IsBatchFile(application))
+            return (cmdExe, BuildCmdLaunch(cmdExe, [application, .. argv.Skip(1)], waitForGuiProgram: console));
+        return (application, Build(argv));
+    }
+
+    /// <summary>name.cmd for a <paramref name="program"/> named without an extension (copilot for copilot.cmd), or null.</summary>
+    private static string? BareShim(string program, IEnumerable<string> searchDirectories, Func<string, bool> fileExists)
+    {
+        int lastSep = program.AsSpan().LastIndexOfAny('\\', '/');
+        return program.Length == 0 || program.AsSpan(lastSep + 1).Contains('.') ? null : ResolveProgram(program + ".cmd", searchDirectories, fileExists);
+    }
+
     /// <summary>True for a program CreateProcess runs through cmd.exe (.bat / .cmd, ignoring trailing dots and spaces).</summary>
     public static bool IsBatchFile(string program)
     {

@@ -613,10 +613,14 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
         {
             string? path = Environment.GetEnvironmentVariable("PATH");
             var repo = WorktreeGit.Probe(cwd, out string? error);
-            var available = WorktreeLauncher.Available(agents, c => ToolRunner.Search(c, path), OperatingSystem.IsWindows());
+            var available = AvailableAgents(agents, path, OperatingSystem.IsWindows());
             return new WorktreeProbe(repo, error, available, PreferencesStore.Load(PreferencesStore.DefaultPath()));
         }, probe => ShowAgentWorktree(probe, cwd, prompt), wake: true);
     }
+
+    /// <summary>The agents on <paramref name="path"/> a pane can start; on Windows npm .cmd shims too, run through their node.exe.</summary>
+    internal static List<WorktreeAgent> AvailableAgents(IEnumerable<WorktreeAgent> agents, string? path, bool windows) =>
+        WorktreeLauncher.Available(agents, c => ToolRunner.Search(c, path, windows), windows, shim => ToolRunner.ResolveNpmShim(shim, path, windows) is not null);
 
     private void ShowAgentWorktree(WorktreeProbe? probe, string cwd, string? prompt)
     {
@@ -794,8 +798,9 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
             linked = found.Item;
         }
         string? path = Environment.GetEnvironmentVariable("PATH");
-        var context = new CliWorktreeContext(agents, shell, command => ToolRunner.Search(command, path), settings.GitWorktreeDir,
-            WorktreeLauncher.SetupFor(settings.GitWorktreeSetup, repo.Name), linked);
+        bool windows = OperatingSystem.IsWindows();
+        var context = new CliWorktreeContext(agents, shell, command => ToolRunner.Search(command, path, windows), settings.GitWorktreeDir,
+            WorktreeLauncher.SetupFor(settings.GitWorktreeSetup, repo.Name), linked, shim => ToolRunner.ResolveNpmShim(shim, path, windows) is not null);
         var request = PlanCliWorktree(r, repo, cwd, in context, out error);
         if (request is null) return new CliWorktree(null, error);
         return new CliWorktree(request, WorktreeGit.Create(request));
@@ -815,10 +820,10 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
     /// </summary>
     internal static WorktreeRequest? PlanCliWorktree(IpcRequest r, WorktreeRepo repo, string cwd, in CliWorktreeContext context, out string? error)
     {
-        var (agents, shell, findOnPath, dirTemplate, setup, linked) = context;
+        var (agents, shell, findOnPath, dirTemplate, setup, linked, npmShim) = context;
         error = null;
 
-        var agent = r.Agent is null ? new WorktreeAgent("", "A shell", shell[0], shell[1..], []) : ChooseCliAgent(r, agents, findOnPath, out error);
+        var agent = r.Agent is null ? new WorktreeAgent("", "A shell", shell[0], shell[1..], []) : ChooseCliAgent(r, agents, findOnPath, npmShim, out error);
         if (agent is null) return null;
         var form = new WorktreeForm(new WorktreeFormOptions
         {
@@ -847,12 +852,12 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
             || (WorktreeLauncher.BranchProblem(name) is null && Directory.Exists(WorktreeLauncher.ExpandDirectory(dirTemplate, repo.Name, name, repo.MainRoot, home))));
     }
 
-    private static WorktreeAgent? ChooseCliAgent(IpcRequest r, IReadOnlyList<WorktreeAgent> agents, Func<string, string?> findOnPath, out string? error)
+    private static WorktreeAgent? ChooseCliAgent(IpcRequest r, IReadOnlyList<WorktreeAgent> agents, Func<string, string?> findOnPath, Func<string, bool>? npmShim, out string? error)
     {
         error = null;
         var agent = agents.FirstOrDefault(a => a.Key == r.Agent);
         if (agent is null) error = $"no agent '{r.Agent}' (one of: {string.Join(", ", agents.Select(a => a.Key))})";
-        else if (WorktreeLauncher.Available([agent], findOnPath, OperatingSystem.IsWindows()).Count == 0) error = $"{agent.Name} ({agent.Command}) isn't on PATH";
+        else if (WorktreeLauncher.Available([agent], findOnPath, OperatingSystem.IsWindows(), npmShim).Count == 0) error = $"{agent.Name} ({agent.Command}) isn't on PATH";
         else if (r.Prompt is { Length: > 0 } && !WorktreeLauncher.TakesPrompt(agent)) error = $"{agent.Name} takes no first prompt";
         return error is null ? agent : null;
     }
@@ -941,7 +946,8 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
 /// <summary>
 /// What a <c>new-worktree</c> request is planned with, besides the request and its repository: the agents erikterm knows,
 /// the shell for a request without one, how to find a command on PATH, the settings' directory template and setup, and
-/// the issue or pull request of <c>--issue</c> / <c>--pr</c>, already looked up.
+/// the issue or pull request of <c>--issue</c> / <c>--pr</c>, already looked up, and on Windows which .cmd found on PATH is
+/// an npm shim a pane runs through its node.exe (<see cref="ToolRunner.ResolveNpmShim"/>).
 /// </summary>
 internal readonly record struct CliWorktreeContext(IReadOnlyList<WorktreeAgent> Agents, string[] Shell, Func<string, string?> FindOnPath, string DirTemplate, string? Setup,
-    GitHubItem? Linked = null);
+    GitHubItem? Linked = null, Func<string, bool>? NpmShim = null);

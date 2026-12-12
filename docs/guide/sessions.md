@@ -83,8 +83,9 @@ the click starts it in one of them and says which it skipped.
 
 **Nothing resumes by itself.** Click the pill to start each agent with its resume command (`claude --resume ID`,
 `codex resume ID`, …) in its pane; your shell comes back when it exits. ✕ dismisses the offer. Panes whose directory
-is gone, or that run something else by then, are skipped. The agent must be on erikterm's `PATH` (on Windows, a real
-`.exe`, not an npm `.cmd` shim). Aider has no session to resume.
+is gone, or that run something else by then, are skipped. The agent must be on erikterm's `PATH`; on Windows an
+`.exe` or an agent installed with npm ([npm-installed agents on Windows](coding-agents.md#npm-installed-agents-on-windows)).
+Aider has no session to resume.
 
 ### Browsing past sessions
 
