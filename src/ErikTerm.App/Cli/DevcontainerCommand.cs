@@ -463,14 +463,20 @@ internal static class DevcontainerCommand
     {
         try
         {
-            var psi = new ProcessStartInfo(argv[0]) { UseShellExecute = false };
-            for (int i = 1; i < argv.Count; i++) psi.ArgumentList.Add(argv[i]);
-            using var p = Process.Start(psi);
+            using var p = Process.Start(VisibleStartInfo(argv));
             if (p is null) return null;
             p.WaitForExit();
             return p.ExitCode;
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException) { return null; }
+    }
+
+    /// <summary><see cref="RunVisible"/>'s start: argv[0] (a full path) with the rest as separate arguments, no shell, no redirection.</summary>
+    internal static ProcessStartInfo VisibleStartInfo(IReadOnlyList<string> argv)
+    {
+        var psi = new ProcessStartInfo(argv[0]) { UseShellExecute = false };
+        for (int i = 1; i < argv.Count; i++) psi.ArgumentList.Add(argv[i]);
+        return psi;
     }
 
     /// <summary>Linux / macOS: the exec replaces this process (the pane's program becomes it). Windows: a child, waited for.</summary>

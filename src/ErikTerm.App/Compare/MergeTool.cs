@@ -265,14 +265,7 @@ internal sealed class MergeHost : IMergeHost
 
     private static bool RunEditor(string path, int line)
     {
-        string command = Environment.GetEnvironmentVariable("VISUAL") ?? Environment.GetEnvironmentVariable("EDITOR") ?? (OperatingSystem.IsWindows() ? "notepad" : "nvim");
-        var argv = EditorCommandLine.Split(command);
-        if (argv.Count == 0) return false;
-        if (Integrations.ToolRunner.ProgramPath(argv[0]) is not { } program) return false;
-        var psi = new ProcessStartInfo(program) { UseShellExecute = false };
-        foreach (string a in argv.Skip(1)) psi.ArgumentList.Add(a);
-        if (EditorCommandLine.TakesLineNumber(argv[0])) psi.ArgumentList.Add($"+{Math.Max(1, line)}");
-        psi.ArgumentList.Add(path);
+        if (EditorStartInfo(Environment.GetEnvironmentVariable, path, line, OperatingSystem.IsWindows(), Integrations.ToolRunner.ProgramPath) is not { } psi) return false;
         try
         {
             using var p = Process.Start(psi);
@@ -281,6 +274,24 @@ internal sealed class MergeHost : IMergeHost
             return p.ExitCode == 0;
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException) { return false; }
+    }
+
+    /// <summary>
+    /// How the text editor for a conflict starts: $VISUAL, else $EDITOR, else notepad on Windows and nvim elsewhere, split
+    /// like a shell word list, with <c>+line</c> for editors that take it and the file last. <paramref name="programPath"/>
+    /// finds the program (<see cref="Integrations.ToolRunner.ProgramPath(string)"/>); null when it can't be found.
+    /// </summary>
+    internal static ProcessStartInfo? EditorStartInfo(Func<string, string?> env, string path, int line, bool windows, Func<string, string?> programPath)
+    {
+        string command = env("VISUAL") ?? env("EDITOR") ?? (windows ? "notepad" : "nvim");
+        var argv = EditorCommandLine.Split(command);
+        if (argv.Count == 0) return null;
+        if (programPath(argv[0]) is not { } program) return null;
+        var psi = new ProcessStartInfo(program) { UseShellExecute = false };
+        foreach (string a in argv.Skip(1)) psi.ArgumentList.Add(a);
+        if (EditorCommandLine.TakesLineNumber(argv[0])) psi.ArgumentList.Add($"+{Math.Max(1, line)}");
+        psi.ArgumentList.Add(path);
+        return psi;
     }
 }
 

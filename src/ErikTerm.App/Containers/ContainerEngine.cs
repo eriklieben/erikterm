@@ -85,12 +85,15 @@ internal sealed class ContainerEngine(string program, IReadOnlyList<string> opti
     /// The devcontainer CLI: on PATH, else where npm, pnpm or VS Code (its "Install devcontainer CLI" command) put it,
     /// since a session started from the desktop often lacks those PATH entries.
     /// </summary>
-    public static string? FindDevcontainerCli()
+    public static string? FindDevcontainerCli() =>
+        ToolRunner.Find("devcontainer") ?? DevcontainerCliOutsidePath(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), OperatingSystem.IsWindows());
+
+    /// <summary>The devcontainer CLI in the places <see cref="FindDevcontainerCli"/> looks besides PATH; on Windows npm's devcontainer.cmd.</summary>
+    internal static string? DevcontainerCliOutsidePath(string home, string appData, bool windows)
     {
-        if (ToolRunner.Find("devcontainer") is { } onPath) return onPath;
-        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        string[] dirs = OperatingSystem.IsWindows()
-            ? [Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm")]
+        string[] dirs = windows
+            ? [Path.Combine(appData, "npm")]
             :
             [
                 Path.Combine(home, ".local", "bin"), Path.Combine(home, ".npm-global", "bin"), Path.Combine(home, ".local", "share", "pnpm"),
@@ -98,7 +101,7 @@ internal sealed class ContainerEngine(string program, IReadOnlyList<string> opti
                 Path.Combine(home, "Library", "Application Support", "Code", "User", "globalStorage", "ms-vscode-remote.remote-containers", "cli-bin"),
                 "/usr/local/bin", "/opt/homebrew/bin",
             ];
-        return ToolRunner.Search(OperatingSystem.IsWindows() ? "devcontainer.cmd" : "devcontainer", string.Join(Path.PathSeparator, dirs));
+        return ToolRunner.Search(windows ? "devcontainer.cmd" : "devcontainer", string.Join(Path.PathSeparator, dirs), windows);
     }
 
     /// <summary>The folder a dev container is for: <c>.devcontainer/devcontainer.json</c>, <c>.devcontainer.json</c> or <c>.devcontainer/*/devcontainer.json</c> in it.</summary>

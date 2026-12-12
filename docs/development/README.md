@@ -176,6 +176,29 @@ How to run the test suite, the benchmarks and the cross-platform test plan is in
 CodeQL, OpenSSF Scorecard, SonarQube Cloud and Dependabot are in [Code analysis](code-analysis.md); the fuzz targets,
 the weekly fuzzing and how to run it locally in [Fuzzing](fuzzing.md).
 
+### Windows behaviour in tests on Linux
+
+A decision behind `OperatingSystem.IsWindows()` only runs on Windows, so a mistake in it shows up in Windows CI at
+the earliest. Two patterns bring it to every test run:
+
+- **A `windows` parameter.** The decision moves into a pure function that takes `bool windows` (or a probe such as
+  `Func<string, bool> exists`), and the method that starts the process passes `OperatingSystem.IsWindows()`:
+  `ToolRunner.Search(name, path, windows)`, `ToolRunner.ProgramPath(name, path, windows)`,
+  `GitTool.StartInfo(…, windows)`, `MergeHost.EditorStartInfo`, `ContainerEngine.DevcontainerCliOutsidePath`,
+  `TmuxHandoff.FindReal(path, self, windows)`, `AgentCli.PassthroughStart`. A test then builds a fake Windows layout
+  in a temp folder (stand-in `.exe`, `.cmd` and extensionless files) and calls it with `windows: true`.
+- **A model of CreateProcess.** `WindowsLaunch` (src/ErikTerm.App/Integrations) says what Windows would do with a
+  `ProcessStartInfo`: a bare name gets `.exe` and is searched for (application folder, current folder, System32,
+  Windows, PATH); a path is taken as it is, with no extension added; `.exe` and `.com` start directly; `.bat` and
+  `.cmd` run through cmd.exe, and `ReparsedArguments` lists the arguments cmd would parse again (`" & | < > ^ % !`);
+  anything else (an extensionless bash script, `.ps1`, `.py`) can't start. Assert that a launcher's start is
+  `Direct` (or `ThroughCmd` with no re-parsed arguments) rather than only checking the file name it picked.
+
+`WindowsLaunchTests` does this for every launcher, and `EveryProcessStartInSrcIsAudited` fails when a new
+`Process.Start` appears: add a test for what it does on Windows, then add it to the list. Real Windows CI is still
+needed for what the model leaves out: ShellExecute and file associations, ConPTY and the console (`WindowsPty`),
+GUI-subsystem programs, hard links and junctions, the registry, and anything that calls the Win32 API.
+
 ## Commit messages and releases
 
 Releases are made by [semantic-release](https://github.com/semantic-release/semantic-release) from the commit messages
