@@ -84,19 +84,25 @@ erikterm cli new-worktree --pr 45 --agent claude
 Prints what [Issues & PRs](developer-tools.md#issues--prs) shows: open pull requests that ask for your review, your
 open pull requests with their checks, and open issues and work items assigned to you, in the GitHub repositories and
 Azure DevOps projects of the open panes, `inbox_repos` and `[[inbox_azure_devops]]` (a host switched off with
-`inbox_show_github` or `inbox_show_azure_devops` is left out). `--format text` (the default) is
-a table, with a line per host that failed after it; `--format json` gives `repos`, `projects` (Azure DevOps,
+`inbox_show_github` or `inbox_show_azure_devops` is left out). The items come in the list's groups, newest first in
+each; *This repository* is the repository of the pane the command runs in. `--format text` (the default) is a table,
+with a `GROUP` column and a line per host that failed after it; `--format json` gives `repos`, `projects` (Azure DevOps,
 `organization/project`), `items` and, when a host failed, `errors` (each with `provider` and `message`). Each item has
-`provider` (`github` or `azure_devops`), `section` (`review_requested`, `my_pull_request` or `assigned_issue`), `repo`,
-`number`, `title`, `url`, `author`, `updated_at`, `is_draft`, `checks` (`pass`, `fail` or `pending`),
-`review_decision` (Azure DevOps votes give `APPROVED`, `WAITING_FOR_AUTHOR` or `REJECTED`), `head_branch`,
-`cross_repository` and `team` (listed through the configured team); Azure DevOps items also have `organization`,
-`project`, and for a work item `work_item_type`, `state` and `assigned_to`. GitHub needs `gh`, Azure DevOps `az`; an
-answer less than a minute old is reused. When every host failed, it exits 1 with the reasons on stderr.
+`provider` (`github` or `azure_devops`), `section` (`review_requested`, `my_pull_request` or `assigned_issue`), `group`
+(`this_repository`, `needs_my_vote`, `bot_updates`, `approved_by_me`, `waiting_for_author`, `drafts`,
+`my_pull_requests` or `work_items`), `repo`, `number`, `title`, `url`, `author`, `updated_at` (for an Azure DevOps pull
+request, when it was opened), `is_draft`, `checks` (`pass`, `fail` or `pending`), `review_decision` (everyone's; Azure
+DevOps votes give `APPROVED`, `WAITING_FOR_AUTHOR` or `REJECTED`), `my_vote` (your own: `APPROVED`,
+`WAITING_FOR_AUTHOR`, `REJECTED` or, on GitHub, `CHANGES_REQUESTED`; left out when you haven't voted), `head_branch`
+(the source branch, without `refs/heads/`), `bot` (the branch matches `inbox_bot_branches`), `cross_repository` and
+`team` (listed through the configured team); Azure DevOps items also have `organization`, `project`, and for a work item
+`work_item_type`, `state` and `assigned_to`. GitHub needs `gh`, Azure DevOps `az`; an answer less than a minute old is
+reused. When every host failed, it exits 1 with the reasons on stderr.
 
 ```sh
 erikterm cli inbox --format json | jq -r '.items[] | select(.checks == "fail") | .url'
 erikterm cli inbox --format json | jq -r '.items[] | select(.provider == "azure_devops" and .team) | .title'
+erikterm cli inbox --format json | jq -r '.items[] | select(.group == "needs_my_vote") | .url'
 ```
 
 ### wait-for-state

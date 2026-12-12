@@ -297,6 +297,8 @@ public static class SettingsCatalog
             "List Azure DevOps pull requests and work items in Issues & PRs, through az. Turn off when you only use GitHub."),
         List(Git, "inbox_repos", "Issues & PRs: more repositories", "",
             "Issues & PRs (Ctrl+Shift+I) looks in the open panes' GitHub repositories and these, as owner/name."),
+        List(Git, "inbox_bot_branches", "Issues & PRs: bot branches", "renovate/**, dependabot/**",
+            "Pull requests whose source branch matches one of these go under Bot updates, folded by title. * matches within one part of the branch name, ** any number of parts: dependabot/** matches dependabot/npm_and_yarn/lodash-4.17.21."),
         InFile(Git, "inbox_azure_devops", "Issues & PRs: Azure DevOps projects",
             "[[inbox_azure_devops]] tables with organization, project and optionally team: Issues & PRs lists their pull requests and work items for you (and the team), through az. Open panes' Azure DevOps projects count too."),
         Toggle(Git, "git_conflict_check", "Conflict warning", true,

@@ -2571,6 +2571,14 @@ internal sealed unsafe class TermWindow
         }
     }
 
+    /// <summary>The pane's repository for Issues &amp; PRs' "This repository": its GitHub "owner/name" or Azure DevOps repository; null without one.</summary>
+    internal Integrations.InboxHere? InboxHereOf(Pane pane)
+    {
+        if (_tracks.Of(pane)?.Repo is not { } repo) return null;
+        if (repo.Slug is { } slug) return Integrations.InboxHere.GitHub(slug);
+        return repo.Ci is { Host: Integrations.Ci.CiHost.AzureDevOps } ado ? Integrations.InboxHere.AzureDevOps(ado.Org, ado.Project, ado.Repo) : null;
+    }
+
     /// <summary>Hook from App.PanesByWorktree: panes in this window, by the worktree they're in.</summary>
     internal void CollectWorktreePanes(Dictionary<string, List<WorktreePaneRef<Pane>>> into, List<string> roots)
     {
@@ -2900,6 +2908,8 @@ internal sealed unsafe class TermWindow
     void IInboxWindow.OpenLink(string url) => Clipboard.OpenLink(this, url);
     void IInboxWindow.OpenAgentWorktree(string cwd, string prompt) => _worktrees.OpenAgentForm(cwd, prompt);
     void IInboxWindow.OpenReviewAt(string root) => _review.OpenAt(root);
+    Integrations.InboxHere? IInboxWindow.InboxHere => InboxHereOf(_focused);
+    IReadOnlyList<string> IInboxWindow.InboxBotBranches => _settings.InboxBotBranches;
 
     void IInboxWindow.CloseOverlaysForInbox(long now)
     {

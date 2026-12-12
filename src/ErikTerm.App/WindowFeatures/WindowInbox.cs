@@ -24,6 +24,10 @@ internal interface IInboxWindow : IWindowChrome
     void OpenAgentWorktree(string cwd, string prompt);
     /// <summary>The review of the worktree at <paramref name="root"/> (its tab when one is open).</summary>
     void OpenReviewAt(string root);
+    /// <summary>The focused pane's repository: its pull requests go under "This repository".</summary>
+    InboxHere? InboxHere { get; }
+    /// <summary>inbox_bot_branches: pull requests from these branches go under "Bot updates".</summary>
+    IReadOnlyList<string> InboxBotBranches { get; }
 }
 
 /// <summary>
@@ -87,7 +91,7 @@ internal sealed class WindowInbox
         if (_overlay.IsOpen) { _overlay.Close(now); return; }
         _window.CloseOverlaysForInbox(now);
         _scope = _scopeSource();
-        _overlay.Open(_window.Theme, now);
+        _overlay.Open(_window.Theme, now, new InboxGrouping(_window.InboxHere, _window.InboxBotBranches));
         foreach (var source in _inbox.All)
         {
             var cached = source.HasScope(_scope) ? source.Cached(_scope) : null;
@@ -288,9 +292,18 @@ internal sealed class WindowInbox
                 Item(InboxSection.MyPullRequest, 3, "Fix the parser on empty input", "fail"),
                 Item(InboxSection.MyPullRequest, 4, "Add a test for the cache", "pending"),
                 Item(InboxSection.AssignedIssue, 5, "Crash when the config file is empty"),
+                Bot(10, "acme/app", "Update dependency vite to v6.0.1"),
+                Bot(11, "acme/lib", "Update dependency vite to v6.0.2"),
             ],
         };
     }
+
+    /// <summary>A dependency update from a bot's branch, for the "Bot updates" group (folded with its twin).</summary>
+    private static InboxItem Bot(int number, string repo, string title) => new()
+    {
+        Section = InboxSection.ReviewRequested, Repo = repo, Number = number, Title = title, Url = $"https://github.com/{repo}/pull/{number}",
+        Author = "renovate[bot]", UpdatedAt = HoursAgo(number), Checks = "pass", HeadBranch = "renovate/vite-6.x",
+    };
 
     internal static InboxReport SampleAzureDevOpsReport()
     {

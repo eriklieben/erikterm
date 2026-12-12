@@ -56,15 +56,37 @@ github_status = true
 ### Issues & PRs
 
 *Issues & PRs…* (`Ctrl+Shift+I`, action `Inbox`; the older name `GitHubInbox` still works) lists what's waiting for
-you on GitHub and Azure DevOps, in three sections:
+you on GitHub and Azure DevOps: open pull requests that ask for your review (also through your team), your own open
+pull requests with their checks (passed, failed or running), and open issues and work items assigned to you. They come
+in groups, each with its count. An item is in exactly one: *This repository* comes first, then *Bot updates*, then your
+vote decides.
 
-- **Review requested**: open pull requests that ask for your review.
-- **My pull requests**: your open pull requests, with their checks (passed, failed or running) and the review
-  decision.
-- **Assigned issues & work items**: open issues and work items assigned to you.
+- **This repository**: pull requests of the repository of the pane you opened the list from (by its remote), whoever
+  asked whom. Only there when it has any.
+- **Needs my vote**: review requests you haven't voted on yet, a team's (marked *team*) included.
+- **Bot updates**: pull requests whose source branch matches `inbox_bot_branches` (see below). One bot's pull
+  requests with the same title apart from version numbers (*Update dependency vite to v6.0.1* and *… to v6.0.2*) fold
+  into one row, *×2*, that unfolds to them.
+- **Approved by me, not merged**: you approved (on Azure DevOps also *approved with suggestions*).
+- **Waiting for author**: you voted *waiting for author* or *rejected*, or requested changes on GitHub.
+- **Drafts**: draft pull requests, yours and others'.
+- **My pull requests**: your own, with the reviewers' decision.
+- **Work items & issues**: what is assigned to you.
 
-Both hosts' items are mixed in each section, newest first; each row says where it is: *acme/app #46* on GitHub,
-*web/shop !128* for an Azure DevOps pull request, *web · Bug #4211* for a work item, with its type.
+The header counts what waits, for example *60 to review · 18 need you · 31 bots*. Both hosts' items are mixed in each
+group, newest first; each row says where it is: *acme/app #46* on GitHub, *web/shop !128* for an Azure DevOps pull
+request, *web · Bug #4211* for a work item, with its type. On a review request, *approved* means your own vote; when you
+haven't voted, the others' show as *others: approved*. Azure DevOps doesn't say when a pull request last changed, so its
+rows show when it was opened (*opened 2d*).
+
+Which pull requests are bots' goes by their source branch, not their author, as a list of patterns without
+`refs/heads/`: `*` matches within one part of the branch name (between slashes), `**` any number of parts. Dependabot's
+branches have more than one part (`dependabot/npm_and_yarn/lodash-4.17.21`), hence the `**` in the default. An empty
+list turns the group off.
+
+```toml
+inbox_bot_branches = ["renovate/**", "dependabot/**", "ai-agent/*"]   # default: ["renovate/**", "dependabot/**"]
+```
 
 It looks in the GitHub repositories of the panes open in any window, plus the ones you list in `inbox_repos`:
 
@@ -82,9 +104,11 @@ inbox_show_azure_devops = false   # Azure DevOps pull requests and work items
 
 | Key | |
 |---|---|
-| `↑` / `↓` | Move (also `j` / `k`, the mouse wheel) |
-| `/` | Filter: every word must match the title, repository or project, `#number` or `!number`, a work item's type, the author, *team*, or the section. `Esc` clears it. |
-| `Enter` | A pull request: erikterm's [review](compare-and-merge.md) when a worktree of that repository has its branch checked out, else its page in the browser. An issue or work item: [New Agent Worktree](coding-agents.md#from-an-issue-or-pull-request) in a checkout of that repository (GitHub, with `#N` typed in) or project (Azure DevOps, with `AB#N`, the type and the title). |
+| `↑` / `↓` | Move over the groups' headings and the rows (also `j` / `k`, the mouse wheel) |
+| `←` / `→` | Fold / unfold the group, or the bot fold, under the cursor; on a row, `←` folds what it is in. `Space` toggles. Folds stay as you leave them while the window is open. |
+| `1`–`9` | Jump to the first to ninth group's heading |
+| `/` | Filter: every word must match the title, repository or project, `#number` or `!number`, a work item's type, the author, the source branch, the vote (*approved*), *team*, *bot*, *draft*, or the group (*needs*, *waiting*) or section's name. While filtering every group and fold is open. `Esc` clears it. |
+| `Enter` | On a heading or a bot fold: fold or unfold it. A pull request: erikterm's [review](compare-and-merge.md) when a worktree of that repository has its branch checked out, else its page in the browser. An issue or work item: [New Agent Worktree](coding-agents.md#from-an-issue-or-pull-request) in a checkout of that repository (GitHub, with `#N` typed in) or project (Azure DevOps, with `AB#N`, the type and the title). |
 | `n` | New Agent Worktree, for a pull request too (on GitHub it checks out its branch) |
 | `o` | Open the page in the browser; the list stays open |
 | `r` | Refresh |

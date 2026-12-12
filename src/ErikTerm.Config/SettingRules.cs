@@ -218,6 +218,19 @@ internal static class SettingRules
         return s with { InboxRepos = repos };
     }
 
+    /// <summary>inbox_bot_branches: branch patterns (<see cref="BranchGlob"/>); one that can't match a branch is reported and left out.</summary>
+    private static Settings ReadInboxBotBranches(ParseContext c, string key, Settings s)
+    {
+        if (c.Reader.StringList(key) is not { } list) return s;
+        var patterns = new List<string>();
+        foreach (string entry in list.Select(e => e.Trim()))
+        {
+            if (BranchGlob.Problem(entry) is { } problem) c.Reader.Warn(key, $"\"{entry}\" {problem} (left out)");
+            else patterns.Add(entry);
+        }
+        return s with { InboxBotBranches = patterns };
+    }
+
     private static bool IsRepoSlug(string text)
     {
         int slash = text.IndexOf('/');
@@ -336,6 +349,7 @@ internal static class SettingRules
         ("inbox_show_github", Flag((s, v) => s with { InboxShowGithub = v })),
         ("inbox_show_azure_devops", Flag((s, v) => s with { InboxShowAzureDevops = v })),
         ("inbox_repos", ReadInboxRepos),
+        ("inbox_bot_branches", ReadInboxBotBranches),
         (InboxAzureDevOpsConfig.Key, ReadInboxAzureDevOps),
         ("git_worktree_dir", Checked(
             dir => dir.Contains("{name}", StringComparison.Ordinal) && !dir.Any(char.IsControl),
