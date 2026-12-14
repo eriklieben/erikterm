@@ -20,6 +20,51 @@ public class AgentUsageTests
         if (dir is not null && Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
     }
 
+    // ---- Forks and restored totals --------------------------------------------------------------
+
+    [Test]
+    public async Task A_forked_session_adds_only_what_it_spent_after_the_fork()
+    {
+        // Arrange
+        var ledger = new AgentCostLedger();
+        ledger.Record("parent", new AgentCostReport(1900, 600_000, 300_000), Day1, T0, 0);
+
+        // Act
+        ledger.Record("fork", new AgentCostReport(1905, 610_000, 305_000, "parent"), Day2, T0 + 1000, 1);
+
+        // Assert
+        var day = ledger.Day(Day2);
+        await Assert.That((day.CostUsd, day.DurationMs, day.ApiDurationMs, day.Sessions)).IsEqualTo((5.0, 10_000L, 5_000L, 1));
+    }
+
+    [Test]
+    public async Task A_fork_of_an_unknown_session_counts_in_full()
+    {
+        // Arrange
+        var ledger = new AgentCostLedger();
+
+        // Act
+        ledger.Record("fork", new AgentCostReport(3, null, null, "never-seen"), Day1, T0, 0);
+
+        // Assert
+        await Assert.That(ledger.Day(Day1).CostUsd).IsEqualTo(3.0);
+    }
+
+    [Test]
+    public async Task A_total_restored_a_little_lower_adds_nothing_and_counts_from_there()
+    {
+        // Arrange
+        var ledger = new AgentCostLedger();
+        ledger.Record("s1", new AgentCostReport(1900, null, null), Day1, T0, 0);
+
+        // Act
+        ledger.Record("s1", new AgentCostReport(1850, null, null), Day2, T0 + 1000, 1);
+        ledger.Record("s1", new AgentCostReport(1852, null, null), Day2, T0 + 2000, 2);
+
+        // Assert
+        await Assert.That(ledger.Day(Day2).CostUsd).IsEqualTo(2.0);
+    }
+
     // ---- Ledger ---------------------------------------------------------------------------------
 
     [Test]

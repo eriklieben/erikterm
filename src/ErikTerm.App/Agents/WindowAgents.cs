@@ -933,10 +933,11 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         var at = book.Clock();
         var today = DateOnly.FromDateTime(at.DateTime);
         var agents = process.AgentRows().Select(r => new AgentUsageLine(r.Title, r.Where, r.Usage)).ToList();
-        var days = new double[7];
-        for (int i = 0; i < days.Length; i++) days[i] = book.Ledger.Day(today.AddDays(i - days.Length + 1)).CostUsd;
+        double[] Ending(int count) => [.. Enumerable.Range(1 - count, count).Select(i => book.Ledger.Day(today.AddDays(i)).CostUsd)];
+        var days = Ending(7);
         return new AgentUsageView(agents, book.Ledger.Day(today), book.Ledger.LastDays(today, 7), days, today,
-            book.Limits.Current(at.ToUnixTimeSeconds()), at, book.Ledger.MonthToDate(today), book.Ledger.LastMonth(today), ModelLines(book.Ledger, today));
+            book.Limits.Current(at.ToUnixTimeSeconds()), at, book.Ledger.MonthToDate(today), book.Ledger.LastMonth(today),
+            ModelLines(book.Ledger, today), Ending(today.Day));
     }
 
     /// <summary>Each agent's models recorded this month: what each cost today, in the last 7 days and this month.</summary>

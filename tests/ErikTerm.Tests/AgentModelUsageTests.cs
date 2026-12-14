@@ -419,6 +419,7 @@ public class AgentModelUsageTests : IDisposable
         bool unknown = ledger.RecordModels("s2", Claude, Costs(("claude-opus-5-5", 5)), Day1, 0);
         ledger.RecordModels("s1", Claude, Costs(("claude-opus-5-5", 0.8), ("claude-haiku-5-5", 0.2)), Day1, 0);
         ledger.RecordModels("s1", Claude, Costs(("claude-opus-5-5", 0.8), ("claude-haiku-5-5", 0.2)), Day1, 1); // the same again
+        ledger.Record("s1", new AgentCostReport(2.0, null, null), Day2, T0, 2);
         ledger.RecordModels("s1", Claude, Costs(("claude-opus-5-5", 1.5), ("claude-haiku-5-5", 0.5)), Day2, 2);
 
         // Assert
@@ -431,7 +432,7 @@ public class AgentModelUsageTests : IDisposable
     }
 
     [Test]
-    public async Task A_share_that_moved_between_models_moves_on_the_day_too()
+    public async Task A_share_that_moved_between_models_adds_nothing_without_new_spend()
     {
         // Arrange
         var ledger = new AgentCostLedger();
@@ -439,27 +440,47 @@ public class AgentModelUsageTests : IDisposable
         ledger.RecordModels("s1", Claude, Costs(("claude-opus-5-5", 0.9), ("claude-haiku-5-5", 0.1)), Day1, 0);
 
         // Act: the same total, but the split moved
-        ledger.RecordModels("s1", Claude, Costs(("claude-opus-5-5", 0.7), ("claude-haiku-5-5", 0.3)), Day1, 1);
+        bool added = ledger.RecordModels("s1", Claude, Costs(("claude-opus-5-5", 0.7), ("claude-haiku-5-5", 0.3)), Day1, 1);
 
         // Assert
-        var day = ledger.ModelsBetween(Day1, Day1);
-        await Assert.That(day[K("claude-opus-5-5")]).IsEqualTo(0.7).Within(1e-9);
-        await Assert.That(day.Values.Sum()).IsEqualTo(1.0).Within(1e-9);
+        await Assert.That(added).IsFalse();
+        await Assert.That(ledger.ModelsBetween(Day1, Day1).Values.Sum()).IsEqualTo(1.0).Within(1e-9);
     }
 
     [Test]
-    public async Task A_session_whose_per_model_sum_went_down_starts_again()
+    public async Task Models_read_lower_and_higher_by_turns_never_add_more_than_the_session_spent()
     {
         // Arrange
         var ledger = new AgentCostLedger();
-        ledger.Record("s1", new AgentCostReport(1.0, null, null), Day1, T0, 0);
-        ledger.RecordModels("s1", Claude, Costs(("gpt-5.4", 1.0)), Day1, 0);
+        ledger.Record("s1", new AgentCostReport(100, null, null), Day1, T0, 0);
 
-        // Act
-        ledger.RecordModels("s1", Claude, Costs(("gpt-5.4", 0.25)), Day1, 1);
+        // Act: a list price while the status line's total is unknown, then the total, again and again
+        for (int i = 0; i < 5; i++)
+        {
+            ledger.RecordModels("s1", Claude, Costs(("claude-opus-5-5", 40)), Day1, i);
+            ledger.RecordModels("s1", Claude, Costs(("claude-opus-5-5", 100)), Day1, i);
+        }
 
         // Assert
-        await Assert.That(ledger.ModelsBetween(Day1, Day1)[K("gpt-5.4")]).IsEqualTo(1.25);
+        await Assert.That(ledger.ModelsBetween(Day1, Day1)[K("claude-opus-5-5")]).IsEqualTo(100).Within(1e-9);
+    }
+
+    [Test]
+    public async Task A_sessions_earlier_spend_is_not_counted_again_in_the_next_days_models()
+    {
+        // Arrange
+        var ledger = new AgentCostLedger();
+        ledger.Record("s1", new AgentCostReport(50, null, null), Day1, T0, 0);
+        ledger.RecordModels("s1", Claude, Costs(("claude-opus-5-5", 50)), Day1, 0);
+
+        // Act
+        ledger.Record("s1", new AgentCostReport(53, null, null), Day2, T0, 1);
+        ledger.RecordModels("s1", Claude, Costs(("claude-opus-5-5", 51), ("claude-haiku-5-5", 2)), Day2, 1);
+
+        // Assert
+        var day2 = ledger.ModelsBetween(Day2, Day2);
+        await Assert.That(day2[K("claude-opus-5-5")]).IsEqualTo(1).Within(1e-9);
+        await Assert.That(day2[K("claude-haiku-5-5")]).IsEqualTo(2).Within(1e-9);
     }
 
     [Test]
@@ -474,6 +495,7 @@ public class AgentModelUsageTests : IDisposable
 
         // Act
         var second = AgentCostLedger.Load(path);
+        second.Record("s1", new AgentCostReport(1.5, null, null), Day1, T0, 0);
         second.RecordModels("s1", Claude, Costs(("gpt-5.4", 1.5)), Day1, 0);
         second.Save(path, Day1, T0);
         var loaded = AgentCostLedger.Load(path);
@@ -547,7 +569,7 @@ public class AgentModelUsageTests : IDisposable
         {
             string id = $"session-{Guid.NewGuid():N}";
             var day = Day2.AddDays(-i);
-            ledger.Record(id, new AgentCostReport(1234.56, 3_600_000, 1_800_000), day, T0 - i, 0);
+            ledger.Record(id, new AgentCostReport(1235.06, 3_600_000, 1_800_000), day, T0 - i, 0);
             ledger.RecordModels(id, Claude, Costs(("claude-opus-5-5", 1000), ("claude-haiku-5-5", 34.56), ("claude-sonnet-5-5", 200), ("gpt-5.4", 0.5)), day, 0);
         }
 
@@ -693,6 +715,37 @@ public class AgentModelUsageTests : IDisposable
         // Assert
         await Assert.That(taken).IsFalse();
         await Assert.That(overlay.Period).IsEqualTo(ModelPeriod.Month);
+    }
+
+    [Test]
+    [Arguments("Month", 14)]
+    [Arguments("Today", 7)]
+    [Arguments("Week", 7)]
+    public async Task The_bars_show_the_months_days_for_this_month_and_a_week_otherwise(string period, int bars)
+    {
+        // Arrange
+        var view = new AgentUsageView([], default, default, new double[7], Day1, [], DateTimeOffset.UnixEpoch, MonthDays: new double[14]);
+
+        // Act
+        var days = AgentUsageOverlay.BarDays(view, Enum.Parse<ModelPeriod>(period));
+
+        // Assert
+        await Assert.That(days.Length).IsEqualTo(bars);
+    }
+
+    [Test]
+    [Arguments(1, false, true, "1")]
+    [Arguments(13, false, true, "")]
+    [Arguments(10, false, true, "10")]
+    [Arguments(13, true, true, "13")]
+    [Arguments(13, false, false, "13")]
+    public async Task Narrow_month_bars_label_every_fifth_day_and_today(int day, bool today, bool narrow, string expected)
+    {
+        // Act
+        string label = AgentUsageOverlay.DayName(new DateOnly(2026, 12, day), 14, today, narrow);
+
+        // Assert
+        await Assert.That(label).IsEqualTo(expected);
     }
 
     // ---- Model colours ----------------------------------------------------------------------------

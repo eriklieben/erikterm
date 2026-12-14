@@ -180,6 +180,8 @@ internal sealed class UsageInfo
     public long? ContextTokens { get; set; }
     public long? ContextSize { get; set; }
     public string? SessionId { get; set; }
+    /// <summary>The session this one was forked from (from its transcript): its totals were carried over, not spent again.</summary>
+    public string? ForkedFrom { get; set; }
     /// <summary>The agent's working directory (statusLine workspace.current_dir).</summary>
     public string? Cwd { get; set; }
     /// <summary>Wall-clock session time so far (cost.total_duration_ms; carries on across resumes).</summary>
