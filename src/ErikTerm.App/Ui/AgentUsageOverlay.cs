@@ -27,7 +27,7 @@ internal sealed record AgentModelLine(string Agent, string Model, double Today, 
     };
 }
 
-/// <summary>The days Agent Usage's By model covers: this month (the default), today, or the last 7 days.</summary>
+/// <summary>The days Agent Usage's bars and By model cover: this month (the default), today, or the last 7 days.</summary>
 internal enum ModelPeriod { Month, Today, Week }
 
 /// <summary>
@@ -39,20 +39,22 @@ internal readonly record struct AgentModelRow(string Model, string Name, double 
 /// <summary>
 /// What the Agent Usage panel shows; <see cref="Days"/> is the last seven days' cost, oldest first, ending <see cref="Today"/>.
 /// <see cref="MonthTotals"/> is the calendar month to date, <see cref="LastMonthTotals"/> the whole month before it;
-/// <see cref="Models"/> the models recorded this month (null: none).
+/// <see cref="Models"/> the models recorded this month (null: none); <see cref="MonthDays"/> this month's cost per day,
+/// from the 1st to today.
 /// </summary>
 internal sealed record AgentUsageView(List<AgentUsageLine> Agents, AgentCostTotals TodayTotals, AgentCostTotals WeekTotals, double[] Days, DateOnly Today,
     List<UsageLimit> Limits, DateTimeOffset Now, AgentCostTotals MonthTotals = default, AgentCostTotals LastMonthTotals = default,
-    List<AgentModelLine>? Models = null);
+    List<AgentModelLine>? Models = null, double[]? MonthDays = null);
 
 /// <summary>One line under Cost: a label and its value; a dim one is shown muted.</summary>
 internal readonly record struct AgentCostLine(string Label, string Value, bool Dim = false);
 
 /// <summary>
 /// Agent Usage (palette, <c>AgentUsage</c>): the account's usage windows as bars with their reset times, what agents
-/// spent today, in the last seven days (a small bar per day), this month and (dim, when there was any) last month, what
-/// each agent's models cost (By model, grouped per agent, when any was recorded this month: Tab or a click on its title
-/// picks today, the last 7 days or this month) and each running agent's model, cost and context use.
+/// spent today, in the last seven days, this month and (dim, when there was any) last month, a bar per day, what each
+/// agent's models cost (By model, grouped per agent, when any was recorded this month) and each running agent's model,
+/// cost and context use. Tab or a click on By model's title picks this month (a bar for each of its days), today or the
+/// last 7 days (seven bars).
 /// Esc, Enter, the action's key or a click elsewhere closes it. Data comes from Agents/AgentUsageBook.cs.
 /// </summary>
 internal sealed class AgentUsageOverlay
@@ -66,7 +68,7 @@ internal sealed class AgentUsageOverlay
     public bool IsOpen => _open;
     public bool IsAnimating(long now) => _visible.IsAnimating(now);
 
-    /// <summary>The days By model shows; this month each time the panel opens.</summary>
+    /// <summary>The days the bars and By model show; this month each time the panel opens.</summary>
     public ModelPeriod Period { get; private set; }
 
     public void Open(Theme th, AgentUsageView view, long now)
@@ -78,7 +80,7 @@ internal sealed class AgentUsageOverlay
         _visible.Set(1, now, _animMs);
     }
 
-    /// <summary>Tab: By model's next period, this month → today → the last 7 days → this month.</summary>
+    /// <summary>Tab: the next period, this month → today → the last 7 days → this month.</summary>
     public void NextPeriod() => Period = Next(Period);
 
     public static ModelPeriod Next(ModelPeriod p) => p switch
@@ -243,7 +245,7 @@ internal sealed class AgentUsageOverlay
         y = DrawLimits(dl, th, view, new RectF(left, y, right - left, lineH), v);
         y = Section(dl, th, "Cost", left, y, sectionH, v);
         foreach (var line in costLines) y = Row(dl, th, line.Label, line.Value, new RectF(left, y, right - left, lineH), v, line.Dim);
-        DrawDays(dl, th, view, new RectF(left, y + th.S(4), right - left, chartH - th.S(8)), v);
+        DrawDays(dl, th, BarDays(view, Period), view.Today, new RectF(left, y + th.S(4), right - left, chartH - th.S(8)), v);
         y += chartH;
         _periodTitle = default;
         if (byModel)
@@ -263,7 +265,7 @@ internal sealed class AgentUsageOverlay
         float fy = panel.Bottom - footerH;
         Divider(dl, th, panel, fy, v);
         var hints = new FooterHints(dl, th, left, fy + footerH / 2, Widgets.Baseline(dl, px * 0.82f, fy, footerH), v, th.S(18));
-        if (byModel) hints.Add(AgentSessionsKeys.Tab, "period");
+        hints.Add(AgentSessionsKeys.Tab, "period");
         hints.Add(AgentsOverlayKeys.Esc, "close");
     }
 
@@ -344,39 +346,52 @@ internal sealed class AgentUsageOverlay
         return y;
     }
 
-    /// <summary>The last seven days as small bars, today's in the accent color, with the weekday under each.</summary>
-    private static void DrawDays(DrawList dl, Theme th, AgentUsageView view, RectF r, float v)
+    /// <summary>The bars' days for <paramref name="period"/>, oldest first and ending today: the month's, else the last seven.</summary>
+    public static double[] BarDays(AgentUsageView view, ModelPeriod period) =>
+        period == ModelPeriod.Month && view.MonthDays is { } month ? month : view.Days;
+
+    /// <summary>
+    /// A day bar's label without its cost: the weekday for a week's bars or fewer in the month; the day of the month past
+    /// that, only the 1st, every fifth and today when the bars are too narrow (<paramref name="narrow"/>) for each.
+    /// </summary>
+    public static string DayName(DateOnly day, int days, bool today, bool narrow)
+    {
+        if (days <= 7) return day.ToString("ddd", CultureInfo.InvariantCulture);
+        bool shown = !narrow || today || day.Day == 1 || day.Day % 5 == 0;
+        return shown ? day.Day.ToString(CultureInfo.InvariantCulture) : "";
+    }
+
+    /// <summary>A small bar per day, today's in the accent color, with the day under each and its cost when that fits.</summary>
+    private static void DrawDays(DrawList dl, Theme th, double[] days, DateOnly today, RectF r, float v)
     {
         float small = th.UiPx * 0.72f;
         float labelH = MathF.Round(small * 1.6f);
-        double max = view.Days.Length == 0 ? 0 : view.Days.Max();
-        int n = view.Days.Length;
-        float gap = th.S(8), w = (r.W - gap * (n - 1)) / n, barArea = r.H - labelH;
+        double max = days.Length == 0 ? 0 : days.Max();
+        int n = days.Length;
+        // At least seven slots: early in a month the bars keep their width instead of filling the panel.
+        int slots = Math.Max(n, 7);
+        float gap = th.S(n > 7 ? 3 : 8), w = (r.W - gap * (slots - 1)) / slots, barArea = r.H - labelH;
+        bool narrow = dl.Measure("30", small) > w;
         for (int i = 0; i < n; i++)
         {
             float bx = MathF.Round(r.X + i * (w + gap));
             bool isToday = i == n - 1;
             uint c = isToday ? th.Accent : Colors.Mix(th.Accent, th.Muted, 0.55f);
             dl.RoundRect(new RectF(bx, r.Y + barArea - th.S(2), w, th.S(2)), th.S(1), th.Muted, 0.25f * v); // the baseline
-            if (max > 0 && view.Days[i] > 0)
+            if (days[i] > 0) // then max is too
             {
-                float h = MathF.Max(th.S(3), MathF.Round((barArea - th.S(4)) * (float)(view.Days[i] / max)));
+                float h = MathF.Max(th.S(3), MathF.Round((barArea - th.S(4)) * (float)(days[i] / max)));
                 dl.RoundRect(new RectF(bx, r.Y + barArea - h, w, h), th.S(3), c, (isToday ? 0.95f : 0.8f) * v);
             }
-            string cost = DayLabel(dl, view, i, small, w);
-            dl.Text(cost, bx + (w - dl.Measure(cost, small)) / 2, Widgets.Baseline(dl, small, r.Bottom - labelH, labelH), small,
+            string label = WithCost(dl, DayName(today.AddDays(i - n + 1), n, isToday, narrow), days[i], small, w);
+            dl.Text(label, bx + (w - dl.Measure(label, small)) / 2, Widgets.Baseline(dl, small, r.Bottom - labelH, labelH), small,
                 isToday ? th.PanelFg : th.Muted, v);
         }
     }
 
-    /// <summary>A day bar's label: the weekday with what it cost, or the weekday alone when that doesn't fit in <paramref name="w"/>.</summary>
-    private static string DayLabel(DrawList dl, AgentUsageView view, int i, float small, float w)
-    {
-        int n = view.Days.Length;
-        string label = view.Today.AddDays(i - n + 1).ToString("ddd", CultureInfo.InvariantCulture);
-        string cost = AgentUsage.Cost(view.Days[i]) is { } s && view.Days[i] > 0 ? $"{label} {s}" : label;
-        return dl.Measure(cost, small) > w ? label : cost;
-    }
+    /// <summary>A day's label with what it cost after it, when something was spent and that fits in <paramref name="w"/>.</summary>
+    private static string WithCost(DrawList dl, string label, double cost, float small, float w) =>
+        cost > 0 && AgentUsage.Cost(cost) is { } text && dl.Measure($"{label} {text}", small) <= w ? $"{label} {text}" : label;
 
     /// <summary>Each running agent: title and where on the left, model and cost on the right, a context bar under them.</summary>
     private static void DrawAgents(DrawList dl, Theme th, AgentUsageView view, RectF area, float rowH, float v)

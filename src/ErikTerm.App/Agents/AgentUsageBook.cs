@@ -26,7 +26,7 @@ internal sealed class AgentUsageBook(string? path)
     public List<UsageLimitWarning> Report(UsageInfo u, long now)
     {
         var at = Clock();
-        Ledger.Record(u.SessionId, new AgentCostReport(u.CostUsd, u.DurationMs, u.ApiDurationMs),
+        Ledger.Record(u.SessionId, new AgentCostReport(u.CostUsd, u.DurationMs, u.ApiDurationMs, u.ForkedFrom),
             DateOnly.FromDateTime(at.DateTime), at.ToUnixTimeMilliseconds(), now);
         if (u.Limits is not { Count: > 0 } limits) return [];
         return Limits.Update(limits.Where(l => l.Kind.Length > 0).Select(l => new UsageLimit(l.Kind, l.UsedPercent, l.ResetsAt, l.UsedUsd, l.LimitUsd, l.Period)),

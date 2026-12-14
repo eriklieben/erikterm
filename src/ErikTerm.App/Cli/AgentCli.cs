@@ -100,6 +100,7 @@ internal static class AgentCli
                 Effort = Effort(root),
             };
             CopilotBilling(root, u);
+            u.ForkedFrom = TranscriptFork.ParentOf(Str(Get(root, "transcript_path")), u.SessionId);
             if (Prompt.TranscriptCache.Read(Str(Get(root, "transcript_path"))) is { } cache)
                 (u.CacheHitPercent, u.CacheTtlSeconds, u.CacheAt) = (cache.HitPercent, cache.TtlSeconds, cache.At);
             if (u.ContextPercent is null && u.ContextTokens is { } t && u.ContextSize is > 0)
