@@ -200,6 +200,30 @@ total of the session it came from, which erikterm doesn't count again (it reads 
 resume that brings back a slightly older total adds nothing. A total that fell to near zero started again. Claude Code's costs are its own estimate at list price, not your bill. Each day also keeps what each agent's models cost
 (only while there is anything, so a day without it is written as before). Delete the file to start over.
 
+#### Working the totals out again
+
+If the totals are too high (an older version counted a forked session twice), or erikterm wasn't running for a
+while, `erikterm cli rebuild-usage` works the last 30 days out again from what the agents wrote to disk. It needs no
+running erikterm, so it works on any machine:
+
+```sh
+erikterm cli rebuild-usage              # show the last 30 days, saved against rebuilt; changes nothing
+erikterm cli rebuild-usage --days 14    # a different number of days (up to 400)
+erikterm cli rebuild-usage --apply      # replace those days, keeping a copy of the file next to it
+```
+
+- **Claude Code**: each transcript (`~/.claude/projects/*/*.jsonl`) records the session's running cost, durations and cost
+  per model. What a session spent is what those totals grew by, on the day they were written. A fork's carried-over
+  total isn't counted again, and a total that fell to near zero started again, as in the totals above.
+- **Copilot CLI**: each model call in `~/.copilot/session-state/*/events.jsonl` has its AI credits, counted as the status
+  line does (a credit is a cent) on the day of the call; its time is the model calls' time.
+- A day older than the oldest file is left as it is: the agent may have cleaned up what it came from (Claude Code
+  keeps transcripts for 30 days unless told otherwise). A session erikterm saved a total for that has no file left keeps
+  that total on the day it was last seen.
+- It counts every session on the machine, also ones you ran outside erikterm, so days erikterm never saw can appear.
+
+The numbers are estimates. An erikterm that is running keeps what it adds meanwhile.
+
 ### Usage per model
 
 Coding agents switch models within a session: Claude Code runs subagents on Haiku or you switch with `/model`, and
