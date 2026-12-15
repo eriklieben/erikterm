@@ -1,4 +1,5 @@
 using System.Globalization;
+using ErikTerm.App.Agents;
 using ErikTerm.App.Ipc;
 
 namespace ErikTerm.App.Cli;
@@ -26,6 +27,10 @@ internal sealed class CliInvocation
     public bool Uninstall { get; init; }
     /// <summary>install-statusline --dry-run: only say what would change.</summary>
     public bool DryRun { get; init; }
+    /// <summary>rebuild-usage --days: how many days back (today included).</summary>
+    public int Days { get; init; } = CliParser.RebuildDays;
+    /// <summary>rebuild-usage --apply: write the rebuilt days (without it, only show them).</summary>
+    public bool Apply { get; init; }
 }
 
 /// <summary>
@@ -115,6 +120,12 @@ internal static class CliParser
           statusline [--pane-id ID] [--passthrough CMD]
                                                       Claude Code status line: reads its JSON on stdin, tells erikterm
                                                       the model, cost and context use, prints a status line
+          rebuild-usage [--days N] [--apply]
+                                                      work out what agents spent each day from Claude Code's transcripts
+                                                      and Copilot CLI's session logs (the last 30 days, or N), for a usage
+                                                      history that counted a session twice; shows saved against rebuilt,
+                                                      and with --apply keeps a copy of the file and replaces those days;
+                                                      needs no running erikterm
           install-statusline [--agent claude|copilot|all] [--uninstall] [--dry-run]
                                                       set up erikterm's status line in Claude Code's and GitHub Copilot
                                                       CLI's settings.json (another one keeps working inside it), or take
@@ -126,11 +137,11 @@ internal static class CliParser
 
     private static readonly HashSet<string> ValueFlags =
         ["socket", PaneIdOption, "percent", "cwd", "start-line", "end-line", "amount", "tab-index", "tab-relative", TabIdOption, FormatOption, WindowIdOption,
-         StateOption, "message", "kind", "passthrough", "with", "branch", "base", AgentOption, "prompt", "agent-args", "model", "effort", "issue", "pr", "timeout"];
+         StateOption, "message", "kind", "passthrough", "with", "branch", "base", AgentOption, "prompt", "agent-args", "model", "effort", "issue", "pr", "timeout", "days"];
 
     private static readonly HashSet<string> BoolFlags =
         ["left", RightOption, "top", "bottom", HorizontalOption, "no-paste", "escapes", "zoom", "unzoom", "toggle", "help", "new-window", "hook-input",
-         PreviousOption, "counter-clockwise", "tab", SplitOption, "background", "uninstall", "dry-run"];
+         PreviousOption, "counter-clockwise", "tab", SplitOption, "background", "uninstall", "dry-run", "apply"];
 
     /// <summary>What a subcommand adds to the request once its arguments have passed <see cref="CheckAgainstSpec"/>.</summary>
     private delegate void FillRequest(CommandLine line, IpcRequest request);
@@ -184,6 +195,7 @@ internal static class CliParser
         ["inbox"] = new([FormatOption], 0, 0, false, FillInboxFormat),
         ["set-agent-status"] = new([PaneIdOption, StateOption, "message", "kind", "hook-input"], 0, 1, false, FillAgentStatus),
         ["statusline"] = new([PaneIdOption, "passthrough"], 0, 0, false, FillStatusline),
+        ["rebuild-usage"] = new(["days", "apply"], 0, 0, false, FillRebuildUsage),
         ["install-statusline"] = new([AgentOption, "uninstall", "dry-run"], 0, 0, false, FillInstallStatusline),
         ["swap-pane"] = new([PaneIdOption, "with", PreviousOption], 0, 0, false, FillSwap),
         ["rotate-panes"] = new([PaneIdOption, TabIdOption, "counter-clockwise"], 0, 0, false, FillRotate),
@@ -216,6 +228,7 @@ internal static class CliParser
             Request = r, Socket = socket, Format = line.Format, ReadStdin = line.ReadStdin,
             HookInput = line.Has("hook-input"), Passthrough = line.Value("passthrough"),
             Agent = sub == InstallStatusline ? line.Value(AgentOption) : null, Uninstall = line.Has("uninstall"), DryRun = line.Has("dry-run"),
+            Days = line.Int("days") ?? RebuildDays, Apply = line.Has("apply"),
         };
     }
 
@@ -320,6 +333,18 @@ internal static class CliParser
 
     /// <summary>The agents install-statusline --agent names: claude, copilot or all.</summary>
     public static readonly string[] StatuslineAgents = ["claude", "copilot", "all"];
+
+    /// <summary>The subcommand that works the daily usage out again (local: no request goes to erikterm).</summary>
+    public const string RebuildUsage = "rebuild-usage";
+
+    /// <summary>rebuild-usage's default number of days: Claude Code keeps a transcript for 30 days unless told otherwise.</summary>
+    public const int RebuildDays = 30;
+
+    private static void FillRebuildUsage(CommandLine line, IpcRequest _)
+    {
+        if (line.Int("days") is { } days && days is < 1 or > AgentCostLedger.KeepDays)
+            throw new CliUsageException($"--days: expected 1 to {AgentCostLedger.KeepDays}, got {days}");
+    }
 
     private static void FillInstallStatusline(CommandLine line, IpcRequest _)
     {

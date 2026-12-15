@@ -44,7 +44,11 @@ internal readonly record struct AgentModelRow(string Model, string Name, double 
 /// </summary>
 internal sealed record AgentUsageView(List<AgentUsageLine> Agents, AgentCostTotals TodayTotals, AgentCostTotals WeekTotals, double[] Days, DateOnly Today,
     List<UsageLimit> Limits, DateTimeOffset Now, AgentCostTotals MonthTotals = default, AgentCostTotals LastMonthTotals = default,
-    List<AgentModelLine>? Models = null, double[]? MonthDays = null);
+    List<AgentModelLine>? Models = null, double[]? MonthDays = null)
+{
+    /// <summary>The numbers are being worked out again from the agents' session files: shown as "updating" next to Cost.</summary>
+    public bool Updating { get; init; }
+}
 
 /// <summary>One line under Cost: a label and its value; a dim one is shown muted.</summary>
 internal readonly record struct AgentCostLine(string Label, string Value, bool Dim = false);
@@ -244,6 +248,7 @@ internal sealed class AgentUsageOverlay
         y = Section(dl, th, "Usage limits", left, y, sectionH, v);
         y = DrawLimits(dl, th, view, new RectF(left, y, right - left, lineH), v);
         y = Section(dl, th, "Cost", left, y, sectionH, v);
+        if (view.Updating) UpdatingNote(dl, th, right, y - sectionH, sectionH, now, v);
         foreach (var line in costLines) y = Row(dl, th, line.Label, line.Value, new RectF(left, y, right - left, lineH), v, line.Dim);
         DrawDays(dl, th, BarDays(view, Period), view.Today, new RectF(left, y + th.S(4), right - left, chartH - th.S(8)), v);
         y += chartH;
@@ -294,6 +299,17 @@ internal sealed class AgentUsageOverlay
 
     private static void Divider(DrawList dl, Theme th, RectF panel, float y, float v) =>
         dl.Rect(new RectF(panel.X + th.S(1), y, panel.W - th.S(2), MathF.Max(1, th.S(1))), th.Border, v);
+
+    /// <summary>The dots after "updating": one more every half second, then none.</summary>
+    public static string UpdatingText(long now) => "updating" + new string('.', (int)(now / 500 % 4));
+
+    /// <summary>"updating..." at the right end of a section's line, while the numbers above are being worked out again.</summary>
+    private static void UpdatingNote(DrawList dl, Theme th, float right, float y, float h, long now, float v)
+    {
+        float px = th.UiPx * 0.78f;
+        string text = UpdatingText(now);
+        dl.Text(text, right - dl.Measure("updating...", px), Widgets.Baseline(dl, px, y + h * 0.2f, h), px, th.Accent, v);
+    }
 
     /// <summary>A small muted section title; returns the y under it.</summary>
     private static float Section(DrawList dl, Theme th, string title, float x, float y, float h, float v)

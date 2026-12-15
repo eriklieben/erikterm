@@ -200,6 +200,39 @@ total of the session it came from, which erikterm doesn't count again (it reads 
 resume that brings back a slightly older total adds nothing. A total that fell to near zero started again. Claude Code's costs are its own estimate at list price, not your bill. Each day also keeps what each agent's models cost
 (only while there is anything, so a day without it is written as before). Delete the file to start over.
 
+#### Totals from the agents' own files
+
+The status line only tells erikterm about agents that run in one of its panes, and an older version counted a forked
+session twice. So Agent Usage doesn't rely on the saved totals alone: when you open it, erikterm also reads the files
+the agents keep and shows what they say for every day they hold everything for.
+
+- **Claude Code**: each transcript (`~/.claude/projects/*/*.jsonl`) records the session's running cost, durations and cost
+  per model. What a session spent is what those totals grew by, on the day they were written. A fork's carried-over
+  total isn't counted again, and a total that fell to near zero started again, as in the totals above.
+- **Copilot CLI**: each model call in `~/.copilot/session-state/*/events.jsonl` has its AI credits, counted as the status
+  line does (a credit is a cent) on the day of the call; its time is the model calls' time.
+- So an agent you ran in another terminal counts too, and so does a day erikterm wasn't running.
+- A day older than the oldest file is left as it is: the agent may have cleaned up what it came from (Claude Code
+  keeps transcripts for 30 days unless told otherwise). What was read from a file stays even when the file is gone. A
+  session erikterm saved a total for that has no file keeps that total on the day it was last seen.
+
+The first time, reading a month of transcripts takes a few seconds (gigabytes of them): the panel shows the saved
+numbers with a blue *updating…* next to Cost, then switches to the files' when they are read. What was read is kept in
+`agent-usage-index.json` next to the totals, with how far each file was read, so after that only what the agents added
+since is read: opening the panel is as quick as before. Delete that file to read everything again. The numbers are
+estimates.
+
+`erikterm cli rebuild-usage` writes those numbers into `agent-usage.json` itself, for the days you ask for. It needs no
+running erikterm, so it works on any machine:
+
+```sh
+erikterm cli rebuild-usage              # show the last 30 days, saved against rebuilt; changes nothing
+erikterm cli rebuild-usage --days 14    # a different number of days (up to 400)
+erikterm cli rebuild-usage --apply      # replace those days, keeping a copy of the file next to it
+```
+
+An erikterm that is running keeps what it adds meanwhile.
+
 ### Usage per model
 
 Coding agents switch models within a session: Claude Code runs subagents on Haiku or you switch with `/model`, and

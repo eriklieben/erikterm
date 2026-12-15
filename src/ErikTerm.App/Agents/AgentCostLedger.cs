@@ -432,6 +432,70 @@ internal sealed class AgentCostLedger
         foreach (var p in _pending.Values) Add(_days, p.Day, p, false);
         foreach (var p in _pending.Values) _days[p.Day].Sessions += p.Sessions;
         _pending.Clear();
+        Write(path, today, unixMs);
+    }
+
+    /// <summary>
+    /// The ledger as <see cref="Load"/> read it, or null when the file is there but can't be read (too large, malformed):
+    /// writing over it would lose it. A missing file is an empty ledger.
+    /// </summary>
+    public static AgentCostLedger? LoadStrict(string path)
+    {
+        var ledger = new AgentCostLedger();
+        if (!File.Exists(path)) return ledger;
+        if (Read(path) is not { } file) return null;
+        ledger.Take(file);
+        return ledger;
+    }
+
+    /// <summary>
+    /// Puts <paramref name="rebuilt"/> in place of every day from <paramref name="first"/> to <paramref name="last"/>, both
+    /// included (a day not in it is gone), and remembers <paramref name="names"/> of models it doesn't know yet. Sessions
+    /// stay as they are: they hold the running totals new reports are measured against. Days outside the range stay too.
+    /// </summary>
+    public void ReplaceDays(DateOnly first, DateOnly last, IEnumerable<AgentCostDay> rebuilt, IReadOnlyDictionary<string, string> names)
+    {
+        string from = DayKey(first), to = DayKey(last);
+        foreach (var key in _days.Keys.Where(k => string.CompareOrdinal(k, from) >= 0 && string.CompareOrdinal(k, to) <= 0).ToList()) _days.Remove(key);
+        foreach (var d in rebuilt)
+            if (string.CompareOrdinal(d.Day, from) >= 0 && string.CompareOrdinal(d.Day, to) <= 0 && double.IsFinite(d.CostUsd) && d.CostUsd >= 0)
+            {
+                d.Models = CleanModels(d.Models);
+                _days[d.Day] = d;
+            }
+        foreach (var (key, name) in names)
+            if (AcceptableModel(key) && AcceptableName(name) && !_names.ContainsKey(key) && _names.Count < MaxNames) _names[key] = name;
+        Dirty = true;
+    }
+
+    /// <summary>
+    /// A copy of the ledger's days and names (no sessions) with <see cref="ReplaceDays"/> done: what the Agent Usage panel
+    /// shows, while the ledger itself goes on recording what the status line reports.
+    /// </summary>
+    public AgentCostLedger WithDays(DateOnly first, DateOnly last, IEnumerable<AgentCostDay> rebuilt, IReadOnlyDictionary<string, string> names)
+    {
+        var copy = new AgentCostLedger();
+        foreach (var (key, d) in _days)
+            copy._days[key] = new AgentCostDay
+            {
+                Day = d.Day, CostUsd = d.CostUsd, DurationMs = d.DurationMs, ApiDurationMs = d.ApiDurationMs, Sessions = d.Sessions,
+                Models = d.Models?.ToDictionary(m => m.Key, m => new AgentCostModel { CostUsd = m.Value.CostUsd }, StringComparer.Ordinal),
+            };
+        foreach (var (key, name) in _names) copy._names[key] = name;
+        copy.ReplaceDays(first, last, rebuilt, names);
+        return copy;
+    }
+
+    /// <summary>The sessions last counted on a day from <paramref name="first"/> to <paramref name="last"/> that aren't in <paramref name="known"/>.</summary>
+    public IEnumerable<AgentCostSession> SessionsNotIn(IReadOnlySet<string> known, DateOnly first, DateOnly last)
+    {
+        string from = DayKey(first), to = DayKey(last);
+        return _sessions.Values.Where(s => s.Day is { } d && string.CompareOrdinal(d, from) >= 0 && string.CompareOrdinal(d, to) <= 0 && !known.Contains(s.Id));
+    }
+
+    /// <summary>Prunes and writes what the ledger holds (0600, atomically), as it is.</summary>
+    public void Write(string path, DateOnly today, long unixMs)
+    {
         Prune(today, unixMs);
         PruneNames();
         var file = new AgentCostFile
