@@ -468,8 +468,26 @@ internal sealed class AgentCostLedger
         Dirty = true;
     }
 
+    /// <summary>
+    /// A copy of the ledger's days and names (no sessions) with <see cref="ReplaceDays"/> done: what the Agent Usage panel
+    /// shows, while the ledger itself goes on recording what the status line reports.
+    /// </summary>
+    public AgentCostLedger WithDays(DateOnly first, DateOnly last, IEnumerable<AgentCostDay> rebuilt, IReadOnlyDictionary<string, string> names)
+    {
+        var copy = new AgentCostLedger();
+        foreach (var (key, d) in _days)
+            copy._days[key] = new AgentCostDay
+            {
+                Day = d.Day, CostUsd = d.CostUsd, DurationMs = d.DurationMs, ApiDurationMs = d.ApiDurationMs, Sessions = d.Sessions,
+                Models = d.Models?.ToDictionary(m => m.Key, m => new AgentCostModel { CostUsd = m.Value.CostUsd }, StringComparer.Ordinal),
+            };
+        foreach (var (key, name) in _names) copy._names[key] = name;
+        copy.ReplaceDays(first, last, rebuilt, names);
+        return copy;
+    }
+
     /// <summary>The sessions last counted on a day from <paramref name="first"/> to <paramref name="last"/> that aren't in <paramref name="known"/>.</summary>
-    public IEnumerable<AgentCostSession> SessionsNotIn(ISet<string> known, DateOnly first, DateOnly last)
+    public IEnumerable<AgentCostSession> SessionsNotIn(IReadOnlySet<string> known, DateOnly first, DateOnly last)
     {
         string from = DayKey(first), to = DayKey(last);
         return _sessions.Values.Where(s => s.Day is { } d && string.CompareOrdinal(d, from) >= 0 && string.CompareOrdinal(d, to) <= 0 && !known.Contains(s.Id));

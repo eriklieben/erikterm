@@ -58,7 +58,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     private readonly SessionKeeper _session;
     private readonly QuitSignals _quitSignals;
     private readonly RecentKeeper _recent = new(RecentHistory.DefaultPath());
-    private readonly Agents.AgentUsageBook _agentUsage = new(Agents.AgentCostLedger.DefaultPath());
+    private readonly Agents.AgentUsageBook _agentUsage = new(Agents.AgentCostLedger.DefaultPath()) { Index = new Agents.UsageIndexService(Agents.UsagePaths.ThisMachine()) };
     /// <summary>Issues &amp; PRs' providers, shared by the windows and <c>erikterm cli inbox</c> (Integrations/Inbox.cs).</summary>
     internal readonly Integrations.InboxProviders Inbox = new();
     private readonly ProcessPanes _panes;

@@ -1,4 +1,5 @@
-using System.Globalization;
+using System.Buffers;
+using System.Text;
 using System.Text.Json;
 
 namespace ErikTerm.App.Agents;
@@ -8,11 +9,17 @@ namespace ErikTerm.App.Agents;
 internal sealed record UsageStep(DateTimeOffset At, double CostUsd, long DurationMs, long ApiDurationMs, IReadOnlyDictionary<string, double> Models);
 
 /// <summary>A session's running totals as its transcript records them at a time.</summary>
-internal sealed record UsageTotals(DateTimeOffset At, double CostUsd, long DurationMs, long ApiDurationMs, IReadOnlyDictionary<string, double> Models);
+internal sealed record UsageTotals(DateTimeOffset At, double CostUsd, long DurationMs, long ApiDurationMs, IReadOnlyDictionary<string, double> Models)
+{
+    public static UsageTotals Zero(DateTimeOffset at) => new(at, 0, 0, 0, new Dictionary<string, double>());
+}
+
+/// <summary>A line of a session file, as bytes: nothing is decoded that isn't needed (a transcript can be a gigabyte).</summary>
+internal delegate void UsageLine(ReadOnlySpan<byte> line);
 
 /// <summary>
-/// Works out what agents spent each day from what their sessions wrote to disk, instead of from what was reported while
-/// erikterm ran (the ledger, Agents/AgentCostLedger.cs): for a ledger that counted a session twice, or missed a day.
+/// Reads what agents spent from the files their sessions write, instead of from what was reported while erikterm ran
+/// (the ledger, Agents/AgentCostLedger.cs); Agents/UsageIndex.cs keeps what it found.
 /// <list type="bullet">
 /// <item>Claude Code's transcripts (<c>~/.claude/projects/&lt;folder&gt;/&lt;id&gt;.jsonl</c>) hold <c>cost-state</c> records:
 /// the session's running cost, durations and cost per model. The difference between two is what was spent between them,
@@ -29,71 +36,181 @@ internal static class UsageRebuild
     private const double NanoAiuPerCredit = 1e9, UsdPerCredit = 0.01;
     /// <summary>A total under this share of the last one started again (as the ledger's).</summary>
     private const double RestartBelow = 0.1;
+    /// <summary>The longest line read; a longer one is skipped (a tool result dumped into a transcript).</summary>
+    private const int MaxLineBytes = 96 * 1024 * 1024;
+    private const int FirstBuffer = 1 << 20;
+
+    private static readonly byte[] CostStateMarker = Encoding.UTF8.GetBytes("\"type\":\"cost-state\"");
+    private static readonly byte[] TimestampKey = Encoding.UTF8.GetBytes("\"timestamp\":\"");
+    private static readonly byte[] UsageRecordMarker = Encoding.UTF8.GetBytes("\"session.usage_record\"");
+
+    // ---- Lines -------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Calls <paramref name="handle"/> for each complete line of the file from byte <paramref name="offset"/> (one still being
+    /// written is left for next time) and returns the offset after the last one; <paramref name="length"/> is the file's size
+    /// as it was read.
+    /// </summary>
+    public static long ReadLines(string path, long offset, UsageLine handle, out long length)
+    {
+        using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan);
+        length = f.Length;
+        if (offset < 0 || offset > length) offset = 0;
+        f.Seek(offset, SeekOrigin.Begin);
+        var buffer = ArrayPool<byte>.Shared.Rent(FirstBuffer);
+        try { return Scan(f, ref buffer, offset, handle); }
+        finally { ArrayPool<byte>.Shared.Return(buffer); }
+    }
+
+    private static long Scan(FileStream f, ref byte[] buffer, long offset, UsageLine handle)
+    {
+        int have = 0;
+        bool skipping = false;
+        long consumed = offset;
+        while (true)
+        {
+            if (have == buffer.Length && !MakeRoom(ref buffer, ref have, ref skipping, ref consumed)) break;
+            int n = f.Read(buffer, have, buffer.Length - have);
+            if (n == 0) break;
+            have += n;
+            int start = 0;
+            while (buffer.AsSpan(start, have - start).IndexOf((byte)'\n') is var nl and >= 0)
+            {
+                if (!skipping) handle(buffer.AsSpan(start, nl));
+                skipping = false;
+                start += nl + 1;
+            }
+            consumed += start;
+            if (start > 0) { Buffer.BlockCopy(buffer, start, buffer, 0, have - start); have -= start; }
+        }
+        return consumed;
+    }
+
+    /// <summary>The line fills the buffer: a bigger one, or, past <see cref="MaxLineBytes"/>, its start is dropped and the rest skipped.</summary>
+    private static bool MakeRoom(ref byte[] buffer, ref int have, ref bool skipping, ref long consumed)
+    {
+        if (buffer.Length < MaxLineBytes)
+        {
+            var bigger = ArrayPool<byte>.Shared.Rent(buffer.Length * 2);
+            Buffer.BlockCopy(buffer, 0, bigger, 0, have);
+            ArrayPool<byte>.Shared.Return(buffer);
+            buffer = bigger;
+            return true;
+        }
+        consumed += have;
+        have = 0;
+        skipping = true;
+        return true;
+    }
 
     // ---- Claude Code -------------------------------------------------------------------------
 
     /// <summary>
-    /// The running totals a transcript records for <paramref name="sessionId"/>, in order: one per <c>cost-state</c> record
-    /// (one of another session, as a fork's copy of its parent's, is left out), each at the time of the line before it.
+    /// A Claude Code transcript read line by line: remembers the time of the last dated line and the session's last running
+    /// totals, so it can carry on where it stopped (<see cref="Time"/>, <see cref="Before"/>) when the file has grown.
     /// </summary>
-    public static List<UsageTotals> ReadClaude(IEnumerable<string> lines, string sessionId)
+    /// <param name="forked">The session started from a parent's totals, which its first record already holds.</param>
+    public sealed class ClaudeReader(string sessionId, bool forked, DateTimeOffset? time = null, UsageTotals? before = null)
     {
-        var totals = new List<UsageTotals>();
-        DateTimeOffset? at = null;
-        foreach (string line in lines)
+        public DateTimeOffset? Time { get; private set; } = time;
+        public UsageTotals? Before { get; private set; } = before;
+
+        /// <summary>One line; <paramref name="spent"/> gets what it added, if anything.</summary>
+        public void Line(ReadOnlySpan<byte> line, Action<UsageStep> spent)
         {
-            if (!line.Contains("\"type\":\"cost-state\"", StringComparison.Ordinal)) { at = LineTime(line) ?? at; continue; }
-            if (at is { } time && ParseCostState(line, sessionId, time) is { } t) totals.Add(t);
+            if (line.IndexOf(CostStateMarker) < 0) { Time = LineTime(line) ?? Time; return; }
+            if (Time is not { } at || ParseCostState(line, sessionId, at) is not { } now) return;
+            var step = Step(Before ?? (forked ? now : UsageTotals.Zero(at)), now);
+            Before = now;
+            if (step is not null) spent(step);
         }
-        return totals;
+
+        /// <summary>The first <c>"timestamp":"…"</c> of a line, which is the record's own for the lines this reads.</summary>
+        private static DateTimeOffset? LineTime(ReadOnlySpan<byte> line)
+        {
+            int i = line.IndexOf(TimestampKey);
+            if (i < 0) return null;
+            var rest = line[(i + TimestampKey.Length)..];
+            int end = rest.IndexOf((byte)'"');
+            return end > 0 ? ParseTime(rest[..end]) : null;
+        }
+
+
+        private static UsageTotals? ParseCostState(ReadOnlySpan<byte> line, string sessionId, DateTimeOffset at)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(line.ToArray());
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object || Text(root, "type") != "cost-state" || Text(root, "sessionId") != sessionId
+                    || Number(root, "totalCostUSD") is not { } cost || cost < 0) return null;
+                var models = new Dictionary<string, double>(StringComparer.Ordinal);
+                if (root.TryGetProperty("modelUsage", out var usage) && usage.ValueKind == JsonValueKind.Object)
+                    foreach (var m in usage.EnumerateObject())
+                        if (m.Value.ValueKind == JsonValueKind.Object && Number(m.Value, "costUSD") is { } c and > 0)
+                            models[AgentCostLedger.ModelKey(AgentSessionFiles.ClaudeAgent, m.Name)] = c;
+                return new UsageTotals(at, cost, (long)(Number(root, "totalDuration") ?? 0), (long)(Number(root, "totalAPIDuration") ?? 0), models);
+            }
+            catch (JsonException) { return null; }
+        }
     }
 
-    /// <summary>The first <c>"timestamp":"…"</c> of a line, which is the record's own for the lines this reads.</summary>
-    private static DateTimeOffset? LineTime(string line)
+    /// <summary>An ISO 8601 time as agents write it: <c>2026-11-29T15:55:50.643Z</c> (any number of fraction digits, or an offset); null for anything else.</summary>
+    public static DateTimeOffset? ParseTime(ReadOnlySpan<byte> s)
     {
-        const string Key = "\"timestamp\":\"";
-        int i = line.IndexOf(Key, StringComparison.Ordinal);
-        if (i < 0) return null;
-        int start = i + Key.Length, end = line.IndexOf('"', start);
-        return end > start && DateTimeOffset.TryParse(line.AsSpan(start, end - start), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t) ? t : null;
+        if (s.Length < 20 || s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':') return null;
+        if (Digits(s, 0, 4) is not { } year || Digits(s, 5, 2) is not { } month || Digits(s, 8, 2) is not { } day
+            || Digits(s, 11, 2) is not { } hour || Digits(s, 14, 2) is not { } minute || Digits(s, 17, 2) is not { } second) return null;
+        int i = 19;
+        long ticks = s[i] == '.' ? Fraction(s, ref i) : 0;
+        if (i >= s.Length || !Zone(s[i..], out var offset)) return null;
+        try { return new DateTimeOffset(year, month, day, hour, minute, second, offset).AddTicks(ticks); }
+        catch (ArgumentOutOfRangeException) { return null; }
     }
 
-    private static UsageTotals? ParseCostState(string line, string sessionId, DateTimeOffset at)
+    /// <summary>The ticks of the fraction digits that start at <paramref name="i"/> (a dot), which moves past them.</summary>
+    private static long Fraction(ReadOnlySpan<byte> s, ref int i)
     {
-        try
+        long ticks = 0;
+        int digits = 0;
+        for (i++; i < s.Length && s[i] is >= (byte)'0' and <= (byte)'9'; i++, digits++)
+            if (digits < 7) ticks = ticks * 10 + (s[i] - '0');
+        for (; digits < 7; digits++) ticks *= 10;
+        return ticks;
+    }
+
+    private static int? Digits(ReadOnlySpan<byte> s, int start, int count)
+    {
+        int n = 0;
+        for (int i = start; i < start + count; i++)
         {
-            using var doc = JsonDocument.Parse(line);
-            var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || Text(root, "sessionId") != sessionId || Number(root, "totalCostUSD") is not { } cost || cost < 0) return null;
-            var models = new Dictionary<string, double>(StringComparer.Ordinal);
-            if (root.TryGetProperty("modelUsage", out var usage) && usage.ValueKind == JsonValueKind.Object)
-                foreach (var m in usage.EnumerateObject())
-                    if (m.Value.ValueKind == JsonValueKind.Object && Number(m.Value, "costUSD") is { } c and > 0)
-                        models[AgentCostLedger.ModelKey(AgentSessionFiles.ClaudeAgent, m.Name)] = c;
-            return new UsageTotals(at, cost, (long)(Number(root, "totalDuration") ?? 0), (long)(Number(root, "totalAPIDuration") ?? 0), models);
+            if (s[i] is < (byte)'0' or > (byte)'9') return null;
+            n = n * 10 + (s[i] - '0');
         }
-        catch (JsonException) { return null; }
+        return n;
+    }
+
+    /// <summary>"Z" or "+hh:mm" / "-hh:mm" (the whole of what is left).</summary>
+    private static bool Zone(ReadOnlySpan<byte> s, out TimeSpan offset)
+    {
+        offset = TimeSpan.Zero;
+        if (s is [(byte)'Z']) return true;
+        if (s.Length != 6 || s[0] is not ((byte)'+' or (byte)'-') || s[3] != ':' || Digits(s, 1, 2) is not { } h || Digits(s, 4, 2) is not { } m) return false;
+        offset = new TimeSpan(h, m, 0) * (s[0] == '-' ? -1 : 1);
+        return true;
     }
 
     /// <summary>
-    /// What a session spent between its running totals. <paramref name="forked"/>: it started from a parent's totals, which
-    /// its first record already holds. A total that went down by less than nine tenths is an older one restored: nothing new.
+    /// What a session spent between two running totals, or null for nothing. A total that fell to under a tenth started
+    /// again, so all of it is new; one that went down by less is an older total restored: nothing new.
     /// </summary>
-    public static List<UsageStep> StepsOf(IReadOnlyList<UsageTotals> totals, bool forked)
+    public static UsageStep? Step(UsageTotals before, UsageTotals now)
     {
-        var steps = new List<UsageStep>();
-        if (totals.Count == 0) return steps;
-        var before = forked ? totals[0] : new UsageTotals(totals[0].At, 0, 0, 0, new Dictionary<string, double>());
-        foreach (var now in totals)
-        {
-            bool restart = now.CostUsd < before.CostUsd && now.CostUsd < before.CostUsd * RestartBelow;
-            var from = restart ? new UsageTotals(now.At, 0, 0, 0, new Dictionary<string, double>()) : before;
-            double cost = Math.Max(0, now.CostUsd - from.CostUsd);
-            long duration = Math.Max(0, now.DurationMs - from.DurationMs), api = Math.Max(0, now.ApiDurationMs - from.ApiDurationMs);
-            if (cost > 0 || duration > 0 || api > 0) steps.Add(new UsageStep(now.At, cost, duration, api, ModelSteps(now, from, cost)));
-            before = now;
-        }
-        return steps;
+        bool restart = now.CostUsd < before.CostUsd && now.CostUsd < before.CostUsd * RestartBelow;
+        var from = restart ? UsageTotals.Zero(now.At) : before;
+        double cost = Math.Max(0, now.CostUsd - from.CostUsd);
+        long duration = Math.Max(0, now.DurationMs - from.DurationMs), api = Math.Max(0, now.ApiDurationMs - from.ApiDurationMs);
+        return cost > 0 || duration > 0 || api > 0 ? new UsageStep(now.At, cost, duration, api, ModelSteps(now, from, cost)) : null;
     }
 
     /// <summary>What each model grew by, scaled to add up to <paramref name="cost"/> (none when they grew by nothing).</summary>
@@ -107,168 +224,35 @@ internal static class UsageRebuild
 
     // ---- GitHub Copilot CLI ------------------------------------------------------------------
 
-    /// <summary>The model calls of a Copilot CLI events file, each a step at its time; the models' names go to <paramref name="names"/>.</summary>
-    public static List<UsageStep> ReadCopilot(IEnumerable<string> lines, IDictionary<string, string> names)
+    /// <summary>A Copilot CLI events line: the model call it records as a step, or null; the model's name goes to <paramref name="names"/>.</summary>
+    public static UsageStep? CopilotLine(ReadOnlySpan<byte> line, IDictionary<string, string> names)
     {
-        var steps = new List<UsageStep>();
-        foreach (string line in lines)
-            if (line.Contains("\"session.usage_record\"", StringComparison.Ordinal) && ParseCall(line, names) is { } step) steps.Add(step);
-        return steps;
-    }
-
-    private static UsageStep? ParseCall(string line, IDictionary<string, string> names)
-    {
+        if (line.IndexOf(UsageRecordMarker) < 0) return null;
         try
         {
-            using var doc = JsonDocument.Parse(line);
+            using var doc = JsonDocument.Parse(line.ToArray());
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object || Text(root, "type") != "session.usage_record" || Text(root, "timestamp") is not { } stamp
-                || !DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)
+                || !DateTimeOffset.TryParse(stamp, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var at)
                 || !root.TryGetProperty("data", out var data) || !data.TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object) return null;
-            double cost = Math.Max(0, Number(usage.TryGetProperty("copilotUsage", out var cu) && cu.ValueKind == JsonValueKind.Object ? cu : default, "totalNanoAiu") ?? 0)
-                / NanoAiuPerCredit * UsdPerCredit;
-            long api = (long)Math.Max(0, Number(usage, "duration") ?? 0);
-            string? model = Text(usage, "model");
-            var models = new Dictionary<string, double>(StringComparer.Ordinal);
-            if (model is { Length: > 0 })
-            {
-                string key = AgentCostLedger.ModelKey(AgentSessionFiles.CopilotAgent, model);
-                if (cost > 0) models[key] = cost;
-                if (Text(usage, "modelDisplayName") is { Length: > 0 } display) names[key] = display;
-            }
-            return new UsageStep(at, cost, 0, api, models);
+            return CopilotCall(usage, at, names);
         }
         catch (JsonException) { return null; }
     }
 
-    // ---- Days --------------------------------------------------------------------------------
-
-    /// <summary>The days steps add up to; what the ledger keeps for each.</summary>
-    public sealed class Days(TimeZoneInfo zone)
+    private static UsageStep CopilotCall(JsonElement usage, DateTimeOffset at, IDictionary<string, string> names)
     {
-        private readonly SortedDictionary<string, AgentCostDay> _days = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, HashSet<string>> _sessions = new(StringComparer.Ordinal);
-
-        /// <summary>The models' names, as their agent shows them.</summary>
-        public Dictionary<string, string> Names { get; } = new(StringComparer.Ordinal);
-
-        /// <summary>Adds a session's steps that fall on a day from <paramref name="first"/> on, on that day in local time.</summary>
-        public void Add(string sessionId, IEnumerable<UsageStep> steps, DateOnly first)
+        var billed = usage.TryGetProperty("copilotUsage", out var cu) && cu.ValueKind == JsonValueKind.Object ? cu : default;
+        double cost = Math.Max(0, Number(billed, "totalNanoAiu") ?? 0) / NanoAiuPerCredit * UsdPerCredit;
+        long api = (long)Math.Max(0, Number(usage, "duration") ?? 0);
+        var models = new Dictionary<string, double>(StringComparer.Ordinal);
+        if (Text(usage, "model") is { Length: > 0 } model)
         {
-            foreach (var step in steps)
-            {
-                var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(step.At, zone).DateTime);
-                if (date < first) continue;
-                string key = AgentCostLedger.DayKey(date);
-                if (!_days.TryGetValue(key, out var day)) _days[key] = day = new AgentCostDay { Day = key };
-                day.CostUsd += step.CostUsd;
-                day.DurationMs += step.DurationMs;
-                day.ApiDurationMs += step.ApiDurationMs;
-                AddModels(day, step.Models);
-                if (step.CostUsd > 0 && AgentSessions(key).Add(sessionId)) day.Sessions++;
-            }
+            string key = AgentCostLedger.ModelKey(AgentSessionFiles.CopilotAgent, model);
+            if (cost > 0) models[key] = cost;
+            if (Text(usage, "modelDisplayName") is { Length: > 0 } display) names[key] = display;
         }
-
-        /// <summary>A session the ledger counted on a day that no transcript has any more: its last running total, on that day.</summary>
-        public void AddCounted(AgentCostSession session)
-        {
-            if (session.Day is not { } key) return;
-            if (!_days.TryGetValue(key, out var day)) _days[key] = day = new AgentCostDay { Day = key };
-            day.CostUsd += session.CostUsd;
-            day.DurationMs += session.DurationMs;
-            day.ApiDurationMs += session.ApiDurationMs;
-            if (session.CostUsd > 0 && AgentSessions(key).Add(session.Id)) day.Sessions++;
-        }
-
-        public IReadOnlyList<AgentCostDay> Result() => [.. _days.Values];
-
-        private HashSet<string> AgentSessions(string key)
-        {
-            if (!_sessions.TryGetValue(key, out var set)) _sessions[key] = set = new HashSet<string>(StringComparer.Ordinal);
-            return set;
-        }
-
-        private static void AddModels(AgentCostDay day, IReadOnlyDictionary<string, double> models)
-        {
-            if (models.Count == 0) return;
-            day.Models ??= new Dictionary<string, AgentCostModel>(StringComparer.Ordinal);
-            foreach (var (id, cost) in models)
-            {
-                if (!day.Models.TryGetValue(id, out var m)) day.Models[id] = m = new AgentCostModel();
-                m.CostUsd += cost;
-            }
-        }
-    }
-
-    // ---- Files -------------------------------------------------------------------------------
-
-    /// <summary>What was found on disk.</summary>
-    /// <param name="Known">The ids of the sessions a transcript or events file has anything for.</param>
-    /// <param name="CoveredFrom">The day of the oldest file: before it, files may have been cleaned up, and there is nothing to go by.</param>
-    public sealed record Scan(HashSet<string> Known, DateOnly? CoveredFrom, int ClaudeSessions, int CopilotSessions);
-
-    /// <summary>
-    /// Reads every session file modified since <paramref name="first"/> (less a day) into <paramref name="days"/>. Claude
-    /// Code's top-level <c>projects/*/*.jsonl</c> (a subagent's own files are in its parent's folder, and its cost is in
-    /// the parent's totals) and Copilot CLI's <c>session-state/*/events.jsonl</c>.
-    /// </summary>
-    public static Scan ReadFiles(string claudeHome, string copilotHome, DateOnly first, Days days, TimeZoneInfo zone)
-    {
-        var known = new HashSet<string>(StringComparer.Ordinal);
-        var oldest = new Oldest();
-        var since = first.ToDateTime(TimeOnly.MinValue).AddDays(-1);
-        int claude = 0, copilot = 0;
-        foreach (var (path, id) in Recent(Path.Combine(claudeHome, "projects"), "*.jsonl", p => Path.GetFileNameWithoutExtension(p), since, oldest))
-            if (ReadClaudeFile(path, id, first, days) && known.Add(id)) claude++;
-        foreach (var (path, id) in Recent(Path.Combine(copilotHome, "session-state"), "events.jsonl", p => Path.GetFileName(Path.GetDirectoryName(p)) ?? "", since, oldest))
-        {
-            var steps = ReadCopilot(Lines(path), days.Names);
-            if (steps.Count == 0) continue;
-            days.Add(id, steps, first);
-            if (known.Add(id)) copilot++;
-        }
-        var covered = oldest.At == DateTime.MaxValue ? (DateOnly?)null : DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(new DateTimeOffset(oldest.At), zone).DateTime);
-        return new Scan(known, covered, claude, copilot);
-    }
-
-    private sealed class Oldest { public DateTime At = DateTime.MaxValue; }
-
-    /// <summary>The session files under <paramref name="root"/> (one folder down) written since <paramref name="since"/> that are named for a session; the oldest file's time of all goes to <paramref name="oldest"/>.</summary>
-    private static List<(string Path, string Id)> Recent(string root, string files, Func<string, string> idOf, DateTime since, Oldest oldest)
-    {
-        var found = new List<(string, string)>();
-        foreach (string path in Files(root, "*", files))
-        {
-            var written = File.GetLastWriteTime(path);
-            if (written < oldest.At) oldest.At = written;
-            string id = idOf(path);
-            if (written >= since && AgentResume.IsSessionId(id)) found.Add((path, id));
-        }
-        return found;
-    }
-
-    private static bool ReadClaudeFile(string path, string id, DateOnly first, Days days)
-    {
-        var totals = ReadClaude(Lines(path), id);
-        if (totals.Count == 0) return false;
-        days.Add(id, StepsOf(totals, forked: Cli.TranscriptFork.ParentOf(path, id) is not null), first);
-        return true;
-    }
-
-    private static IEnumerable<string> Files(string root, string folders, string files)
-    {
-        try
-        {
-            return Directory.Exists(root) ? Directory.EnumerateDirectories(root, folders).SelectMany(d => Directory.EnumerateFiles(d, files)).ToList() : [];
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
-    }
-
-    private static IEnumerable<string> Lines(string path)
-    {
-        using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var r = new StreamReader(f);
-        while (r.ReadLine() is { } line) yield return line;
+        return new UsageStep(at, cost, 0, api, models);
     }
 
     // ---- Reading values ----------------------------------------------------------------------

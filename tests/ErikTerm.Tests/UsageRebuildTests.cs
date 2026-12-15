@@ -30,6 +30,14 @@ public class UsageRebuildTests
 
     // ---- Claude Code transcripts ----------------------------------------------------------------
 
+    private static List<UsageStep> Read(string session, bool forked, params string[] lines)
+    {
+        var steps = new List<UsageStep>();
+        var reader = new UsageRebuild.ClaudeReader(session, forked);
+        foreach (string line in lines) reader.Line(System.Text.Encoding.UTF8.GetBytes(line), steps.Add);
+        return steps;
+    }
+
     [Test]
     public async Task A_cost_record_is_at_the_time_of_the_line_before_it_and_only_this_sessions_count()
     {
@@ -41,29 +49,29 @@ public class UsageRebuildTests
         ];
 
         // Act
-        var totals = UsageRebuild.ReadClaude(lines, Me);
+        var steps = Read(Me, false, lines);
 
         // Assert
-        await Assert.That(totals.Select(t => t.CostUsd).ToArray()).IsEquivalentTo(new[] { 5.0, 8.0 });
-        await Assert.That(totals[1].At).IsEqualTo(DateTimeOffset.Parse("2026-12-14T09:30:00Z"));
+        await Assert.That(steps.Select(t => t.CostUsd).ToArray()).IsEquivalentTo(new[] { 5.0, 3.0 });
+        await Assert.That(steps[1].At).IsEqualTo(DateTimeOffset.Parse("2026-12-14T09:30:00Z"));
     }
 
     [Test]
     public async Task A_cost_record_before_any_dated_line_is_skipped()
     {
         // Act
-        var totals = UsageRebuild.ReadClaude([CostState(Me, 5), "{broken", Message("2026-12-14T08:00:00Z"), CostState(Me, 6)], Me);
+        var steps = Read(Me, false, CostState(Me, 5), "{broken", Message("2026-12-14T08:00:00Z"), CostState(Me, 6));
 
         // Assert
-        await Assert.That(totals.Count).IsEqualTo(1);
-        await Assert.That(totals[0].CostUsd).IsEqualTo(6.0);
+        await Assert.That(steps.Count).IsEqualTo(1);
+        await Assert.That(steps[0].CostUsd).IsEqualTo(6.0);
     }
 
     [Test]
     public async Task What_a_session_spent_is_what_its_running_total_grew_by()
     {
         // Act
-        var steps = UsageRebuild.StepsOf([Totals("2026-12-13T10:00Z", 5, 1000), Totals("2026-12-14T10:00Z", 8, 3000)], forked: false);
+        var steps = Read(Me, false, Message("2026-12-13T10:00:00Z"), CostState(Me, 5, 1000), Message("2026-12-14T10:00:00Z"), CostState(Me, 8, 3000));
 
         // Assert
         await Assert.That(steps.Select(s => s.CostUsd).ToArray()).IsEquivalentTo(new[] { 5.0, 3.0 });
@@ -74,7 +82,7 @@ public class UsageRebuildTests
     public async Task A_fork_does_not_count_what_it_carried_over_from_its_parent()
     {
         // Act
-        var steps = UsageRebuild.StepsOf([Totals("2026-12-14T10:00Z", 1900), Totals("2026-12-14T11:00Z", 1905)], forked: true);
+        var steps = Read(Me, true, Message("2026-12-14T10:00:00Z"), CostState(Me, 1900), Message("2026-12-14T11:00:00Z"), CostState(Me, 1905));
 
         // Assert
         await Assert.That(steps.Sum(s => s.CostUsd)).IsEqualTo(5.0);
@@ -84,9 +92,8 @@ public class UsageRebuildTests
     public async Task A_total_that_fell_to_near_zero_started_again_and_one_that_went_back_a_little_adds_nothing()
     {
         // Act
-        var steps = UsageRebuild.StepsOf(
-            [Totals("2026-12-14T10:00Z", 100), Totals("2026-12-14T11:00Z", 90), Totals("2026-12-14T12:00Z", 95), Totals("2026-12-14T13:00Z", 4), Totals("2026-12-14T14:00Z", 6)],
-            forked: false);
+        var steps = Read(Me, false,
+            Message("2026-12-14T10:00:00Z"), CostState(Me, 100), CostState(Me, 90), CostState(Me, 95), CostState(Me, 4), CostState(Me, 6));
 
         // Assert (100, nothing for 90, 5 for 95, the whole 4 again, then 2)
         await Assert.That(steps.Select(s => s.CostUsd).ToArray()).IsEquivalentTo(new[] { 100.0, 5.0, 4.0, 2.0 });
@@ -95,11 +102,8 @@ public class UsageRebuildTests
     [Test]
     public async Task The_models_of_a_step_add_up_to_its_cost()
     {
-        // Arrange
-        var totals = UsageRebuild.ReadClaude([Message("2026-12-14T08:00:00Z"), CostState(Me, 10, opus: 9, haiku: 1), Message("2026-12-14T09:00:00Z"), CostState(Me, 14, opus: 11, haiku: 2)], Me);
-
         // Act
-        var steps = UsageRebuild.StepsOf(totals, forked: false);
+        var steps = Read(Me, false, Message("2026-12-14T08:00:00Z"), CostState(Me, 10, opus: 9, haiku: 1), Message("2026-12-14T09:00:00Z"), CostState(Me, 14, opus: 11, haiku: 2));
 
         // Assert (4 more: opus grew by 2 and haiku by 1, so 8/3 and 4/3)
         await Assert.That(steps[1].Models["claude-code/claude-opus-5-5"]).IsEqualTo(8.0 / 3, new Tolerance());
@@ -135,36 +139,32 @@ public class UsageRebuildTests
         var names = new Dictionary<string, string>();
 
         // Act
-        var steps = UsageRebuild.ReadCopilot(["{\"type\":\"session.start\"}", Call("2026-12-14T10:00:00Z", "gpt-5.4", 2e9, 1500)], names);
+        var other = UsageRebuild.CopilotLine(System.Text.Encoding.UTF8.GetBytes("{\"type\":\"session.start\"}"), names);
+        var step = UsageRebuild.CopilotLine(System.Text.Encoding.UTF8.GetBytes(Call("2026-12-14T10:00:00Z", "gpt-5.4", 2e9, 1500)), names);
 
         // Assert
-        await Assert.That(steps.Count).IsEqualTo(1);
-        await Assert.That(steps[0].CostUsd).IsEqualTo(0.02, new Tolerance());
-        await Assert.That(steps[0].ApiDurationMs).IsEqualTo(1500L);
-        await Assert.That(steps[0].Models.ContainsKey("copilot-cli/gpt-5.4")).IsTrue();
+        await Assert.That(other).IsNull();
+        await Assert.That(step!.CostUsd).IsEqualTo(0.02, new Tolerance());
+        await Assert.That(step.ApiDurationMs).IsEqualTo(1500L);
+        await Assert.That(step.Models.ContainsKey("copilot-cli/gpt-5.4")).IsTrue();
         await Assert.That(names["copilot-cli/gpt-5.4"]).IsEqualTo("GPT-5.4");
     }
 
-    // ---- Days -----------------------------------------------------------------------------------
-
     [Test]
-    public async Task A_step_is_on_the_day_it_was_in_local_time_and_a_session_counts_once_a_day()
+    public async Task Lines_are_read_whole_and_one_still_being_written_is_left_for_next_time()
     {
-        // Arrange: UTC+2, so 23:30 UTC on the 13th is half past one on the 14th.
-        var zone = TimeZoneInfo.CreateCustomTimeZone("t", TimeSpan.FromHours(2), "t", "t");
-        var days = new UsageRebuild.Days(zone);
-        var empty = new Dictionary<string, double>();
+        // Arrange
+        string path = Path.Combine(TempDir(), "f.jsonl");
+        string big = new('x', 3 * 1024 * 1024); // longer than the first buffer
+        await File.WriteAllTextAsync(path, "one\n" + big + "\nthree\nhalf a li");
+        var lines = new List<string>();
 
         // Act
-        days.Add(Me, [new UsageStep(DateTimeOffset.Parse("2026-12-13T23:30:00Z"), 3, 10, 5, empty), new UsageStep(DateTimeOffset.Parse("2026-12-14T08:00:00Z"), 2, 0, 0, empty),
-            new UsageStep(DateTimeOffset.Parse("2026-12-12T08:00:00Z"), 99, 0, 0, empty)], new DateOnly(2026, 12, 13));
+        long end = UsageRebuild.ReadLines(path, 0, l => lines.Add(l.Length > 10 ? "big" : System.Text.Encoding.UTF8.GetString(l)), out long length);
 
         // Assert
-        var day = days.Result().Single();
-        await Assert.That(day.Day).IsEqualTo("2026-12-14");
-        await Assert.That(day.CostUsd).IsEqualTo(5.0);
-        await Assert.That(day.Sessions).IsEqualTo(1);
-        await Assert.That(day.DurationMs).IsEqualTo(10L);
+        await Assert.That(lines).IsEquivalentTo(new[] { "one", "big", "three" });
+        await Assert.That(end).IsEqualTo(length - "half a li".Length);
     }
 
     // ---- The ledger -----------------------------------------------------------------------------
@@ -225,7 +225,7 @@ public class UsageRebuildTests
 
     // ---- erikterm cli rebuild-usage -------------------------------------------------------------
 
-    private sealed record Machine(string Dir, UsageRebuildCli.UsagePaths Paths);
+    private sealed record Machine(string Dir, UsagePaths Paths);
 
     /// <summary>A Claude transcript over two days, an older one, a Copilot log, and a saved ledger that counted too much.</summary>
     private static Machine ArrangeMachine()
@@ -245,7 +245,7 @@ public class UsageRebuildTests
         File.WriteAllLines(events, [Call("2026-12-14T09:00:00Z", "gpt-5.4", 3e9)]);
         File.SetLastWriteTime(events, new DateTime(2026, 12, 14, 9, 0, 0));
         string ledger = LedgerFile(dir, ("2026-12-01", 10), ("2026-12-13", 500), ("2026-12-14", 700));
-        return new Machine(dir, new UsageRebuildCli.UsagePaths(ledger, Path.Combine(dir, "claude"), Path.Combine(dir, "copilot")));
+        return new Machine(dir, new UsagePaths(ledger, Path.Combine(dir, "agent-usage-index.json"), Path.Combine(dir, "claude"), Path.Combine(dir, "copilot")));
     }
 
     private static (int Exit, string Output) Rebuild(Machine m, params string[] args)
@@ -337,7 +337,7 @@ public class UsageRebuildTests
         // Arrange
         string dir = TempDir();
         string ledger = LedgerFile(dir, ("2026-12-14", 700));
-        var m = new Machine(dir, new UsageRebuildCli.UsagePaths(ledger, Path.Combine(dir, "none"), Path.Combine(dir, "none2")));
+        var m = new Machine(dir, new UsagePaths(ledger, Path.Combine(dir, "agent-usage-index.json"), Path.Combine(dir, "none"), Path.Combine(dir, "none2")));
 
         // Act
         var (exit, output) = Rebuild(m, "--apply");

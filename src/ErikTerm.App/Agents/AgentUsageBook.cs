@@ -19,6 +19,37 @@ internal sealed class AgentUsageBook(string? path)
     public AgentCostLedger Ledger => _ledger ??= path is null ? new AgentCostLedger() : AgentCostLedger.Load(path);
     public UsageLimitWatch Limits { get; } = new();
 
+    /// <summary>
+    /// What the session files of the agents say (Agents/UsageIndexService.cs); null for none (a test's, or no files to go by).
+    /// The panel shows the days from them where they hold everything, and the ledger's for the rest.
+    /// </summary>
+    public UsageIndexService? Index { get; init; }
+
+    private AgentCostLedger? _shown;
+    private (long Index, long Ledger, int Sessions, DateOnly Today) _shownFor;
+
+    /// <summary>
+    /// The ledger the Agent Usage panel reads: its days, but those the session files hold everything for from the files
+    /// (<see cref="UsageSnapshot.Rebuilt"/>); the ledger itself while the files haven't been read yet. Made again when
+    /// either changed.
+    /// </summary>
+    public AgentCostLedger Shown(DateOnly today)
+    {
+        var ledger = Ledger;
+        if (Index?.Snapshot is not { } snapshot) return ledger;
+        var key = (snapshot.Version, ledger.ChangedAt, ledger.SessionCount, today);
+        if (_shown is not null && _shownFor == key) return _shown;
+        var (from, days) = snapshot.Rebuilt(ledger, today.AddDays(1 - AgentCostLedger.KeepDays), today);
+        _shownFor = key;
+        return _shown = ledger.WithDays(from, today, days, snapshot.Names);
+    }
+
+    /// <summary>The panel is open: the session files are being read again, in the background.</summary>
+    public bool Updating => Index?.Updating == true;
+
+    /// <summary>Starts reading what the session files added, unless that was done a moment ago.</summary>
+    public void RefreshIndex(DateOnly today) => Index?.Start(today, out _);
+
     /// <summary>Today in local time (a test sets it).</summary>
     public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.Now;
 

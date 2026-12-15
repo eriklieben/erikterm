@@ -26,39 +26,30 @@ internal static class UsageRebuildCli
             return CliExit.Failed;
         }
         var first = today.AddDays(1 - inv.Days);
-        var days = new UsageRebuild.Days(zone);
-        var scan = UsageRebuild.ReadFiles(paths.ClaudeHome, paths.CopilotHome, first, days, zone);
-        if (scan.CoveredFrom is not { } covered)
+        var snapshot = new UsageIndexService(paths, zone).Refresh(today, first);
+        if (snapshot.CoveredFrom is null)
         {
             stdout.WriteLine($"No Claude Code transcripts in {paths.ClaudeHome} or Copilot CLI logs in {paths.CopilotHome}: nothing to rebuild from.");
             return CliExit.Failed;
         }
-        var from = covered > first ? covered : first;
-        foreach (var s in ledger.SessionsNotIn(scan.Known, from, today)) days.AddCounted(s);
-        var rebuilt = days.Result().Where(d => string.CompareOrdinal(d.Day, AgentCostLedger.DayKey(from)) >= 0).ToList();
+        var (from, rebuilt) = snapshot.Rebuilt(ledger, first, today);
 
-        Report(stdout, ledger, rebuilt, scan, from, today);
+        Report(stdout, ledger, rebuilt, snapshot.Known.Count, from, today);
         if (!inv.Apply)
         {
             stdout.WriteLine("Nothing was changed. Run again with --apply to replace these days (a copy of the file is kept).");
             return CliExit.Ok;
         }
         string backup = Backup(paths.Ledger, clock);
-        ledger.ReplaceDays(from, today, rebuilt, days.Names);
+        ledger.ReplaceDays(from, today, rebuilt, snapshot.Names);
         ledger.Write(paths.Ledger, today, clock.ToUnixTimeMilliseconds());
         stdout.WriteLine(backup.Length > 0 ? $"Replaced. The file as it was is kept as {backup}." : "Replaced.");
         return CliExit.Ok;
     }
 
-    /// <summary>Where the files are.</summary>
-    public sealed record UsagePaths(string Ledger, string ClaudeHome, string CopilotHome)
+    private static void Report(TextWriter w, AgentCostLedger ledger, List<AgentCostDay> rebuilt, int sessions, DateOnly from, DateOnly today)
     {
-        public static UsagePaths ThisMachine() => new(AgentCostLedger.DefaultPath(), AgentSessionFiles.ClaudeHome(), AgentSessionFiles.CopilotHome());
-    }
-
-    private static void Report(TextWriter w, AgentCostLedger ledger, List<AgentCostDay> rebuilt, UsageRebuild.Scan scan, DateOnly from, DateOnly today)
-    {
-        w.WriteLine($"{scan.ClaudeSessions} Claude Code and {scan.CopilotSessions} Copilot CLI sessions read, {AgentCostLedger.DayKey(from)} to {AgentCostLedger.DayKey(today)}.");
+        w.WriteLine($"{sessions} sessions in the agents' files, {AgentCostLedger.DayKey(from)} to {AgentCostLedger.DayKey(today)}.");
         w.WriteLine($"{"day",-11} {"saved",11} {"rebuilt",11} {"sessions",9}");
         double saved = 0, now = 0;
         for (var day = from; day <= today; day = day.AddDays(1))

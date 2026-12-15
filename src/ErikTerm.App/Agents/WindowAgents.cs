@@ -123,7 +123,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         {
             _overlayRefreshAt = now + 500;
             if (_overlay.IsOpen) _overlay.Refresh();
-            if (_usage.IsOpen) _usage.Show(UsageView());
+            if (_usage.IsOpen) ShowUsage();
         }
     }
 
@@ -901,9 +901,29 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         if (_usage.IsOpen) { _usage.Close(now); return; }
         window.CloseOverlaysForAgents(now);
         _overlay.Close(now);
+        process.Usage.RefreshIndex(DateOnly.FromDateTime(process.Usage.Clock().DateTime));
         _usage.Open(window.Theme, UsageView(), now);
         _overlayRefreshAt = now + 500;
     }
+
+    /// <summary>
+    /// New numbers for the open Agent Usage panel (about twice a second): the session files are read again now and then, and
+    /// a redraw follows when what they hold changed or while it is being read ("updating" has moving dots).
+    /// </summary>
+    private void ShowUsage()
+    {
+        var book = process.Usage;
+        bool updating = book.Updating;
+        book.RefreshIndex(DateOnly.FromDateTime(book.Clock().DateTime));
+        _usage.Show(UsageView());
+        if (updating || book.Updating || book.Index?.Snapshot?.Version != _usageSeen)
+        {
+            _usageSeen = book.Index?.Snapshot?.Version;
+            window.Redraw();
+        }
+    }
+
+    private long? _usageSeen;
 
     /// <summary>Hook from Execute: AgentSessions. Its own key closes it again.</summary>
     public void OpenSessions()
@@ -933,11 +953,12 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         var at = book.Clock();
         var today = DateOnly.FromDateTime(at.DateTime);
         var agents = process.AgentRows().Select(r => new AgentUsageLine(r.Title, r.Where, r.Usage)).ToList();
-        double[] Ending(int count) => [.. Enumerable.Range(1 - count, count).Select(i => book.Ledger.Day(today.AddDays(i)).CostUsd)];
+        var ledger = book.Shown(today); // from the agents' session files where they hold everything (Agents/UsageIndexService.cs)
+        double[] Ending(int count) => [.. Enumerable.Range(1 - count, count).Select(i => ledger.Day(today.AddDays(i)).CostUsd)];
         var days = Ending(7);
-        return new AgentUsageView(agents, book.Ledger.Day(today), book.Ledger.LastDays(today, 7), days, today,
-            book.Limits.Current(at.ToUnixTimeSeconds()), at, book.Ledger.MonthToDate(today), book.Ledger.LastMonth(today),
-            ModelLines(book.Ledger, today), Ending(today.Day));
+        return new AgentUsageView(agents, ledger.Day(today), ledger.LastDays(today, 7), days, today,
+            book.Limits.Current(at.ToUnixTimeSeconds()), at, ledger.MonthToDate(today), ledger.LastMonth(today),
+            ModelLines(ledger, today), Ending(today.Day)) { Updating = book.Updating };
     }
 
     /// <summary>Each agent's models recorded this month: what each cost today, in the last 7 days and this month.</summary>
