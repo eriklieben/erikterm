@@ -762,6 +762,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     void IAgentProcess<Pane>.DrainAgentFocusRequests() => _panes.DrainFocusRequests();
     List<AgentRow<Pane>> IAgentProcess<Pane>.AgentRows() => _panes.AgentRows();
     List<Automations.AutomationLine> IAgentProcess<Pane>.AutomationLines() => _automations.Lines();
+    List<Automations.AutomationSummary> IAgentProcess<Pane>.AutomationSummaries() => _automations.Summaries(12);
     void IAgentProcess<Pane>.JumpToAgentPane(Pane pane) => _panes.JumpToAgentPane(pane);
     List<AgentPaneRef<Pane>> IAgentProcess<Pane>.CollectAgentPanes() => _panes.CollectAgentPanes();
 

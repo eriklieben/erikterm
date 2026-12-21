@@ -19,6 +19,8 @@ internal sealed class AutomationRun
     [JsonPropertyName("branch")] public string? Branch { get; set; }
     /// <summary>The erikterm process that runs it: another process's run in progress isn't overlapped either.</summary>
     [JsonPropertyName("pid")] public int Pid { get; set; }
+    /// <summary>It waited on you at some point (a question, a permission), for the run squares in Agent Usage.</summary>
+    [JsonPropertyName("waited")] public bool? Waited { get; set; }
 
     [JsonIgnore] public bool InProgress => State is AutomationRunState.Starting or AutomationRunState.Working or AutomationRunState.Waiting;
 }
@@ -33,6 +35,27 @@ internal sealed class AutomationRecord
     /// <summary>The config's enabled when <see cref="Enabled"/> was set.</summary>
     [JsonPropertyName("enabled_in_config")] public bool? EnabledInConfig { get; set; }
     [JsonPropertyName("last_run")] public AutomationRun? LastRun { get; set; }
+    /// <summary>The runs before <see cref="LastRun"/>, oldest first, at most <see cref="HistoryKept"/> (without their detail and branch).</summary>
+    [JsonPropertyName("history")] public List<AutomationRun>? History { get; set; }
+
+    public const int HistoryKept = 24;
+
+    /// <summary>The runs to show, oldest first: the history and the last run, at most <paramref name="count"/>.</summary>
+    public List<AutomationRun> Recent(int count)
+    {
+        var all = new List<AutomationRun>(History ?? []);
+        if (LastRun is not null) all.Add(LastRun);
+        return all.Count <= count ? all : all.GetRange(all.Count - count, count);
+    }
+
+    /// <summary>Moves <see cref="LastRun"/> into the history, for a new run to take its place.</summary>
+    public void Archive()
+    {
+        if (LastRun is not { } run) return;
+        History ??= [];
+        History.Add(new AutomationRun { Slot = run.Slot, Started = run.Started, State = run.State, CostUsd = run.CostUsd, Waited = run.Waited, Pid = run.Pid });
+        if (History.Count > HistoryKept) History.RemoveRange(0, History.Count - HistoryKept);
+    }
     /// <summary>The last slot that was skipped (the repository was gone, the previous run still going); kept apart so a run in progress stays known.</summary>
     [JsonPropertyName("skipped")] public AutomationRun? Skipped { get; set; }
     /// <summary>The latest slot that passed without a run (erikterm wasn't running, or the computer slept).</summary>

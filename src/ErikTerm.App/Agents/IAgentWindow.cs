@@ -87,6 +87,8 @@ internal interface IAgentProcess<TPane> where TPane : class
     List<AgentRow<TPane>> AgentRows();
     /// <summary>The [[automation]]s for the overview's Automations section (Automations/AutomationRunner.cs).</summary>
     List<Automations.AutomationLine> AutomationLines() => [];
+    /// <summary>The [[automation]]s with their recent runs, for Agent Usage's Automations section.</summary>
+    List<Automations.AutomationSummary> AutomationSummaries() => [];
     /// <summary>Shows the pane in its window and raises that window when it's another one.</summary>
     void JumpToAgentPane(TPane pane);
     /// <summary>Every window's panes, for the send picker.</summary>

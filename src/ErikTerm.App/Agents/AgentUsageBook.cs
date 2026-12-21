@@ -56,13 +56,16 @@ internal sealed class AgentUsageBook(string? path, string? preferencesPath = nul
     /// <summary>Today in local time (a test sets it).</summary>
     public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.Now;
 
-    /// <summary>One status line report, from the pane <paramref name="terminal"/>; returns the limit warnings it set off.</summary>
-    public List<UsageLimitWarning> Report(UsageInfo u, long now, long? terminal = null)
+    /// <summary>
+    /// One status line report, from the pane <paramref name="terminal"/> and a tab <paramref name="automation"/>'s run opened
+    /// (null: none); returns the limit warnings it set off.
+    /// </summary>
+    public List<UsageLimitWarning> Report(UsageInfo u, long now, string? automation = null, long? terminal = null)
     {
         var at = Clock();
         string? profile = AgentProfile.Clean(u.Profile);
         Ledger.Record(u.SessionId, new AgentCostReport(u.CostUsd, u.DurationMs, u.ApiDurationMs, u.ForkedFrom, terminal),
-            DateOnly.FromDateTime(at.DateTime), at.ToUnixTimeMilliseconds(), now, profile);
+            DateOnly.FromDateTime(at.DateTime), at.ToUnixTimeMilliseconds(), now, profile, automation);
         if (u.Limits is not { Count: > 0 } limits) return [];
         return Limits.Update(limits.Where(l => l.Kind.Length > 0).Select(l => new UsageLimit(l.Kind, l.UsedPercent, l.ResetsAt, l.UsedUsd, l.LimitUsd, l.Period, profile)),
             at.ToUnixTimeSeconds());

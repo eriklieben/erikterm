@@ -209,6 +209,20 @@ and lets you give each a name and a colour: type to rename, `←`/`→` to go th
 (named, so they follow the theme), `Delete` to go back to erikterm's own. Changes apply at once and are kept in
 `preferences.json` next to the usage file, not in your config.
 
+**What automations cost.** The agents in tabs a [scheduled run](#scheduled-agent-runs) opened (the ones with the robot)
+report under the automation's name, for as long as that tab lives, so fixing something by hand in it after the run
+counts too. Agent Usage then shows:
+
+- in each day's bar, the automations' part as stripes at the bottom; pointing at a day splits it into *by hand* and
+  *automations*, and each automation;
+- an **Automations** section, most spent this month first: per automation a sparkline of its last 14 days (a day over
+  twice its usual in red) and the last 7 days' cost. Pointing at one shows today, the last 7 days and this month with
+  their runs, last month, the average run and how the last run went.
+
+`c` switches the section to **cards**: per automation its schedule and agent, this month's cost, its last 12 runs as
+squares (green done, yellow it waited on you, red it failed, the agent exited or the tab was closed), runs and average,
+and this month against last. The choice is kept in `preferences.json`. Up to four automations are shown.
+
 When a usage window reaches 80% and again at 95%, erikterm tells you once per window (with several profiles, naming
 the profile): in the [notification bar](notifications.md) (and on the desktop when you are away), and as a toast when
 you're looking at that agent's pane.
@@ -219,7 +233,8 @@ sessions of the focused pane's repository and resumes one in a split or a tab: s
 
 The daily totals are kept in `~/.local/state/erikterm/agent-usage.json` (on Windows `%LOCALAPPDATA%\erikterm`), readable
 only by you, for 13 months (400 days), so last month is always whole. It holds one record per day (with each profile's
-share of it), so it stays small.
+and each automation's share of it), so it stays small. An automation's last 24 runs are kept with it in
+`automations.json`.
 A session's cost is a running total, so erikterm remembers each session's last total for 35 days and adds only what is
 new: a session resumed later, even after erikterm restarted, isn't counted twice. A forked session starts with the
 total of the session it came from, which erikterm doesn't count again (it reads that from the transcript), and a

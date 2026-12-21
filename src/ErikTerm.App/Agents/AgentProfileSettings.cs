@@ -41,7 +41,30 @@ internal sealed class AgentProfileSettings(string? path)
         profiles.Distinct().ToDictionary(Key, Look, StringComparer.Ordinal);
 
     /// <summary>Reads the file again (another window or process may have changed it).</summary>
-    public void Reload() => _map = Read();
+    public void Reload() { _map = Read(); _cards = null; }
+
+    private bool? _cards;
+
+    /// <summary>Agent Usage shows automations as cards with their recent runs, not as a list (its <c>c</c> key; kept in preferences.json).</summary>
+    public bool AutomationCards => _cards ??= path is not null && PreferencesStore.Load(path).AgentUsageAutomationCards == true;
+
+    /// <summary>Sets <see cref="AutomationCards"/> and saves; an error message when it couldn't be saved, else null.</summary>
+    public string? SetAutomationCards(bool cards)
+    {
+        _cards = cards;
+        if (path is null) return null;
+        try
+        {
+            var prefs = PreferencesStore.Load(path);
+            prefs.AgentUsageAutomationCards = cards ? true : null;
+            PreferencesStore.Save(path, prefs);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ex.Message;
+        }
+    }
 
     /// <summary>
     /// Sets a profile's name and colour (blank or null: erikterm's own; a colour that isn't one is dropped) and saves.

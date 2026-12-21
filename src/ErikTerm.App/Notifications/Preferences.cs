@@ -28,6 +28,8 @@ internal sealed class PreferencesFile
     /// Agent Usage shows it with, set in Agent Usage Settings (Agents/AgentProfileSettings.cs).
     /// </summary>
     [JsonPropertyName("agent_profiles")] public Dictionary<string, AgentProfilePreference>? AgentProfiles { get; set; }
+    /// <summary>Agent Usage shows automations as cards with their runs (true) or as a list with a sparkline (null/false); its <c>c</c> key.</summary>
+    [JsonPropertyName("agent_usage_automation_cards")] public bool? AgentUsageAutomationCards { get; set; }
 }
 
 /// <summary>One profile's look in Agent Usage; a null field keeps erikterm's own choice.</summary>

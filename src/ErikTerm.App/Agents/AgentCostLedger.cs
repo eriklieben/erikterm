@@ -44,11 +44,18 @@ internal sealed class AgentCostDay
     /// in a day recorded before profiles were kept: that day has only its total. An older erikterm ignores it.
     /// </summary>
     [JsonPropertyName("profiles")] public Dictionary<string, AgentCostShare>? Profiles { get; set; }
+    /// <summary>
+    /// The day's amounts per [[automation]] (by name), from the agents in tabs a scheduled run opened, with each one's
+    /// sessions that spent that day (its runs). Missing when no automation spent anything; an older erikterm ignores it.
+    /// </summary>
+    [JsonPropertyName("automations")] public Dictionary<string, AgentCostShare>? Automations { get; set; }
 }
 
-/// <summary>One profile's part of a day.</summary>
+/// <summary>One profile's or automation's part of a day.</summary>
 internal sealed class AgentCostShare
 {
+    /// <summary>An automation's sessions that spent something that day (its runs); not kept for profiles.</summary>
+    [JsonPropertyName("sessions"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int Sessions { get; set; }
     [JsonPropertyName("cost_usd")] public double CostUsd { get; set; }
     [JsonPropertyName("api_duration_ms"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public long ApiDurationMs { get; set; }
 }
@@ -71,6 +78,8 @@ internal sealed class AgentCostSession
     [JsonPropertyName("seen")] public long Seen { get; set; }
     /// <summary>The Claude Code profile it last reported from; null: the default one.</summary>
     [JsonPropertyName("profile")] public string? Profile { get; set; }
+    /// <summary>The [[automation]] whose run's tab it reported from; null: none.</summary>
+    [JsonPropertyName("automation")] public string? Automation { get; set; }
 }
 
 internal sealed class AgentCostFile
@@ -88,6 +97,9 @@ internal sealed class AgentCostFile
 [JsonSourceGenerationOptions(WriteIndented = false, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(AgentCostFile))]
 internal sealed partial class AgentCostJsonContext : JsonSerializerContext;
+
+/// <summary>One automation's amounts over some days; Sessions is its runs that spent something (summed per day).</summary>
+internal sealed record AgentAutomationTotals(string Name, AgentCostTotals Totals);
 
 /// <summary>A sum over some days.</summary>
 internal readonly record struct AgentCostTotals(double CostUsd, long DurationMs, long ApiDurationMs, int Sessions);
@@ -144,8 +156,9 @@ internal sealed class AgentCostLedger
     /// A status line report: the session's running cost and durations, from <paramref name="profile"/> (null: the default
     /// one). Null values are left as they were. False when nothing changed (no session id, or the same totals again).
     /// </summary>
-    public bool Record(string? sessionId, AgentCostReport report, DateOnly today, long unixMs, long now, string? profile = null)
+    public bool Record(string? sessionId, AgentCostReport report, DateOnly today, long unixMs, long now, string? profile = null, string? automation = null)
     {
+        automation = CleanAutomation(automation);
         var (costUsd, durationMs, apiDurationMs, forkedFrom, terminal) = report;
         if (!AcceptableId(sessionId)) return false;
         bool known = _sessions.TryGetValue(sessionId!, out var s);
@@ -161,22 +174,33 @@ internal sealed class AgentCostLedger
 #pragma warning restore S1244
         if (spent || delta.DurationMs > 0 || delta.ApiDurationMs > 0)
         {
-            delta.Profiles = new(StringComparer.Ordinal)
-            {
-                [profile ?? ""] = new AgentCostShare { CostUsd = delta.CostUsd, ApiDurationMs = delta.ApiDurationMs },
-            };
             string key = DayKey(today);
             bool newToday = s.Day != key && spent;
+            Share(delta, profile, automation, newToday);
             Add(_days, key, delta, newToday);
             Add(_pending, key, delta, newToday);
             if (newToday) s.Day = key;
         }
-        changed |= known && !string.Equals(s.Profile, profile, StringComparison.Ordinal);
-        (s.CostUsd, s.DurationMs, s.ApiDurationMs, s.Seen, s.Profile) = (cost, duration, api, unixMs, profile);
+        changed |= known && (!string.Equals(s.Profile, profile, StringComparison.Ordinal) || !string.Equals(s.Automation, automation, StringComparison.Ordinal));
+        (s.CostUsd, s.DurationMs, s.ApiDurationMs, s.Seen, s.Profile, s.Automation) = (cost, duration, api, unixMs, profile, automation);
         s.UnsplitUsd += delta.CostUsd;
         _sessions[s.Id] = s;
         if (changed) { Dirty = true; ChangedAt = now; }
         return changed;
+    }
+
+    /// <summary>Puts what was spent under its profile and, for an automation's run, its automation.</summary>
+    private static void Share(AgentCostDay delta, string? profile, string? automation, bool newToday)
+    {
+        delta.Profiles = new(StringComparer.Ordinal)
+        {
+            [profile ?? ""] = new AgentCostShare { CostUsd = delta.CostUsd, ApiDurationMs = delta.ApiDurationMs },
+        };
+        if (automation is null) return;
+        delta.Automations = new(StringComparer.Ordinal)
+        {
+            [automation] = new AgentCostShare { CostUsd = delta.CostUsd, ApiDurationMs = delta.ApiDurationMs, Sessions = newToday ? 1 : 0 },
+        };
     }
 
     /// <summary>
@@ -344,6 +368,12 @@ internal sealed class AgentCostLedger
     /// <summary>A total under this share of the last one started again.</summary>
     private const double RestartBelow = 0.1;
 
+    /// <summary>Longest automation name kept; a longer one (or one with control characters) isn't split out.</summary>
+    public const int MaxAutomationLength = 80;
+
+    private static string? CleanAutomation(string? name) =>
+        name is { Length: > 0 and <= MaxAutomationLength } && !name.Any(char.IsControl) ? name : null;
+
     private static bool AcceptableId(string? id) => id is { Length: > 0 and <= MaxIdLength } && !id.Any(char.IsControl);
 
     /// <summary>Adds <paramref name="delta"/>'s amounts (not its session count) to the day <paramref name="key"/>.</summary>
@@ -355,14 +385,21 @@ internal sealed class AgentCostLedger
         d.ApiDurationMs += delta.ApiDurationMs;
         if (newSession) d.Sessions++;
         if (delta.Models is { } models) AddModels(d, models);
-        if (delta.Profiles is not { Count: > 0 } shares) return;
-        d.Profiles ??= new(StringComparer.Ordinal);
-        foreach (var (profile, share) in shares)
+        if (delta.Profiles is { Count: > 0 } profiles) d.Profiles = Merge(d.Profiles, profiles);
+        if (delta.Automations is { Count: > 0 } automations) d.Automations = Merge(d.Automations, automations);
+    }
+
+    private static Dictionary<string, AgentCostShare> Merge(Dictionary<string, AgentCostShare>? into, Dictionary<string, AgentCostShare> shares)
+    {
+        into ??= new(StringComparer.Ordinal);
+        foreach (var (key, share) in shares)
         {
-            if (!d.Profiles.TryGetValue(profile, out var mine)) d.Profiles[profile] = mine = new AgentCostShare();
+            if (!into.TryGetValue(key, out var mine)) into[key] = mine = new AgentCostShare();
             mine.CostUsd += share.CostUsd;
             mine.ApiDurationMs += share.ApiDurationMs;
+            mine.Sessions += share.Sessions;
         }
+        return into;
     }
 
     private static void AddModels(AgentCostDay d, Dictionary<string, AgentCostModel> models)
@@ -441,6 +478,28 @@ internal sealed class AgentCostLedger
         return list;
     }
 
+    /// <summary>
+    /// The days from <paramref name="first"/> to <paramref name="last"/> per automation, most spent first. Sessions is the
+    /// runs that spent something, summed per day (a run over midnight counts on both days).
+    /// </summary>
+    public List<AgentAutomationTotals> ByAutomation(DateOnly first, DateOnly last)
+    {
+        string from = DayKey(first), to = DayKey(last);
+        var sums = new Dictionary<string, AgentCostTotals>(StringComparer.Ordinal);
+        foreach (var d in _days.Values.Where(d => d.Automations is not null && string.CompareOrdinal(d.Day, from) >= 0 && string.CompareOrdinal(d.Day, to) <= 0))
+            foreach (var (name, share) in d.Automations!)
+            {
+                var t = sums.GetValueOrDefault(name);
+                sums[name] = t with
+                {
+                    CostUsd = t.CostUsd + share.CostUsd, ApiDurationMs = t.ApiDurationMs + share.ApiDurationMs,
+                    Sessions = t.Sessions + share.Sessions,
+                };
+            }
+        return sums.Select(kv => new AgentAutomationTotals(kv.Key, kv.Value))
+            .OrderByDescending(a => a.Totals.CostUsd).ThenBy(a => a.Name, StringComparer.Ordinal).ToList();
+    }
+
     /// <summary>Every profile the kept days and sessions name (null: the default one), for Agent Usage Settings.</summary>
     public HashSet<string?> KnownProfiles()
     {
@@ -497,6 +556,7 @@ internal sealed class AgentCostLedger
             {
                 d.Models = CleanModels(d.Models);
                 d.Profiles = CleanShares(d.Profiles);
+                d.Automations = CleanShares(d.Automations, automations: true);
                 _days[d.Day] = d;
             }
         foreach (var s in file.Sessions ?? [])
@@ -506,6 +566,7 @@ internal sealed class AgentCostLedger
                 s.Models = CleanModels(s.Models);
                 s.UnsplitUsd = Valid(s.UnsplitUsd) ?? 0;
                 s.Profile = ErikTerm.Ui.AgentStatus.AgentProfile.Clean(s.Profile);
+                s.Automation = CleanAutomation(s.Automation);
                 _sessions[s.Id] = s;
             }
         foreach (var (key, name) in file.Names ?? [])
@@ -520,13 +581,15 @@ internal sealed class AgentCostLedger
     }
 
     /// <summary>A day's profile shares as read from the file: the sound ones (bad amounts read as 0), or null when none is left.</summary>
-    private static Dictionary<string, AgentCostShare>? CleanShares(Dictionary<string, AgentCostShare>? shares)
+    private static Dictionary<string, AgentCostShare>? CleanShares(Dictionary<string, AgentCostShare>? shares, bool automations = false)
     {
         if (shares is null) return null;
         var clean = new Dictionary<string, AgentCostShare>(StringComparer.Ordinal);
         foreach (var (profile, share) in shares)
         {
-            if (share is null || (profile.Length > 0 && ErikTerm.Ui.AgentStatus.AgentProfile.Clean(profile) is null)) continue;
+            bool bad = automations ? CleanAutomation(profile) is null : profile.Length > 0 && ErikTerm.Ui.AgentStatus.AgentProfile.Clean(profile) is null;
+            if (share is null || bad) continue;
+            share.Sessions = automations ? Math.Max(0, share.Sessions) : 0;
             share.CostUsd = Valid(share.CostUsd) ?? 0;
             share.ApiDurationMs = Math.Max(0, share.ApiDurationMs);
             clean[profile] = share;
@@ -565,7 +628,8 @@ internal sealed class AgentCostLedger
     /// Puts <paramref name="rebuilt"/> in place of every day from <paramref name="first"/> to <paramref name="last"/>, both
     /// included (a day not in it is gone), and remembers <paramref name="names"/> of models it doesn't know yet. Sessions
     /// stay as they are: they hold the running totals new reports are measured against. Days outside the range stay too.
-    /// The files don't say which profile spent what, so a rebuilt day keeps the split the status line recorded for it.
+    /// The files don't say which profile or automation spent what, so a rebuilt day keeps the split the status line
+    /// recorded for it.
     /// </summary>
     public void ReplaceDays(DateOnly first, DateOnly last, IEnumerable<AgentCostDay> rebuilt, IReadOnlyDictionary<string, string> names)
     {
@@ -588,8 +652,16 @@ internal sealed class AgentCostLedger
         Dirty = true;
     }
 
-    /// <summary>What a rebuilt day can't know from the files: the profiles' parts the status line recorded.</summary>
-    private static void KeepSplit(AgentCostDay rebuilt, AgentCostDay old) => rebuilt.Profiles ??= old.Profiles;
+    /// <summary>What a rebuilt day can't know from the files: the profiles' and automations' parts the status line recorded.</summary>
+    private static void KeepSplit(AgentCostDay rebuilt, AgentCostDay old)
+    {
+        rebuilt.Profiles ??= old.Profiles;
+        rebuilt.Automations ??= old.Automations;
+    }
+
+    private static Dictionary<string, AgentCostShare>? CopyShares(Dictionary<string, AgentCostShare>? shares) =>
+        shares?.ToDictionary(p => p.Key, p => new AgentCostShare { CostUsd = p.Value.CostUsd, ApiDurationMs = p.Value.ApiDurationMs, Sessions = p.Value.Sessions },
+            StringComparer.Ordinal);
 
     /// <summary>
     /// A copy of the ledger's days and names (no sessions) with <see cref="ReplaceDays"/> done: what the Agent Usage panel
@@ -603,7 +675,7 @@ internal sealed class AgentCostLedger
             {
                 Day = d.Day, CostUsd = d.CostUsd, DurationMs = d.DurationMs, ApiDurationMs = d.ApiDurationMs, Sessions = d.Sessions,
                 Models = d.Models?.ToDictionary(m => m.Key, m => new AgentCostModel { CostUsd = m.Value.CostUsd }, StringComparer.Ordinal),
-                Profiles = d.Profiles?.ToDictionary(p => p.Key, p => new AgentCostShare { CostUsd = p.Value.CostUsd, ApiDurationMs = p.Value.ApiDurationMs }, StringComparer.Ordinal),
+                Profiles = CopyShares(d.Profiles), Automations = CopyShares(d.Automations),
             };
         foreach (var (key, name) in _names) copy._names[key] = name;
         copy.ReplaceDays(first, last, rebuilt, names);

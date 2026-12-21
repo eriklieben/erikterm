@@ -95,6 +95,79 @@ public class AgentProfileUsageTests
     }
 
     [Test]
+    public async Task A_day_is_split_by_automation_with_its_runs_and_survives_a_save()
+    {
+        // Arrange: two telemetry runs (sessions), one deps run, and a session by hand
+        string file = Path.Combine(Path.GetTempPath(), "et-usage-" + Guid.NewGuid().ToString("N"), AgentCostLedger.FileName);
+        try
+        {
+            var ledger = new AgentCostLedger();
+            ledger.Record("t1", new AgentCostReport(0.10, null, null), Day, T0, 0, automation: "telemetry");
+            ledger.Record("t1", new AgentCostReport(0.25, null, null), Day, T0 + 1, 1, automation: "telemetry");
+            ledger.Record("t2", new AgentCostReport(0.20, null, null), Day, T0 + 2, 2, automation: "telemetry");
+            ledger.Record("d1", new AgentCostReport(1.50, null, null), Day.AddDays(-1), T0, 0, Work, "deps");
+            ledger.Record("me", new AgentCostReport(3.00, null, null), Day, T0, 0);
+
+            // Act
+            ledger.Save(file, Day, T0 + 3);
+            var loaded = AgentCostLedger.Load(file);
+            var today = loaded.ByAutomation(Day, Day);
+            var both = loaded.ByAutomation(Day.AddDays(-1), Day);
+
+            // Assert
+            await Assert.That(today.Count).IsEqualTo(1);
+            await Assert.That(today[0].Name).IsEqualTo("telemetry");
+            await Assert.That(today[0].Totals.CostUsd).IsEqualTo(0.45).Within(1e-9);
+            await Assert.That(today[0].Totals.Sessions).IsEqualTo(2);
+            await Assert.That(both.Select(a => a.Name)).IsEquivalentTo(new[] { "deps", "telemetry" }); // most spent first
+            await Assert.That(loaded.Day(Day).CostUsd).IsEqualTo(3.45).Within(1e-9); // the day's total is unchanged
+        }
+        finally
+        {
+            if (Path.GetDirectoryName(file) is { } dir && Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task A_report_from_an_automated_tab_goes_to_its_automation()
+    {
+        // Arrange
+        var book = new AgentUsageBook(null) { Clock = () => Now };
+
+        // Act
+        book.Report(new UsageInfo { SessionId = "s", CostUsd = 0.40 }, 0, "telemetry");
+        book.Report(new UsageInfo { SessionId = "x", CostUsd = 1.00 }, 0);
+
+        // Assert
+        var split = book.Ledger.ByAutomation(Day, Day);
+        await Assert.That(split.Count).IsEqualTo(1);
+        await Assert.That(split[0].Totals.CostUsd).IsEqualTo(0.40).Within(1e-9);
+    }
+
+    [Test]
+    public async Task A_bad_automation_name_in_the_file_is_dropped()
+    {
+        // Arrange
+        string file = Path.Combine(Path.GetTempPath(), "et-usage-" + Guid.NewGuid().ToString("N"), AgentCostLedger.FileName);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        try
+        {
+            await File.WriteAllTextAsync(file, """{"version":1,"days":[{"day":"2026-12-05","cost_usd":2,"duration_ms":0,"api_duration_ms":0,"sessions":2,"automations":{"ok":{"cost_usd":1,"sessions":-3},"bad\u0007":{"cost_usd":1}}}],"sessions":[]}""");
+
+            // Act
+            var split = AgentCostLedger.Load(file).ByAutomation(Day, Day);
+
+            // Assert
+            await Assert.That(split.Select(a => a.Name)).IsEquivalentTo(new[] { "ok" });
+            await Assert.That(split[0].Totals.Sessions).IsEqualTo(0);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(file)!, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task A_day_from_before_profiles_has_no_split()
     {
         // Arrange
@@ -349,5 +422,147 @@ public class AgentProfileUsageTests
         await Assert.That(split["/home/u/.claude-work"]).IsEqualTo(2.0);
         await Assert.That(split[""]).IsEqualTo(1.0);
         await Assert.That(ledger.ByProfile(day, day).Count).IsEqualTo(2);
+    }
+
+    // ---- Automations in Agent Usage -------------------------------------------------------------------
+
+    private static AgentUsageView WithAutomations(bool cards = false)
+    {
+        var spark = new double[AgentUsageAutomation.SparkDays];
+        spark[^1] = 1.12;
+        spark[^2] = 0.90;
+        var runs = new List<ErikTerm.App.Automations.AutomationRun>
+        {
+            new() { Started = Now.AddHours(-2).ToUnixTimeMilliseconds(), State = ErikTerm.App.Automations.AutomationRunState.Done, CostUsd = 0.20 },
+            new() { Started = Now.AddHours(-1).ToUnixTimeMilliseconds(), State = ErikTerm.App.Automations.AutomationRunState.Done, CostUsd = 0.09, Waited = true },
+        };
+        var telemetry = new AgentUsageAutomation("telemetry", spark, new AgentCostTotals(1.12, 0, 0, 6), new AgentCostTotals(6.84, 0, 0, 41),
+            new AgentCostTotals(21.30, 0, 0, 128), new AgentCostTotals(18.02, 0, 0, 100), "hourly", "claude", runs);
+        var days = new double[] { 3.10, 6.20, 5.05, 2.40, 4.33, 5.50, 4.82 };
+        var autoDays = new double[] { 0, 0, 0, 0, 0, 0.90, 1.12 };
+        return new AgentUsageView([], new AgentCostTotals(4.82, 0, 0, 9), new AgentCostTotals(31.40, 0, 0, 0), days, Day, [], Now,
+            new AgentCostTotals(88.15, 0, 0, 0), Automations: [telemetry], AutomationDays: autoDays, AutomationCards: cards);
+    }
+
+    [Test]
+    public async Task An_automation_tip_says_what_it_cost_its_runs_and_average()
+    {
+        // Arrange
+        var view = WithAutomations();
+
+        // Act
+        var tip = AgentUsageOverlay.Tip(view, new AgentUsageItem(AgentUsagePart.Automation, 0))!;
+
+        // Assert
+        await Assert.That(tip.Title).IsEqualTo("telemetry · hourly");
+        await Assert.That(tip.Lines.Select(l => l.Text)).Contains("This month  $21 · 128 runs");
+        await Assert.That(tip.Lines.Select(l => l.Text)).Contains("Average per run  $0.17");
+        await Assert.That(tip.Lines[^1].Text).EndsWith("$0.09 · done, waited on you");
+    }
+
+    [Test]
+    public async Task A_day_tip_splits_by_hand_from_automations()
+    {
+        // Arrange
+        var view = WithAutomations();
+
+        // Act
+        var tip = AgentUsageOverlay.Tip(view, new AgentUsageItem(AgentUsagePart.Day, 6))!;
+
+        // Assert
+        var texts = tip.Lines.Select(l => l.Text).ToList();
+        await Assert.That(texts).Contains("by hand  $3.70");
+        await Assert.That(texts).Contains("automations  $1.12");
+        await Assert.That(texts).Contains("  telemetry  $1.12");
+    }
+
+    [Test]
+    public async Task Automations_come_after_the_day_bars_in_keyboard_order()
+    {
+        // Act
+        var items = AgentUsageOverlay.Items(WithAutomations(), costLines: 3, agentsShown: 0, automationsShown: 1);
+
+        // Assert
+        await Assert.That(items[^1]).IsEqualTo(new AgentUsageItem(AgentUsagePart.Automation, 0));
+        await Assert.That(items[^2].Part).IsEqualTo(AgentUsagePart.Day);
+    }
+
+    [Test]
+    [Arguments(21.30, 18.02, "↑ 18% vs Nov")]
+    [Arguments(5.75, 6.05, "↓ 5% vs Nov")]
+    [Arguments(1.10, 0.0, "new")]
+    [Arguments(0.0, 0.0, "")]
+    public async Task A_card_compares_this_month_with_last(double month, double last, string expected)
+    {
+        // Act
+        string trend = AgentUsageOverlay.Trend(month, last, Day);
+
+        // Assert
+        await Assert.That(trend).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task A_day_far_above_the_usual_stands_out_in_the_sparkline()
+    {
+        // Act
+        var spikes = AgentUsageOverlay.Spikes([0.4, 0.45, 0, 0.5, 1.2, 0.42]);
+
+        // Assert
+        await Assert.That(spikes).IsEquivalentTo(new[] { false, false, false, false, true, false });
+    }
+
+    [Test]
+    public async Task The_notes_over_the_section_follow_the_layout()
+    {
+        // Act
+        string list = AgentUsageOverlay.AutomationsNote(WithAutomations());
+        string cards = AgentUsageOverlay.AutomationsNote(WithAutomations(cards: true));
+
+        // Assert
+        await Assert.That(list).IsEqualTo("14 days · 7 days");
+        await Assert.That(cards).IsEqualTo("this month · $21 of $88");
+    }
+
+    [Test]
+    public async Task A_new_run_moves_the_last_one_into_a_short_history()
+    {
+        // Arrange
+        var record = new ErikTerm.App.Automations.AutomationRecord();
+
+        // Act
+        for (int i = 0; i < ErikTerm.App.Automations.AutomationRecord.HistoryKept + 5; i++)
+        {
+            record.Archive();
+            record.LastRun = new ErikTerm.App.Automations.AutomationRun { Started = i, State = ErikTerm.App.Automations.AutomationRunState.Done, Detail = "long text", Branch = "b" };
+        }
+
+        // Assert
+        await Assert.That(record.History!.Count).IsEqualTo(ErikTerm.App.Automations.AutomationRecord.HistoryKept);
+        await Assert.That(record.History.All(r => r.Detail is null && r.Branch is null)).IsTrue();
+        var recent = record.Recent(12);
+        await Assert.That(recent.Count).IsEqualTo(12);
+        await Assert.That(recent[^1].Started).IsEqualTo(ErikTerm.App.Automations.AutomationRecord.HistoryKept + 4);
+    }
+
+    [Test]
+    public async Task The_cards_choice_is_kept_in_preferences()
+    {
+        // Arrange
+        string dir = Path.Combine(Path.GetTempPath(), "et-prefs-" + Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(dir, "preferences.json");
+        try
+        {
+            // Act
+            var error = new AgentProfileSettings(path).SetAutomationCards(true);
+            bool read = new AgentProfileSettings(path).AutomationCards;
+
+            // Assert
+            await Assert.That(error).IsNull();
+            await Assert.That(read).IsTrue();
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
     }
 }
