@@ -379,6 +379,14 @@ public sealed record Settings
 
     /// <summary>New Agent Worktree: where worktrees go ({repo}, {name}; relative to the main worktree's root).</summary>
     public string GitWorktreeDir { get; init; } = "../{repo}.worktrees/{name}";
+    /// <summary>automation_max_running: at most this many automation runs at once (a due one waits for room); 0: no limit.</summary>
+    public int AutomationMaxRunning { get; init; }
+    /// <summary>automation_quiet_hours: "22:00-07:00", when scheduled runs are skipped; null: none.</summary>
+    public string? AutomationQuietHours { get; init; }
+    /// <summary>automation_on_battery: false skips scheduled runs while the computer runs on battery.</summary>
+    public bool AutomationOnBattery { get; init; } = true;
+    /// <summary>automation_digest: "08:00", when one notification sums up the runs since the last one; null: none.</summary>
+    public string? AutomationDigest { get; init; }
     /// <summary>New Agent Worktree: the command run in a new worktree before the agent, per repository name ("*": any other).</summary>
     public IReadOnlyDictionary<string, string> GitWorktreeSetup { get; init; } = new Dictionary<string, string>();
     /// <summary>"tab" or "split": where New Agent Worktree opens the agent (Alt+Enter the other one).</summary>

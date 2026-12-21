@@ -73,6 +73,32 @@ public class AutomationRunnerTests
             return Task.FromResult(RemoveError);
         }
         public void Log(AutomationLogEntry entry) => Logged.Add(entry);
+
+        // Waiting, catch-up, triggers, on_change, the digest
+        public AutomationGlobals Globals { get; set; } = new();
+        public bool? Battery;
+        public bool? OnBattery() => Battery;
+        public List<AutomationItem>? Items = [];
+        public int Polls;
+        public Task<List<AutomationItem>?> TriggerItems(AutomationSettings automation)
+        {
+            Polls++;
+            return Task.FromResult(Items is null ? null : new List<AutomationItem>(Items));
+        }
+        public AutomationPublish PublishResult = new("https://github.com/o/r/pull/9", null);
+        public readonly List<(string Worktree, string Branch, string Title, string Body)> PublishedRuns = [];
+        public Task<AutomationPublish> Publish(AutomationSettings automation, string worktree, string branch, string title, string body)
+        {
+            PublishedRuns.Add((worktree, branch, title, body));
+            return Task.FromResult(PublishResult);
+        }
+        public string? PromptFileText = "From the file since {since}";
+        public string? ReadPromptFile(AutomationSettings automation, out string? error)
+        {
+            error = PromptFileText is null ? $"prompt_file {automation.PromptFile} doesn't exist" : null;
+            return PromptFileText;
+        }
+        public IReadOnlyList<AutomationLogEntry> LoggedSince(long sinceMs) => Logged.Where(e => e.Ended >= sinceMs).ToList();
     }
 
     /// <summary>A runner over a temporary state directory and a temporary git-looking repository.</summary>
@@ -1112,10 +1138,10 @@ public class AutomationRunnerTests
         await Assert.That(noticesRightAway).IsEqualTo(0);
         await Assert.That(h.Host.Closed).IsEquivalentTo(new[] { 7 });
         await Assert.That(h.Host.Removed).IsEquivalentTo(new[] { (h.Repo, "/wt/deps", run.Branch!) });
-        await Assert.That(run.Cleaned).IsEqualTo(true);
+        await Assert.That(run.Cleaned).IsTrue();
         await Assert.That(h.Host.Notices[^1]).IsEqualTo((0, "Automation deps: nothing to do", "No new exceptions · $0.12", false));
         var logged = h.Host.Logged[^1];
-        await Assert.That(logged.Cleaned).IsEqualTo(true);
+        await Assert.That(logged.Cleaned).IsTrue();
         await Assert.That(logged.Output).IsEqualTo("Nothing new in the last hour.");
         await Assert.That(logged.Prompt).IsEqualTo("Update");
     }
@@ -1187,16 +1213,269 @@ public class AutomationRunnerTests
         // Arrange
         AutomationSchedule.TryParse("daily 07:30", out var schedule, out _);
         var automation = new AutomationSettings { Name = "deps", Schedule = schedule!, Repo = "/r", Agent = "claude", Prompt = "Go", Profile = "/home/u/.claude-work" };
+        var claude = new ErikTerm.Ui.WorktreeAgent("claude", "Claude Code", "claude", ["--verbose"], []);
+        var copilot = new ErikTerm.Ui.WorktreeAgent("copilot", "GitHub Copilot CLI", "copilot", [], []);
+        var aider = new ErikTerm.Ui.WorktreeAgent("aider", "Aider", "aider", [], []);
 
         // Act
         var r = AppAutomationHost.Request(automation, "auto/deps");
-        var argv = ErikTerm.App.Worktrees.WindowWorktrees<ErikTerm.App.Panes.Pane>.WithEnvironment(["claude", "--verbose"], r.AgentEnvironment!, windows: false, out var error);
-        var onWindows = ErikTerm.App.Worktrees.WindowWorktrees<ErikTerm.App.Panes.Pane>.WithEnvironment(["claude"], r.AgentEnvironment!, windows: true, out var windowsError);
+        var env = new Dictionary<string, string> { [ErikTerm.App.Worktrees.WindowWorktrees<ErikTerm.App.Panes.Pane>.ProfileVariable(claude)!] = r.AgentProfileDir! };
+        var argv = ErikTerm.App.Worktrees.WindowWorktrees<ErikTerm.App.Panes.Pane>.WithEnvironment(["claude", "--verbose"], env, null, out var error);
+        var onWindows = ErikTerm.App.Worktrees.WindowWorktrees<ErikTerm.App.Panes.Pane>.WithEnvironment(["claude"], env, @"C:\erikterm\erikterm.exe", out var windowsError);
 
         // Assert
+        await Assert.That(r.AgentProfileDir).IsEqualTo("/home/u/.claude-work");
         await Assert.That(argv).IsEquivalentTo(new[] { "env", "CLAUDE_CONFIG_DIR=/home/u/.claude-work", "claude", "--verbose" });
         await Assert.That(error).IsNull();
-        await Assert.That(onWindows).IsNull();
-        await Assert.That(windowsError).IsEqualTo("an automation's profile isn't supported on Windows yet");
+        await Assert.That(onWindows).IsEquivalentTo(new[] { @"C:\erikterm\erikterm.exe", "cli", "with-env", "CLAUDE_CONFIG_DIR=/home/u/.claude-work", "--", "claude" });
+        await Assert.That(windowsError).IsNull();
+        await Assert.That(ErikTerm.App.Worktrees.WindowWorktrees<ErikTerm.App.Panes.Pane>.ProfileVariable(copilot)).IsEqualTo("COPILOT_HOME");
+        await Assert.That(ErikTerm.App.Worktrees.WindowWorktrees<ErikTerm.App.Panes.Pane>.ProfileVariable(aider)).IsNull();
+    }
+
+    // ---- when_over, catch_up, prompt variables, on_change, triggers, global limits, digest ----
+
+    [Test]
+    public async Task With_when_over_wait_a_run_waits_for_the_limit_and_then_runs()
+    {
+        // Arrange
+        using var h = With(a => a with { SkipAbove = 80, WhenOver = AutomationWhenOver.Wait });
+        h.Host.Limit = new UsageLimit("five_hour", 91, 0);
+        h.At(Monday0700);
+        h.At(Monday0700.AddMinutes(30));
+        var launchesWhileOver = h.Host.Launches.Count;
+        var line = h.Runner.Lines().Single();
+
+        // Act: the window resets
+        h.Host.Limit = null;
+        h.At(Monday0700.AddMinutes(95));
+
+        // Assert
+        await Assert.That(launchesWhileOver).IsEqualTo(0);
+        await Assert.That(line.Next).IsEqualTo("waiting: the 5-hour limit is at 91% (skip_above = 80)");
+        await Assert.That(h.Host.Notices.Single().Title).IsEqualTo("Automation deps waits");
+        await Assert.That(h.Host.Launches.Count).IsEqualTo(1);
+        await Assert.That(h.Record.LastRun!.Slot).IsEqualTo(Monday0700.AddMinutes(30).ToUnixTimeMilliseconds());
+        await Assert.That(h.Record.Skipped).IsNull();
+    }
+
+    [Test]
+    public async Task With_catch_up_a_slot_missed_while_erikterm_was_closed_runs_once_shortly_after_it_starts()
+    {
+        // Arrange: seen at 07:00, then erikterm closed until 10:00 (07:30 missed)
+        using var h = With(a => a with { CatchUp = true, Schedule = Every("every 30m") });
+        h.At(Monday0700);
+        h.Restart();
+
+        // Act
+        h.At(Monday0700.AddHours(3));
+        int launchesAtStart = h.Host.Launches.Count;
+        h.At(Monday0700.AddHours(3) + AutomationRunner.CatchUpDelay);
+
+        // Assert: one run, for the latest missed slot
+        await Assert.That(launchesAtStart).IsEqualTo(0);
+        await Assert.That(h.Host.Launches.Count).IsEqualTo(1);
+        await Assert.That(h.Record.LastRun!.Slot).IsEqualTo(Monday0700.AddMinutes(150).ToUnixTimeMilliseconds());
+    }
+
+    [Test]
+    public async Task With_catch_up_a_slot_missed_while_the_computer_slept_runs_once_after_waking()
+    {
+        // Arrange
+        using var h = With(a => a with { CatchUp = true });
+        h.At(Monday0700);
+
+        // Act: the clock jumps past 07:30 (asleep), then the catch-up delay passes
+        h.At(Monday0700.AddHours(2));
+        h.At(Monday0700.AddHours(2) + AutomationRunner.CatchUpDelay);
+
+        // Assert
+        await Assert.That(h.Host.Launches.Count).IsEqualTo(1);
+        await Assert.That(h.Record.LastRun!.Slot).IsEqualTo(Monday0700.AddMinutes(30).ToUnixTimeMilliseconds());
+    }
+
+    [Test]
+    public async Task The_prompts_variables_are_filled_in_and_other_braces_kept()
+    {
+        // Arrange
+        using var h = With(a => a with { Prompt = "Errors since {since} ({last_result}) on {branch}, keep {braces}" });
+        h.At(Monday0700);
+
+        // Act
+        h.At(Monday0700.AddMinutes(30));
+
+        // Assert
+        string prompt = h.Host.Launches.Single().Automation.Prompt;
+        await Assert.That(prompt).IsEqualTo($"Errors since 2026-12-06T07:30:00+00:00 (none) on {h.Record.LastRun!.Branch}, keep {{braces}}");
+    }
+
+    [Test]
+    public async Task With_on_change_a_run_that_changed_something_opens_a_draft_pull_request()
+    {
+        // Arrange
+        using var h = With(a => a with { OnChange = AutomationOnChange.DraftPr, CleanUp = false });
+        h.Host.Worktrees[7] = "/wt/deps";
+        h.Host.Quiet = false;
+        h.At(Monday0700);
+        h.At(Monday0700.AddMinutes(30));
+
+        // Act
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Done, null, "Bumped 3 packages");
+        h.Tick();
+        h.At(Monday0700.AddMinutes(30) + AutomationRunner.SettleTime + TimeSpan.FromSeconds(1));
+        h.Tick();
+        h.Tick();
+
+        // Assert
+        var published = h.Host.PublishedRuns.Single();
+        await Assert.That(published.Title).IsEqualTo("deps: Bumped 3 packages");
+        await Assert.That(published.Body).Contains("### Prompt").And.Contains("Update");
+        await Assert.That(h.Record.LastRun!.Published).IsEqualTo("https://github.com/o/r/pull/9");
+        await Assert.That(h.Host.Notices[^1].Title).IsEqualTo("Automation deps opened a draft pull request");
+        await Assert.That(h.Host.Closed).IsEmpty();
+        await Assert.That(h.Host.Logged[^1].Published).IsEqualTo("https://github.com/o/r/pull/9");
+    }
+
+    [Test]
+    public async Task A_trigger_runs_for_each_new_item_but_not_for_those_already_there()
+    {
+        // Arrange
+        using var h = With(a => a with { Schedule = null, Trigger = AutomationTrigger.ReviewRequested, Prompt = "Review {item_url}" });
+        var old = new AutomationItem("o/r#1", "https://github.com/o/r/pull/1", "Old", 1, "o/r");
+        var fresh = new AutomationItem("o/r#2", "https://github.com/o/r/pull/2", "New", 2, "o/r");
+        h.Host.Items = [old];
+        h.At(Monday0700);
+        h.Tick();
+
+        // Act: a new review request three minutes later
+        h.Host.Items = [old, fresh];
+        h.At(Monday0700 + AutomationRunner.PollEvery);
+        h.Tick();
+
+        // Assert
+        var launch = h.Host.Launches.Single();
+        await Assert.That(launch.Automation.Prompt).IsEqualTo("Review https://github.com/o/r/pull/2");
+        await Assert.That(h.Record.LastRun!.Item).IsEqualTo("https://github.com/o/r/pull/2");
+        await Assert.That(h.Record.Seen!).IsEquivalentTo(new[] { "o/r#1", "o/r#2" });
+        await Assert.That(h.Runner.Lines().Single().Schedule).IsEqualTo("on review requests");
+    }
+
+    [Test]
+    public async Task Automation_max_running_makes_a_due_run_wait_for_room()
+    {
+        // Arrange: two automations due at 07:30, one run at a time
+        using var h = new Harness();
+        h.Host.Automations = [h.Automation("deps", "daily 07:30"), h.Automation("docs", "daily 07:30")];
+        h.Host.Globals = new AutomationGlobals(MaxRunning: 1);
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Working, null, null);
+        h.At(Monday0700);
+        h.At(Monday0700.AddMinutes(30));
+        h.Tick();
+        int whileFull = h.Host.Launches.Count;
+
+        // Act: the first one ends
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Done, null, null);
+        h.Tick();
+        h.Tick();
+
+        // Assert
+        await Assert.That(whileFull).IsEqualTo(1);
+        await Assert.That(h.Host.Launches.Select(l => l.Automation.Name)).IsEquivalentTo(new[] { "deps", "docs" });
+    }
+
+    [Test]
+    public async Task Quiet_hours_and_battery_skip_scheduled_runs_without_a_notification_but_not_Run_Now()
+    {
+        // Arrange
+        using var h = With(a => a);
+        h.Host.Globals = new AutomationGlobals(QuietHours: (22 * 60, 8 * 60));
+        h.At(Monday0700);
+
+        // Act
+        h.At(Monday0700.AddMinutes(30));
+        string? runNow = h.Runner.RunNow("deps");
+
+        // Assert
+        await Assert.That(h.Host.Notices).IsEmpty();
+        await Assert.That(h.Host.Logged[0].Reason).IsEqualTo("quiet");
+        await Assert.That(runNow).IsNull();
+        await Assert.That(h.Host.Launches.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task On_battery_a_scheduled_run_is_skipped_when_automation_on_battery_is_off()
+    {
+        // Arrange
+        using var h = With(a => a);
+        h.Host.Globals = new AutomationGlobals(OnBattery: false);
+        h.Host.Battery = true;
+        h.At(Monday0700);
+
+        // Act
+        h.At(Monday0700.AddMinutes(30));
+
+        // Assert
+        await Assert.That(h.Host.Launches).IsEmpty();
+        await Assert.That(h.Record.Skipped!.Reason).IsEqualTo("battery");
+    }
+
+    [Test]
+    public async Task The_digest_sums_up_the_runs_once_a_day()
+    {
+        // Arrange
+        using var h = With(a => a);
+        h.Host.Globals = new AutomationGlobals(Digest: 8 * 60);
+        long at = Monday0700.ToUnixTimeMilliseconds();
+        h.Host.Logged.Add(new AutomationLogEntry { Automation = "deps", Started = at, Ended = at, State = AutomationRunState.Done, Cleaned = true, CostUsd = 0.10 });
+        h.Host.Logged.Add(new AutomationLogEntry { Automation = "deps", Started = at, Ended = at, State = AutomationRunState.Done, Published = "https://github.com/o/r/pull/9", CostUsd = 0.50 });
+        h.Host.Logged.Add(new AutomationLogEntry { Automation = "deps", Started = at, Ended = at, State = AutomationRunState.Skipped, Reason = "busy" });
+        h.At(Monday0700);
+
+        // Act
+        h.At(Monday0700.AddHours(1));
+        h.At(Monday0700.AddHours(2));
+
+        // Assert
+        var digest = h.Host.Notices.Where(n => n.Title == "Automations since yesterday").ToList();
+        await Assert.That(digest.Count).IsEqualTo(1);
+        await Assert.That(digest[0].Body).IsEqualTo("2 runs: 1 nothing to do, 1 opened a pull request · 1 skipped · $0.60\ndeps: https://github.com/o/r/pull/9");
+    }
+
+    private static AutomationSchedule Every(string text)
+    {
+        AutomationSchedule.TryParse(text, out var schedule, out _);
+        return schedule!;
+    }
+
+    [Test]
+    public async Task A_prompt_file_is_read_when_the_run_starts_with_its_variables_filled_in()
+    {
+        // Arrange
+        using var h = With(a => a with { Prompt = "", PromptFile = "prompts/deps.md" });
+        h.At(Monday0700);
+
+        // Act
+        h.At(Monday0700.AddMinutes(30));
+
+        // Assert
+        await Assert.That(h.Host.Launches.Single().Automation.Prompt).IsEqualTo("From the file since 2026-12-06T07:30:00+00:00");
+    }
+
+    [Test]
+    public async Task A_missing_prompt_file_skips_the_run_and_says_why_once()
+    {
+        // Arrange
+        using var h = With(a => a with { Prompt = "", PromptFile = "prompts/deps.md" });
+        h.Host.PromptFileText = null;
+        h.At(Monday0700);
+
+        // Act: two days
+        h.At(Monday0700.AddMinutes(30));
+        h.At(Monday0700.AddDays(1).AddMinutes(30));
+
+        // Assert
+        await Assert.That(h.Host.Launches).IsEmpty();
+        await Assert.That(h.Record.Skipped!.Reason).IsEqualTo("prompt");
+        await Assert.That(h.Host.Notices.Single()).IsEqualTo((0, "Automation deps skipped", "prompt_file prompts/deps.md doesn't exist", false));
     }
 }

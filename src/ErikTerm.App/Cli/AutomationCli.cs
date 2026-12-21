@@ -35,6 +35,51 @@ internal static class AutomationCli
         return CliExit.Ok;
     }
 
+    /// <summary>automation digest: the last 24 hours as automation_digest's notification says them.</summary>
+    public static int Digest(TextWriter stdout, string path)
+    {
+        long since = DateTimeOffset.UtcNow.AddHours(-24).ToUnixTimeMilliseconds();
+        var entries = new AutomationLog(path).Read(limit: 2000).Where(e => e.Ended >= since).ToList();
+        stdout.Write(entries.Count == 0 ? "no automation runs in the last 24 hours\n" : AutomationText.Digest(entries) + "\n");
+        return CliExit.Ok;
+    }
+
+    /// <summary>
+    /// What with-env starts: <paramref name="program"/> (found for argv[0]) as ToolRunner starts a tool, so on Windows an
+    /// npm-installed agent's .cmd shim runs its node.exe and script with the arguments as they are; with
+    /// <paramref name="env"/> set.
+    /// </summary>
+    internal static System.Diagnostics.ProcessStartInfo WithEnvStartInfo(string program, IReadOnlyList<string> argv,
+        IReadOnlyDictionary<string, string> env, string? pathVar, bool windows)
+    {
+        var psi = Integrations.ToolRunner.StartInfo(program, argv, pathVar, windows);
+        foreach (var (k, v) in env) psi.Environment[k] = v;
+        return psi;
+    }
+
+    /// <summary>
+    /// with-env NAME=value… -- PROGRAM ARGS…: runs the program with the variables set, in this console, and exits with its
+    /// exit code. A worktree launch on Windows starts an automation's agent this way to give it its profile.
+    /// </summary>
+    public static int WithEnv(CliInvocation inv, TextWriter stderr)
+    {
+        var argv = inv.Request.Argv!;
+        string program = Integrations.ToolRunner.ProgramPath(argv[0]) ?? argv[0];
+        var psi = WithEnvStartInfo(program, argv, inv.Request.AgentEnvironment ?? [], Environment.GetEnvironmentVariable("PATH"), OperatingSystem.IsWindows());
+        try
+        {
+            using var process = System.Diagnostics.Process.Start(psi);
+            if (process is null) { stderr.WriteLine($"erikterm cli: couldn't start {argv[0]}"); return 127; }
+            process.WaitForExit();
+            return process.ExitCode;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            stderr.WriteLine($"erikterm cli: couldn't start {argv[0]}: {ex.Message}");
+            return 127;
+        }
+    }
+
     /// <summary>"Sat Dec 19 14:00  telemetry-check  done  $0.12  14m  nothing changed: …", and with <paramref name="full"/> the prompt and output under it.</summary>
     public static string FormatLog(IReadOnlyList<AutomationLogEntry> entries, bool full, TimeZoneInfo zone)
     {
@@ -74,17 +119,11 @@ internal static class AutomationCli
     }
 
     /// <summary>How a run went, in a word or two.</summary>
-    public static string Result(AutomationLogEntry e) => e.State switch
+    public static string Result(AutomationLogEntry e) => e.Published switch
     {
-        _ when e.Cleaned == true => "nothing to do",
-        AutomationRunState.Done when e.Waited == true => "done, waited",
-        AutomationRunState.Done => "done",
-        AutomationRunState.Exited => "agent exited",
-        AutomationRunState.Closed => "tab closed",
-        AutomationRunState.Skipped => "skipped",
-        AutomationRunState.Failed when e.Reason == "budget" => "stopped",
-        AutomationRunState.Failed => "failed",
-        _ => e.State.ToString().ToLowerInvariant(),
+        null => AutomationText.Result(e.State, e.Cleaned, e.Waited, e.Reason),
+        var published when AutomationText.IsPullRequest(published) => "opened a PR",
+        _ => "pushed",
     };
 }
 

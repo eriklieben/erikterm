@@ -15,14 +15,37 @@ internal readonly record struct AutomationLaunch(int? PaneId, string? Error);
 internal readonly record struct AutomationPaneView(bool AgentActive, AgentState State, double? CostUsd, string? Message, bool LaunchOver = false,
     bool ReadyForPrompt = false);
 
+/// <summary>An Issues &amp; PRs item that starts a triggered run.</summary>
+internal sealed record AutomationItem(string Key, string Url, string Title, int Number, string Repo);
+
+/// <summary>What on_change did: the draft pull request's URL (or "pushed"), or why it couldn't.</summary>
+internal sealed record AutomationPublish(string? Published, string? Error);
+
+/// <summary>The settings for all automations: how many may run at once, quiet hours, on battery, the digest's time.</summary>
+internal sealed record AutomationGlobals(int MaxRunning = 0, (int From, int To)? QuietHours = null, bool OnBattery = true, int? Digest = null);
+
 /// <summary>What the runner needs of the process (App/Automations/AppAutomationHost.cs); tests give a fake.</summary>
 internal interface IAutomationHost
 {
     IReadOnlyList<AutomationSettings> Automations { get; }
+    AutomationGlobals Globals { get; }
+    /// <summary>True while the computer runs on battery; null when it can't tell (no battery, or not known here).</summary>
+    bool? OnBattery();
+    /// <summary>Off the main thread: the open items of the automation's trigger in its repository; null when they couldn't be fetched.</summary>
+    Task<List<AutomationItem>?> TriggerItems(AutomationSettings automation);
+    /// <summary>Off the main thread: on_change for a run that changed something: commit what is left, push, maybe open a draft PR.</summary>
+    Task<AutomationPublish> Publish(AutomationSettings automation, string worktree, string branch, string title, string body);
+    /// <summary>prompt_file's text, read now; null (and why) when it can't be read.</summary>
+    string? ReadPromptFile(AutomationSettings automation, out string? error);
+    /// <summary>The runs logged since <paramref name="sinceMs"/>, for the digest.</summary>
+    IReadOnlyList<AutomationLogEntry> LoggedSince(long sinceMs);
     DateTimeOffset Now { get; }
     TimeZoneInfo Zone { get; }
     int ProcessId { get; }
-    /// <summary>Starts the run like New Agent Worktree: a worktree and branch from the default branch, the agent in a background tab.</summary>
+    /// <summary>
+    /// Starts the run like New Agent Worktree: a worktree and branch from the default branch, the agent in a background tab.
+    /// <paramref name="automation"/>'s Prompt has its variables filled in.
+    /// </summary>
     Task<AutomationLaunch> Launch(AutomationSettings automation, string branch);
     /// <summary>
     /// The run's pane was opened (<paramref name="automation"/> set): its agent's notifications are the run's, and
@@ -90,7 +113,24 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         public DateTimeOffset OpenedAt;
         /// <summary>A run that ended having maybe changed nothing: looked at after <see cref="SettleTime"/>, then cleaned up or kept.</summary>
         public Settling? Settle;
+        /// <summary>The run's prompt with its variables filled in, and the item it is for (trigger).</summary>
+        public string? Prompt;
+        public AutomationItem? Item;
+        /// <summary>A due run waiting for room: a usage window over skip_above (when_over = "wait") or automation_max_running.</summary>
+        public Deferral? Deferred;
+        /// <summary>catch_up: a missed slot to run once this time comes (a moment after erikterm starts or the computer wakes).</summary>
+        public DateTimeOffset? CatchUpSlot, CatchUpAt;
+        /// <summary>trigger: the poll under way, when the next is due, and the new items not run yet (oldest first).</summary>
+        public Task<List<AutomationItem>?>? Polling;
+        public DateTimeOffset NextPoll;
+        public readonly Queue<AutomationItem> Queue = new();
     }
+
+    /// <summary>A run that waits: for which slot (and item), why, and since when.</summary>
+    private sealed record Deferral(DateTimeOffset Slot, string Reason, string Why, AutomationItem? Item, DateTimeOffset Since);
+
+    /// <summary>What started a run: its schedule (also a catch-up), a trigger's item, or Run Now.</summary>
+    private enum RunKind { Scheduled, Trigger, Manual }
 
     /// <summary>A finished run waiting to be cleaned up: its pane and worktree, when it ended, what it showed, and the git steps under way.</summary>
     private sealed class Settling(int paneId, string worktree, string branch, DateTimeOffset since, string? message, string? output, AutomationRunState state)
@@ -102,6 +142,7 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         public readonly AutomationRunState State = state;
         public Task<bool?>? Check;
         public Task<string?>? Removal;
+        public Task<AutomationPublish>? Publish;
     }
 
     /// <summary>How long a finished run is left before it is checked for changes: room to start typing in it, which keeps it.</summary>
@@ -109,6 +150,17 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
 
     /// <summary>How long an agent may take to show its input box before the run gives up typing the prompt (a question it asks doesn't count).</summary>
     internal static readonly TimeSpan ReadyTimeout = TimeSpan.FromMinutes(3);
+
+    /// <summary>catch_up: how long after erikterm starts (or the computer wakes) a missed slot runs, so the network is back.</summary>
+    internal static readonly TimeSpan CatchUpDelay = TimeSpan.FromSeconds(30);
+
+    /// <summary>trigger: how often Issues &amp; PRs is asked for new items.</summary>
+    internal static readonly TimeSpan PollEvery = TimeSpan.FromMinutes(3);
+
+    /// <summary>A run that has waited this long for a usage window (when_over = "wait") or for room is skipped after all.</summary>
+    internal static readonly TimeSpan MaxWait = TimeSpan.FromHours(24);
+
+    private long _digestDay = -1;
 
     private readonly Dictionary<string, Live> _live = new(StringComparer.Ordinal);
     private IReadOnlyList<AutomationSettings>? _synced;
@@ -125,11 +177,18 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         {
             Settle(live);
             Follow(live);
+            Poll(live, now);
+            if (live.Deferred is not null) Resume(live, now);
+            if (live.CatchUpAt is { } at && at <= now) CatchUp(live, now);
+            if (live.Queue.Count > 0 && !Busy(live) && live.Deferred is null) TakeItem(live, now);
             if (live.Next is not { } next || next > now) continue;
             if (IsEnabled(live)) Due(live, next, now);
-            else live.Next = live.Settings.Schedule.Next(now, host.Zone); // off: its slots pass by, neither run nor missed
+            else live.Next = NextSlot(live.Settings, now); // off: its slots pass by, neither run nor missed
         }
+        Digest(now);
     }
+
+    private DateTimeOffset? NextSlot(AutomationSettings settings, DateTimeOffset after) => settings.Schedule?.Next(after, host.Zone);
 
     // ---- The config ---------------------------------------------------------------------------------
 
@@ -170,22 +229,25 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
             Log(live, run, null);
         }
         if (!IsEnabled(live) || record.Since == 0) record.Since = now.ToUnixTimeMilliseconds(); // a disabled one misses nothing
-        else if (LatestMissed(live.Settings.Schedule, Math.Max(record.Since, LastSlot(record)), now, host.Zone) is { } missed)
+        else if (live.Settings.Schedule is { } schedule && LatestMissed(schedule, Math.Max(record.Since, LastSlot(record)), now, host.Zone) is { } missed)
+        {
             record.Missed = Math.Max(record.Missed ?? 0, missed.ToUnixTimeMilliseconds());
-        live.Next = live.Settings.Schedule.Next(now, host.Zone);
+            if (live.Settings.CatchUp) (live.CatchUpSlot, live.CatchUpAt) = (missed, now + CatchUpDelay);
+        }
+        live.Next = NextSlot(live.Settings, now);
         Save(live);
     }
 
     /// <summary>A reload: a new schedule counts from now (its earlier slots were never due); enabled may have changed.</summary>
     private void Reconfigure(Live live, AutomationSettings settings, DateTimeOffset now)
     {
-        bool wasEnabled = IsEnabled(live), newSchedule = settings.Schedule.Text != live.Settings.Schedule.Text;
+        bool wasEnabled = IsEnabled(live), newSchedule = settings.Schedule?.Text != live.Settings.Schedule?.Text;
         live.Settings = settings;
         bool changed = DropStaleOverride(live);
         if (newSchedule || (!wasEnabled && IsEnabled(live)))
         {
             live.Record.Since = now.ToUnixTimeMilliseconds();
-            live.Next = settings.Schedule.Next(now, host.Zone);
+            live.Next = NextSlot(settings, now);
             changed = true;
         }
         if (changed) Save(live);
@@ -218,32 +280,89 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
 
     private void Due(Live live, DateTimeOffset slot, DateTimeOffset now)
     {
-        live.Next = live.Settings.Schedule.Next(now, host.Zone);
+        live.Next = NextSlot(live.Settings, now);
         if (now - slot > Late)
         {
             live.Record.Missed = slot.ToUnixTimeMilliseconds();
+            if (live.Settings.CatchUp) (live.CatchUpSlot, live.CatchUpAt) = (slot, now + CatchUpDelay); // the computer woke: once, in a moment
             Save(live);
             return;
         }
-        if (Run(live, slot, now, out bool announce) is { } problem && announce)
+        Start(live, slot, now, RunKind.Scheduled, null);
+    }
+
+    /// <summary>Starts a run, or says why it was skipped (once per reason), or leaves it waiting.</summary>
+    private void Start(Live live, DateTimeOffset slot, DateTimeOffset now, RunKind kind, AutomationItem? item)
+    {
+        if (Run(live, slot, now, out bool announce, kind, item) is { } problem && announce)
             host.Notify(0, $"Automation {live.Settings.Name} skipped", problem, urgent: false);
     }
 
+    /// <summary>catch_up: the missed slot runs now, once (another erikterm may have taken it).</summary>
+    private void CatchUp(Live live, DateTimeOffset now)
+    {
+        var slot = live.CatchUpSlot;
+        (live.CatchUpSlot, live.CatchUpAt) = (null, null);
+        if (slot is null || !IsEnabled(live)) return;
+        if (live.Record.LastRun is { } last && last.Slot >= slot.Value.ToUnixTimeMilliseconds()) return; // ran meanwhile
+        Start(live, slot.Value, now, RunKind.Scheduled, null);
+    }
+
+    /// <summary>A waiting run: starts once there is room, or is skipped when something else blocks it or it waited too long.</summary>
+    private void Resume(Live live, DateTimeOffset now)
+    {
+        if (live.Deferred is not { } d) return;
+        if (!IsEnabled(live)) { live.Deferred = null; return; }
+        var kind = d.Item is null ? RunKind.Scheduled : RunKind.Trigger;
+        var blocked = Blocked(live, kind);
+        if (blocked is var (_, reason) && Waits(live, reason) && now - d.Since < MaxWait) return;
+        live.Deferred = null;
+        if (blocked is var (why, r) && Waits(live, r))
+        {
+            Skip(live, d.Slot, now, $"waited {Math.Round(MaxWait.TotalHours)}h: {why}", r, announce: true, d.Item);
+            return;
+        }
+        Start(live, d.Slot, now, kind, d.Item);
+    }
+
+    /// <summary>The reason word of a usage window over skip_above.</summary>
+    private const string LimitReason = "limit";
+
+    /// <summary>Reasons a due run waits for instead of being skipped: room under automation_max_running, and a usage window when_over = "wait".</summary>
+    private static bool Waits(Live live, string reason) =>
+        reason == "max_running" || (reason == LimitReason && live.Settings.WhenOver == AutomationWhenOver.Wait);
+
     /// <summary>
-    /// Why a run can't start now, with a word for the reason: the previous one still going, the repository, this month's
-    /// budget (max_cost_month), or a usage window over skip_above.
+    /// Why a run can't start now, with a word for the reason: the previous one still going, the repository, quiet hours or
+    /// battery (scheduled runs only), this month's budget (max_cost_month), a usage window over skip_above, or
+    /// automation_max_running.
     /// </summary>
-    private (string Problem, string Reason)? Blocked(Live live)
+    private (string Problem, string Reason)? Blocked(Live live, RunKind kind)
     {
         var settings = live.Settings;
+        var globals = host.Globals;
         if (live.Settle is not null) return ("its previous run is being wrapped up", "busy");
         if (Busy(live)) return ("its previous run is still going", "busy");
         if (RepoProblem(settings.Repo) is { } repo) return (repo, "repo");
+        if (kind == RunKind.Scheduled && globals.QuietHours is { } quiet && InQuietHours(quiet, TimeZoneInfo.ConvertTime(host.Now, host.Zone)))
+            return ("it is within automation_quiet_hours", "quiet");
+        if (kind == RunKind.Scheduled && !globals.OnBattery && host.OnBattery() == true) return ("the computer runs on battery (automation_on_battery = false)", "battery");
         if (settings.MaxCostMonth is { } cap && host.MonthCost(settings.Name) is var month && month >= cap)
             return ($"this month's cost {Money(month)} reached max_cost_month {Money(cap)}", "budget");
         if (settings.SkipAbove is { } most && host.TightestLimit(settings.Profile) is { } limit && limit.UsedPercent >= most)
-            return ($"the {limit.Label} limit is at {Math.Round(limit.UsedPercent).ToString("0", System.Globalization.CultureInfo.InvariantCulture)}% (skip_above = {most})", "limit");
+            return ($"the {limit.Label} limit is at {Math.Round(limit.UsedPercent).ToString("0", System.Globalization.CultureInfo.InvariantCulture)}% (skip_above = {most})", LimitReason);
+        if (kind != RunKind.Manual && globals.MaxRunning > 0 && _live.Values.Count(Running) >= globals.MaxRunning)
+            return ($"{globals.MaxRunning} automation runs are going (automation_max_running)", "max_running");
         return null;
+    }
+
+    /// <summary>A run going now: being launched or in its pane (not one being wrapped up).</summary>
+    private static bool Running(Live live) => live.Launching is not null || live.PaneId is not null;
+
+    internal static bool InQuietHours((int From, int To) quiet, DateTimeOffset local)
+    {
+        int minute = local.Hour * 60 + local.Minute;
+        return quiet.From < quiet.To ? minute >= quiet.From && minute < quiet.To : minute >= quiet.From || minute < quiet.To;
     }
 
     private static string Money(double usd) => AgentUsage.Cost(usd) ?? "$0.00";
@@ -252,42 +371,119 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
     /// Starts a run for <paramref name="slot"/>; why it can't, or null (also when another erikterm took the slot).
     /// <paramref name="announce"/>: the skip is worth a notification, not the same reason as the slot before.
     /// </summary>
-    private string? Run(Live live, DateTimeOffset slot, DateTimeOffset now, out bool announce, bool manual = false)
+    private string? Run(Live live, DateTimeOffset slot, DateTimeOffset now, out bool announce, RunKind kind = RunKind.Scheduled, AutomationItem? item = null)
     {
         var settings = live.Settings;
         announce = true;
-        if (Blocked(live) is var (problem, reason))
+        if (Blocked(live, kind) is var (problem, reason))
         {
-            if (manual) return problem; // Run Now refused: said to you there, no slot skipped
-            var before = Latest(live.Record.LastRun, live.Record.Skipped);
-            announce = !(before is { State: AutomationRunState.Skipped } && before.Reason == reason);
-            var skipped = new AutomationRun
+            if (kind == RunKind.Manual) return problem; // Run Now refused: said to you there, no slot skipped
+            if (Waits(live, reason))
             {
-                Slot = slot.ToUnixTimeMilliseconds(), Started = now.ToUnixTimeMilliseconds(), Ended = now.ToUnixTimeMilliseconds(),
-                State = AutomationRunState.Skipped, Detail = problem, Reason = reason, Pid = host.ProcessId,
-            };
-            live.Record.Skipped = skipped;
-            Save(live);
-            Log(live, skipped, null);
+                announce = false;
+                Defer(live, new Deferral(slot, reason, problem, item, now));
+                return null;
+            }
+            announce = reason is not ("quiet" or "battery") && !SkippedFor(live, reason);
+            Skip(live, slot, now, problem, reason, announce: false, item);
             return problem;
         }
+        if (Template(settings, out string? why) is not { } template)
+        {
+            if (kind == RunKind.Manual) return why;
+            announce = !SkippedFor(live, "prompt");
+            Skip(live, slot, now, why!, "prompt", announce: false, item);
+            return why;
+        }
         if (!store.Claim(settings.Name, slot.ToUnixTimeMilliseconds(), now.ToUnixTimeMilliseconds())) return null;
-        string branch = AutomationConfig.Branch(settings.BranchTemplate, settings.Name, TimeZoneInfo.ConvertTime(now, host.Zone).DateTime);
+        var local = TimeZoneInfo.ConvertTime(now, host.Zone).DateTime;
+        string branch = AutomationConfig.Branch(settings.BranchTemplate, settings.Name, local, item?.Number);
+        string prompt = AutomationPrompt.Fill(template, PromptValues(live, now, branch, item));
         live.Record.Archive();
         live.Record.LastRun = new AutomationRun
         {
             Slot = slot.ToUnixTimeMilliseconds(), Started = now.ToUnixTimeMilliseconds(), State = AutomationRunState.Starting, Branch = branch, Pid = host.ProcessId,
+            Item = item?.Url,
         };
         live.PaneId = null;
         live.AgentSeen = live.Worked = false;
+        live.Prompt = prompt;
+        live.Item = item;
         Save(live);
-        live.Launching = host.Launch(settings, branch);
+        live.Launching = host.Launch(settings with { Prompt = prompt }, branch);
         return null;
+    }
+
+    /// <summary>Leaves a due run waiting for room; one already waiting covers this slot too.</summary>
+    private void Defer(Live live, Deferral run)
+    {
+        if (live.Deferred is not null) return;
+        live.Deferred = run;
+        if (run.Reason == LimitReason) host.Notify(0, $"Automation {live.Settings.Name} waits", $"{Capitalized(run.Why)}: it runs once that comes down", urgent: false);
+    }
+
+    /// <summary>The slot before was skipped for the same reason: said once, not at every slot.</summary>
+    private static bool SkippedFor(Live live, string reason) =>
+        Latest(live.Record.LastRun, live.Record.Skipped) is { State: AutomationRunState.Skipped } before && before.Reason == reason;
+
+    /// <summary>The prompt before its variables are filled in: prompt, or what prompt_file holds now; null, with why, when that can't be read.</summary>
+    private string? Template(AutomationSettings settings, out string? why)
+    {
+        why = null;
+        if (settings.PromptFile is null) return settings.Prompt;
+        if (host.ReadPromptFile(settings, out why) is { } text) return text;
+        why ??= $"can't read {settings.PromptFile}";
+        return null;
+    }
+
+    /// <summary>A slot that doesn't run: kept as the last skip and logged, said when <paramref name="announce"/>.</summary>
+    private void Skip(Live live, DateTimeOffset slot, DateTimeOffset now, string problem, string reason, bool announce, AutomationItem? item = null)
+    {
+        var skipped = new AutomationRun
+        {
+            Slot = slot.ToUnixTimeMilliseconds(), Started = now.ToUnixTimeMilliseconds(), Ended = now.ToUnixTimeMilliseconds(),
+            State = AutomationRunState.Skipped, Detail = problem, Reason = reason, Pid = host.ProcessId, Item = item?.Url,
+        };
+        live.Record.Skipped = skipped;
+        Save(live);
+        Log(live, skipped, null);
+        if (announce) host.Notify(0, $"Automation {live.Settings.Name} skipped", problem, urgent: false);
+    }
+
+    /// <summary>The prompt's variables for a run now: see <see cref="AutomationConfig.PromptVariables"/>.</summary>
+    private Dictionary<string, string> PromptValues(Live live, DateTimeOffset now, string? branch, AutomationItem? item)
+    {
+        var local = TimeZoneInfo.ConvertTime(now, host.Zone);
+        var previous = live.Record.LastRun is { State: not AutomationRunState.Skipped } run ? run : null;
+        var since = previous is null ? local.AddHours(-24) : TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(previous.Started), host.Zone);
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        return new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["name"] = live.Settings.Name,
+            ["repo"] = live.Settings.Repo,
+            ["date"] = local.ToString("yyyy-MM-dd", inv),
+            ["time"] = local.ToString("HH:mm", inv),
+            ["since"] = since.ToString("yyyy-MM-dd'T'HH:mm:sszzz", inv),
+            ["last_run"] = previous is null ? "never" : since.ToString("yyyy-MM-dd HH:mm", inv),
+            ["last_result"] = LastResult(previous),
+            ["branch"] = branch ?? "",
+            ["item_url"] = item?.Url ?? "",
+            ["item_title"] = item?.Title ?? "",
+            ["item_number"] = item is null ? "" : item.Number.ToString(inv),
+            ["item_repo"] = item?.Repo ?? "",
+        };
+    }
+
+    private static string LastResult(AutomationRun? run)
+    {
+        if (run is null) return "none";
+        string result = AutomationText.Result(run.State, run.Cleaned, run.Waited, run.Reason);
+        return run.Detail is { Length: > 0 } detail ? $"{result}: {detail}" : result;
     }
 
     private bool Busy(Live live)
     {
-        if (live.Launching is not null || live.PaneId is not null || live.Settle is not null) return true;
+        if (Running(live) || live.Settle is not null) return true;
         return live.Record.LastRun is { InProgress: true } run && run.Pid != host.ProcessId && host.IsProcessAlive(run.Pid);
     }
 
@@ -328,11 +524,14 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         if (live.PendingPrompt is not null && state == AutomationRunState.Done) return; // not started on the prompt yet
         if (state == run.State) return;
         SetState(live, state, view.Message);
-        bool mayClean = live.Settings.CleanUp && state is AutomationRunState.Done or AutomationRunState.Exited;
-        if (!mayClean) Announce(live, paneId, state, view.Message); // a run that may be cleaned up is announced once that is decided
+        bool followUp = FollowsUp(live.Settings) && state is AutomationRunState.Done or AutomationRunState.Exited;
+        if (!followUp) Announce(live, paneId, state, view.Message); // one with a follow-up is announced once that is decided
         if (run.InProgress) return;
-        Finish(live, paneId, state, view.Message, mayClean);
+        Finish(live, paneId, state, view.Message, followUp);
     }
+
+    /// <summary>A finished run is looked at again: cleanup removes it when it changed nothing, on_change publishes what it changed.</summary>
+    private static bool FollowsUp(AutomationSettings settings) => settings.CleanUp || settings.OnChange != AutomationOnChange.None;
 
     /// <summary>Why the run must stop: its own cost over max_cost, or the month's over max_cost_month; null while within them.</summary>
     private string? OverBudget(Live live, AutomationRun run)
@@ -387,6 +586,11 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
     {
         if (live.Settle is not { } s || live.Record.LastRun is not { } run) return;
         if (s.Check is null) { CheckQuiet(live, s); return; }
+        if (s.Publish is not null)
+        {
+            if (s.Publish.IsCompleted) Published(live, s);
+            return;
+        }
         if (s.Removal is null) { CleanUp(live, s, s.Check); return; }
         if (!s.Removal.IsCompleted) return;
         string? error = s.Removal.IsCompletedSuccessfully ? s.Removal.Result : s.Removal.Exception?.GetBaseException().Message ?? "it was cancelled";
@@ -402,6 +606,51 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         Log(live, run, s.Output);
     }
 
+    /// <summary>on_change's result: the pull request (or the push) is said and kept on the run; a failure is said urgently. The tab stays.</summary>
+    private void Published(Live live, Settling s)
+    {
+        live.Settle = null;
+        if (live.Record.LastRun is not { } run) return;
+        var result = s.Publish!.IsCompletedSuccessfully ? s.Publish.Result : new AutomationPublish(null, s.Publish.Exception?.GetBaseException().Message ?? "it was cancelled");
+        string name = live.Settings.Name;
+        if (result.Published is { } published)
+        {
+            run.Published = published;
+            bool pr = AutomationText.IsPullRequest(published);
+            run.Detail = pr ? $"opened a draft pull request: {published}" : $"pushed {s.Branch}";
+            host.Notify(s.PaneId, pr ? $"Automation {name} opened a draft pull request" : $"Automation {name} pushed {s.Branch}",
+                string.Join(" · ", new[] { s.Message, pr ? published : null }.Where(t => !string.IsNullOrEmpty(t))), urgent: false);
+        }
+        else
+        {
+            run.Detail = $"changed something, but on_change failed: {result.Error}";
+            host.Notify(s.PaneId, $"Automation {name}: couldn't publish {s.Branch}", $"{result.Error}. Its tab is still open.", urgent: true);
+        }
+        Save(live);
+        Log(live, run, s.Output);
+    }
+
+    /// <summary>The draft pull request (and commit) of on_change: the agent's last message as the title, the prompt and result in the body.</summary>
+    private (string Title, string Body) PullRequestText(Live live, Settling s)
+    {
+        var local = TimeZoneInfo.ConvertTime(host.Now, host.Zone);
+        string message = (s.Message ?? "").ReplaceLineEndings(" ").Trim();
+        string title = message.Length > 0 ? $"{live.Settings.Name}: {message}" : $"{live.Settings.Name}: run of {local:yyyy-MM-dd HH:mm}";
+        if (title.Length > 72) title = title[..71] + "…";
+        var body = new System.Text.StringBuilder();
+        body.Append("Automation `").Append(live.Settings.Name).Append("` ran on ").Append(local.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)).Append(".\n");
+        if (live.Item is { } item) body.Append("\nFor ").Append(item.Url).Append('\n');
+        body.Append("\n### Prompt\n\n").Append(live.Prompt ?? live.Settings.Prompt).Append('\n');
+        if (s.Output is { Length: > 0 } output)
+        {
+            var tail = output.Split('\n').TakeLast(30);
+            string fence = new('`', 3);
+            body.Append("\n### What the agent showed last\n\n").Append(fence).Append('\n')
+                .Append(string.Join('\n', tail).Replace(fence, "` ` `", StringComparison.Ordinal)).Append('\n').Append(fence).Append('\n');
+        }
+        return (title, body.ToString());
+    }
+
     /// <summary>Once <see cref="SettleTime"/> passed, asks git whether the run changed anything; a run you took over stays.</summary>
     private void CheckQuiet(Live live, Settling s)
     {
@@ -410,15 +659,24 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         else s.Check = host.IsQuiet(s.Worktree, s.Branch);
     }
 
-    /// <summary>git answered: nothing changed and nobody took over, its tab closes and its worktree goes; else it stays.</summary>
+    /// <summary>git answered: a run that changed something stays, published when on_change says so; one that changed nothing goes with its tab and worktree.</summary>
     private void CleanUp(Live live, Settling s, Task<bool?> check)
     {
         if (!check.IsCompleted) return;
         bool? quiet = check.IsCompletedSuccessfully ? check.Result : null;
-        if (quiet != true) Keep(live, s, quiet is null ? "git couldn't tell whether it changed anything" : null);
+        if (quiet is null) Keep(live, s, "git couldn't tell whether it changed anything");
         else if (TakenOver(s) is { } why) Keep(live, s, why);
+        else if (quiet == false) PublishOrKeep(live, s);
+        else if (!live.Settings.CleanUp) Keep(live, s, null);
         else if (!host.ClosePane(s.PaneId)) Keep(live, s, "its tab is the window's last");
         else s.Removal = host.RemoveWorktree(live.Settings.Repo, s.Worktree, s.Branch);
+    }
+
+    private void PublishOrKeep(Live live, Settling s)
+    {
+        if (live.Settings.OnChange == AutomationOnChange.None) { Keep(live, s, null); return; }
+        var (title, body) = PullRequestText(live, s);
+        s.Publish = host.Publish(live.Settings, s.Worktree, s.Branch, title, body);
     }
 
     /// <summary>Why a finished run's pane is no longer just left: closed, or you started on it again; null while untouched.</summary>
@@ -448,8 +706,8 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         {
             Automation = settings.Name, Slot = run.Slot, Started = run.Started, Ended = run.Ended ?? host.Now.ToUnixTimeMilliseconds(),
             State = run.State, Detail = run.Detail, Reason = run.Reason, Agent = settings.Agent, Profile = settings.Profile, Branch = run.Branch,
-            CostUsd = run.CostUsd, Waited = run.Waited, Cleaned = run.Cleaned, Prompt = run.State == AutomationRunState.Skipped ? null : settings.Prompt,
-            Output = string.IsNullOrWhiteSpace(output) ? null : output,
+            CostUsd = run.CostUsd, Waited = run.Waited, Cleaned = run.Cleaned, Prompt = run.State == AutomationRunState.Skipped ? null : live.Prompt ?? settings.Prompt,
+            Output = string.IsNullOrWhiteSpace(output) ? null : output, Item = run.Item, Published = run.Published,
         });
     }
 
@@ -495,7 +753,7 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         {
             live.PaneId = paneId;
             live.OpenedAt = host.Now;
-            live.PendingPrompt = live.Settings.PromptInput == AutomationPromptInput.Type ? live.Settings.Prompt : null;
+            live.PendingPrompt = live.Settings.PromptInput == AutomationPromptInput.Type ? live.Prompt ?? live.Settings.Prompt : null;
             host.Adopt(paneId, live.Settings.Name);
             SetState(live, AutomationRunState.Working, null);
             return;
@@ -569,7 +827,7 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         Sync();
         if (!_live.TryGetValue(name, out var live)) return $"There is no automation {name}";
         var now = host.Now;
-        return Run(live, now, now, out _, manual: true);
+        return Run(live, now, now, out _, RunKind.Manual);
     }
 
     /// <summary>erikterm cli automation enable|disable: sets it until the config's enabled changes; false when there is no such automation.</summary>
@@ -590,7 +848,8 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         live.Record.Enabled = enabled;
         live.Record.EnabledInConfig = live.Settings.Enabled;
         if (enabled) live.Record.Since = host.Now.ToUnixTimeMilliseconds(); // slots while it was off weren't missed
-        live.Next = live.Settings.Schedule.Next(host.Now, host.Zone);
+        else (live.Deferred, live.CatchUpSlot, live.CatchUpAt) = (null, null, null);
+        live.Next = NextSlot(live.Settings, host.Now);
         Save(live);
         return enabled;
     }
@@ -607,17 +866,86 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
             bool enabled = IsEnabled(live);
             var last = Latest(record.LastRun, record.Skipped);
             string missed = record.Missed is { } m && m > (last?.Slot ?? 0) ? AutomationText.When(DateTimeOffset.FromUnixTimeMilliseconds(m), now, host.Zone) : "";
-            string next = enabled ? AutomationText.Next(live.Next, now, host.Zone) : "disabled";
-            lines.Add(new AutomationLine(live.Settings.Name, live.Settings.Schedule.Text, next, AutomationText.Last(last, now, host.Zone), missed, enabled, Busy(live)));
+            string next = enabled ? NextText(live, now) : "disabled";
+            lines.Add(new AutomationLine(live.Settings.Name, live.Settings.When, next, AutomationText.Last(last, now, host.Zone), missed, enabled, Busy(live)));
         }
         return lines;
+    }
+
+    private string NextText(Live live, DateTimeOffset now)
+    {
+        if (live.Deferred is { } waiting) return $"waiting: {waiting.Why}";
+        if (live.Next is null && live.Settings.Trigger != AutomationTrigger.None) return AutomationConfig.TriggerText(live.Settings.Trigger)!;
+        return AutomationText.Next(live.Next, now, host.Zone);
     }
 
     /// <summary>Each automation with its last <paramref name="runs"/> runs, for Agent Usage.</summary>
     public List<AutomationSummary> Summaries(int runs)
     {
         Sync();
-        return _live.Values.Select(l => new AutomationSummary(l.Settings.Name, l.Settings.Schedule.Text, l.Settings.Agent, l.Record.Recent(runs))).ToList();
+        return _live.Values.Select(l => new AutomationSummary(l.Settings.Name, l.Settings.When, l.Settings.Agent, l.Record.Recent(runs))).ToList();
+    }
+
+    // ---- Triggers --------------------------------------------------------------------------------
+
+    /// <summary>
+    /// trigger: every <see cref="PollEvery"/>, asks for the items; new ones queue a run each. The first look only notes
+    /// what is there (no run for the items that were already waiting), and so does a look while it is disabled.
+    /// </summary>
+    private void Poll(Live live, DateTimeOffset now)
+    {
+        if (live.Settings.Trigger == AutomationTrigger.None) return;
+        if (live.Polling is { IsCompleted: true } done)
+        {
+            live.Polling = null;
+            if (done.IsCompletedSuccessfully && done.Result is { } items) Arrived(live, items);
+        }
+        if (live.Polling is not null || now < live.NextPoll) return;
+        live.NextPoll = now + PollEvery;
+        live.Polling = host.TriggerItems(live.Settings);
+    }
+
+    private void Arrived(Live live, List<AutomationItem> items)
+    {
+        var record = live.Record;
+        bool first = record.Seen is null, enabled = IsEnabled(live);
+        var queued = live.Queue.Select(i => i.Key).ToHashSet(StringComparer.Ordinal);
+        bool changed = first;
+        record.Seen ??= [];
+        foreach (var item in items)
+        {
+            if (record.Seen.Contains(item.Key) || queued.Contains(item.Key)) continue;
+            if (first || !enabled) { record.MarkSeen(item.Key); changed = true; }
+            else live.Queue.Enqueue(item);
+        }
+        if (changed) Save(live);
+    }
+
+    /// <summary>The oldest new item starts its run (noted as seen first, so it never runs twice).</summary>
+    private void TakeItem(Live live, DateTimeOffset now)
+    {
+        if (!IsEnabled(live)) { live.Queue.Clear(); return; }
+        var item = live.Queue.Dequeue();
+        live.Record.MarkSeen(item.Key);
+        Save(live);
+        Start(live, now, now, RunKind.Trigger, item);
+    }
+
+    // ---- The digest ------------------------------------------------------------------------------
+
+    /// <summary>automation_digest: once a day at that time (or as soon as erikterm runs after it), one notification for the runs since the day before.</summary>
+    private void Digest(DateTimeOffset now)
+    {
+        if (host.Globals.Digest is not { } minutes) return;
+        var local = TimeZoneInfo.ConvertTime(now, host.Zone);
+        long day = local.Date.Ticks / TimeSpan.TicksPerDay;
+        if (day == _digestDay || local.Hour * 60 + local.Minute < minutes) return;
+        _digestDay = day;
+        var at = new DateTimeOffset(local.Date.AddMinutes(minutes), local.Offset);
+        if (!store.Claim(".digest", at.ToUnixTimeMilliseconds(), now.ToUnixTimeMilliseconds())) return; // said today, here or in another erikterm
+        var entries = host.LoggedSince(at.AddDays(-1).ToUnixTimeMilliseconds());
+        if (entries.Count == 0) return;
+        host.Notify(0, "Automations since yesterday", AutomationText.Digest(entries), urgent: false);
     }
 
     private static AutomationRun? Latest(AutomationRun? run, AutomationRun? skipped)

@@ -359,6 +359,16 @@ internal static class SettingRules
         ("git_worktree_setup", ApplyWorktreeSetup),
         ("worktree_agents", Elsewhere),
         ("automation", ReadAutomations),
+        ("automation_max_running", Whole(0, 50, (s, v) => s with { AutomationMaxRunning = v })),
+        ("automation_quiet_hours", Checked(
+            v => v.Trim().Length == 0 || AutomationConfig.QuietHours(v) is not null,
+            _ => "expected a time range such as \"22:00-07:00\" (or \"\" for none)",
+            (s, v) => s with { AutomationQuietHours = v.Trim().Length == 0 ? null : v.Trim() })),
+        ("automation_on_battery", Flag((s, v) => s with { AutomationOnBattery = v })),
+        ("automation_digest", Checked(
+            v => v.Trim().Length == 0 || AutomationConfig.ClockTime(v) is not null,
+            _ => "expected a time of day such as \"08:00\" (or \"\" for none)",
+            (s, v) => s with { AutomationDigest = v.Trim().Length == 0 ? null : v.Trim() })),
         ("worktree_open_in", Choice("expected \"tab\" or \"split\"", (s, v) => s with { WorktreeOpenIn = v }, "tab", "split")),
         ("git_conflict_check", Flag((s, v) => s with { GitConflictCheck = v })),
         ("editor_open", Choice("expected \"nvim\", \"split\", \"system\" or \"none\"", (s, v) => s with { EditorOpen = v }, "nvim", "split", "system", "none")),

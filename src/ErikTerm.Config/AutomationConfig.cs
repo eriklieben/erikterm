@@ -8,12 +8,21 @@ namespace ErikTerm.Config;
 public sealed record AutomationSettings
 {
     public required string Name { get; init; }
-    public required AutomationSchedule Schedule { get; init; }
+    /// <summary>When it runs by the clock; null for one that only runs on its <see cref="Trigger"/>.</summary>
+    public AutomationSchedule? Schedule { get; init; }
+    /// <summary>What starts a run besides the schedule: a new item in Issues &amp; PRs for this repository.</summary>
+    public AutomationTrigger Trigger { get; init; } = AutomationTrigger.None;
     /// <summary>The repository's directory, with ~ expanded.</summary>
     public required string Repo { get; init; }
     /// <summary>The agent's key: a built-in one (claude, copilot, codex) or a [worktree_agents.NAME].</summary>
     public required string Agent { get; init; }
+    /// <summary>The prompt as written in the config; "" when it comes from <see cref="PromptFile"/>.</summary>
     public required string Prompt { get; init; }
+    /// <summary>
+    /// prompt_file: a markdown or text file holding the prompt, read when each run starts (~ expanded; a relative path is
+    /// relative to the config file's folder); null: <see cref="Prompt"/>.
+    /// </summary>
+    public string? PromptFile { get; init; }
     /// <summary>The branch name: <c>{name}</c>, <c>{date}</c> (2026-12-06) and <c>{time}</c> (0930) are filled in; a name that is taken gets -2, -3, ….</summary>
     public string BranchTemplate { get; init; } = AutomationConfig.DefaultBranch;
     public bool Enabled { get; init; } = true;
@@ -35,7 +44,32 @@ public sealed record AutomationSettings
     public double? MaxCost { get; init; }
     /// <summary>Skip runs (and stop one going) once this automation's cost this calendar month reaches this many dollars; null: no limit.</summary>
     public double? MaxCostMonth { get; init; }
+    /// <summary>What a due run does while a usage window is over <see cref="SkipAbove"/>: skip it, or wait for the window to come down.</summary>
+    public AutomationWhenOver WhenOver { get; init; } = AutomationWhenOver.Skip;
+    /// <summary>A slot missed while erikterm wasn't running (or the computer slept) runs once when it can, instead of only being listed as missed.</summary>
+    public bool CatchUp { get; init; }
+    /// <summary>What a run that changed something does with its branch: nothing, push it, or push it and open a draft pull request.</summary>
+    public AutomationOnChange OnChange { get; init; } = AutomationOnChange.None;
+
+    /// <summary>The schedule, the trigger, or both, as the lists show it: "weekdays 07:30", "on review requests".</summary>
+    public string When => (Schedule?.Text, AutomationConfig.TriggerText(Trigger)) switch
+    {
+        ({ } schedule, { } trigger) => $"{schedule}, {trigger}",
+        ({ } schedule, null) => schedule,
+        (null, { } trigger) => trigger,
+        _ => "",
+    };
 }
+
+/// <summary>trigger: a run for each new item of Issues &amp; PRs in the automation's repository (GitHub).</summary>
+public enum AutomationTrigger { None, ReviewRequested, Assigned }
+
+/// <summary>when_over: a due run while a usage window is over skip_above is skipped, or waits until the window is below it.</summary>
+public enum AutomationWhenOver { Skip, Wait }
+
+/// <summary>on_change: a run that changed something has its work committed and its branch pushed, and a draft pull request opened.</summary>
+public enum AutomationOnChange { None, Push, DraftPr }
+
 
 /// <summary>
 /// The <c>prompt_input</c> of an automation: <see cref="Type"/> starts the agent on its own and types the prompt into its
@@ -61,7 +95,22 @@ public static class AutomationConfig
     public const string DefaultBranch = "auto/{name}-{date}";
     private const string PromptField = "prompt";
 
-    private static readonly string[] Fields = ["name", "schedule", "repo", "agent", PromptField, "branch_prefix", "enabled", "model", "effort", "prompt_input", "profile", "skip_above", "cleanup", "max_cost", "max_cost_month"];
+    private static readonly string[] Fields =
+    [
+        "name", "schedule", "trigger", "repo", "agent", PromptField, "prompt_file", "branch_prefix", "enabled", "model", "effort", "prompt_input", "profile", "skip_above",
+        "when_over", "cleanup", "max_cost", "max_cost_month", "catch_up", "on_change",
+    ];
+
+    /// <summary>The placeholders a prompt can hold, filled in when the run starts (AutomationPrompt in ErikTerm.App).</summary>
+    public static readonly IReadOnlyList<string> PromptVariables = ["name", "date", "time", "since", "last_run", "last_result", "branch", "repo", "item_url", "item_title", "item_number", "item_repo"];
+
+    /// <summary>"on review requests", "on assigned issues"; null for no trigger.</summary>
+    public static string? TriggerText(AutomationTrigger trigger) => trigger switch
+    {
+        AutomationTrigger.ReviewRequested => "on review requests",
+        AutomationTrigger.Assigned => "on assigned issues",
+        _ => null,
+    };
 
     /// <summary>Reads the setting's value; a bad entry is reported through <paramref name="warn"/> and skipped.</summary>
     public static List<AutomationSettings> Read(object? value, Action<string> warn)
@@ -98,9 +147,10 @@ public static class AutomationConfig
     /// The branch for a run at <paramref name="at"/> (local time): <c>{name}</c>, <c>{date}</c> and <c>{time}</c> filled in.
     /// A template without any placeholder is a prefix: the name and date follow it.
     /// </summary>
-    public static string Branch(string template, string name, DateTime at)
+    public static string Branch(string template, string name, DateTime at, int? item = null)
     {
         if (!template.Contains('{')) template = template.EndsWith('/') || template.EndsWith('-') ? template + "{name}-{date}" : template + "-{name}-{date}";
+        template = template.Replace("{item}", item?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "", StringComparison.Ordinal).Replace("--", "-", StringComparison.Ordinal);
         return template.Replace("{name}", name, StringComparison.Ordinal)
             .Replace("{date}", at.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
             .Replace("{time}", at.ToString("HHmm", System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
@@ -117,18 +167,38 @@ public static class AutomationConfig
             return null;
         }
         where = $"{where} \"{name}\"";
-        var schedule = Schedule(t, where, warn);
-        string? repo = Required(t, "repo", where, warn), agent = Required(t, "agent", where, warn), prompt = Required(t, PromptField, where, warn);
-        if (schedule is null || repo is null || agent is null || prompt is null) return null;
+        var trigger = Trigger(t, where, warn);
+        bool hasSchedule = t.TryGet("schedule", out _, out _);
+        if (!hasSchedule && trigger is AutomationTrigger.None)
+        {
+            warn($"{where}: needs schedule = \"…\" or trigger = \"review-requested\" / \"assigned\"");
+            return null;
+        }
+        var schedule = hasSchedule ? Schedule(t, where, warn) : null;
+        string? promptFile = Text(t, "prompt_file", where, warn) is { Length: > 0 } file ? SettingsLoader.ExpandHome(file) : null;
+        string? repo = Required(t, "repo", where, warn), agent = Required(t, "agent", where, warn);
+        string? prompt;
+        if (promptFile is null) prompt = Required(t, PromptField, where, warn);
+        else
+        {
+            if (t.TryGet(PromptField, out _, out _)) warn($"{where}: has both prompt and prompt_file; prompt_file is used");
+            prompt = "";
+        }
+        if ((hasSchedule && schedule is null) || repo is null || agent is null || prompt is null) return null;
         repo = SettingsLoader.ExpandHome(repo);
         if (!Path.IsPathRooted(repo))
         {
             warn($"{where}: repo must be an absolute path (or start with ~/)");
             return null;
         }
+        var onChange = Choice(t, "on_change", where, warn, AutomationOnChange.None,
+            ("none", AutomationOnChange.None), ("push", AutomationOnChange.Push), ("draft-pr", AutomationOnChange.DraftPr), ("draft_pr", AutomationOnChange.DraftPr));
         return new AutomationSettings
         {
-            Name = name, Schedule = schedule, Repo = repo, Agent = agent, Prompt = prompt,
+            Name = name, Schedule = schedule, Trigger = trigger, Repo = repo, Agent = agent, Prompt = prompt, PromptFile = promptFile,
+            WhenOver = Choice(t, "when_over", where, warn, AutomationWhenOver.Skip, ("skip", AutomationWhenOver.Skip), ("wait", AutomationWhenOver.Wait)),
+            CatchUp = Flag(t, "catch_up", where, warn, fallback: false),
+            OnChange = onChange,
             BranchTemplate = BranchTemplate(t, name, where, warn),
             Enabled = Flag(t, "enabled", where, warn),
             Model = Text(t, "model", where, warn) is { Length: > 0 } model ? model : null,
@@ -148,7 +218,7 @@ public static class AutomationConfig
         string dir = SettingsLoader.ExpandHome(text);
         if (OperatingSystem.IsWindows()) dir = dir.Replace('/', '\\'); // as the agent's own variable has it
         if (Path.IsPathRooted(dir)) return dir.Length > 1 ? dir.TrimEnd('/', '\\') : dir;
-        warn($"{where}: profile must be an absolute path (or start with ~/), the folder Claude Code's CLAUDE_CONFIG_DIR names");
+        warn($"{where}: profile must be an absolute path (or start with ~/): Claude Code's CLAUDE_CONFIG_DIR or GitHub Copilot CLI's COPILOT_HOME");
         return null;
     }
 
@@ -168,6 +238,21 @@ public static class AutomationConfig
         if (amount is { } a && double.IsFinite(a) && a > 0) return a;
         warn($"{where}: {key} must be an amount in dollars above 0, such as 2 or 0.50");
         return null;
+    }
+
+    private static AutomationTrigger Trigger(TomlTable t, string where, Action<string> warn) =>
+        Choice(t, "trigger", where, warn, AutomationTrigger.None,
+            ("review-requested", AutomationTrigger.ReviewRequested), ("review_requested", AutomationTrigger.ReviewRequested),
+            ("assigned", AutomationTrigger.Assigned), ("issue-assigned", AutomationTrigger.Assigned));
+
+    /// <summary>A string key that names one of <paramref name="choices"/> (case ignored); missing or wrong: <paramref name="fallback"/> (wrong is said).</summary>
+    private static T Choice<T>(TomlTable t, string key, string where, Action<string> warn, T fallback, params (string Name, T Value)[] choices)
+    {
+        if (Text(t, key, where, warn) is not { Length: > 0 } text) return fallback;
+        foreach (var (name, value) in choices)
+            if (string.Equals(name, text, StringComparison.OrdinalIgnoreCase)) return value;
+        warn($"{where}: {key} \"{text}\" should be {string.Join(" or ", choices.Select(c => c.Name).Where(n => !n.Contains('_')).Select(n => $"\"{n}\""))}");
+        return fallback;
     }
 
     private static AutomationPromptInput PromptInput(TomlTable t, string where, Action<string> warn)
@@ -218,11 +303,28 @@ public static class AutomationConfig
         return null;
     }
 
-    private static bool Flag(TomlTable t, string key, string where, Action<string> warn)
+    private static bool Flag(TomlTable t, string key, string where, Action<string> warn, bool fallback = true)
     {
-        if (!t.TryGet(key, out var v, out _)) return true;
+        if (!t.TryGet(key, out var v, out _)) return fallback;
         if (v is bool b) return b;
         warn($"{where}: {key} must be true or false");
-        return true;
+        return fallback;
+    }
+
+    /// <summary>"22:00-07:00" as minutes after midnight (the end may be before the start: over midnight); null when it isn't one.</summary>
+    public static (int From, int To)? QuietHours(string text)
+    {
+        var parts = text.Split('-', StringSplitOptions.TrimEntries);
+        return parts.Length == 2 && ClockTime(parts[0]) is { } from && ClockTime(parts[1]) is { } to && from != to ? (from, to) : null;
+    }
+
+    /// <summary>"07:30" as minutes after midnight; null when it isn't a time of day.</summary>
+    public static int? ClockTime(string text)
+    {
+        var parts = text.Trim().Split(':');
+        return parts.Length == 2 && parts[0].Length is 1 or 2 && parts[1].Length == 2
+            && int.TryParse(parts[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int h) && h < 24
+            && int.TryParse(parts[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int m) && m < 60
+            ? h * 60 + m : null;
     }
 }

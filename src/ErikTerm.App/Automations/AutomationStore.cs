@@ -27,6 +27,10 @@ internal sealed class AutomationRun
     [JsonPropertyName("cleaned")] public bool? Cleaned { get; set; }
     /// <summary>When it ended (Unix ms); null while it runs, and for a run recorded before this was kept.</summary>
     [JsonPropertyName("ended")] public long? Ended { get; set; }
+    /// <summary>The Issues &amp; PRs item a triggered run was for: its URL.</summary>
+    [JsonPropertyName("item")] public string? Item { get; set; }
+    /// <summary>on_change: the draft pull request it opened, or the branch it pushed (a URL or "pushed").</summary>
+    [JsonPropertyName("published")] public string? Published { get; set; }
 
     [JsonIgnore] public bool InProgress => State is AutomationRunState.Starting or AutomationRunState.Working or AutomationRunState.Waiting;
 }
@@ -62,6 +66,7 @@ internal sealed class AutomationRecord
         History.Add(new AutomationRun
         {
             Slot = run.Slot, Started = run.Started, State = run.State, CostUsd = run.CostUsd, Waited = run.Waited, Pid = run.Pid, Cleaned = run.Cleaned, Ended = run.Ended,
+            Published = run.Published,
         });
         if (History.Count > HistoryKept) History.RemoveRange(0, History.Count - HistoryKept);
     }
@@ -69,6 +74,18 @@ internal sealed class AutomationRecord
     [JsonPropertyName("skipped")] public AutomationRun? Skipped { get; set; }
     /// <summary>The latest slot that passed without a run (erikterm wasn't running, or the computer slept).</summary>
     [JsonPropertyName("missed")] public long? Missed { get; set; }
+
+    /// <summary>trigger: the items already seen ("owner/name#12"), newest last, so none starts a run twice; null until first looked.</summary>
+    [JsonPropertyName("seen")] public List<string>? Seen { get; set; }
+    public const int SeenKept = 300;
+
+    public void MarkSeen(string key)
+    {
+        Seen ??= [];
+        if (Seen.Contains(key)) return;
+        Seen.Add(key);
+        if (Seen.Count > SeenKept) Seen.RemoveRange(0, Seen.Count - SeenKept);
+    }
 }
 
 internal sealed class AutomationStateFile

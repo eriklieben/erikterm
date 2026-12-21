@@ -262,6 +262,14 @@ public static class SettingsCatalog
             "Claude Code, Copilot and Codex are built in. Add others or change their arguments under [worktree_agents.NAME]."),
         InFile(Agents, "automation", "Scheduled agent runs",
             "[[automation]] tables: an agent started on a schedule in a new worktree, in a background tab. Runs happen only while erikterm is running."),
+        Number(Agents, "automation_max_running", "Automation runs at once", 0, new NumberRange(0, 50, 1, ""),
+            "At most this many scheduled runs at once; one that is due waits until another ends. 0: no limit."),
+        Text(Agents, "automation_quiet_hours", "Automation quiet hours", "",
+            "A time range such as 22:00-07:00 in which scheduled runs are skipped. Runs from a trigger or Run Now still happen."),
+        Toggle(Agents, "automation_on_battery", "Automations on battery", true,
+            "Off: scheduled runs are skipped while the computer runs on battery."),
+        Text(Agents, "automation_digest", "Automation digest", "",
+            "A time of day such as 08:00: one notification then sums up the automation runs since the last one (how many had nothing to do, opened a pull request, were skipped, and the cost)."),
 
         Choice(Notifications, "os_notifications", "Desktop notifications", null, ["ask", "on", "off"],
             "Unset, erikterm uses the answer you gave its warning bar. on or off here wins over that answer.")

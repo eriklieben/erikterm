@@ -19,7 +19,11 @@ internal sealed class AutomationLogEntry
     [JsonPropertyName("branch")] public string? Branch { get; set; }
     [JsonPropertyName("cost_usd")] public double? CostUsd { get; set; }
     [JsonPropertyName("waited")] public bool? Waited { get; set; }
+    /// <summary>It changed nothing, and its tab, worktree and branch were removed (cleanup).</summary>
     [JsonPropertyName("cleaned")] public bool? Cleaned { get; set; }
+    [JsonPropertyName("item")] public string? Item { get; set; }
+    /// <summary>on_change: the draft pull request's URL, or "pushed".</summary>
+    [JsonPropertyName("published")] public string? Published { get; set; }
     [JsonPropertyName("prompt")] public string? Prompt { get; set; }
     /// <summary>The last lines the agent's pane showed when the run ended (at most <see cref="AutomationLog.MaxOutputChars"/>).</summary>
     [JsonPropertyName("output")] public string? Output { get; set; }

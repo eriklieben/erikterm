@@ -128,6 +128,8 @@ internal static class CliParser
                                                       past runs, newest first, from automation-runs.jsonl
                                                       (needs no running erikterm); --full adds each run's
                                                       prompt and the last lines its agent showed
+          automation digest                           the runs of the last 24 hours in a few lines,
+                                                      as automation_digest says them
           statusline [--pane-id ID] [--passthrough CMD]
                                                       Claude Code status line: reads its JSON on stdin, tells erikterm
                                                       the model, cost and context use, prints a status line
@@ -208,6 +210,7 @@ internal static class CliParser
         ["statusline"] = new([PaneIdOption, "passthrough"], 0, 0, false, FillStatusline),
         ["rebuild-usage"] = new(["days", "apply"], 0, 0, false, FillRebuildUsage),
         ["install-statusline"] = new([AgentOption, "uninstall", "dry-run"], 0, 0, false, FillInstallStatusline),
+        ["with-env"] = new([], 1, 32, true, FillWithEnv), // not in --help: how a worktree launch gives the agent an automation's profile on Windows
         ["swap-pane"] = new([PaneIdOption, "with", PreviousOption], 0, 0, false, FillSwap),
         ["rotate-panes"] = new([PaneIdOption, TabIdOption, "counter-clockwise"], 0, 0, false, FillRotate),
         ["select-layout"] = new([PaneIdOption, TabIdOption], 1, 1, false, FillLayout),
@@ -311,7 +314,22 @@ internal static class CliParser
 
     // ---- What each subcommand adds to the request (the Fill column of Commands) --------------------------------
 
-    private const string AutomationUsage = "'automation' needs list, run NAME, enable NAME, disable NAME or log [NAME]";
+    /// <summary>with-env NAME=value… -- PROGRAM ARGS…: the variables, checked; the program is the invocation's.</summary>
+    private static void FillWithEnv(CommandLine line, IpcRequest r)
+    {
+        if (line.Program is not { Length: > 0 }) throw new CliUsageException("'with-env' needs -- and the program to run");
+        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var pair in line.Positionals)
+        {
+            int eq = pair.IndexOf('=');
+            if (eq <= 0 || !pair[..eq].All(c => char.IsAsciiLetterOrDigit(c) || c == '_')) throw new CliUsageException($"'with-env' expects NAME=value, got '{pair}'");
+            env[pair[..eq]] = pair[(eq + 1)..];
+        }
+        r.AgentEnvironment = env;
+        r.Argv = line.Program;
+    }
+
+    private const string AutomationUsage = "'automation' needs list, run NAME, enable NAME, disable NAME, log [NAME] or digest";
 
     /// <summary>automation list | run NAME | enable NAME | disable NAME | log [NAME] [--limit N] [--full].</summary>
     private static void FillAutomation(CommandLine line, IpcRequest r)
@@ -323,6 +341,7 @@ internal static class CliParser
             case "list" when name is null: break;
             case "run" or "enable" or "disable" when name is not null: break;
             case "log": break;
+            case "digest" when name is null: break;
             default: throw new CliUsageException(AutomationUsage);
         }
         if (action != "log" && (line.Has(LimitOption) || line.Has("full"))) throw new CliUsageException("--limit and --full are for 'automation log'");

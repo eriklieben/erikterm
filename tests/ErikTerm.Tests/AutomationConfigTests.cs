@@ -26,7 +26,7 @@ public class AutomationConfigTests
         await Assert.That(r.Diagnostics).IsEmpty();
         var a = r.Settings.Automations.Single();
         await Assert.That(a.Name).IsEqualTo("nightly-deps");
-        await Assert.That(a.Schedule.Text).IsEqualTo("weekdays 07:30");
+        await Assert.That(a.Schedule!.Text).IsEqualTo("weekdays 07:30");
         await Assert.That(a.Repo).IsEqualTo("/src/shop");
         await Assert.That(a.Agent).IsEqualTo("claude");
         await Assert.That(a.Prompt).IsEqualTo("Update the dependencies");
@@ -127,7 +127,7 @@ public class AutomationConfigTests
         var r = SettingsLoader.Parse(toml);
 
         // Assert
-        await Assert.That(r.Settings.Automations.Single().Schedule.Text).IsEqualTo("weekdays 07:30");
+        await Assert.That(r.Settings.Automations.Single().Schedule!.Text).IsEqualTo("weekdays 07:30");
         await Assert.That(r.Diagnostics.Single()).Contains("defined twice");
     }
 

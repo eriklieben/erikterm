@@ -851,23 +851,33 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
         form.Changed(r.Branch is null ? WorktreeField.Prompt : WorktreeField.Branch);
         if (form.TrySubmit() is not { } request) { error = form.Error; return null; }
         if (r.Agent is null) return request with { AgentArgv = [] };
-        if (r.AgentEnvironment is { Count: > 0 } env)
+        if (r.AgentProfileDir is { Length: > 0 } dir)
         {
-            if (WithEnvironment(request.AgentArgv, env, OperatingSystem.IsWindows(), out error) is not { } argv) return null;
+            if (ProfileVariable(agent) is not { } name)
+            {
+                error = $"profile works with Claude Code and GitHub Copilot CLI, not {agent.Name}";
+                return null;
+            }
+            var env = new Dictionary<string, string> { [name] = dir };
+            if (WithEnvironment(request.AgentArgv, env, OperatingSystem.IsWindows() ? Environment.ProcessPath : null, out error) is not { } argv) return null;
             request = request with { AgentArgv = argv };
         }
         return request;
     }
 
+    /// <summary>The variable that points <paramref name="agent"/> at another profile folder, by what its command is; null for other agents.</summary>
+    internal static string? ProfileVariable(WorktreeAgent agent) =>
+        AgentProfile.HomeVariable(AgentCatalog.Identify(null, [agent.Command, .. agent.Args])?.Id);
+
     /// <summary>
-    /// The agent started through <c>env NAME=value… agent</c>, so every stage of the launch (also after git_worktree_setup)
-    /// has the variables, and <c>env</c> hands over to the agent. Not on Windows, which has no <c>env</c>.
+    /// The agent started with <paramref name="env"/> set: through <c>env NAME=value… agent</c>, which hands over to the agent;
+    /// on Windows, which has no <c>env</c>, through erikterm itself (<paramref name="windowsErikterm"/>):
+    /// <c>erikterm cli with-env NAME=value… -- agent</c>, which runs the agent and passes on its exit code.
     /// </summary>
-    internal static string[]? WithEnvironment(string[] argv, IReadOnlyDictionary<string, string> env, bool windows, out string? error)
+    internal static string[]? WithEnvironment(string[] argv, IReadOnlyDictionary<string, string> env, string? windowsErikterm, out string? error)
     {
         error = null;
-        if (windows) { error = "an automation's profile isn't supported on Windows yet"; return null; }
-        var prefix = new List<string> { "env" };
+        var prefix = windowsErikterm is null ? new List<string> { "env" } : [windowsErikterm, "cli", "with-env"];
         foreach (var (name, value) in env.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
             if (name.Length == 0 || name.Contains('=') || !name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') || value.Any(char.IsControl))
@@ -877,6 +887,7 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
             }
             prefix.Add($"{name}={value}");
         }
+        if (windowsErikterm is not null) prefix.Add("--");
         return [.. prefix, .. argv];
     }
 
