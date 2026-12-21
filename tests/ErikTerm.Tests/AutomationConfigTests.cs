@@ -34,6 +34,7 @@ public class AutomationConfigTests
         await Assert.That(a.Enabled).IsTrue();
         await Assert.That(a.Model).IsNull();
         await Assert.That(a.Effort).IsNull();
+        await Assert.That(a.PromptInput).IsEqualTo(AutomationPromptInput.Type);
     }
 
     [Test]

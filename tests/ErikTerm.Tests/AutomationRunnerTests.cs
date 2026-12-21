@@ -35,6 +35,13 @@ public class AutomationRunnerTests
         public void Adopt(int paneId, string? automation) => Adopted[paneId] = automation;
         public AutomationPaneView? Observe(int paneId) => Panes.TryGetValue(paneId, out var view) ? view : null;
         public void Notify(int paneId, string title, string body, bool urgent) => Notices.Add((paneId, title, body, urgent));
+        public readonly List<(int PaneId, string Prompt)> Typed = [];
+        public string? TypeError;
+        public string? TypePrompt(int paneId, string prompt)
+        {
+            if (TypeError is null) Typed.Add((paneId, prompt));
+            return TypeError;
+        }
         public bool IsProcessAlive(int pid) => Alive.Contains(pid);
     }
 
@@ -48,8 +55,12 @@ public class AutomationRunnerTests
         public AutomationRunner Runner;
         private long _tick;
 
-        public Harness(string schedule = "daily 07:30", bool enabled = true)
+        /// <summary>How runs get their prompt; most tests follow the run, which is the same either way, so as arguments.</summary>
+        public readonly AutomationPromptInput Input;
+
+        public Harness(string schedule = "daily 07:30", bool enabled = true, AutomationPromptInput input = AutomationPromptInput.Argument)
         {
+            Input = input;
             Repo = Path.Combine(Dir, "repo");
             Directory.CreateDirectory(Path.Combine(Repo, ".git"));
             Store = new AutomationStore(Path.Combine(Dir, "state", AutomationStore.FileName));
@@ -60,7 +71,7 @@ public class AutomationRunnerTests
         public AutomationSettings Automation(string name, string schedule, bool enabled = true)
         {
             AutomationSchedule.TryParse(schedule, out var parsed, out _);
-            return new AutomationSettings { Name = name, Schedule = parsed!, Repo = Repo, Agent = "claude", Prompt = "Update", Enabled = enabled };
+            return new AutomationSettings { Name = name, Schedule = parsed!, Repo = Repo, Agent = "claude", Prompt = "Update", Enabled = enabled, PromptInput = Input };
         }
 
         /// <summary>Moves the clock to <paramref name="at"/> and ticks.</summary>
@@ -818,7 +829,8 @@ public class AutomationRunnerTests
     {
         // Arrange
         AutomationSchedule.TryParse("daily 07:30", out var schedule, out _);
-        var automation = new AutomationSettings { Name = "deps", Schedule = schedule!, Repo = "/r", Agent = "claude", Prompt = "Go", Model = "opus", Effort = "high" };
+        var automation = new AutomationSettings { Name = "deps", Schedule = schedule!, Repo = "/r", Agent = "claude", Prompt = "Go", Model = "opus", Effort = "high",
+            PromptInput = AutomationPromptInput.Argument };
 
         // Act
         var r = AppAutomationHost.Request(automation, "auto/deps-2026-12-07");
@@ -851,5 +863,131 @@ public class AutomationRunnerTests
         // Assert
         await Assert.That(result).IsEqualTo(new AutomationLaunch(12, null));
         await Assert.That(failed).IsEqualTo(new AutomationLaunch(null, "not a repository"));
+    }
+
+    // ---- prompt_input = "type" ------------------------------------------------------------------
+
+    [Test]
+    public async Task A_typed_prompt_starts_the_agent_without_one()
+    {
+        // Arrange
+        AutomationSchedule.TryParse("daily 07:30", out var schedule, out _);
+        var automation = new AutomationSettings { Name = "deps", Schedule = schedule!, Repo = "/r", Agent = "copilot", Prompt = "Go" };
+
+        // Act
+        var r = AppAutomationHost.Request(automation, "auto/deps-2026-12-07");
+
+        // Assert: type is the default
+        await Assert.That(automation.PromptInput).IsEqualTo(AutomationPromptInput.Type);
+        await Assert.That(r.Prompt).IsNull();
+        await Assert.That(r.Agent).IsEqualTo("copilot");
+    }
+
+    [Test]
+    public async Task The_prompt_is_typed_once_the_agent_is_ready_and_not_before()
+    {
+        // Arrange
+        using var h = new Harness(input: AutomationPromptInput.Type);
+        h.At(Monday0700);
+        h.Host.Panes[7] = new AutomationPaneView(false, AgentState.None, null, null); // starting up
+        h.At(Monday0700.AddMinutes(30));
+        h.Tick(); // the launch came back: pane 7
+
+        // Act: idle at its prompt but not still yet, then ready
+        h.Tick();
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Done, null, null); // must not end the run before the prompt
+        h.Tick();
+        var before = h.Host.Typed.Count;
+        var stateBefore = h.Store.Load().Automations["deps"].LastRun!.State;
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Idle, null, null, ReadyForPrompt: true);
+        h.Tick();
+        h.Tick();
+
+        // Assert
+        await Assert.That(before).IsEqualTo(0);
+        await Assert.That(stateBefore).IsEqualTo(AutomationRunState.Working);
+        await Assert.That(h.Host.Typed).IsEquivalentTo(new[] { (7, "Update") });
+    }
+
+    [Test]
+    public async Task A_question_first_waits_for_you_then_the_prompt_goes_in()
+    {
+        // Arrange
+        using var h = new Harness(input: AutomationPromptInput.Type);
+        h.At(Monday0700);
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Waiting, null, "Trust this folder?");
+        h.At(Monday0700.AddMinutes(30));
+
+        // Act: it asks whether to trust the folder; long after, you answer
+        h.Tick();
+        h.At(Monday0700.AddMinutes(30) + AutomationRunner.ReadyTimeout + TimeSpan.FromMinutes(1));
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Idle, null, null, ReadyForPrompt: true);
+        h.Tick();
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Idle, null, null);
+        h.Tick();
+
+        // Assert: told it waits, typed after, and an idle agent then isn't "finished" until it worked on the prompt
+        await Assert.That(h.Host.Notices.Any(n => n.Title == "Automation deps: claude is waiting")).IsTrue();
+        await Assert.That(h.Host.Typed.Count).IsEqualTo(1);
+        await Assert.That(h.Host.Notices.Any(n => n.Title.EndsWith("finished", StringComparison.Ordinal))).IsFalse();
+    }
+
+    [Test]
+    public async Task The_time_a_question_waits_for_you_does_not_count_toward_the_timeout()
+    {
+        // Arrange: it asks right away, and you answer long after the timeout
+        using var h = new Harness(input: AutomationPromptInput.Type);
+        h.At(Monday0700);
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Waiting, null, "Trust this folder?");
+        h.At(Monday0700.AddMinutes(30));
+        h.Tick();
+        h.At(Monday0700.AddMinutes(45));
+
+        // Act: answered; its screen is still settling a moment later
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Idle, null, null);
+        h.At(Monday0700.AddMinutes(45).AddSeconds(2));
+
+        // Assert: still waiting to type, not given up
+        await Assert.That(h.Store.Load().Automations["deps"].LastRun!.State).IsNotEqualTo(AutomationRunState.Failed);
+        await Assert.That(h.Host.Notices.Any(n => n.Title.EndsWith("prompt not sent", StringComparison.Ordinal))).IsFalse();
+    }
+
+    [Test]
+    public async Task An_agent_that_never_gets_ready_gives_the_run_up_and_says_so()
+    {
+        // Arrange
+        using var h = new Harness(input: AutomationPromptInput.Type);
+        h.At(Monday0700);
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Idle, null, null);
+        h.At(Monday0700.AddMinutes(30));
+        h.Tick();
+
+        // Act
+        h.At(Monday0700.AddMinutes(30) + AutomationRunner.ReadyTimeout + TimeSpan.FromSeconds(5));
+
+        // Assert
+        var run = h.Store.Load().Automations["deps"].LastRun!;
+        await Assert.That(run.State).IsEqualTo(AutomationRunState.Failed);
+        await Assert.That(run.Detail).IsEqualTo("the agent didn't show its input box");
+        await Assert.That(h.Host.Notices[^1].Title).IsEqualTo("Automation deps: prompt not sent");
+        await Assert.That(h.Host.Adopted[7]).IsNull();
+        await Assert.That(h.Host.Typed).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(AgentState.Idle, AgentState.Idle, true, 2000L, true)]      // Claude at its input box, screen still
+    [Arguments(AgentState.Idle, AgentState.None, true, 2000L, false)]     // Claude, but its box isn't on screen yet
+    [Arguments(AgentState.Idle, AgentState.None, false, 2000L, true)]     // Copilot: only the quiet to go by
+    [Arguments(AgentState.Idle, AgentState.Idle, true, 500L, false)]      // still drawing
+    [Arguments(AgentState.Working, AgentState.Working, true, 5000L, false)]
+    [Arguments(AgentState.Waiting, AgentState.Waiting, true, 5000L, false)] // "Do you trust the files in this folder?"
+    [Arguments(AgentState.Done, AgentState.Idle, true, 2000L, true)]      // at its box after a question was answered
+    public async Task An_agent_is_ready_for_its_prompt_only_when_idle_at_its_input_box(AgentState state, AgentState onScreen, bool screenKnowsIdle, long quietMs, bool ready)
+    {
+        // Act
+        bool result = ErikTerm.App.Integrations.AgentSend.ReadyForPrompt(state, AgentSource.Heuristic, onScreen, screenKnowsIdle, quietMs, 1500);
+
+        // Assert
+        await Assert.That(result).IsEqualTo(ready);
     }
 }

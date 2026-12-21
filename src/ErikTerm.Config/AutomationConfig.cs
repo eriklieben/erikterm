@@ -20,7 +20,16 @@ public sealed record AutomationSettings
     /// <summary>Passed with the agent's model_flag / effort_flag; null: the agent's own default.</summary>
     public string? Model { get; init; }
     public string? Effort { get; init; }
+    /// <summary>How the prompt reaches the agent: typed into its input box once it is ready (any agent), or as arguments.</summary>
+    public AutomationPromptInput PromptInput { get; init; } = AutomationPromptInput.Type;
 }
+
+/// <summary>
+/// The <c>prompt_input</c> of an automation: <see cref="Type"/> starts the agent on its own and types the prompt into its
+/// input box, as you would, once it is ready (works with every agent); <see cref="Argument"/> passes it on the command
+/// line with the agent's prompt_args, as New Agent Worktree does.
+/// </summary>
+public enum AutomationPromptInput { Type, Argument }
 
 /// <summary>
 /// The <c>automation</c> setting: an array of tables.
@@ -39,7 +48,7 @@ public static class AutomationConfig
     public const string DefaultBranch = "auto/{name}-{date}";
     private const string PromptField = "prompt";
 
-    private static readonly string[] Fields = ["name", "schedule", "repo", "agent", PromptField, "branch_prefix", "enabled", "model", "effort"];
+    private static readonly string[] Fields = ["name", "schedule", "repo", "agent", PromptField, "branch_prefix", "enabled", "model", "effort", "prompt_input"];
 
     /// <summary>Reads the setting's value; a bad entry is reported through <paramref name="warn"/> and skipped.</summary>
     public static List<AutomationSettings> Read(object? value, Action<string> warn)
@@ -111,7 +120,21 @@ public static class AutomationConfig
             Enabled = Flag(t, "enabled", where, warn),
             Model = Text(t, "model", where, warn) is { Length: > 0 } model ? model : null,
             Effort = Text(t, "effort", where, warn) is { Length: > 0 } effort ? effort : null,
+            PromptInput = PromptInput(t, where, warn),
         };
+    }
+
+    private static AutomationPromptInput PromptInput(TomlTable t, string where, Action<string> warn)
+    {
+        string? text = Text(t, "prompt_input", where, warn);
+        switch (text?.Trim().ToLowerInvariant())
+        {
+            case null or "" or "type" or "typed": return AutomationPromptInput.Type;
+            case "argument" or "arguments" or "args": return AutomationPromptInput.Argument;
+            default:
+                warn($"{where}: prompt_input \"{text}\" should be \"type\" or \"argument\"");
+                return AutomationPromptInput.Type;
+        }
     }
 
     private static AutomationSchedule? Schedule(TomlTable t, string where, Action<string> warn)

@@ -532,19 +532,71 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     internal List<ColorScheme> AllSchemes() => _config.AllSchemes();
     internal List<string> ConfigProblems() => _config.Problems();
 
+    /// <summary>The palette category of the automation commands.</summary>
+    private const string AutomationCategory = "Automation";
+
     /// <summary>Hook from TermWindow.BuildCommands: Automation: Run Now… and Enable or Disable…, when the config has any.</summary>
     internal void AddAutomationCommands(List<Command> list, TermWindow w)
     {
+        if (w.FocusedPane.Agent.AutomatedBy is { } origin)
+            list.Add(new Command
+            {
+                Id = "automation-this-run", Category = AutomationCategory, Title = "This Tab's Run…", Icon = Icons.Robot,
+                Detail = $"{origin.Name} · {origin.StartedAt.ToLocalTime():ddd HH:mm}", Run = () => ShowAutomationRun(w, w.FocusedPane, origin),
+            });
         if (Settings.Automations.Count == 0) return;
-        list.Add(new Command { Id = "automation-run", Category = "Automation", Title = "Run Now…", Icon = Icons.Rerun, Run = () => PickAutomation(w, run: true) });
-        list.Add(new Command { Id = "automation-toggle", Category = "Automation", Title = "Enable or Disable…", Icon = Icons.History, Run = () => PickAutomation(w, run: false) });
+        list.Add(new Command { Id = "automation-run", Category = AutomationCategory, Title = "Run Now…", Icon = Icons.Rerun, Run = () => PickAutomation(w, run: true) });
+        list.Add(new Command { Id = "automation-toggle", Category = AutomationCategory, Title = "Enable or Disable…", Icon = Icons.History, Run = () => PickAutomation(w, run: false) });
     }
+
+    /// <summary>
+    /// Automation: This Tab's Run…: what the scheduled run was (name, agent, schedule, when, branch, prompt) as a list,
+    /// each copied when picked, with Copy Prompt and Type Prompt Again first, to redo it by hand.
+    /// </summary>
+    private static void ShowAutomationRun(TermWindow w, Pane pane, Automations.AutomationOrigin o)
+    {
+        Command Copy(string id, string title, string value, string? detail = null) => new()
+        {
+            Id = "automation-run-" + id, Category = "", Title = title, Icon = Icons.Copy, Detail = detail ?? value,
+            Run = () => { Sdl.SetClipboardText(value); w.Toast(ToastKind.Success, $"Copied the {title.ToLowerInvariant()}", Ellipsis(value)); },
+        };
+        string flat = o.Prompt.ReplaceLineEndings(" ");
+        var list = new List<Command>
+        {
+            new()
+            {
+                Id = "automation-run-copy", Category = "", Title = "Copy Prompt", Icon = Icons.Copy, Detail = Ellipsis(flat),
+                Run = () => { Sdl.SetClipboardText(o.Prompt); w.Toast(ToastKind.Success, "Copied the prompt", "Paste it into the agent to do the run again"); },
+            },
+            new()
+            {
+                Id = "automation-run-type", Category = "", Title = "Type Prompt Again", Icon = Icons.Send, Detail = "into this tab's agent, as the run did",
+                Run = () =>
+                {
+                    if (w.TypeAutomationPrompt(pane, o.Prompt) is { } error) w.Toast(ToastKind.Error, "Prompt not typed", error);
+                },
+            },
+            Copy("name", "Automation", o.Name),
+            Copy("agent", "Agent", o.Agent),
+            Copy("schedule", "Schedule", o.Schedule),
+            Copy("started", "Started", o.StartedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)),
+        };
+        if (o.Branch is { } branch) list.Add(Copy("branch", "Branch", branch));
+        list.Add(Copy("prompt", "Prompt", o.Prompt, Ellipsis(flat)));
+        ((WindowFeatures.IFeatureWindow)w).OpenPalette(list, new CommandPalette.Options
+        {
+            Placeholder = $"Automation {o.Name}: pick a line to copy it",
+            Noun = "details",
+        });
+    }
+
+    private static string Ellipsis(string s) => s.Length <= 200 ? s : s[..199] + "…";
 
     private void PickAutomation(TermWindow w, bool run)
     {
         var list = _automations.Lines().Select(line => new Command
         {
-            Id = "automation:" + line.Name, Category = "Automation", Title = line.Name, Icon = run ? Icons.Rerun : Icons.History,
+            Id = "automation:" + line.Name, Category = AutomationCategory, Title = line.Name, Icon = run ? Icons.Rerun : Icons.History,
             Detail = $"{line.Schedule} · {(line.Enabled ? "enabled" : "disabled")} · next {line.Next}",
             Run = run ? () => RunAutomationNow(w, line.Name) : () => ToggleAutomation(w, line.Name),
         }).ToList();

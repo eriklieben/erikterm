@@ -20,6 +20,8 @@ internal interface ITabView
     ProgressReport Progress { get; }
     /// <summary>A pane's shell runs in a container (WindowFeatures/WindowContainers.cs): the cube icon.</summary>
     bool InContainer { get; }
+    /// <summary>A pane was opened by a scheduled run (Automations/AutomationOrigin.cs): the robot icon.</summary>
+    bool Automated { get; }
     /// <summary>The tab's color as set: a scheme color name or #rrggbb (Config/TabColors.cs).</summary>
     string? Color { get; set; }
     /// <summary>The color the tab's focused program set with OSC 6.</summary>

@@ -28,6 +28,7 @@ internal sealed class TabSwitcherOverlay
         public bool Active, Activity, Unread;
         public ProgressReport Progress;
         public bool Container;          // a pane's shell runs in a container: the cube before the title
+        public bool Automated;          // opened by a scheduled run: the robot before the title
     }
 
     public enum KeyResult { None, Handled, Accept, Cancel }
@@ -353,6 +354,7 @@ internal sealed class TabSwitcherOverlay
         dl.Text(row.Number, cx, baseline, px * 0.92f, numberRgb, v, FontStyle.Bold);
         cx += numberSlot;
 
+        if (row.Automated) cx += ContainerIcon.DrawRobot(dl, th, cx, baseline, px, selected ? 1 : 0, v) + th.S(7);
         if (row.Container) cx += ContainerIcon.Draw(dl, th, cx, baseline, px, selected ? 1 : 0, v) + th.S(7);
         float titleRoom = rect.Right - padX - RightColumnsWidth(dl, th, row, px) - cx;
         string title = dl.Ellipsize(row.Title, px, MathF.Max(th.S(40), titleRoom));

@@ -93,7 +93,11 @@ public static class AgentCatalog
     public static readonly AgentDefinition Copilot = new("copilot-cli", "Copilot", ["copilot"], ["@github/copilot"], ["copilot"],
     [
         new(Approval, AgentState.Waiting, [C(20, "Do you want to run this command?", "Do you want to edit", Allow)], NeedsPermission, Permission),
+        // Its first screen in a folder it doesn't know yet: "Confirm folder trust … Do you trust the files in this folder?"
+        new("trust", AgentState.Waiting, [C(24, "Do you trust the files in this folder?", "Confirm folder trust")], "asks whether to trust this folder", "question"),
         new(Working, AgentState.Working, [C(6, "Esc to cancel", EscToInterrupt)]),
+        // The input box: "❯" between two rules, over the footer ("… · / commands").
+        new("input-box", AgentState.Idle, [new([], 8, LeadingGlyphs: "❯"), new(["───"], 8), C(4, "/ commands")]),
     ]);
 
     public static readonly AgentDefinition Droid = new("droid", "Droid", ["droid"], ["factory-cli", "/droid"], ["droid"],

@@ -35,6 +35,7 @@ internal sealed class TabBar
         public uint? Color;              // tab color (Tabs/WindowTabColors.cs)
         public ProgressReport Progress;  // OSC 9;4, combined over the tab's panes (Windowing/WindowProgress.cs)
         public bool Attention;           // an agent waiting or something unread (the "more" button's dot)
+        public bool Automated;           // opened by a scheduled run (Automations/AutomationOrigin.cs): a robot before the title
         public bool Container;           // a pane's shell runs in a container (WindowFeatures/WindowContainers.cs): the badge before the title
         public string? Icon;             // the focused pane's profile's icon (Profiles/ShellProfile.cs), before the title
         public uint? AlertColor;         // an output alert not looked at yet: the corner dot's color
@@ -163,6 +164,8 @@ internal sealed class TabBar
         public ProgressReport Progress { get; init; }
         public bool Attention { get; init; }
         public bool Container { get; init; }
+        /// <summary>A pane of it was opened by a scheduled run: a robot before the title.</summary>
+        public bool Automated { get; init; }
         /// <summary>Its focused pane's profile's icon (a short text), drawn before the title; null: none.</summary>
         public string? Icon { get; init; }
         /// <summary>An output alert (action = "tab") in one of its panes, not looked at yet: a dot in this color, on the active tab too.</summary>
@@ -203,6 +206,7 @@ internal sealed class TabBar
         it.Progress = tab.Progress;
         it.Attention = tab.Attention;
         it.Container = tab.Container;
+        it.Automated = tab.Automated;
         it.Icon = tab.Icon;
         it.AlertColor = tab.AlertColor;
     }
@@ -466,6 +470,7 @@ internal sealed class TabBar
             uint numberRgb = Colors.Mix(th.Muted, accent, it.Color is null ? lit : MathF.Max(lit, 0.8f));
             x += dl.Text(it.Number, x, baseline, px * 0.9f, numberRgb, a, FontStyle.Bold) + th.S(7);
         }
+        if (it.Automated) x += ContainerIcon.DrawRobot(dl, th, x, baseline, px, MathF.Max(lit, hover), a) + th.S(6);
         if (it.Container) x += ContainerIcon.Draw(dl, th, x, baseline, px, MathF.Max(lit, hover), a) + th.S(6);
         if (it.Icon is { } icon) x += dl.Text(icon, x, baseline, px, Colors.Mix(th.Muted, th.Foreground, MathF.Max(lit, hover)), a) + th.S(6);
         var paint = new TabPaint(px, m, x, baseline, accent, lit, hover, a, now);

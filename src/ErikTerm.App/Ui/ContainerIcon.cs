@@ -2,7 +2,10 @@ using ErikTerm.App.Rendering;
 
 namespace ErikTerm.App.Ui;
 
-/// <summary>The container icon: a tab whose pane's shell runs in a container (WindowFeatures/WindowContainers.cs).</summary>
+/// <summary>
+/// Icons before a tab's title: the container (a pane's shell runs in a container, WindowFeatures/WindowContainers.cs) and
+/// the robot (a pane was opened by a scheduled run, Automations/AutomationOrigin.cs).
+/// </summary>
 internal static class ContainerIcon
 {
     /// <summary>
@@ -15,5 +18,14 @@ internal static class ContainerIcon
         var g = dl.Atlas.Get(Icons.Container, FontStyle.Regular, size);
         dl.Glyph(Icons.Container, x, baseline, size, th.Info, (0.8f + 0.2f * lit) * a);
         return MathF.Max(g.Advance, g.Left + g.Width); // a Nerd Font icon may draw wider than its advance
+    }
+
+    /// <summary>The robot before the title of a tab a scheduled run opened, in the accent colour, dimmer when not <paramref name="lit"/>. Returns its width.</summary>
+    public static float DrawRobot(DrawList dl, Theme th, float x, float baseline, float px, float lit, float a)
+    {
+        float size = MathF.Round(px * 1.05f);
+        var g = dl.Atlas.Get(Icons.Robot, FontStyle.Regular, size);
+        dl.Glyph(Icons.Robot, x, baseline, size, th.Accent, (0.75f + 0.25f * lit) * a);
+        return MathF.Max(g.Advance, g.Left + g.Width);
     }
 }

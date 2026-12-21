@@ -31,6 +31,19 @@ internal static class AgentSend
         onScreen == AgentState.Waiting || (state == AgentState.Waiting && source != AgentSource.Notification);
 
     /// <summary>
+    /// An automation may type its prompt now: the agent is idle or done (not working, asking nothing), its screen has been still
+    /// for <paramref name="quietMs"/> ≥ <paramref name="minQuietMs"/>, and, for an agent whose input box erikterm
+    /// recognizes on screen (<paramref name="screenKnowsIdle"/>: Claude Code, Codex, Gemini), that box is what it sees
+    /// (<paramref name="onScreen"/> idle). Other agents (Copilot CLI) have only the quiet to go by.
+    /// </summary>
+    public static bool ReadyForPrompt(AgentState state, AgentSource source, AgentState onScreen, bool screenKnowsIdle, long quietMs, long minQuietMs)
+    {
+        if (state is not (AgentState.Idle or AgentState.Done) || AwaitsAnswer(state, source, onScreen)) return false; // done: at its box after a question
+        if (screenKnowsIdle && onScreen != AgentState.Idle) return false;
+        return quietMs >= minQuietMs;
+    }
+
+    /// <summary>
     /// The bytes for the agent's terminal: the text as a paste (sanitised and bracketed like any paste), with Enter after
     /// the paste when <paramref name="submit"/>.
     /// </summary>

@@ -20,6 +20,7 @@ internal sealed class FakeTab(int id) : ITabView
     public bool Unread { get; set; }
     public ProgressReport Progress { get; set; }
     public bool InContainer { get; set; }
+    public bool Automated { get; set; }
     public string? Color { get; set; }
     public uint? ProgramColor { get; set; }
     public TabColorCache ColorCache { get; } = new();

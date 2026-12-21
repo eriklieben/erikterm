@@ -2985,6 +2985,20 @@ internal sealed unsafe class TermWindow
     /// <summary>Starts an automation's run like <c>erikterm cli new-worktree --background</c> (Automations/AppAutomationHost.cs).</summary>
     internal IpcResponse StartAutomation(IpcRequest request) => _worktrees.IpcNewWorktree(_focused, request); // Worktrees/WindowWorktrees.cs
 
+    /// <summary>The focused pane (App.cs's palette entries for the run it came from).</summary>
+    internal Pane FocusedPane => _focused;
+
+    /// <summary>An automation's agent shows its input box (Agents/WindowAgents.cs).</summary>
+    internal bool AutomationPromptReady(Pane pane) => _agents.ReadyForPrompt(pane, Now);
+
+    /// <summary>Types an automation's prompt into its agent (Agents/WindowAgents.cs); why not, or null.</summary>
+    internal string? TypeAutomationPrompt(Pane pane, string prompt)
+    {
+        string? error = _agents.TypePrompt(pane, prompt);
+        _redraw = true;
+        return error;
+    }
+
     void INotificationWindow.DeliverFinishedCommand(int tabIndex, int paneId, string title, string body, long now)
     {
         if (PaneById(paneId) is not { } pane) return;

@@ -9,8 +9,11 @@ internal readonly record struct AutomationLaunch(int? PaneId, string? Error);
 /// <summary>
 /// What a run's pane shows now: whether an agent is there, its state, cost and last message. <paramref name="LaunchOver"/>:
 /// the pane's launch went on to the shell, so the agent exited, also one erikterm doesn't recognize.
+/// <paramref name="ReadyForPrompt"/>: the agent runs in the foreground, asks nothing, and its screen has been still for a
+/// moment, so text typed now lands in its input box.
 /// </summary>
-internal readonly record struct AutomationPaneView(bool AgentActive, AgentState State, double? CostUsd, string? Message, bool LaunchOver = false);
+internal readonly record struct AutomationPaneView(bool AgentActive, AgentState State, double? CostUsd, string? Message, bool LaunchOver = false,
+    bool ReadyForPrompt = false);
 
 /// <summary>What the runner needs of the process (App/Automations/AppAutomationHost.cs); tests give a fake.</summary>
 internal interface IAutomationHost
@@ -28,6 +31,8 @@ internal interface IAutomationHost
     void Adopt(int paneId, string? automation);
     /// <summary>The pane now; null once it has closed.</summary>
     AutomationPaneView? Observe(int paneId);
+    /// <summary>Types <paramref name="prompt"/> into the agent's input box and presses Enter; why it couldn't, or null.</summary>
+    string? TypePrompt(int paneId, string prompt);
     /// <summary>Posts to the notification bar (and the desktop, as configured); <paramref name="paneId"/> 0 for none.</summary>
     void Notify(int paneId, string title, string body, bool urgent);
     bool IsProcessAlive(int pid);
@@ -59,7 +64,13 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         public int? PaneId;
         public Task<AutomationLaunch>? Launching;
         public bool AgentSeen, Worked;
+        /// <summary>The prompt still to be typed (prompt_input = "type"), and since when it has waited for the agent (not for you), for <see cref="ReadyTimeout"/>.</summary>
+        public string? PendingPrompt;
+        public DateTimeOffset OpenedAt;
     }
+
+    /// <summary>How long an agent may take to show its input box before the run gives up typing the prompt (a question it asks doesn't count).</summary>
+    internal static readonly TimeSpan ReadyTimeout = TimeSpan.FromMinutes(3);
 
     private readonly Dictionary<string, Live> _live = new(StringComparer.Ordinal);
     private IReadOnlyList<AutomationSettings>? _synced;
@@ -229,12 +240,49 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         if (view.CostUsd is { } cost) run.CostUsd = cost;
         if (view.AgentActive) live.AgentSeen = true;
         if (view.State is AgentState.Working or AgentState.Waiting) live.Worked = true;
+        if (live.PendingPrompt is { } prompt && TypeWhenReady(live, paneId, view, prompt)) return;
         var state = StateOf(live, view, run.State);
+        if (live.PendingPrompt is not null && state == AutomationRunState.Done) return; // not started on the prompt yet
         if (state == run.State) return;
         SetState(live, state, view.Message);
         Announce(live, paneId, state, view.Message);
         if (run.InProgress) return;
         live.PaneId = null; // finished: the pane is the user's now
+        host.Adopt(paneId, null);
+    }
+
+    /// <summary>
+    /// prompt_input = "type": once the agent shows its input box, types the prompt there. While it asks something first
+    /// (a folder trust question, a sign-in), nothing is typed: the run says it is waiting, and the prompt goes in once
+    /// that is answered. True when the run ended here (typing failed, or the agent never got ready).
+    /// </summary>
+    private bool TypeWhenReady(Live live, int paneId, AutomationPaneView view, string prompt)
+    {
+        if (view.ReadyForPrompt)
+        {
+            live.PendingPrompt = null;
+            live.Worked = false; // what came before (a question answered) isn't the work: done means done with the prompt
+            if (host.TypePrompt(paneId, prompt) is not { } error) return false;
+            Give(live, paneId, $"couldn't type the prompt: {error}");
+            return true;
+        }
+        if (view.State == AgentState.Waiting)
+        {
+            live.OpenedAt = host.Now; // the time it waits for you doesn't count
+            return false;
+        }
+        if (host.Now - live.OpenedAt < ReadyTimeout) return false;
+        live.PendingPrompt = null;
+        Give(live, paneId, view.AgentActive ? "the agent didn't show its input box" : "the agent didn't start");
+        return true;
+    }
+
+    /// <summary>The prompt couldn't be typed: the run is over with <paramref name="detail"/>, said so, and the pane is the user's.</summary>
+    private void Give(Live live, int paneId, string detail)
+    {
+        SetState(live, AutomationRunState.Failed, detail);
+        host.Notify(paneId, $"Automation {live.Settings.Name}: prompt not sent", $"{detail}. Its tab is still open: type the prompt there yourself.", urgent: true);
+        live.PaneId = null;
         host.Adopt(paneId, null);
     }
 
@@ -245,6 +293,8 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         if (result.PaneId is { } paneId && result.Error is null)
         {
             live.PaneId = paneId;
+            live.OpenedAt = host.Now;
+            live.PendingPrompt = live.Settings.PromptInput == AutomationPromptInput.Type ? live.Settings.Prompt : null;
             host.Adopt(paneId, live.Settings.Name);
             SetState(live, AutomationRunState.Working, null);
             return;

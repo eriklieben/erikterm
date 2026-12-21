@@ -17,6 +17,8 @@ internal sealed class AgentPane
     public AgentUsage? Usage;
     /// <summary>The [[automation]] this pane's run is: its notifications come from the run (Automations/AutomationRunner.cs), not the transitions.</summary>
     public string? Automation;
+    /// <summary>The scheduled run this pane was opened for, for as long as the pane lives (null: none); see Automations/AutomationOrigin.cs.</summary>
+    public Automations.AutomationOrigin? AutomatedBy;
     public string? UsageCwd;
     /// <summary>The agent the restored session had here, until it is resumed or the offer is dismissed (Agents/WindowAgentResume.cs).</summary>
     public SessionAgent? SavedAgent;

@@ -125,6 +125,7 @@ internal sealed class WindowTabSwitcher<TTab>(ITabSwitcherWindow<TTab> window, I
             Unread = HasUnread(tab),
             Progress = tab.Progress,
             Container = tab.InContainer,
+            Automated = tab.Automated,
         };
     }
 
