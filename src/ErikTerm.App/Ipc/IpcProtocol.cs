@@ -207,6 +207,12 @@ internal sealed class UsageInfo
     public double? AiCredits { get; set; }
     /// <summary>True when <see cref="CostUsd"/> is an estimate from <see cref="AiCredits"/>, not the agent's own figure; null otherwise.</summary>
     public bool? CostEstimated { get; set; }
+
+    /// <summary>
+    /// The Claude Code profile: the agent's <c>CLAUDE_CONFIG_DIR</c> (Ui/AgentStatus/AgentProfile.cs); null for the default
+    /// one. Each profile is its own subscription, so its usage windows and spending are kept apart.
+    /// </summary>
+    public string? Profile { get; set; }
 }
 
 /// <summary>One usage window of Claude Code's <c>rate_limits</c>.</summary>

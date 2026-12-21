@@ -213,12 +213,35 @@ internal sealed class WindowAgentSessions(IAgentSessionsWindow window, AgentSess
         Close(now);
     }
 
+    /// <summary>
+    /// <paramref name="argv"/>, with the session's profile folder set (<see cref="PastSession.Home"/>) when it isn't the
+    /// default one, so the agent finds it; null and why when that can't be done.
+    /// </summary>
+    internal static string[]? ResumeArgv(PastSession session, string[] argv, string? windowsErikterm, out string? error)
+    {
+        error = null;
+        if (session.Home is not { } home) return argv;
+        if (ErikTerm.Ui.AgentStatus.AgentProfile.HomeVariable(session.Agent) is not { } name)
+        {
+            error = $"{AgentSessionText.Agent(session.Agent)} can't resume from {home}";
+            return null;
+        }
+        if (windowsErikterm is not null || home.Any(char.IsControl))
+        {
+            error = $"can't resume a session from {home} here";
+            return null;
+        }
+        return ["env", $"{name}={home}", .. argv];
+    }
+
     /// <summary>Starts the session's resume command; null when it started, else why it didn't.</summary>
     public string? Start(PastSession session, bool newTab)
     {
         if (!Directory.Exists(session.Directory)) return $"{session.Directory} no longer exists";
         if (AgentResume.Command(session.Agent, session.Id) is not { } argv) return $"{AgentSessionText.Agent(session.Agent)} has no resume command";
         if (!window.AgentProgramFound(argv[0])) return $"{argv[0]} isn't on PATH";
+        if (ResumeArgv(session, argv, OperatingSystem.IsWindows() ? Environment.ProcessPath : null, out string? why) is not { } command) return why;
+        argv = command;
         string title = AgentSessionText.Title(session);
         if (title.Length > 40) title = title[..39] + "…";
         if (window.ResumeSession(argv, session.Directory, title, newTab) is { } failure) return failure;

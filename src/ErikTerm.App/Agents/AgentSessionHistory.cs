@@ -24,6 +24,12 @@ internal sealed record PastSession(string Agent, string Id, string Directory, st
 
     /// <summary>Its directory no longer exists (a removed worktree): it can't be resumed there.</summary>
     public bool DirectoryGone { get; init; }
+
+    /// <summary>
+    /// The agent's folder it was found in when that isn't the one the agent uses by default (another profile:
+    /// <c>~/.claude-work</c>, <c>~/.copilot-work</c>), so it resumes with CLAUDE_CONFIG_DIR or COPILOT_HOME set; else null.
+    /// </summary>
+    public string? Home { get; init; }
 }
 
 /// <summary>
@@ -323,14 +329,17 @@ internal sealed partial class AgentSessionJsonContext : System.Text.Json.Seriali
 /// thread (<see cref="ScanAsync"/>); each file is read again only when its time or size changed since the last scan, so
 /// opening the browser again costs a directory listing and a stat per session. One catalog serves every window.
 /// </summary>
-internal sealed class AgentSessionCatalog(string claudeHome, string copilotHome)
+internal sealed class AgentSessionCatalog(IReadOnlyList<string> claudeHomes, IReadOnlyList<string> copilotHomes)
 {
+    /// <summary>The catalog of one Claude Code folder and one Copilot CLI folder.</summary>
+    public AgentSessionCatalog(string claudeHome, string copilotHome) : this([claudeHome], [copilotHome]) { }
+
     private readonly record struct Entry(DateTime WrittenUtc, long Size, PastSession? Session);
 
     private static AgentSessionCatalog? s_process;
 
     /// <summary>The catalog of this machine's agents' folders (main thread).</summary>
-    public static AgentSessionCatalog Process => s_process ??= new AgentSessionCatalog(AgentSessionFiles.ClaudeHome(), AgentSessionFiles.CopilotHome());
+    public static AgentSessionCatalog Process => s_process ??= new AgentSessionCatalog(AgentSessionFiles.ClaudeHomes(), AgentSessionFiles.CopilotHomes());
 
     private readonly Lock _gate = new();
     private Dictionary<string, Entry> _cache = new(StringComparer.Ordinal);
@@ -357,8 +366,8 @@ internal sealed class AgentSessionCatalog(string claudeHome, string copilotHome)
             var next = new Dictionary<string, Entry>(_cache.Count, StringComparer.Ordinal);
             var found = new List<PastSession>(_cache.Count);
             int read = 0;
-            ScanClaude(next, found, ref read);
-            ScanCopilot(next, found, ref read);
+            for (int i = 0; i < claudeHomes.Count; i++) ScanClaude(claudeHomes[i], i == 0 ? null : claudeHomes[i], next, found, ref read);
+            for (int i = 0; i < copilotHomes.Count; i++) ScanCopilot(copilotHomes[i], i == 0 ? null : copilotHomes[i], next, found, ref read);
             _cache = next; // files that are gone drop out
             FilesRead = read;
             var places = new Dictionary<string, (string? Repo, bool Gone)>(StringComparer.Ordinal);
@@ -376,7 +385,7 @@ internal sealed class AgentSessionCatalog(string claudeHome, string copilotHome)
         return s.RepoKey == place.Repo && s.DirectoryGone == place.Gone ? s : s with { RepoKey = place.Repo, DirectoryGone = place.Gone };
     }
 
-    private void ScanClaude(Dictionary<string, Entry> next, List<PastSession> found, ref int read)
+    private void ScanClaude(string claudeHome, string? profileHome, Dictionary<string, Entry> next, List<PastSession> found, ref int read)
     {
         var projects = new DirectoryInfo(Path.Combine(claudeHome, "projects"));
         if (!projects.Exists) return;
@@ -384,7 +393,7 @@ internal sealed class AgentSessionCatalog(string claudeHome, string copilotHome)
         {
             foreach (var folder in projects.EnumerateDirectories())
                 foreach (var file in folder.EnumerateFiles("*.jsonl"))
-                    Take(file, next, found, ref read, () => PastSessionFiles.ReadClaude(file.FullName, file.Length, file.LastWriteTimeUtc));
+                    Take(file, next, found, ref read, () => InHome(PastSessionFiles.ReadClaude(file.FullName, file.Length, file.LastWriteTimeUtc), profileHome));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -392,7 +401,7 @@ internal sealed class AgentSessionCatalog(string claudeHome, string copilotHome)
         }
     }
 
-    private void ScanCopilot(Dictionary<string, Entry> next, List<PastSession> found, ref int read)
+    private void ScanCopilot(string copilotHome, string? profileHome, Dictionary<string, Entry> next, List<PastSession> found, ref int read)
     {
         var state = new DirectoryInfo(Path.Combine(copilotHome, "session-state"));
         if (!state.Exists) return;
@@ -405,7 +414,7 @@ internal sealed class AgentSessionCatalog(string claudeHome, string copilotHome)
                 var events = new FileInfo(Path.Combine(folder.FullName, "events.jsonl"));
                 var written = events.Exists && events.LastWriteTimeUtc > workspace.LastWriteTimeUtc ? events.LastWriteTimeUtc : workspace.LastWriteTimeUtc;
                 Take(workspace, next, found, ref read,
-                    () => PastSessionFiles.ReadCopilot(folder.Name, File.ReadAllText(workspace.FullName), workspace.FullName, workspace.LastWriteTimeUtc), written);
+                    () => InHome(PastSessionFiles.ReadCopilot(folder.Name, File.ReadAllText(workspace.FullName), workspace.FullName, workspace.LastWriteTimeUtc), profileHome), written);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -413,6 +422,9 @@ internal sealed class AgentSessionCatalog(string claudeHome, string copilotHome)
             // as for Claude Code
         }
     }
+
+    private static PastSession? InHome(PastSession? session, string? profileHome) =>
+        session is null || profileHome is null ? session : session with { Home = profileHome };
 
     /// <summary>The file's session, from the cache when its time and size are the same; <paramref name="updated"/> moves its last-active time later.</summary>
     private void Take(FileInfo file, Dictionary<string, Entry> next, List<PastSession> found, ref int read, Func<PastSession?> parse, DateTime? updated = null)

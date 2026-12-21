@@ -8,8 +8,9 @@ namespace ErikTerm.Ui.AgentStatus;
 /// </summary>
 /// <param name="AiCredits">Copilot's AI credits so far (usage-based billing).</param>
 /// <param name="CostEstimated">The cost is an estimate from <paramref name="AiCredits"/>, not the agent's own figure.</param>
+/// <param name="Profile">The Claude Code profile it runs under (<see cref="AgentProfile"/>; null: the default one).</param>
 public sealed record AgentUsage(string? Model, double? CostUsd, double? ContextPercent, long? ContextTokens, long? ContextSize, string? SessionId,
-    double? AiCredits = null, bool CostEstimated = false)
+    double? AiCredits = null, bool CostEstimated = false, string? Profile = null)
 {
     /// <summary>"$0.42" (two decimals; "$12" from ten dollars up, "$1,732" from a thousand), or null.</summary>
     public static string? Cost(double? usd)

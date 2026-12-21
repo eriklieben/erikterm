@@ -11,6 +11,10 @@ internal sealed class Theme
     /// <summary>Selected text color (selection_fg; null keeps the text's own colors) and the unfocused cursor outline (cursor_border).</summary>
     public uint? SelectionFg, CursorBorder;
     public uint PanelBg, PanelFg, Muted, Border, Danger, Success, Warning, Info;
+    /// <summary>The scheme's magenta and cyan (ANSI 5 and 6): more colours to tell things apart, such as Claude Code profiles.</summary>
+    public uint Magenta, Cyan;
+    /// <summary>The scheme's 8 ANSI colours and their bright versions, for colours chosen by name (TabColors.Resolve).</summary>
+    public uint[] Ansi = new uint[8], Brights = new uint[8];
     public uint PaneSelectBg, PaneSelectFg;
 
     /// <summary>
@@ -77,6 +81,10 @@ internal sealed class Theme
         var ansi = colors.Ansi;
         t.ModelPalette = [ansi[4], ansi[5], ansi[3], ansi[2], ansi[6], ansi[1],
             Colors.Mix(ansi[1], ansi[3], 0.5f), Colors.Mix(ansi[1], ansi[5], 0.5f), Colors.Mix(ansi[2], ansi[3], 0.5f)];
+        t.Magenta = colors.Ansi[5];
+        t.Cyan = colors.Ansi[6];
+        t.Ansi = (uint[])colors.Ansi.Clone();
+        t.Brights = (uint[])colors.Brights.Clone();
 
         // A panel a shade darker than the terminal (Catppuccin's "mantle" relationship).
         t.PanelBg = s.CommandPaletteBgColor ?? Colors.Mix(colors.Background, 0x000000, 0.28f);
@@ -178,6 +186,8 @@ internal sealed class Theme
         Warning = Contrast.Adjust(Warning, PanelBg, 4.5f);
         Info = Contrast.Adjust(Info, PanelBg, 4.5f);
         ModelPalette = [.. ModelPalette.Select(c => Contrast.Adjust(c, PanelBg, 3))];
+        Magenta = Contrast.Adjust(Magenta, PanelBg, 4.5f);
+        Cyan = Contrast.Adjust(Cyan, PanelBg, 4.5f);
         PaneSelectFg = Contrast.Adjust(PaneSelectFg, PaneSelectBg, 7);
     }
 
@@ -250,5 +260,6 @@ internal static class Icons
     public const int Send = 0xEC0F;        // send to agent
     public const int Broadcast = 0xEAAD;
     public const int CloudDownload = 0xEAC2;
+    public const int Robot = 0xF06A9;      // md robot: a tab a scheduled run (automation) opened
     public const int Container = 0xF01A7;  // md cube-outline: a tab whose shell runs in a (dev) container
 }

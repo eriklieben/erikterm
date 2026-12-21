@@ -30,6 +30,10 @@ internal static class AgentCli
         try { json = stdin.ReadToEnd(); }
         catch (IOException) { json = ""; }
         var usage = ParseStatusline(json);
+        if (usage is not null)
+            usage.Profile = usage.AiCredits is not null
+                ? Agents.CopilotAccount.Profile(env("COPILOT_HOME"), env("HOME") ?? env("USERPROFILE"))
+                : AgentProfile.FromConfigDir(env("CLAUDE_CONFIG_DIR"), env("HOME") ?? env("USERPROFILE"));
 
         bool passthrough = inv.Passthrough is { Length: > 0 };
         string? drawn = usage is null ? null : Report(inv, usage, env, askForLine: !passthrough, timeout ?? StatuslineTimeout);
@@ -69,7 +73,8 @@ internal static class AgentCli
 
     /// <summary>A report as the pane keeps it.</summary>
     public static AgentUsage ToAgentUsage(UsageInfo u) =>
-        new(u.Model, u.CostUsd, u.ContextPercent, u.ContextTokens, u.ContextSize, u.SessionId, u.AiCredits, u.CostEstimated == true);
+        new(u.Model, u.CostUsd, u.ContextPercent, u.ContextTokens, u.ContextSize, u.SessionId, u.AiCredits, u.CostEstimated == true,
+            AgentProfile.Clean(u.Profile));
 
     /// <summary>
     /// Claude Code's statusLine JSON → the fields erikterm shows: <c>model.display_name</c>, <c>cost.total_cost_usd</c>,

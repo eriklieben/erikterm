@@ -213,7 +213,7 @@ internal sealed class AgentSessionsOverlay
         string cost = CostText(s);
         float costW = cost.Length > 0 ? dl.Measure(cost, small) : 0;
         if (cost.Length > 0) dl.Text(cost, right - costW, l2, small, Colors.Mix(th.PanelFg, th.Muted, 0.35f), alpha);
-        string detail = $"{AgentSessionText.Agent(s.Agent)}  ·  {AgentSessionText.Folder(s.Directory, Home)}{(s.DirectoryGone ? " (gone)" : "")}";
+        string detail = $"{AgentSessionText.Agent(s)}  ·  {AgentSessionText.Folder(s.Directory, Home)}{(s.DirectoryGone ? " (gone)" : "")}";
         if (s.Model is { } model) detail += "  ·  " + model;
         dl.Text(dl.Ellipsize(detail, small, right - costW - th.S(14) - left), left, l2, small, th.Muted, alpha);
     }
@@ -224,7 +224,7 @@ internal sealed class AgentSessionsOverlay
         var lines = new List<SessionDetailLine>
         {
             new("Title", s.Title ?? "(none stored)"),
-            new("Agent", AgentSessionText.Agent(s.Agent)),
+            new("Agent", AgentSessionText.Agent(s)),
             new("Session", s.Id),
             new("Folder", s.Directory + (s.DirectoryGone ? " (gone)" : "")),
             new("Started", AgentSessionText.Stamp(s.StartedUtc)),

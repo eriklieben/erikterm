@@ -23,6 +23,20 @@ internal sealed class PreferencesFile
     [JsonPropertyName("worktree_finish_options")] public Dictionary<string, string>? WorktreeFinishOptions { get; set; }
     /// <summary>The agents ("claude-code", "copilot-cli") whose status line set-up was answered with Don't Ask Again.</summary>
     [JsonPropertyName("statusline_offer_declined")] public List<string>? StatuslineOfferDeclined { get; set; }
+    /// <summary>
+    /// Per Claude Code profile (its CLAUDE_CONFIG_DIR; "" the default one, ":copilot" Copilot CLI): the name and colour
+    /// Agent Usage shows it with, set in Agent Usage Settings (Agents/AgentProfileSettings.cs).
+    /// </summary>
+    [JsonPropertyName("agent_profiles")] public Dictionary<string, AgentProfilePreference>? AgentProfiles { get; set; }
+}
+
+/// <summary>One profile's look in Agent Usage; a null field keeps erikterm's own choice.</summary>
+internal sealed class AgentProfilePreference
+{
+    /// <summary>The name shown for it (else its folder's).</summary>
+    [JsonPropertyName("name")] public string? Name { get; set; }
+    /// <summary>A colour as tab colours take it ("green", "bright-blue", "#ff8800"); else one is picked.</summary>
+    [JsonPropertyName("color")] public string? Color { get; set; }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

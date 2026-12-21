@@ -49,14 +49,18 @@ public static class TabColors
     }
 
     /// <summary>The RGB of a canonical color under <paramref name="scheme"/> (names follow the theme), or null.</summary>
-    public static uint? Resolve(string? canonical, ColorScheme scheme)
+    public static uint? Resolve(string? canonical, ColorScheme scheme) => Resolve(canonical, scheme.Ansi, scheme.Brights);
+
+    /// <summary>The RGB of a canonical color with <paramref name="ansi"/> and <paramref name="brights"/> as the palette, or null.</summary>
+    public static uint? Resolve(string? canonical, IReadOnlyList<uint> ansi, IReadOnlyList<uint> brights)
     {
         if (string.IsNullOrEmpty(canonical)) return null;
         if (canonical[0] == '#') return SettingsLoader.TryParseColor(canonical, out uint rgb) ? rgb : null;
         bool bright = canonical.StartsWith(BrightPrefix, StringComparison.Ordinal);
         int i = Array.IndexOf(AnsiNames, bright ? canonical[BrightPrefix.Length..] : canonical);
         if (i < 0) return null;
-        return bright ? scheme.Brights[i] : scheme.Ansi[i];
+        var palette = bright ? brights : ansi;
+        return i < palette.Count ? palette[i] : null;
     }
 
     /// <summary>"Red", "Bright Blue", "#ff8800": for menus and toasts.</summary>

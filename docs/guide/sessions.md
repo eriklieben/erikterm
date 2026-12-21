@@ -93,6 +93,10 @@ Aider has no session to resume.
 CLI sessions on this machine, newest first, also ones erikterm never ran: when each was last active, its title, the
 agent, the folder, the model, and the cost when erikterm [recorded it](coding-agents.md#agent-usage).
 
+- **Profiles**: sessions from every profile folder are listed: the agent's own (`CLAUDE_CONFIG_DIR` or `COPILOT_HOME`,
+  else `~/.claude` and `~/.copilot`) and the others in your home folder (`~/.claude-work` with a `projects` folder,
+  `~/.copilot-work` with a `session-state` folder). A session from another one says so after the agent
+  (*Claude Code (claude-work)*) and resumes with that folder set, so the agent finds it.
 - **Scope**: the focused pane's repository, its worktrees included (outside a repository: its folder and below).
   `Tab` switches to every folder and back.
 - **Title**: the one the agent keeps as metadata: Claude Code's `/rename` title, else the title it generates, else an
