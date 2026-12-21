@@ -20,10 +20,11 @@ has its own page: [Fuzzing](fuzzing.md).
 GitHub code scanning for the C# and for the workflows in `.github/workflows`, with the `security-extended` queries.
 Results are under Security → Code scanning, and a pull request shows the new ones.
 
-The C# is analysed with build mode `none`: CodeQL reads the sources without compiling them. A real build would need
-SDL3, FreeType and HarfBuzz on the runner and gains little, because the shipped code has no package dependencies for
-CodeQL to resolve. `setup-dotnet` still installs the SDK from `global.json`, so the restore of the test project
-(TUnit) works.
+The C# is analysed with build mode `manual`: CodeQL watches a plain `dotnet build` of the solution, the fuzz project and
+the demo tool. That way it also sees what the source generators write (`LibraryImport`, JSON, regexes, TUnit). With
+build mode `none`, which reads the sources without compiling them, it resolved the target of 83% of the calls, and
+GitHub warns of "Low C# analysis quality" under 85%. The build needs no SDL3, FreeType or HarfBuzz: those are loaded when
+erikterm runs. A new project outside `ErikTerm.slnx` needs its own line in the workflow.
 
 Code scanning is free for public repositories; a private one needs GitHub Advanced Security. While the repository is
 private, the job skips itself on pushes and pull requests. Scheduled runs carry no repository in their event, so they

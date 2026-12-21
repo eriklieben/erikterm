@@ -36,11 +36,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # build-mode none: CodeQL reads the C# without compiling it, so the analysis needs no SDL3, FreeType or
-          # HarfBuzz and no Native AOT publish. It still restores the NuGet packages (TUnit), which needs the SDK
-          # global.json asks for.
+          # build-mode manual: CodeQL watches the build below, so it also sees the code the source generators write
+          # (LibraryImport, JSON, regexes, TUnit). Without it (none) too few calls resolve: "Low C# analysis quality".
+          # A plain build needs no SDL3, FreeType or HarfBuzz and no Native AOT publish.
           - language: csharp
-            build-mode: none
+            build-mode: manual
           - language: actions
             build-mode: none
     steps:
@@ -56,6 +56,12 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
           queries: security-extended
+      - name: Build what CodeQL analyses
+        if: matrix.build-mode == 'manual'
+        run: |
+          dotnet build ErikTerm.slnx -nologo -v q -clp:NoSummary
+          dotnet build fuzz/ErikTerm.Fuzz -nologo -v q -clp:NoSummary
+          dotnet build scripts/demos/tool -nologo -v q -clp:NoSummary
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
