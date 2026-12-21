@@ -632,4 +632,38 @@ public class ShellOnlyLaunchPlanTests
         await Assert.That(step.Message!).Contains("setup failed");
         await Assert.That(step.Message!).DoesNotContain("agent");
     }
+
+    [Test]
+    [Arguments("automation list", "list", null)]
+    [Arguments("automation run deps", "run", "deps")]
+    [Arguments("automation enable deps", "enable", "deps")]
+    [Arguments("automation disable deps", "disable", "deps")]
+    [Arguments("automation log", "log", null)]
+    [Arguments("automation log deps --limit 5 --full", "log", "deps")]
+    public async Task Automation_subcommands_are_parsed(string line, string action, string? name)
+    {
+        // Act
+        var r = CliParser.Parse(line.Split(' ')).Request;
+
+        // Assert
+        await Assert.That(r.Command).IsEqualTo("automation");
+        await Assert.That(r.AutomationAction).IsEqualTo(action);
+        await Assert.That(r.AutomationName).IsEqualTo(name);
+    }
+
+    [Test]
+    [Arguments("automation")]
+    [Arguments("automation run")]
+    [Arguments("automation list deps")]
+    [Arguments("automation start deps")]
+    [Arguments("automation run deps --limit 3")]
+    [Arguments("automation log --limit 0")]
+    public async Task A_wrong_automation_command_is_a_usage_error(string line)
+    {
+        // Act
+        var thrown = Assert.Throws<CliUsageException>(() => CliParser.Parse(line.Split(' ')));
+
+        // Assert
+        await Assert.That(thrown.Message).IsNotEmpty();
+    }
 }

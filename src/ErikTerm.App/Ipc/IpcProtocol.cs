@@ -109,6 +109,11 @@ internal sealed class IpcRequest
     public string? Model { get; set; }
     /// <summary>new-worktree --effort: passed with the agent's effort_flag; null = the agent's own default.</summary>
     public string? Effort { get; set; }
+    /// <summary>new-worktree from an automation: variables the agent starts with (an automation's profile: CLAUDE_CONFIG_DIR).</summary>
+    public Dictionary<string, string>? AgentEnvironment { get; set; }
+    /// <summary>automation: what to do (list, run, enable, disable) and to which automation.</summary>
+    public string? AutomationAction { get; set; }
+    public string? AutomationName { get; set; }
     /// <summary>new-worktree --issue: the issue whose title and body make the prompt and name the branch.</summary>
     public int? Issue { get; set; }
     /// <summary>new-worktree --pr: the pull request whose head branch is checked out.</summary>
@@ -265,6 +270,8 @@ internal sealed class IpcResponse
     public int? WindowId { get; set; }
     public List<PaneInfo>? Panes { get; set; }
     public List<AgentInfo>? Agents { get; set; }
+    /// <summary>automation list: each [[automation]] with its schedule and runs.</summary>
+    public List<AutomationInfo>? Automations { get; set; }
     /// <summary>inbox: the pull requests, issues and work items of Issues &amp; PRs (Integrations/Inbox.cs).</summary>
     public InboxReport? Inbox { get; set; }
     /// <summary>The CLI's exit status for this failure; null = <see cref="CliExit.Failed"/>.</summary>
@@ -336,6 +343,21 @@ internal sealed class PaneInfo
     public bool Parked { get; set; }
 }
 
+/// <summary>An automation as <c>automation list</c> shows it.</summary>
+internal sealed class AutomationInfo
+{
+    public string Name { get; set; } = "";
+    public string Schedule { get; set; } = "";
+    public bool Enabled { get; set; }
+    public bool Running { get; set; }
+    /// <summary>"in 42m", "Mon 09:30", "disabled".</summary>
+    public string Next { get; set; } = "";
+    /// <summary>"Sat 14:00 · done · $0.12"; "" when it never ran.</summary>
+    public string Last { get; set; } = "";
+    /// <summary>When the latest missed slot was; "" when none was missed since the last run.</summary>
+    public string Missed { get; set; } = "";
+}
+
 internal sealed class PaneSize
 {
     public int Rows { get; set; }
@@ -352,6 +374,7 @@ internal sealed class PaneSize
 [JsonSerializable(typeof(IpcResponse))]
 [JsonSerializable(typeof(List<PaneInfo>))]
 [JsonSerializable(typeof(List<AgentInfo>))]
+[JsonSerializable(typeof(List<AutomationInfo>))]
 [JsonSerializable(typeof(InboxReport))]
 internal sealed partial class IpcJson : JsonSerializerContext
 {

@@ -4,6 +4,7 @@ using ErikTerm.App.Ipc;
 using ErikTerm.App.Notifications;
 using ErikTerm.App.Ui;
 using ErikTerm.Config;
+using ErikTerm.Ui.AgentStatus;
 
 namespace ErikTerm.App.Automations;
 
@@ -11,7 +12,7 @@ namespace ErikTerm.App.Automations;
 /// The runner's view of the process: the config's automations, a window to start a run in (the one in front, as
 /// <c>erikterm cli new-worktree --background</c> would), every window's panes, and the notification bar.
 /// </summary>
-internal sealed class AppAutomationHost(App app, ProcessPanes panes) : IAutomationHost
+internal sealed class AppAutomationHost(App app, ProcessPanes panes, AutomationLog log) : IAutomationHost
 {
     public IReadOnlyList<AutomationSettings> Automations => app.Settings.Automations;
     public DateTimeOffset Now => DateTimeOffset.Now;
@@ -54,6 +55,7 @@ internal sealed class AppAutomationHost(App app, ProcessPanes panes) : IAutomati
         Prompt = automation.PromptInput == AutomationPromptInput.Argument ? automation.Prompt : null,
         Model = automation.Model,
         Effort = automation.Effort,
+        AgentEnvironment = automation.Profile is { } profile ? new Dictionary<string, string> { ["CLAUDE_CONFIG_DIR"] = profile } : null,
         Branch = branch,
         UniqueBranch = true,
         Placement = "tab",
@@ -104,6 +106,42 @@ internal sealed class AppAutomationHost(App app, ProcessPanes panes) : IAutomati
         if ((route & NotificationRoutes.Toast) != 0) FrontWindow()?.Toast(urgent ? ToastKind.Error : ToastKind.Info, title, body);
         for (int i = 0; i < app.Windows.Count; i++) app.Windows[i].RequestRedraw();
     }
+
+    private Agents.AgentUsageBook Usage => ((Agents.IAgentProcess<Panes.Pane>)app).Usage;
+
+    public UsageLimit? TightestLimit(string? configDir)
+    {
+        string? profile = AgentProfile.FromConfigDir(configDir, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        return Usage.Limits.Current(DateTimeOffset.Now.ToUnixTimeSeconds())
+            .Where(l => string.Equals(l.Profile, profile, StringComparison.Ordinal)).MaxBy(l => l.UsedPercent);
+    }
+
+    public double MonthCost(string automation)
+    {
+        var today = DateOnly.FromDateTime(Usage.Clock().DateTime);
+        var first = new DateOnly(today.Year, today.Month, 1);
+        return Usage.Ledger.ByAutomation(first, today).FirstOrDefault(a => a.Name == automation)?.Totals.CostUsd ?? 0;
+    }
+
+    public string? Output(int paneId) =>
+        panes.Find(paneId, out _, out var window) is { } pane && window is not null ? window.PaneOutput(pane) : null;
+
+    public void Interrupt(int paneId)
+    {
+        if (panes.Find(paneId, out _, out var window) is { } pane && window is not null) window.InterruptAgent(pane);
+    }
+
+    public string? WorktreeOf(int paneId) =>
+        panes.Find(paneId, out _, out _) is { LaunchCwd: { } cwd } pane && pane.Agent.AutomatedBy is not null ? cwd : null; // the plan is gone once the shell after the agent runs
+
+    public Task<bool?> IsQuiet(string worktree, string branch) => Task.Run(() => AutomationGit.IsQuiet(worktree, branch));
+
+    public bool ClosePane(int paneId) =>
+        panes.Find(paneId, out _, out var window) is { } pane && window is not null && window.CloseAutomationPane(pane);
+
+    public Task<string?> RemoveWorktree(string repo, string worktree, string branch) => Task.Run(() => AutomationGit.Remove(repo, worktree, branch));
+
+    public void Log(AutomationLogEntry entry) => log.Append(entry);
 
     public bool IsProcessAlive(int pid)
     {

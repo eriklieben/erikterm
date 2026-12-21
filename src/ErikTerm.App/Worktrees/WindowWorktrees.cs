@@ -850,7 +850,34 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
         if (r.Branch is { } branch) form.Branch.Set(r.UniqueBranch ? UniqueBranch(branch, repo, dirTemplate) : branch);
         form.Changed(r.Branch is null ? WorktreeField.Prompt : WorktreeField.Branch);
         if (form.TrySubmit() is not { } request) { error = form.Error; return null; }
-        return r.Agent is null ? request with { AgentArgv = [] } : request;
+        if (r.Agent is null) return request with { AgentArgv = [] };
+        if (r.AgentEnvironment is { Count: > 0 } env)
+        {
+            if (WithEnvironment(request.AgentArgv, env, OperatingSystem.IsWindows(), out error) is not { } argv) return null;
+            request = request with { AgentArgv = argv };
+        }
+        return request;
+    }
+
+    /// <summary>
+    /// The agent started through <c>env NAME=value… agent</c>, so every stage of the launch (also after git_worktree_setup)
+    /// has the variables, and <c>env</c> hands over to the agent. Not on Windows, which has no <c>env</c>.
+    /// </summary>
+    internal static string[]? WithEnvironment(string[] argv, IReadOnlyDictionary<string, string> env, bool windows, out string? error)
+    {
+        error = null;
+        if (windows) { error = "an automation's profile isn't supported on Windows yet"; return null; }
+        var prefix = new List<string> { "env" };
+        foreach (var (name, value) in env.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            if (name.Length == 0 || name.Contains('=') || !name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') || value.Any(char.IsControl))
+            {
+                error = $"can't start the agent with the variable {name}";
+                return null;
+            }
+            prefix.Add($"{name}={value}");
+        }
+        return [.. prefix, .. argv];
     }
 
     /// <summary><paramref name="branch"/>, or branch-2, branch-3, … when it or its directory is taken.</summary>

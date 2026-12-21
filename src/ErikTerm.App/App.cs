@@ -71,6 +71,8 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     private readonly SystemCursors _cursors = new();
     private readonly UpgradeRestart _upgrade;
     private readonly Automations.AutomationRunner _automations;
+    /// <summary>Every run that ended or was skipped (automation-runs.jsonl): Automation: Run History…, erikterm cli automation log.</summary>
+    internal Automations.AutomationLog AutomationLog { get; } = new(Automations.AutomationLog.DefaultPath());
 
     /// <summary>Guards every terminal: reader threads feed under it, the main thread reads and draws under it.</summary>
     internal readonly Lock Lock = new();
@@ -102,7 +104,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
         _config = new ProcessConfig(configPath, overrides, this, _accessibility);
         _panes = new ProcessPanes(Windows);
         _socket = new ControlSocket(Wake, () => _config.Settings);
-        _ipc = new IpcRequests(this, _config, _panes, Inbox);
+        _ipc = new IpcRequests(this, _config, _panes, Inbox, AutomationIpc);
         _handleIpc = _ipc.Handle;
         _session = new SessionKeeper(SessionStore.DefaultPath(WindowClass), CaptureSession);
         _quitSignals = new QuitSignals(() => { _quit = true; Wake(); });
@@ -112,7 +114,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
         _pacer = new FramePacer(Windows, _errors, _tearOff);
         _liveResize = new LiveResizeWatch(this, _pacer);
         _upgrade = new UpgradeRestart(this);
-        _automations = new Automations.AutomationRunner(new Automations.AppAutomationHost(this, _panes), new Automations.AutomationStore(Automations.AutomationStore.DefaultPath()));
+        _automations = new Automations.AutomationRunner(new Automations.AppAutomationHost(this, _panes, AutomationLog), new Automations.AutomationStore(Automations.AutomationStore.DefaultPath()));
     }
 
     private static long Now => Environment.TickCount64;
@@ -532,6 +534,35 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     internal List<ColorScheme> AllSchemes() => _config.AllSchemes();
     internal List<string> ConfigProblems() => _config.Problems();
 
+    /// <summary>erikterm cli automation list|run|enable|disable (log reads the file itself: Cli/AutomationCli.cs).</summary>
+    private IpcResponse AutomationIpc(IpcRequest r)
+    {
+        string name = r.AutomationName ?? "";
+        switch (r.AutomationAction)
+        {
+            case "list":
+                return new IpcResponse
+                {
+                    Ok = true,
+                    Automations = _automations.Lines().Select(l => new AutomationInfo
+                    {
+                        Name = l.Name, Schedule = l.Schedule, Enabled = l.Enabled, Running = l.Running, Next = l.Next, Last = l.Last, Missed = l.Missed,
+                    }).ToList(),
+                };
+            case "run":
+                if (!_automations.Names().Contains(name)) return IpcResponse.Failure($"no automation '{name}' (one of: {string.Join(", ", _automations.Names())})");
+                return _automations.RunNow(name) is { } problem ? IpcResponse.Failure($"{name} didn't start: {problem}") : new IpcResponse { Ok = true, Output = $"started {name}\n" };
+            case "enable" or "disable":
+                bool on = r.AutomationAction == "enable";
+                string state = on ? "enabled" : "disabled";
+                return _automations.SetEnabled(name, on)
+                    ? new IpcResponse { Ok = true, Output = $"{name} is {state} until its enabled changes in the config\n" }
+                    : IpcResponse.Failure($"no automation '{name}' (one of: {string.Join(", ", _automations.Names())})");
+            default:
+                return IpcResponse.Failure($"automation: unknown action '{r.AutomationAction}'");
+        }
+    }
+
     /// <summary>The palette category of the automation commands.</summary>
     private const string AutomationCategory = "Automation";
 
@@ -544,6 +575,8 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
                 Id = "automation-this-run", Category = AutomationCategory, Title = "This Tab's Run…", Icon = Icons.Robot,
                 Detail = $"{origin.Name} · {origin.StartedAt.ToLocalTime():ddd HH:mm}", Run = () => ShowAutomationRun(w, w.FocusedPane, origin),
             });
+        if (Settings.Automations.Count > 0 || File.Exists(AutomationLog.Path))
+            list.Add(new Command { Id = "automation-history", Category = AutomationCategory, Title = "Run History…", Icon = Icons.History, Run = () => ShowRunHistory(w) });
         if (Settings.Automations.Count == 0) return;
         list.Add(new Command { Id = "automation-run", Category = AutomationCategory, Title = "Run Now…", Icon = Icons.Rerun, Run = () => PickAutomation(w, run: true) });
         list.Add(new Command { Id = "automation-toggle", Category = AutomationCategory, Title = "Enable or Disable…", Icon = Icons.History, Run = () => PickAutomation(w, run: false) });
@@ -586,6 +619,58 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
         ((WindowFeatures.IFeatureWindow)w).OpenPalette(list, new CommandPalette.Options
         {
             Placeholder = $"Automation {o.Name}: pick a line to copy it",
+            Noun = "details",
+        });
+    }
+
+    /// <summary>Automation: Run History…: every logged run, newest first; picking one lists what it did, each line copied when picked.</summary>
+    private void ShowRunHistory(TermWindow w)
+    {
+        var entries = AutomationLog.Read(limit: 300);
+        var list = entries.Select((e, i) => new Command
+        {
+            Id = $"automation-history-{i}", Category = "", Title = $"{e.Automation} · {DateTimeOffset.FromUnixTimeMilliseconds(e.Started).ToLocalTime():ddd MMM d HH:mm}",
+            Icon = e.State switch
+            {
+                Automations.AutomationRunState.Done => Icons.Robot,
+                Automations.AutomationRunState.Skipped => Icons.History,
+                _ => Icons.Warning,
+            },
+            Detail = string.Join(" · ", new[] { Cli.AutomationCli.Result(e), e.CostUsd is > 0 ? ErikTerm.Ui.AgentStatus.AgentUsage.Cost(e.CostUsd.Value) : null, e.Detail }.Where(s => !string.IsNullOrEmpty(s))),
+            Run = () => ShowLoggedRun(w, e),
+        }).ToList();
+        if (list.Count == 0) { w.Toast(ToastKind.Info, "No runs logged yet", "Each run is logged once it ends or is skipped"); return; }
+        ((WindowFeatures.IFeatureWindow)w).OpenPalette(list, new CommandPalette.Options
+        {
+            Placeholder = "Which run? (type a name or a day)",
+            Noun = list.Count == 1 ? "run" : "runs",
+        });
+    }
+
+    private static void ShowLoggedRun(TermWindow w, Automations.AutomationLogEntry e)
+    {
+        Command Copy(string id, string title, string value, string? detail = null) => new()
+        {
+            Id = "automation-log-" + id, Category = "", Title = title, Icon = Icons.Copy, Detail = detail ?? Ellipsis(value.ReplaceLineEndings(" ")),
+            Run = () => { Sdl.SetClipboardText(value); w.Toast(ToastKind.Success, $"Copied the {title.ToLowerInvariant()}", Ellipsis(value.ReplaceLineEndings(" "))); },
+        };
+        var list = new List<Command>();
+        if (e.Output is { } output)
+        {
+            string last = output.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.Length > 0) ?? "";
+            list.Add(Copy("output", "Output", output, $"{output.Split('\n').Length} lines · {Ellipsis(last)}"));
+        }
+        if (e.Prompt is { } prompt) list.Add(Copy("prompt", "Prompt", prompt));
+        list.Add(Copy("result", "Result", Cli.AutomationCli.Result(e) + (e.Detail is { } d ? ": " + d : "")));
+        if (e.Branch is { } branch && e.Cleaned != true) list.Add(Copy("branch", "Branch", branch));
+        if (e.CostUsd is > 0) list.Add(Copy("cost", "Cost", ErikTerm.Ui.AgentStatus.AgentUsage.Cost(e.CostUsd.Value) ?? ""));
+        var started = DateTimeOffset.FromUnixTimeMilliseconds(e.Started).ToLocalTime();
+        string took = e.Ended > e.Started ? " · took " + Cli.AgentCli.Duration((int)((e.Ended - e.Started) / 1000)) : "";
+        list.Add(Copy("started", "Started", started.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture), started.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture) + took));
+        if (e.Agent is { } agent) list.Add(Copy("agent", "Agent", agent, e.Profile is { } profile ? $"{agent} · {profile}" : agent));
+        ((WindowFeatures.IFeatureWindow)w).OpenPalette(list, new CommandPalette.Options
+        {
+            Placeholder = $"{e.Automation} at {started:ddd HH:mm}: pick a line to copy it",
             Noun = "details",
         });
     }

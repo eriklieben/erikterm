@@ -12,7 +12,7 @@ namespace ErikTerm.App.Host;
 /// pane, tab or window go to the window holding it (WindowFeatures/WindowIpc.cs); <c>list</c>, <c>agents</c>, <c>inbox</c>, window commands,
 /// <c>wait-for-state</c> and <c>new-window</c> (a second <c>erikterm</c> launch with single_instance) are handled here.
 /// </summary>
-internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, ProcessPanes panes, InboxProviders inbox)
+internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, ProcessPanes panes, InboxProviders inbox, Func<IpcRequest, IpcResponse> automation)
 {
     private readonly PaneWaitList _paneWaits = new();
 
@@ -37,6 +37,7 @@ internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, Proc
                 case "activate-window": return ActivateWindow(r);
                 case "agents": return Agents(); // every window's
                 case "inbox": return Inbox(r); // Issues & PRs (Integrations/Inbox.cs)
+                case "automation": return automation(r); // App.cs (Automations/AutomationRunner.cs)
                 case "wait-for-state": return WaitForState(r);
                 case "spawn" when r.NewWindow: return SpawnWindow(r);
                 case "send-text" or "get-text" or "send-to-agent" or "split-pane" or "spawn": IdentifyCaller(r); break; // WindowFeatures/WindowPaneAccess.cs

@@ -34,6 +34,8 @@ erikterm cli install-statusline [--agent claude|copilot|all] [--uninstall] [--dr
 erikterm cli rebuild-usage [--days N] [--apply]    # work the daily usage out again from the agents' files (shows first)
 erikterm cli new-worktree --agent claude --prompt "fix the parser"   # prints the new pane id
 erikterm cli wait-for-state --pane-id 4 --state done,waiting --timeout 10m   # prints the state it reached
+erikterm cli automation list|run NAME|enable NAME|disable NAME   # scheduled agent runs (see Coding agents)
+erikterm cli automation log [NAME] [--limit N] [--full]          # past runs; needs no running erikterm
 ```
 
 `erikterm cli --help` lists every flag. The exit status is 0 on success and 1 on error, with a message on stderr.

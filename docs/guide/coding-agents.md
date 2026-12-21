@@ -482,6 +482,11 @@ model = "sonnet"                         # optional, as the form's Model field
 effort = "medium"                        # optional, as the form's Effort field
 enabled = true                           # optional
 prompt_input = "type"                    # optional: "type" (default) or "argument"
+profile = "~/.claude-work"               # optional: run Claude Code with this CLAUDE_CONFIG_DIR
+skip_above = 80                          # optional: skip while a usage limit is at 80% or more
+max_cost = 2                             # optional: stop a run that costs $2 or more
+max_cost_month = 30                      # optional: no runs once this month's cost reaches $30
+cleanup = true                           # optional: remove a run that changed nothing
 ```
 
 | Key | |
@@ -495,6 +500,11 @@ prompt_input = "type"                    # optional: "type" (default) or "argume
 | `model`, `effort` | Passed with the agent's `model_flag` / `effort_flag`, as the form does. Default: none. |
 | `enabled` | `false` keeps it in the list without running it. Default `true`. |
 | `prompt_input` | `type` (default): start the agent on its own and type the prompt into its input box, as you would, once it is ready: it runs in the foreground, asks nothing, and its screen has been still for a moment. This works with every agent, also one without `prompt_args`. If the agent asks something first (trusting the folder, signing in), nothing is typed: you get the usual *is waiting* notification, and the prompt goes in once you've answered. An agent that shows no input box within 3 minutes ends the run with *prompt not sent*, its tab left open. `argument`: pass the prompt on the command line with the agent's `prompt_args`, as New Agent Worktree does. |
+| `profile` | Claude Code's config folder for the run, for a second subscription: the agent starts with `CLAUDE_CONFIG_DIR` set to it, so it signs in, bills and counts toward the limits of that profile (Agent Usage shows it as that profile). An absolute path or `~/…`. Not on Windows yet. Default: the agent's own. |
+| `skip_above` | A percentage, 1–100: when a run is due and the profile's 5-hour or weekly window (as its status line last reported it) is used that much or more, the run is skipped. The notification says so once, not every slot while it stays over. Default: never skipped for this. |
+| `max_cost` | Dollars: a run whose cost reaches this is stopped (Esc to the agent), marked *stopped* with an urgent notification, and its tab is left open. Needs an agent that reports its cost (Claude Code's status line). Default: no limit. |
+| `max_cost_month` | Dollars: once this automation's runs have cost this much in the calendar month, a running run is stopped as with `max_cost` and the next ones are skipped until the month ends. Default: no limit. |
+| `cleanup` | A run that ends **done** (or with the agent exited) and changed nothing (no changed or new file in its worktree, no commit that isn't on another branch) is removed 20 seconds later: its tab closes, `git worktree remove` and the branch are deleted, and the notification says *nothing to do*. Start typing in the tab within those 20 seconds and it is kept. A run that changed something, or needed you, always stays. `false` keeps every run. Default `true`. |
 
 **Schedules** are in local time:
 
@@ -517,10 +527,26 @@ In the palette, **Automation: Run Now…** starts one at once (also a disabled o
 Disable…** turns one off or on until you change its `enabled` in the config. erikterm keeps the last run and these
 choices in `automations.json` next to its other state (`$XDG_STATE_HOME/erikterm`, `%LOCALAPPDATA%\erikterm`).
 
+**The run log.** Every run that ends, and every skipped one, is added to `automation-runs.jsonl` in the same folder,
+one JSON object per line: the automation, when it was due, started and ended, how it went and why, its cost, agent,
+profile and branch, whether it was cleaned up, the prompt, and the last lines the agent's pane showed (about 6,000
+characters). Only you can read it; past 8 MB the older half goes. **Automation: Run History…** (palette) lists the
+runs, newest first, and picking one lists its output, prompt, result, branch and cost, each copied when you pick it.
+
+From a shell:
+
+```sh
+erikterm cli automation list                 # schedule, next and last run (--format json)
+erikterm cli automation run nightly-deps     # run it now
+erikterm cli automation disable nightly-deps # or enable, until enabled changes in the config
+erikterm cli automation log                  # recent runs; works without a running erikterm
+erikterm cli automation log nightly-deps --limit 5 --full   # with prompts and output
+```
+
 **Safety.** Automations run only from your config file: `--set`, `:set` and a launch handed to a running erikterm
-can't add or change one, and there is no `erikterm cli` command for them. The agent runs with the same permissions
+can't add or change one, and `erikterm cli automation` can only list, run, enable, disable and show them. The agent runs with the same permissions
 as when you start it from the form: an automation can't answer its permission prompts, so set them up in the agent
-itself if it should work unattended. A run's branch and worktree stay until you finish or clean them up.
+itself if it should work unattended. A run's branch and worktree stay until you finish or clean them up, unless `cleanup` removed a run that changed nothing.
 
 ## Worktrees
 

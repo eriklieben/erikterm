@@ -29,7 +29,7 @@ internal static class AutomationText
     public static string Last(AutomationRun? run, DateTimeOffset now, TimeZoneInfo zone)
     {
         if (run is null) return "never run";
-        string text = When(DateTimeOffset.FromUnixTimeMilliseconds(run.Started), now, zone) + " · " + State(run.State);
+        string text = When(DateTimeOffset.FromUnixTimeMilliseconds(run.Started), now, zone) + " · " + (run.Cleaned == true ? "nothing to do" : State(run.State));
         if (run.State is AutomationRunState.Failed or AutomationRunState.Skipped or AutomationRunState.Closed && run.Detail is { Length: > 0 } why) text += $" ({why})";
         if (AgentUsage.Cost(run.CostUsd) is { } cost && run.CostUsd > 0) text += " · " + cost;
         return text;

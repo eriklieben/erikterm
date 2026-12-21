@@ -21,6 +21,12 @@ internal sealed class AutomationRun
     [JsonPropertyName("pid")] public int Pid { get; set; }
     /// <summary>It waited on you at some point (a question, a permission), for the run squares in Agent Usage.</summary>
     [JsonPropertyName("waited")] public bool? Waited { get; set; }
+    /// <summary>Why it was skipped, as a word ("busy", "repo", "limit", "budget"), so the same reason isn't announced every slot.</summary>
+    [JsonPropertyName("reason")] public string? Reason { get; set; }
+    /// <summary>It changed nothing, and its tab, worktree and branch were removed (cleanup).</summary>
+    [JsonPropertyName("cleaned")] public bool? Cleaned { get; set; }
+    /// <summary>When it ended (Unix ms); null while it runs, and for a run recorded before this was kept.</summary>
+    [JsonPropertyName("ended")] public long? Ended { get; set; }
 
     [JsonIgnore] public bool InProgress => State is AutomationRunState.Starting or AutomationRunState.Working or AutomationRunState.Waiting;
 }
@@ -53,7 +59,10 @@ internal sealed class AutomationRecord
     {
         if (LastRun is not { } run) return;
         History ??= [];
-        History.Add(new AutomationRun { Slot = run.Slot, Started = run.Started, State = run.State, CostUsd = run.CostUsd, Waited = run.Waited, Pid = run.Pid });
+        History.Add(new AutomationRun
+        {
+            Slot = run.Slot, Started = run.Started, State = run.State, CostUsd = run.CostUsd, Waited = run.Waited, Pid = run.Pid, Cleaned = run.Cleaned, Ended = run.Ended,
+        });
         if (History.Count > HistoryKept) History.RemoveRange(0, History.Count - HistoryKept);
     }
     /// <summary>The last slot that was skipped (the repository was gone, the previous run still going); kept apart so a run in progress stays known.</summary>
