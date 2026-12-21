@@ -1027,9 +1027,11 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         var limits = book.Limits.Current(at.ToUnixTimeSeconds());
         var looks = book.Profiles.Looks(limits.Select(l => l.Profile).Concat(agents.Select(a => a.Usage?.Profile))
             .Concat(perDay.SelectMany(d => d.Profiles).Concat(profiles.Month).Concat(profiles.LastMonth).Select(p => p.Profile)));
+        var (automations, automationDays) = AutomationUsage(ledger, today, barCount);
         return new AgentUsageView(agents, ledger.Day(today), ledger.LastDays(today, 7), days, today,
             limits, at, ledger.MonthToDate(today), ledger.LastMonth(today),
-            ModelLines(ledger, today), Ending(today.Day), profiles, looks) { Updating = book.Updating };
+            ModelLines(ledger, today), Ending(today.Day), profiles, looks,
+            automations, automationDays, book.Profiles.AutomationCards) { Updating = book.Updating };
     }
 
     /// <summary>Each agent's models recorded this month: what each cost today, in the last 7 days and this month.</summary>
@@ -1046,6 +1048,41 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
                     Name = ledger.ModelName(key) ?? ModelCosts.Name(model),
                 });
         return lines;
+    }
+
+    /// <summary>
+    /// Each [[automation]] that is configured or spent something this month or last, most spent this month first, with its
+    /// last 14 days, and the automations' part of each of the chart's <paramref name="chartDays"/> days. Null: none at all.
+    /// </summary>
+    private (List<AgentUsageAutomation>? List, double[]? Days) AutomationUsage(AgentCostLedger ledger, DateOnly today, int chartDays)
+    {
+        var monthStart = new DateOnly(today.Year, today.Month, 1);
+        var configured = process.AutomationSummaries().ToDictionary(s => s.Name, StringComparer.Ordinal);
+        var month = ledger.ByAutomation(monthStart, today).ToDictionary(a => a.Name, a => a.Totals, StringComparer.Ordinal);
+        var last = ledger.ByAutomation(monthStart.AddMonths(-1), monthStart.AddDays(-1)).ToDictionary(a => a.Name, a => a.Totals, StringComparer.Ordinal);
+        var names = configured.Keys.Concat(month.Keys).Concat(last.Keys).Distinct(StringComparer.Ordinal).ToList();
+        if (names.Count == 0) return (null, null);
+
+        int n = AgentUsageAutomation.SparkDays;
+        var perDay = new Dictionary<string, double>[n];
+        for (int k = 0; k < n; k++)
+            perDay[k] = ledger.ByAutomation(today.AddDays(k - n + 1), today.AddDays(k - n + 1)).ToDictionary(a => a.Name, a => a.Totals.CostUsd, StringComparer.Ordinal);
+        var chart = new double[chartDays];
+        for (int i = 0; i < chartDays; i++)
+            chart[chartDays - 1 - i] = i < n ? perDay[n - 1 - i].Values.Sum() : ledger.ByAutomation(today.AddDays(-i), today.AddDays(-i)).Sum(a => a.Totals.CostUsd);
+
+        var week = ledger.ByAutomation(today.AddDays(-6), today).ToDictionary(a => a.Name, a => a.Totals, StringComparer.Ordinal);
+        var todays = ledger.ByAutomation(today, today).ToDictionary(a => a.Name, a => a.Totals, StringComparer.Ordinal);
+        var list = names.Select(name =>
+        {
+            var s = configured.GetValueOrDefault(name);
+            var spark = new double[n];
+            for (int k = 0; k < n; k++) spark[k] = perDay[k].GetValueOrDefault(name);
+            return new AgentUsageAutomation(name, spark, todays.GetValueOrDefault(name), week.GetValueOrDefault(name), month.GetValueOrDefault(name),
+                last.GetValueOrDefault(name), s?.Schedule, s?.Agent, s?.Runs);
+        })
+            .OrderByDescending(a => a.Month.CostUsd).ThenByDescending(a => a.Week.CostUsd).ThenBy(a => a.Name, StringComparer.Ordinal).ToList();
+        return (list, chart.Any(d => d > 0) ? chart : null);
     }
 
     /// <summary>Hook from OnKeyDown. True: the overview or the usage panel is open and took the key.</summary>
@@ -1085,6 +1122,12 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             window.Redraw();
         }
         else if (key == 's' && (mod & AnyModifier) == 0) OpenProfileSettings(now);
+        else if (key == 'c' && (mod & AnyModifier) == 0 && process.Usage is var book)
+        {
+            // Automations as cards or as a list, kept in preferences.json.
+            if (book.Profiles.SetAutomationCards(!book.Profiles.AutomationCards) is { } error) window.Toast(ToastKind.Error, "Couldn't save the choice", error);
+            _usage.Show(UsageView());
+        }
         else _usage.Key(key); // the arrows pick a part to show its amounts
     }
 
@@ -1208,7 +1251,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             pane.Agent.Usage = Cli.AgentCli.ToAgentUsage(u) with { Model = u.Model is { } model ? AgentSignals.Clean(model, 64) : null };
             pane.Agent.UsageCwd = u.Cwd is { } c && Directory.Exists(c) ? c : null;
             pane.Agent.RefreshText();
-            foreach (var w in process.Usage.Report(u, Now, pane.Id)) WarnLimit(pane, w);
+            foreach (var w in process.Usage.Report(u, Now, pane.Agent.AutomatedBy?.Name, pane.Id)) WarnLimit(pane, w);
             ModelsChanged(pane.Agent); // a Claude Code session's new total is split over its models
             window.Redraw();
         }

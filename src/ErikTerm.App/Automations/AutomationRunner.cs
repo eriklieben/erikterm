@@ -40,6 +40,9 @@ internal interface IAutomationHost
 
 /// <summary>One automation as the Agents list shows it.</summary>
 /// <param name="Missed">When the latest missed slot was ("Mon 09:30"); "" when none was missed since the last run.</param>
+/// <summary>An automation for Agent Usage: its schedule, agent and recent runs (oldest first).</summary>
+internal sealed record AutomationSummary(string Name, string Schedule, string Agent, List<AutomationRun> Runs);
+
 internal sealed record AutomationLine(string Name, string Schedule, string Next, string Last, string Missed, bool Enabled, bool Running);
 
 /// <summary>
@@ -201,6 +204,7 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         }
         if (!store.Claim(settings.Name, slot.ToUnixTimeMilliseconds(), now.ToUnixTimeMilliseconds())) return null;
         string branch = AutomationConfig.Branch(settings.BranchTemplate, settings.Name, TimeZoneInfo.ConvertTime(now, host.Zone).DateTime);
+        live.Record.Archive();
         live.Record.LastRun = new AutomationRun
         {
             Slot = slot.ToUnixTimeMilliseconds(), Started = now.ToUnixTimeMilliseconds(), State = AutomationRunState.Starting, Branch = branch, Pid = host.ProcessId,
@@ -240,6 +244,7 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         if (view.CostUsd is { } cost) run.CostUsd = cost;
         if (view.AgentActive) live.AgentSeen = true;
         if (view.State is AgentState.Working or AgentState.Waiting) live.Worked = true;
+        if (view.State == AgentState.Waiting && view.AgentActive) run.Waited = true;
         if (live.PendingPrompt is { } prompt && TypeWhenReady(live, paneId, view, prompt)) return;
         var state = StateOf(live, view, run.State);
         if (live.PendingPrompt is not null && state == AutomationRunState.Done) return; // not started on the prompt yet
@@ -400,6 +405,13 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
             lines.Add(new AutomationLine(live.Settings.Name, live.Settings.Schedule.Text, next, AutomationText.Last(last, now, host.Zone), missed, enabled, Busy(live)));
         }
         return lines;
+    }
+
+    /// <summary>Each automation with its last <paramref name="runs"/> runs, for Agent Usage.</summary>
+    public List<AutomationSummary> Summaries(int runs)
+    {
+        Sync();
+        return _live.Values.Select(l => new AutomationSummary(l.Settings.Name, l.Settings.Schedule.Text, l.Settings.Agent, l.Record.Recent(runs))).ToList();
     }
 
     private static AutomationRun? Latest(AutomationRun? run, AutomationRun? skipped)
