@@ -2985,6 +2985,36 @@ internal sealed unsafe class TermWindow
     /// <summary>Starts an automation's run like <c>erikterm cli new-worktree --background</c> (Automations/AppAutomationHost.cs).</summary>
     internal IpcResponse StartAutomation(IpcRequest request) => _worktrees.IpcNewWorktree(_focused, request); // Worktrees/WindowWorktrees.cs
 
+    /// <summary>The last lines a pane shows (its screen and some scrollback, trailing blank lines dropped), for the automation log.</summary>
+    internal string PaneOutput(Pane pane, int scrollback = 40)
+    {
+        string text;
+        lock (_lock) text = Ipc.TextExport.Plain(pane.Term, -scrollback, null);
+        return text.TrimEnd();
+    }
+
+    /// <summary>Esc to an automation's agent: Claude Code, Copilot CLI and Codex stop the turn they are on.</summary>
+    internal void InterruptAgent(Pane pane) => SendInput(pane, "\e");
+
+    /// <summary>
+    /// Closes a cleaned-up run's pane: in a background tab it hangs up and the tab goes on this loop iteration. False,
+    /// and nothing closed, when it is the window's only pane (that would close the window).
+    /// </summary>
+    internal bool CloseAutomationPane(Pane pane)
+    {
+        if (_layout.Contains(pane))
+        {
+            if (_tabs.Items.Count == 1 && _layout.LeafList.Count == 1) return false;
+            ClosePane(pane);
+            return true;
+        }
+        pane.CloseOnExit = true; // never held (exit_behavior)
+        pane.Pty.Hangup();
+        pane.Exited = true; // ReapBackgroundTabs removes it
+        _redraw = true;
+        return true;
+    }
+
     /// <summary>The focused pane (App.cs's palette entries for the run it came from).</summary>
     internal Pane FocusedPane => _focused;
 

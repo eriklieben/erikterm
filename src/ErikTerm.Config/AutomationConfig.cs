@@ -22,6 +22,19 @@ public sealed record AutomationSettings
     public string? Effort { get; init; }
     /// <summary>How the prompt reaches the agent: typed into its input box once it is ready (any agent), or as arguments.</summary>
     public AutomationPromptInput PromptInput { get; init; } = AutomationPromptInput.Type;
+    /// <summary>
+    /// A Claude Code profile's folder (CLAUDE_CONFIG_DIR, ~ expanded) the agent runs under, for a second subscription;
+    /// null: the agent's own default. Not on Windows (the agent is started through <c>env</c>).
+    /// </summary>
+    public string? Profile { get; init; }
+    /// <summary>Skip a run while one of the profile's usage windows is at or over this percentage; null: never.</summary>
+    public int? SkipAbove { get; init; }
+    /// <summary>A run that changed nothing (no commit, no changed or new file) closes its tab and removes its worktree and branch.</summary>
+    public bool CleanUp { get; init; } = true;
+    /// <summary>Stop a run (Esc to the agent) once its cost passes this many dollars; null: no limit.</summary>
+    public double? MaxCost { get; init; }
+    /// <summary>Skip runs (and stop one going) once this automation's cost this calendar month reaches this many dollars; null: no limit.</summary>
+    public double? MaxCostMonth { get; init; }
 }
 
 /// <summary>
@@ -48,7 +61,7 @@ public static class AutomationConfig
     public const string DefaultBranch = "auto/{name}-{date}";
     private const string PromptField = "prompt";
 
-    private static readonly string[] Fields = ["name", "schedule", "repo", "agent", PromptField, "branch_prefix", "enabled", "model", "effort", "prompt_input"];
+    private static readonly string[] Fields = ["name", "schedule", "repo", "agent", PromptField, "branch_prefix", "enabled", "model", "effort", "prompt_input", "profile", "skip_above", "cleanup", "max_cost", "max_cost_month"];
 
     /// <summary>Reads the setting's value; a bad entry is reported through <paramref name="warn"/> and skipped.</summary>
     public static List<AutomationSettings> Read(object? value, Action<string> warn)
@@ -121,7 +134,40 @@ public static class AutomationConfig
             Model = Text(t, "model", where, warn) is { Length: > 0 } model ? model : null,
             Effort = Text(t, "effort", where, warn) is { Length: > 0 } effort ? effort : null,
             PromptInput = PromptInput(t, where, warn),
+            Profile = ProfileDir(t, where, warn),
+            SkipAbove = Percent(t, "skip_above", where, warn),
+            CleanUp = Flag(t, "cleanup", where, warn),
+            MaxCost = Dollars(t, "max_cost", where, warn),
+            MaxCostMonth = Dollars(t, "max_cost_month", where, warn),
         };
+    }
+
+    private static string? ProfileDir(TomlTable t, string where, Action<string> warn)
+    {
+        if (Text(t, "profile", where, warn) is not { Length: > 0 } text) return null;
+        string dir = SettingsLoader.ExpandHome(text);
+        if (OperatingSystem.IsWindows()) dir = dir.Replace('/', '\\'); // as the agent's own variable has it
+        if (Path.IsPathRooted(dir)) return dir.Length > 1 ? dir.TrimEnd('/', '\\') : dir;
+        warn($"{where}: profile must be an absolute path (or start with ~/), the folder Claude Code's CLAUDE_CONFIG_DIR names");
+        return null;
+    }
+
+    private static int? Percent(TomlTable t, string key, string where, Action<string> warn)
+    {
+        if (!t.TryGet(key, out var v, out _)) return null;
+        if (v is long n and >= 1 and <= 100) return (int)n;
+        if (v is double d && d is >= 1 and <= 100) return (int)Math.Round(d);
+        warn($"{where}: {key} must be a percentage from 1 to 100");
+        return null;
+    }
+
+    private static double? Dollars(TomlTable t, string key, string where, Action<string> warn)
+    {
+        if (!t.TryGet(key, out var v, out _)) return null;
+        double? amount = v switch { long n => n, double d => d, _ => null };
+        if (amount is { } a && double.IsFinite(a) && a > 0) return a;
+        warn($"{where}: {key} must be an amount in dollars above 0, such as 2 or 0.50");
+        return null;
     }
 
     private static AutomationPromptInput PromptInput(TomlTable t, string where, Action<string> warn)

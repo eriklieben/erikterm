@@ -31,6 +31,9 @@ internal sealed class CliInvocation
     public int Days { get; init; } = CliParser.RebuildDays;
     /// <summary>rebuild-usage --apply: write the rebuilt days (without it, only show them).</summary>
     public bool Apply { get; init; }
+    /// <summary>automation log --limit N: how many runs; --full: with each run's prompt and output.</summary>
+    public int? Limit { get; init; }
+    public bool Full { get; init; }
 }
 
 /// <summary>
@@ -51,6 +54,7 @@ internal static class CliParser
     private const string PreviousOption = "previous";
     private const string SplitOption = "split";
     private const string AgentOption = "agent";
+    private const string LimitOption = "limit";
 
     public const string Usage = """
         usage: erikterm cli [--socket PATH] <subcommand> [options]
@@ -117,6 +121,13 @@ internal static class CliParser
                                                       idle counts a finished turn you haven't seen; done also counts a
                                                       turn that ended while waiting, so use it right after a launch.
                                                       DURATION: 30, 30s, 500ms, 5m, 1h (default: no limit)
+          automation list [--format table|json]       each [[automation]]: schedule, next and last run
+          automation run|enable|disable NAME          run one now (also when disabled), or switch it on or
+                                                      off until its enabled changes in the config
+          automation log [NAME] [--limit N] [--full] [--format table|json]
+                                                      past runs, newest first, from automation-runs.jsonl
+                                                      (needs no running erikterm); --full adds each run's
+                                                      prompt and the last lines its agent showed
           statusline [--pane-id ID] [--passthrough CMD]
                                                       Claude Code status line: reads its JSON on stdin, tells erikterm
                                                       the model, cost and context use, prints a status line
@@ -137,11 +148,11 @@ internal static class CliParser
 
     private static readonly HashSet<string> ValueFlags =
         ["socket", PaneIdOption, "percent", "cwd", "start-line", "end-line", "amount", "tab-index", "tab-relative", TabIdOption, FormatOption, WindowIdOption,
-         StateOption, "message", "kind", "passthrough", "with", "branch", "base", AgentOption, "prompt", "agent-args", "model", "effort", "issue", "pr", "timeout", "days"];
+         StateOption, "message", "kind", "passthrough", "with", "branch", "base", AgentOption, "prompt", "agent-args", "model", "effort", "issue", "pr", "timeout", "days", LimitOption];
 
     private static readonly HashSet<string> BoolFlags =
         ["left", RightOption, "top", "bottom", HorizontalOption, "no-paste", "escapes", "zoom", "unzoom", "toggle", "help", "new-window", "hook-input",
-         PreviousOption, "counter-clockwise", "tab", SplitOption, "background", "uninstall", "dry-run", "apply"];
+         PreviousOption, "counter-clockwise", "tab", SplitOption, "background", "uninstall", "dry-run", "apply", "full"];
 
     /// <summary>What a subcommand adds to the request once its arguments have passed <see cref="CheckAgainstSpec"/>.</summary>
     private delegate void FillRequest(CommandLine line, IpcRequest request);
@@ -203,6 +214,7 @@ internal static class CliParser
         ["move-pane-to-new-tab"] = new([PaneIdOption], 0, 0, false, null),
         ["new-worktree"] = new([PaneIdOption, WindowIdOption, "cwd", "branch", "base", AgentOption, "prompt", "agent-args", "model", "effort", "issue", "pr", "tab", SplitOption, "background"], 0, 0, false, FillNewWorktree),
         ["wait-for-state"] = new([PaneIdOption, StateOption, "timeout"], 0, 1, false, FillWaitForState),
+        ["automation"] = new([FormatOption, LimitOption, "full"], 1, 2, false, FillAutomation),
     };
 
     /// <summary>select-layout's names (tmux's, plus even: the current splits with equal shares).</summary>
@@ -229,6 +241,7 @@ internal static class CliParser
             HookInput = line.Has("hook-input"), Passthrough = line.Value("passthrough"),
             Agent = sub == InstallStatusline ? line.Value(AgentOption) : null, Uninstall = line.Has("uninstall"), DryRun = line.Has("dry-run"),
             Days = line.Int("days") ?? RebuildDays, Apply = line.Has("apply"),
+            Limit = line.Int(LimitOption), Full = line.Has("full"),
         };
     }
 
@@ -291,11 +304,33 @@ internal static class CliParser
         {
             "set-tab-color" => $"'{sub}' needs a COLOR ({string.Join(", ", Config.TabColors.Offered)}, #rrggbb or none)",
             "select-layout" => $"'{sub}' needs a layout ({string.Join(", ", Layouts)})",
+            "automation" => AutomationUsage,
             _ => $"'{sub}' needs a direction (Left, Right, Up or Down)",
         };
     }
 
     // ---- What each subcommand adds to the request (the Fill column of Commands) --------------------------------
+
+    private const string AutomationUsage = "'automation' needs list, run NAME, enable NAME, disable NAME or log [NAME]";
+
+    /// <summary>automation list | run NAME | enable NAME | disable NAME | log [NAME] [--limit N] [--full].</summary>
+    private static void FillAutomation(CommandLine line, IpcRequest r)
+    {
+        string action = line.Positionals[0].Trim().ToLowerInvariant();
+        string? name = line.Positionals.Count > 1 ? line.Positionals[1] : null;
+        switch (action)
+        {
+            case "list" when name is null: break;
+            case "run" or "enable" or "disable" when name is not null: break;
+            case "log": break;
+            default: throw new CliUsageException(AutomationUsage);
+        }
+        if (action != "log" && (line.Has(LimitOption) || line.Has("full"))) throw new CliUsageException("--limit and --full are for 'automation log'");
+        if (line.Int(LimitOption) is <= 0) throw new CliUsageException("--limit: expected a number above 0");
+        FillFormat(line, r);
+        r.AutomationAction = action;
+        r.AutomationName = name;
+    }
 
     private static void FillFormat(CommandLine line, IpcRequest _)
     {

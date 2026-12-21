@@ -43,6 +43,36 @@ public class AutomationRunnerTests
             return TypeError;
         }
         public bool IsProcessAlive(int pid) => Alive.Contains(pid);
+
+        // Budgets, limits, cleanup and the log
+        public UsageLimit? Limit;
+        public double SpentThisMonth;
+        public readonly List<int> Interrupted = [];
+        public readonly Dictionary<int, string> Worktrees = [];
+        public bool? Quiet = true;
+        public string? RemoveError;
+        public readonly List<int> Closed = [];
+        public readonly List<(string Repo, string Worktree, string Branch)> Removed = [];
+        public readonly List<AutomationLogEntry> Logged = [];
+        public string Screen = "Nothing new in the last hour.";
+        public UsageLimit? TightestLimit(string? configDir) => Limit;
+        public double MonthCost(string automation) => SpentThisMonth;
+        public string? Output(int paneId) => Panes.ContainsKey(paneId) ? Screen : null;
+        public void Interrupt(int paneId) => Interrupted.Add(paneId);
+        public string? WorktreeOf(int paneId) => Worktrees.GetValueOrDefault(paneId);
+        public Task<bool?> IsQuiet(string worktree, string branch) => Task.FromResult(Quiet);
+        public bool ClosePane(int paneId)
+        {
+            Closed.Add(paneId);
+            Panes.Remove(paneId);
+            return true;
+        }
+        public Task<string?> RemoveWorktree(string repo, string worktree, string branch)
+        {
+            Removed.Add((repo, worktree, branch));
+            return Task.FromResult(RemoveError);
+        }
+        public void Log(AutomationLogEntry entry) => Logged.Add(entry);
     }
 
     /// <summary>A runner over a temporary state directory and a temporary git-looking repository.</summary>
@@ -989,5 +1019,184 @@ public class AutomationRunnerTests
 
         // Assert
         await Assert.That(result).IsEqualTo(ready);
+    }
+
+    // ---- skip_above, budgets, cleanup and the log -----------------------------------------------
+
+    /// <summary>A harness whose automation is changed by <paramref name="change"/>, with the run's pane (7) idle at first.</summary>
+    private static Harness With(Func<AutomationSettings, AutomationSettings> change)
+    {
+        var h = new Harness();
+        h.Host.Automations = [change(h.Automation("deps", "daily 07:30"))];
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Working, null, null);
+        return h;
+    }
+
+    [Test]
+    public async Task A_run_is_skipped_while_a_usage_window_is_over_skip_above_and_said_once()
+    {
+        // Arrange
+        using var h = With(a => a with { SkipAbove = 80 });
+        h.Host.Limit = new UsageLimit("five_hour", 86, 0);
+        h.At(Monday0700);
+
+        // Act: two days in a row
+        h.At(Monday0700.AddMinutes(30));
+        h.At(Monday0700.AddDays(1).AddMinutes(30));
+
+        // Assert
+        await Assert.That(h.Host.Launches).IsEmpty();
+        await Assert.That(h.Record.Skipped!.Reason).IsEqualTo("limit");
+        await Assert.That(h.Record.Skipped.Detail).IsEqualTo("the 5-hour limit is at 86% (skip_above = 80)");
+        await Assert.That(h.Host.Notices.Count(n => n.Title == "Automation deps skipped")).IsEqualTo(1);
+        await Assert.That(h.Host.Logged.Count(e => e.State == AutomationRunState.Skipped)).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task A_run_is_skipped_once_the_months_budget_is_spent()
+    {
+        // Arrange
+        using var h = With(a => a with { MaxCostMonth = 30 });
+        h.Host.SpentThisMonth = 30.40;
+        h.At(Monday0700);
+
+        // Act
+        h.At(Monday0700.AddMinutes(30));
+
+        // Assert
+        await Assert.That(h.Host.Launches).IsEmpty();
+        await Assert.That(h.Record.Skipped!.Detail).IsEqualTo("this month's cost $30 reached max_cost_month $30");
+    }
+
+    [Test]
+    public async Task A_run_over_max_cost_is_stopped_and_its_tab_kept()
+    {
+        // Arrange
+        using var h = With(a => a with { MaxCost = 2 });
+        h.At(Monday0700);
+        h.At(Monday0700.AddMinutes(30));
+
+        // Act
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Working, 2.10, null);
+        h.Tick();
+
+        // Assert
+        var run = h.Record.LastRun!;
+        await Assert.That(h.Host.Interrupted).IsEquivalentTo(new[] { 7 });
+        await Assert.That(run.State).IsEqualTo(AutomationRunState.Failed);
+        await Assert.That(run.Detail).IsEqualTo("stopped: it cost $2.10, over max_cost $2.00");
+        await Assert.That(h.Host.Notices[^1]).IsEqualTo((7, "Automation deps stopped", "It cost $2.10, over max_cost $2.00. Its tab is still open.", true));
+        await Assert.That(h.Host.Closed).IsEmpty();
+        await Assert.That(h.Host.Logged[^1].Reason).IsEqualTo("budget");
+    }
+
+    [Test]
+    public async Task A_run_that_changed_nothing_is_cleaned_up_after_a_moment()
+    {
+        // Arrange
+        using var h = With(a => a);
+        h.Host.Worktrees[7] = "/wt/deps";
+        h.At(Monday0700);
+        h.At(Monday0700.AddMinutes(30));
+
+        // Act: it finishes; nothing happens at once, then the check, the close and the removal
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Done, 0.12, "No new exceptions");
+        h.Tick();
+        var noticesRightAway = h.Host.Notices.Count;
+        h.At(Monday0700.AddMinutes(30) + AutomationRunner.SettleTime + TimeSpan.FromSeconds(1));
+        h.Tick();
+        h.Tick();
+
+        // Assert
+        var run = h.Record.LastRun!;
+        await Assert.That(noticesRightAway).IsEqualTo(0);
+        await Assert.That(h.Host.Closed).IsEquivalentTo(new[] { 7 });
+        await Assert.That(h.Host.Removed).IsEquivalentTo(new[] { (h.Repo, "/wt/deps", run.Branch!) });
+        await Assert.That(run.Cleaned).IsEqualTo(true);
+        await Assert.That(h.Host.Notices[^1]).IsEqualTo((0, "Automation deps: nothing to do", "No new exceptions · $0.12", false));
+        var logged = h.Host.Logged[^1];
+        await Assert.That(logged.Cleaned).IsEqualTo(true);
+        await Assert.That(logged.Output).IsEqualTo("Nothing new in the last hour.");
+        await Assert.That(logged.Prompt).IsEqualTo("Update");
+    }
+
+    [Test]
+    public async Task A_run_that_changed_something_stays_and_is_announced()
+    {
+        // Arrange
+        using var h = With(a => a);
+        h.Host.Worktrees[7] = "/wt/deps";
+        h.Host.Quiet = false;
+        h.At(Monday0700);
+        h.At(Monday0700.AddMinutes(30));
+
+        // Act
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Done, null, "Opened a draft PR");
+        h.Tick();
+        h.At(Monday0700.AddMinutes(30) + AutomationRunner.SettleTime + TimeSpan.FromSeconds(1));
+        h.Tick();
+
+        // Assert
+        await Assert.That(h.Host.Closed).IsEmpty();
+        await Assert.That(h.Host.Notices[^1].Title).IsEqualTo("Automation deps: claude finished");
+        await Assert.That(h.Host.Logged[^1].Cleaned).IsNull();
+    }
+
+    [Test]
+    public async Task Typing_in_a_finished_run_keeps_it()
+    {
+        // Arrange
+        using var h = With(a => a);
+        h.Host.Worktrees[7] = "/wt/deps";
+        h.At(Monday0700);
+        h.At(Monday0700.AddMinutes(30));
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Done, null, null);
+        h.Tick();
+
+        // Act: you ask it something more before the check
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Working, null, null);
+        h.At(Monday0700.AddMinutes(30) + AutomationRunner.SettleTime + TimeSpan.FromSeconds(1));
+
+        // Assert
+        await Assert.That(h.Host.Closed).IsEmpty();
+        await Assert.That(h.Record.LastRun!.Detail).EndsWith("kept: you took over");
+    }
+
+    [Test]
+    public async Task Without_cleanup_a_finished_run_is_announced_and_logged_at_once()
+    {
+        // Arrange
+        using var h = With(a => a with { CleanUp = false });
+        h.Host.Worktrees[7] = "/wt/deps";
+        h.At(Monday0700);
+        h.At(Monday0700.AddMinutes(30));
+
+        // Act
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Done, null, null);
+        h.Tick();
+
+        // Assert
+        await Assert.That(h.Host.Notices[^1].Title).IsEqualTo("Automation deps: claude finished");
+        await Assert.That(h.Host.Logged.Count).IsEqualTo(1);
+        await Assert.That(h.Host.Logged[0].State).IsEqualTo(AutomationRunState.Done);
+    }
+
+    [Test]
+    public async Task A_profile_starts_the_agent_with_its_config_folder()
+    {
+        // Arrange
+        AutomationSchedule.TryParse("daily 07:30", out var schedule, out _);
+        var automation = new AutomationSettings { Name = "deps", Schedule = schedule!, Repo = "/r", Agent = "claude", Prompt = "Go", Profile = "/home/u/.claude-work" };
+
+        // Act
+        var r = AppAutomationHost.Request(automation, "auto/deps");
+        var argv = ErikTerm.App.Worktrees.WindowWorktrees<ErikTerm.App.Panes.Pane>.WithEnvironment(["claude", "--verbose"], r.AgentEnvironment!, windows: false, out var error);
+        var onWindows = ErikTerm.App.Worktrees.WindowWorktrees<ErikTerm.App.Panes.Pane>.WithEnvironment(["claude"], r.AgentEnvironment!, windows: true, out var windowsError);
+
+        // Assert
+        await Assert.That(argv).IsEquivalentTo(new[] { "env", "CLAUDE_CONFIG_DIR=/home/u/.claude-work", "claude", "--verbose" });
+        await Assert.That(error).IsNull();
+        await Assert.That(onWindows).IsNull();
+        await Assert.That(windowsError).IsEqualTo("an automation's profile isn't supported on Windows yet");
     }
 }

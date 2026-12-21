@@ -329,4 +329,65 @@ public class AutomationConfigTests
         await Assert.That(r.Settings.WorktreeAgents.Single().ModelFlag).IsEqualTo("");
         await Assert.That(r.Diagnostics).IsEmpty();
     }
+
+    [Test]
+    public async Task Profile_limits_budgets_and_cleanup_are_read()
+    {
+        // Arrange
+        string toml = OneAutomation + """
+
+            profile = "~/.claude-work/"
+            skip_above = 80
+            cleanup = false
+            max_cost = 2
+            max_cost_month = 25.5
+            """;
+
+        // Act
+        var r = SettingsLoader.Parse(toml);
+
+        // Assert
+        await Assert.That(r.Diagnostics).IsEmpty();
+        var a = r.Settings.Automations.Single();
+        await Assert.That(a.Profile).IsEqualTo(Path.Combine(Home, ".claude-work"));
+        await Assert.That(a.SkipAbove).IsEqualTo(80);
+        await Assert.That(a.CleanUp).IsFalse();
+        await Assert.That(a.MaxCost).IsEqualTo(2.0);
+        await Assert.That(a.MaxCostMonth).IsEqualTo(25.5);
+    }
+
+    [Test]
+    public async Task Without_them_there_is_no_profile_limit_or_budget_and_cleanup_is_on()
+    {
+        // Act
+        var a = SettingsLoader.Parse(OneAutomation).Settings.Automations.Single();
+
+        // Assert
+        await Assert.That(a.Profile).IsNull();
+        await Assert.That(a.SkipAbove).IsNull();
+        await Assert.That(a.MaxCost).IsNull();
+        await Assert.That(a.MaxCostMonth).IsNull();
+        await Assert.That(a.CleanUp).IsTrue();
+    }
+
+    [Test]
+    [Arguments("profile = \"claude-work\"")]
+    [Arguments("skip_above = 0")]
+    [Arguments("skip_above = 120")]
+    [Arguments("max_cost = 0")]
+    [Arguments("max_cost_month = -5")]
+    [Arguments("max_cost = \"2\"")]
+    public async Task A_bad_value_is_said_and_left_out(string line)
+    {
+        // Act
+        var r = SettingsLoader.Parse(OneAutomation + "\n" + line);
+
+        // Assert
+        await Assert.That(r.Diagnostics).IsNotEmpty();
+        var a = r.Settings.Automations.Single();
+        await Assert.That(a.Profile).IsNull();
+        await Assert.That(a.SkipAbove).IsNull();
+        await Assert.That(a.MaxCost).IsNull();
+        await Assert.That(a.MaxCostMonth).IsNull();
+    }
 }
