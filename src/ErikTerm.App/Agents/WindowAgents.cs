@@ -39,6 +39,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     private readonly TerminalScreenText _screenText = new();
     private readonly AgentsOverlay<TPane> _overlay = new();
     private readonly AgentUsageOverlay _usage = new();
+    private readonly AgentUsageSettingsOverlay _profileSettings = new();
     private readonly AgentSessionTracker _sessions = new(AgentSessionLookup.ForThisMachine().Find);
     private readonly AgentModelTracker _models = new((agent, id) => AgentModelUsageCatalog.Process.ReadAsync(agent, id));
     private readonly List<TerminalNotification> _notifyScratch = [];
@@ -58,7 +59,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     public Action<TPane>? TurnStarted { get; set; }
 
     /// <summary>The overview, the Agent Usage panel or the Agent Sessions browser is open.</summary>
-    public bool OverlayOpen => _overlay.IsOpen || _usage.IsOpen || HistoryOpen;
+    public bool OverlayOpen => _overlay.IsOpen || _usage.IsOpen || _profileSettings.IsOpen || HistoryOpen;
 
     private bool HistoryOpen => history?.IsOpen == true;
 
@@ -66,22 +67,26 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     {
         _overlay.Close(now);
         _usage.Close(now);
+        _profileSettings.Close(now);
         history?.Close(now);
     }
 
     public void OverlayMouseMove(float x, float y, long now)
     {
         if (HistoryOpen) history!.MouseMove(x, y, now);
+        else if (_profileSettings.IsOpen) { /* clicks only */ }
+        else if (_usage.IsOpen) _usage.MouseMove(x, y);
         else if (_overlay.IsOpen) _overlay.HandleMouseMove(x, y, now);
     }
 
     public void OverlayMouseDown(float x, float y, long now)
     {
         if (HistoryOpen) history!.MouseDown(x, y, now);
+        else if (_profileSettings.IsOpen) { if (!_profileSettings.MouseDown(x, y)) CloseProfileSettings(now); }
         else if (_usage.IsOpen)
         {
             if (_usage.Click(x, y)) window.Redraw(); // By model's title: the next period
-            else _usage.Close(now); // a click anywhere else closes it
+            else if (!_usage.MouseDown(x, y)) _usage.Close(now); // inside: shows that part's amounts; outside closes
         }
         else _overlay.HandleMouseDown(x, y, now);
     }
@@ -90,12 +95,14 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     {
         _overlay.Draw(dl, overlayTheme, area, now);
         _usage.Draw(dl, overlayTheme, area, now);
+        _profileSettings.Draw(dl, overlayTheme, area, now);
         history?.Draw(dl, overlayTheme, area, now);
     }
 
     /// <summary>Hook from OnTextInput: typed text while the Agent Sessions browser is open goes to its filter.</summary>
     public bool OverlayText(string text, long now)
     {
+        if (_profileSettings.IsOpen) return _profileSettings.Text(text);
         if (!HistoryOpen) return false;
         history!.Text(text, now);
         return true;
@@ -203,7 +210,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     /// <summary>Hook from IsAnimating: badge fades (the working pulse is a timed wake, not animation).</summary>
     public bool IsAnimating(long now)
     {
-        if (_overlay.IsAnimating(now) || _usage.IsAnimating(now) || history?.IsAnimating(now) == true) return true;
+        if (_overlay.IsAnimating(now) || _usage.IsAnimating(now) || _profileSettings.IsAnimating(now) || history?.IsAnimating(now) == true) return true;
 #pragma warning disable S3267 // IsAnimating runs every frame: no LINQ iterator or closure here.
         foreach (var p in window.Layout.LeafList)
             if (p.Agent.CiAppear.IsAnimating(now)) return true; // a box with only the CI part slides in
@@ -946,6 +953,56 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         history.Open(window.Focused.KnownDirectory, rows.Select(r => r.Pane.Agent.SessionId).OfType<string>(), ledger.Session, now);
     }
 
+    /// <summary>Hook from Execute: AgentUsageSettings. Its own key closes it again.</summary>
+    public void OpenUsageSettings()
+    {
+        long now = Now;
+        if (_profileSettings.IsOpen) { CloseProfileSettings(now); return; }
+        OpenProfileSettings(now);
+    }
+
+    /// <summary>Agent Usage Settings over everything else: every profile seen, the ones Agent Usage colours first, in its order.</summary>
+    private void OpenProfileSettings(long now)
+    {
+        var book = process.Usage;
+        book.Profiles.Reload();
+        _reopenUsage = _usage.IsOpen;
+        window.CloseOverlaysForAgents(now);
+        _overlay.Close(now);
+        _usage.Close(now);
+        history?.Close(now);
+        var shown = AgentUsageOverlay.ProfilesOf(UsageView());
+        var seen = book.Ledger.KnownProfiles();
+        seen.UnionWith(book.Limits.Profiles());
+        seen.UnionWith(book.Profiles.Configured);
+        foreach (var r in process.AgentRows()) if (r.Usage is { } u) seen.Add(u.Profile);
+        var rest = seen.Where(p => !shown.Contains(p)).ToList();
+        rest.Sort(AgentProfile.Compare);
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var rows = shown.Concat(rest).Select(p => AgentUsageSettingsOverlay.RowFor(book.Profiles, p, home)).ToList();
+        _profileSettings.Changed = row =>
+        {
+            string? error = book.Profiles.Set(row.Profile, row.Name, row.Color);
+            if (_usage.IsOpen) _usage.Show(UsageView());
+            window.Redraw();
+            return error;
+        };
+        _profileSettings.Open(window.Theme, rows, now);
+        window.SuppressText = false;
+        window.Redraw();
+    }
+
+    private bool _reopenUsage;
+
+    /// <summary>Closes the settings; opened from Agent Usage, back to it (with the new names and colours).</summary>
+    private void CloseProfileSettings(long now)
+    {
+        _profileSettings.Close(now);
+        if (_reopenUsage) _usage.Open(window.Theme, UsageView(), now);
+        _reopenUsage = false;
+        window.Redraw();
+    }
+
     /// <summary>What the Agent Usage panel shows: every window's agents, the days' and months' totals and the usage windows.</summary>
     private AgentUsageView UsageView()
     {
@@ -954,11 +1011,25 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         var today = DateOnly.FromDateTime(at.DateTime);
         var agents = process.AgentRows().Select(r => new AgentUsageLine(r.Title, r.Where, r.Usage)).ToList();
         var ledger = book.Shown(today); // from the agents' session files where they hold everything (Agents/UsageIndexService.cs)
-        double[] Ending(int count) => [.. Enumerable.Range(1 - count, count).Select(i => ledger.Day(today.AddDays(i)).CostUsd)];
+        // A bar per day of the month (Tab), else the last seven; each day's split by profile for whichever is shown.
+        int barCount = Math.Max(7, today.Day);
+        var perDay = new List<AgentUsageDay>(barCount);
+        for (int i = 1 - barCount; i <= 0; i++)
+        {
+            var day = today.AddDays(i);
+            perDay.Add(new AgentUsageDay(day, ledger.Day(day), ledger.ByProfile(day, day)));
+        }
+        double[] Ending(int count) => [.. perDay.Skip(perDay.Count - count).Select(d => d.Totals.CostUsd)];
         var days = Ending(7);
+        var monthStart = new DateOnly(today.Year, today.Month, 1);
+        var profiles = new AgentUsageProfiles(perDay, ledger.ByProfile(today, today), ledger.ByProfile(today.AddDays(-6), today),
+            ledger.ByProfile(monthStart, today), ledger.ByProfile(monthStart.AddMonths(-1), monthStart.AddDays(-1)));
+        var limits = book.Limits.Current(at.ToUnixTimeSeconds());
+        var looks = book.Profiles.Looks(limits.Select(l => l.Profile).Concat(agents.Select(a => a.Usage?.Profile))
+            .Concat(perDay.SelectMany(d => d.Profiles).Concat(profiles.Month).Concat(profiles.LastMonth).Select(p => p.Profile)));
         return new AgentUsageView(agents, ledger.Day(today), ledger.LastDays(today, 7), days, today,
-            book.Limits.Current(at.ToUnixTimeSeconds()), at, ledger.MonthToDate(today), ledger.LastMonth(today),
-            ModelLines(ledger, today), Ending(today.Day)) { Updating = book.Updating };
+            limits, at, ledger.MonthToDate(today), ledger.LastMonth(today),
+            ModelLines(ledger, today), Ending(today.Day), profiles, looks) { Updating = book.Updating };
     }
 
     /// <summary>Each agent's models recorded this month: what each cost today, in the last 7 days and this month.</summary>
@@ -988,6 +1059,12 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             else history!.Key(key, mod, now);
             return true; // the browser decides whether the key's text event is wanted (its filter)
         }
+        if (_profileSettings.IsOpen)
+        {
+            if (action == "AgentUsageSettings" || key is Sdl.K_ESCAPE or Sdl.K_RETURN or Sdl.K_KP_ENTER) CloseProfileSettings(now);
+            else _profileSettings.Key(key, mod, now);
+            return true; // typing goes to a name (OverlayText)
+        }
         if (_usage.IsOpen)
             UsageKey(key, mod, action, now);
         else if (action == "AgentsOverview")
@@ -1007,6 +1084,8 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             _usage.NextPeriod();
             window.Redraw();
         }
+        else if (key == 's' && (mod & AnyModifier) == 0) OpenProfileSettings(now);
+        else _usage.Key(key); // the arrows pick a part to show its amounts
     }
 
     /// <summary>
@@ -1101,6 +1180,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         const string Agents = "Agents";
         add(Agents, "Agents…", Icons.Sparkle, "AgentsOverview", () => process.Settings.AgentStatus);
         add(Agents, "Agent Usage", Icons.Graph, "AgentUsage", null);
+        add(Agents, "Agent Usage Settings…", Icons.Gear, "AgentUsageSettings", null);
         if (history is not null) add(Agents, "Agent Sessions…", Icons.History, "AgentSessions", null);
         add(Agents, "Agent Status: Expand or Collapse", Icons.ChevronDown, "ToggleAgentStatus",
             () => (process.Settings.AgentStatus && window.Focused.Agent.Active) || window.Focused.Agent.Ci is { Shows: true });
@@ -1128,7 +1208,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             pane.Agent.Usage = Cli.AgentCli.ToAgentUsage(u) with { Model = u.Model is { } model ? AgentSignals.Clean(model, 64) : null };
             pane.Agent.UsageCwd = u.Cwd is { } c && Directory.Exists(c) ? c : null;
             pane.Agent.RefreshText();
-            foreach (var w in process.Usage.Report(u, Now)) WarnLimit(pane, w);
+            foreach (var w in process.Usage.Report(u, Now, pane.Id)) WarnLimit(pane, w);
             ModelsChanged(pane.Agent); // a Claude Code session's new total is split over its models
             window.Redraw();
         }
@@ -1143,6 +1223,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     {
         var limit = w.Limit;
         string title = $"{limit.Label} usage limit at {Math.Round(limit.UsedPercent):0}%";
+        if (process.Usage.Limits.ProfileCount > 1) title += $" ({process.Usage.Profiles.Look(limit.Profile).Label})"; // which subscription
         string body = limit.ResetText(process.Usage.Clock());
         int tab = 0;
         for (int t = 0; t < window.TabCount; t++)
@@ -1197,7 +1278,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             {
                 Model = u.Model, CostUsd = u.CostUsd, ContextPercent = u.ContextPercent, ContextTokens = u.ContextTokens,
                 ContextSize = u.ContextSize, SessionId = u.SessionId,
-                AiCredits = u.AiCredits, CostEstimated = EstimatedFlag(u.CostEstimated),
+                AiCredits = u.AiCredits, CostEstimated = EstimatedFlag(u.CostEstimated), Profile = u.Profile,
             } : null,
         };
     }

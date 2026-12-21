@@ -8,8 +8,12 @@ namespace ErikTerm.App.Agents;
 /// <summary>
 /// One status line report of a session's running totals; a null value leaves the stored one as it was.
 /// <paramref name="ForkedFrom"/> is the session this one was forked from, whose totals it carries on from.
+/// <paramref name="Terminal"/> is the pane it came from: two panes can have the same session open, each with its own totals.
 /// </summary>
-internal readonly record struct AgentCostReport(double? CostUsd, long? DurationMs, long? ApiDurationMs, string? ForkedFrom = null);
+internal readonly record struct AgentCostReport(double? CostUsd, long? DurationMs, long? ApiDurationMs, string? ForkedFrom = null, long? Terminal = null);
+
+/// <summary>A session's running totals, as one report has them.</summary>
+internal readonly record struct AgentRunningTotals(double CostUsd, long DurationMs, long ApiDurationMs);
 
 /// <summary>What one model cost: an estimate in dollars, never the agent's own figure.</summary>
 internal sealed class AgentCostModel
@@ -35,6 +39,18 @@ internal sealed class AgentCostDay
     /// out of the file, when nothing was recorded per model. A file from before this field reads as null.
     /// </summary>
     [JsonPropertyName("models")] public Dictionary<string, AgentCostModel>? Models { get; set; }
+    /// <summary>
+    /// The day's amounts per profile (a Claude Code CLAUDE_CONFIG_DIR, "" the default one; a Copilot CLI account). Missing
+    /// in a day recorded before profiles were kept: that day has only its total. An older erikterm ignores it.
+    /// </summary>
+    [JsonPropertyName("profiles")] public Dictionary<string, AgentCostShare>? Profiles { get; set; }
+}
+
+/// <summary>One profile's part of a day.</summary>
+internal sealed class AgentCostShare
+{
+    [JsonPropertyName("cost_usd")] public double CostUsd { get; set; }
+    [JsonPropertyName("api_duration_ms"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public long ApiDurationMs { get; set; }
 }
 
 /// <summary>A session's running totals as last reported, so the next report adds only what is new.</summary>
@@ -53,6 +69,8 @@ internal sealed class AgentCostSession
     [JsonPropertyName("day")] public string? Day { get; set; }
     /// <summary>When it last reported, Unix ms.</summary>
     [JsonPropertyName("seen")] public long Seen { get; set; }
+    /// <summary>The Claude Code profile it last reported from; null: the default one.</summary>
+    [JsonPropertyName("profile")] public string? Profile { get; set; }
 }
 
 internal sealed class AgentCostFile
@@ -74,12 +92,15 @@ internal sealed partial class AgentCostJsonContext : JsonSerializerContext;
 /// <summary>A sum over some days.</summary>
 internal readonly record struct AgentCostTotals(double CostUsd, long DurationMs, long ApiDurationMs, int Sessions);
 
+/// <summary>One profile's part of some days (null: the default profile); <paramref name="Totals"/> has no durations or sessions but the API time.</summary>
+internal readonly record struct AgentProfileTotals(string? Profile, AgentCostTotals Totals);
+
 /// <summary>
 /// What coding agents spent per day, kept across restarts in <c>$XDG_STATE_HOME/erikterm/agent-usage.json</c> (Windows
 /// <c>%LOCALAPPDATA%\erikterm</c>; 0600, written atomically). Claude Code's status line reports a session's running
 /// totals, so each session's last totals are kept too and a report adds only the difference to today: a session is never
 /// counted twice and one resumed later (same id) carries on. A forked session starts with its parent's totals, which are
-/// not new. A total that fell to near 0 started again and all of it is new; one that went down less (a resume that restores
+/// not new. A session open in two panes has a total in each, so each pane's is measured against its own last one. A total that fell to near 0 started again and all of it is new; one that went down less (a resume that restores
 /// an older total) adds nothing and counts from there. GitHub Copilot CLI's cost estimated from AI credits goes into the cost like Claude Code's (its legacy
 /// premium requests aren't kept; a file that has them loads without them). Per model, each day also keeps the estimated
 /// cost of every agent's models (<see cref="RecordModels"/>, from the agents' own files): the cost counted for a session,
@@ -105,6 +126,8 @@ internal sealed class AgentCostLedger
     /// <summary>What this process added since the last save: added to the file's days on save.</summary>
     private readonly Dictionary<string, AgentCostDay> _pending = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _names = new(StringComparer.Ordinal);
+    /// <summary>What each pane last reported for a session, since erikterm started, and the session's highest totals.</summary>
+    private readonly Dictionary<string, (AgentRunningTotals Highest, Dictionary<long, AgentRunningTotals> Panes)> _panes = new(StringComparer.Ordinal);
 
     /// <summary>Something was recorded since the last <see cref="Save"/>.</summary>
     public bool Dirty { get; private set; }
@@ -118,11 +141,12 @@ internal sealed class AgentCostLedger
     public static string DayKey(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// A status line report: the session's running cost and durations. Null values are left as they were. False when nothing changed (no session id, or the same totals again).
+    /// A status line report: the session's running cost and durations, from <paramref name="profile"/> (null: the default
+    /// one). Null values are left as they were. False when nothing changed (no session id, or the same totals again).
     /// </summary>
-    public bool Record(string? sessionId, AgentCostReport report, DateOnly today, long unixMs, long now)
+    public bool Record(string? sessionId, AgentCostReport report, DateOnly today, long unixMs, long now, string? profile = null)
     {
-        var (costUsd, durationMs, apiDurationMs, forkedFrom) = report;
+        var (costUsd, durationMs, apiDurationMs, forkedFrom, terminal) = report;
         if (!AcceptableId(sessionId)) return false;
         bool known = _sessions.TryGetValue(sessionId!, out var s);
         s ??= NewSession(sessionId!, forkedFrom, report);
@@ -130,28 +154,62 @@ internal sealed class AgentCostLedger
         long duration = durationMs is >= 0 ? durationMs.Value : s.DurationMs;
         long api = apiDurationMs is >= 0 ? apiDurationMs.Value : s.ApiDurationMs;
 
-        var delta = new AgentCostDay
-        {
-            CostUsd = Delta(s.CostUsd, cost), DurationMs = (long)Delta(s.DurationMs, duration), ApiDurationMs = (long)Delta(s.ApiDurationMs, api),
-        };
+        var delta = Since(s, terminal, new(cost, duration, api));
         bool spent = delta.CostUsd > 0;
 #pragma warning disable S1244 // Exact change detection: any difference from the stored running total means it was reported anew.
         bool changed = !known || spent || delta.DurationMs != 0 || delta.ApiDurationMs != 0 || cost != s.CostUsd;
 #pragma warning restore S1244
         if (spent || delta.DurationMs > 0 || delta.ApiDurationMs > 0)
         {
+            delta.Profiles = new(StringComparer.Ordinal)
+            {
+                [profile ?? ""] = new AgentCostShare { CostUsd = delta.CostUsd, ApiDurationMs = delta.ApiDurationMs },
+            };
             string key = DayKey(today);
             bool newToday = s.Day != key && spent;
             Add(_days, key, delta, newToday);
             Add(_pending, key, delta, newToday);
             if (newToday) s.Day = key;
         }
-        (s.CostUsd, s.DurationMs, s.ApiDurationMs, s.Seen) = (cost, duration, api, unixMs);
+        changed |= known && !string.Equals(s.Profile, profile, StringComparison.Ordinal);
+        (s.CostUsd, s.DurationMs, s.ApiDurationMs, s.Seen, s.Profile) = (cost, duration, api, unixMs, profile);
         s.UnsplitUsd += delta.CostUsd;
         _sessions[s.Id] = s;
         if (changed) { Dirty = true; ChangedAt = now; }
         return changed;
     }
+
+    /// <summary>
+    /// What <paramref name="now"/> adds to the session. Without a <paramref name="terminal"/>, what is new since its last
+    /// report. A session open in two panes reports two totals in turn, so a pane is measured against its own last report
+    /// (<see cref="Base"/>), and one not heard from yet against the highest any reported: going from one pane's total to the
+    /// other's spends nothing.
+    /// </summary>
+    private AgentCostDay Since(AgentCostSession s, long? terminal, AgentRunningTotals now)
+    {
+        var last = new AgentRunningTotals(s.CostUsd, s.DurationMs, s.ApiDurationMs);
+        var from = last;
+        if (terminal is { } pane)
+        {
+            var (highest, panes) = _panes.TryGetValue(s.Id, out var seen) ? seen : (last, []);
+            from = !panes.TryGetValue(pane, out var own) ? highest : new(Base(own.CostUsd, last.CostUsd, now.CostUsd),
+                (long)Base(own.DurationMs, last.DurationMs, now.DurationMs), (long)Base(own.ApiDurationMs, last.ApiDurationMs, now.ApiDurationMs));
+            panes[pane] = now;
+            _panes[s.Id] = (new(Highest(highest.CostUsd, now.CostUsd), (long)Highest(highest.DurationMs, now.DurationMs),
+                (long)Highest(highest.ApiDurationMs, now.ApiDurationMs)), panes);
+        }
+        return new AgentCostDay
+        {
+            CostUsd = Delta(from.CostUsd, now.CostUsd), DurationMs = (long)Delta(from.DurationMs, now.DurationMs),
+            ApiDurationMs = (long)Delta(from.ApiDurationMs, now.ApiDurationMs),
+        };
+    }
+
+    /// <summary>A pane's own last total, or the session's <paramref name="last"/> one when the pane has caught up with it (it went on elsewhere and came back).</summary>
+    private static double Base(double own, double last, double now) => own < last && last <= now ? last : own;
+
+    /// <summary>The highest total so far; one that started again (<see cref="Delta"/>) starts this again too.</summary>
+    private static double Highest(double highest, double now) => now < highest * RestartBelow ? now : Math.Max(highest, now);
 
     /// <summary>
     /// What a session not seen before starts from: nothing, or for a fork of a known session what it carried over from it
@@ -297,6 +355,14 @@ internal sealed class AgentCostLedger
         d.ApiDurationMs += delta.ApiDurationMs;
         if (newSession) d.Sessions++;
         if (delta.Models is { } models) AddModels(d, models);
+        if (delta.Profiles is not { Count: > 0 } shares) return;
+        d.Profiles ??= new(StringComparer.Ordinal);
+        foreach (var (profile, share) in shares)
+        {
+            if (!d.Profiles.TryGetValue(profile, out var mine)) d.Profiles[profile] = mine = new AgentCostShare();
+            mine.CostUsd += share.CostUsd;
+            mine.ApiDurationMs += share.ApiDurationMs;
+        }
     }
 
     private static void AddModels(AgentCostDay d, Dictionary<string, AgentCostModel> models)
@@ -356,6 +422,32 @@ internal sealed class AgentCostLedger
         return sum;
     }
 
+    /// <summary>
+    /// The days from <paramref name="first"/> to <paramref name="last"/> per profile, the default one first; days recorded
+    /// before profiles were kept are in none of them (the difference from <see cref="Between"/>).
+    /// </summary>
+    public List<AgentProfileTotals> ByProfile(DateOnly first, DateOnly last)
+    {
+        string from = DayKey(first), to = DayKey(last);
+        var sums = new Dictionary<string, AgentCostTotals>(StringComparer.Ordinal);
+        foreach (var d in _days.Values.Where(d => d.Profiles is not null && string.CompareOrdinal(d.Day, from) >= 0 && string.CompareOrdinal(d.Day, to) <= 0))
+            foreach (var (profile, share) in d.Profiles!)
+            {
+                var t = sums.GetValueOrDefault(profile);
+                sums[profile] = t with { CostUsd = t.CostUsd + share.CostUsd, ApiDurationMs = t.ApiDurationMs + share.ApiDurationMs };
+            }
+        var list = sums.Select(kv => new AgentProfileTotals(kv.Key.Length == 0 ? null : kv.Key, kv.Value)).ToList();
+        list.Sort((a, b) => ErikTerm.Ui.AgentStatus.AgentProfile.Compare(a.Profile, b.Profile));
+        return list;
+    }
+
+    /// <summary>Every profile the kept days and sessions name (null: the default one), for Agent Usage Settings.</summary>
+    public HashSet<string?> KnownProfiles()
+    {
+        var ofDays = _days.Values.Where(d => d.Profiles is not null).SelectMany(d => d.Profiles!.Keys).Select(key => key.Length == 0 ? null : key);
+        return ofDays.Concat(_sessions.Values.Select(s => s.Profile)).ToHashSet();
+    }
+
     /// <summary>Drops days older than <see cref="KeepDays"/>, sessions not seen for <see cref="SessionKeepDays"/>, and the oldest sessions past <see cref="MaxSessions"/>.</summary>
     public void Prune(DateOnly today, long unixMs)
     {
@@ -364,7 +456,11 @@ internal sealed class AgentCostLedger
         long cutoff = unixMs - SessionKeepDays * 86_400_000L;
         var stale = _sessions.Values.Where(s => s.Seen < cutoff).Select(s => s.Id)
             .Concat(_sessions.Values.OrderByDescending(s => s.Seen).Skip(MaxSessions).Select(s => s.Id)).ToList();
-        foreach (var id in stale) _sessions.Remove(id);
+        foreach (var id in stale)
+        {
+            _sessions.Remove(id);
+            _panes.Remove(id);
+        }
     }
 
     /// <summary>The file's days and sessions; an empty ledger when it is missing, too large or malformed.</summary>
@@ -400,6 +496,7 @@ internal sealed class AgentCostLedger
                 && double.IsFinite(d.CostUsd) && d.CostUsd >= 0)
             {
                 d.Models = CleanModels(d.Models);
+                d.Profiles = CleanShares(d.Profiles);
                 _days[d.Day] = d;
             }
         foreach (var s in file.Sessions ?? [])
@@ -408,6 +505,7 @@ internal sealed class AgentCostLedger
             {
                 s.Models = CleanModels(s.Models);
                 s.UnsplitUsd = Valid(s.UnsplitUsd) ?? 0;
+                s.Profile = ErikTerm.Ui.AgentStatus.AgentProfile.Clean(s.Profile);
                 _sessions[s.Id] = s;
             }
         foreach (var (key, name) in file.Names ?? [])
@@ -419,6 +517,21 @@ internal sealed class AgentCostLedger
     {
         var used = _days.Values.Where(d => d.Models is not null).SelectMany(d => d.Models!.Keys).ToHashSet(StringComparer.Ordinal);
         foreach (var key in _names.Keys.Where(k => !used.Contains(k)).ToList()) _names.Remove(key);
+    }
+
+    /// <summary>A day's profile shares as read from the file: the sound ones (bad amounts read as 0), or null when none is left.</summary>
+    private static Dictionary<string, AgentCostShare>? CleanShares(Dictionary<string, AgentCostShare>? shares)
+    {
+        if (shares is null) return null;
+        var clean = new Dictionary<string, AgentCostShare>(StringComparer.Ordinal);
+        foreach (var (profile, share) in shares)
+        {
+            if (share is null || (profile.Length > 0 && ErikTerm.Ui.AgentStatus.AgentProfile.Clean(profile) is null)) continue;
+            share.CostUsd = Valid(share.CostUsd) ?? 0;
+            share.ApiDurationMs = Math.Max(0, share.ApiDurationMs);
+            clean[profile] = share;
+        }
+        return clean.Count == 0 ? null : clean;
     }
 
     /// <summary>
@@ -452,21 +565,31 @@ internal sealed class AgentCostLedger
     /// Puts <paramref name="rebuilt"/> in place of every day from <paramref name="first"/> to <paramref name="last"/>, both
     /// included (a day not in it is gone), and remembers <paramref name="names"/> of models it doesn't know yet. Sessions
     /// stay as they are: they hold the running totals new reports are measured against. Days outside the range stay too.
+    /// The files don't say which profile spent what, so a rebuilt day keeps the split the status line recorded for it.
     /// </summary>
     public void ReplaceDays(DateOnly first, DateOnly last, IEnumerable<AgentCostDay> rebuilt, IReadOnlyDictionary<string, string> names)
     {
         string from = DayKey(first), to = DayKey(last);
-        foreach (var key in _days.Keys.Where(k => string.CompareOrdinal(k, from) >= 0 && string.CompareOrdinal(k, to) <= 0).ToList()) _days.Remove(key);
+        var before = new Dictionary<string, AgentCostDay>(StringComparer.Ordinal);
+        foreach (var key in _days.Keys.Where(k => string.CompareOrdinal(k, from) >= 0 && string.CompareOrdinal(k, to) <= 0).ToList())
+        {
+            before[key] = _days[key];
+            _days.Remove(key);
+        }
         foreach (var d in rebuilt)
             if (string.CompareOrdinal(d.Day, from) >= 0 && string.CompareOrdinal(d.Day, to) <= 0 && double.IsFinite(d.CostUsd) && d.CostUsd >= 0)
             {
                 d.Models = CleanModels(d.Models);
+                if (before.TryGetValue(d.Day, out var old)) KeepSplit(d, old);
                 _days[d.Day] = d;
             }
         foreach (var (key, name) in names)
             if (AcceptableModel(key) && AcceptableName(name) && !_names.ContainsKey(key) && _names.Count < MaxNames) _names[key] = name;
         Dirty = true;
     }
+
+    /// <summary>What a rebuilt day can't know from the files: the profiles' parts the status line recorded.</summary>
+    private static void KeepSplit(AgentCostDay rebuilt, AgentCostDay old) => rebuilt.Profiles ??= old.Profiles;
 
     /// <summary>
     /// A copy of the ledger's days and names (no sessions) with <see cref="ReplaceDays"/> done: what the Agent Usage panel
@@ -480,6 +603,7 @@ internal sealed class AgentCostLedger
             {
                 Day = d.Day, CostUsd = d.CostUsd, DurationMs = d.DurationMs, ApiDurationMs = d.ApiDurationMs, Sessions = d.Sessions,
                 Models = d.Models?.ToDictionary(m => m.Key, m => new AgentCostModel { CostUsd = m.Value.CostUsd }, StringComparer.Ordinal),
+                Profiles = d.Profiles?.ToDictionary(p => p.Key, p => new AgentCostShare { CostUsd = p.Value.CostUsd, ApiDurationMs = p.Value.ApiDurationMs }, StringComparer.Ordinal),
             };
         foreach (var (key, name) in _names) copy._names[key] = name;
         copy.ReplaceDays(first, last, rebuilt, names);

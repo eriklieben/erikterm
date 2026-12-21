@@ -65,6 +65,79 @@ public class AgentUsageTests
         await Assert.That(ledger.Day(Day2).CostUsd).IsEqualTo(2.0);
     }
 
+    // ---- One session in two panes ---------------------------------------------------------------
+
+    private static double Spent(AgentCostLedger ledger, DateOnly day, params (long Pane, double Cost)[] reports)
+    {
+        double before = ledger.Day(day).CostUsd;
+        long n = 0;
+        foreach (var (pane, cost) in reports) ledger.Record("s1", new AgentCostReport(cost, null, null, Terminal: pane), day, T0 + ++n, n);
+        return Math.Round(ledger.Day(day).CostUsd - before, 6);
+    }
+
+    [Test]
+    public async Task Two_panes_on_one_session_do_not_count_the_gap_between_their_totals()
+    {
+        // Arrange
+        var ledger = new AgentCostLedger();
+        Spent(ledger, Day1, (1, 1905), (2, 1905), (2, 3293));
+
+        // Act: they report in turn; pane 2 spends 7, pane 1 spends 5
+        double turns = Spent(ledger, Day2, [.. Enumerable.Range(0, 60).SelectMany(_ => new[] { (1L, 1905.0), (2L, 3293.0) })]);
+        double spent = Spent(ledger, Day2, (1, 1905), (2, 3300), (1, 1910), (2, 3300));
+
+        // Assert
+        await Assert.That((ledger.Day(Day1).CostUsd, turns, spent)).IsEqualTo((3293.0, 0.0, 12.0));
+    }
+
+    [Test]
+    public async Task Two_panes_on_one_session_add_nothing_when_erikterm_starts_again()
+    {
+        // Arrange
+        string file = TempFile();
+        try
+        {
+            var before = new AgentCostLedger();
+            Spent(before, Day1, (1, 1905), (2, 3293));
+            before.Save(file, Day1, T0);
+            var ledger = AgentCostLedger.Load(file);
+
+            // Act
+            double spent = Spent(ledger, Day2, (1, 1905), (2, 3293), (1, 1905), (2, 3294));
+
+            // Assert
+            await Assert.That(spent).IsEqualTo(1.0);
+        }
+        finally { Remove(file); }
+    }
+
+    [Test]
+    public async Task A_session_that_goes_on_in_another_pane_and_comes_back_is_counted_once()
+    {
+        // Arrange
+        var ledger = new AgentCostLedger();
+
+        // Act
+        double spent = Spent(ledger, Day1, (1, 10), (2, 10), (2, 50), (1, 50), (1, 52));
+
+        // Assert
+        await Assert.That(spent).IsEqualTo(52.0);
+    }
+
+    [Test]
+    public async Task A_total_that_starts_again_in_one_pane_leaves_the_other_alone()
+    {
+        // Arrange
+        var ledger = new AgentCostLedger();
+        Spent(ledger, Day1, (1, 1905), (2, 1905));
+
+        // Act
+        double spent = Spent(ledger, Day2, (2, 0), (1, 1905), (2, 5), (1, 1905), (2, 6));
+
+        // Assert
+        await Assert.That(spent).IsEqualTo(6.0);
+    }
+
     // ---- Ledger ---------------------------------------------------------------------------------
 
     [Test]

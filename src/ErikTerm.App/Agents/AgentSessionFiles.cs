@@ -35,6 +35,35 @@ internal static class AgentSessionFiles
     /// <summary>GitHub Copilot CLI's folder: <c>COPILOT_HOME</c>, else <c>~/.copilot</c>.</summary>
     public static string CopilotHome() => Environment.GetEnvironmentVariable("COPILOT_HOME") is { Length: > 0 } h ? h : Path.Combine(UserHome(), ".copilot");
 
+    /// <summary>Claude Code's folders: <see cref="ClaudeHome"/> first, then the other profiles' (<c>~/.claude-*</c> with a <c>projects</c> folder).</summary>
+    public static IReadOnlyList<string> ClaudeHomes() => Homes(ClaudeHome(), UserHome(), ".claude", "projects");
+
+    /// <summary>GitHub Copilot CLI's folders: <see cref="CopilotHome"/> first, then the other profiles' (<c>~/.copilot-*</c> with a <c>session-state</c> folder).</summary>
+    public static IReadOnlyList<string> CopilotHomes() => Homes(CopilotHome(), UserHome(), ".copilot", "session-state");
+
+    /// <summary>
+    /// <paramref name="primary"/>, then the folders in <paramref name="home"/> named <paramref name="name"/> plus a suffix
+    /// (<c>.claude-work</c>, <c>.claude2</c>) that hold <paramref name="marker"/>, by name; the default folder too when the
+    /// primary is elsewhere.
+    /// </summary>
+    internal static IReadOnlyList<string> Homes(string primary, string home, string name, string marker)
+    {
+        var homes = new List<string> { primary };
+        static string Trim(string d) => d.TrimEnd('/', '\\');
+        try
+        {
+            var found = new DirectoryInfo(home).EnumerateDirectories(name + "*")
+                .Where(d => Directory.Exists(Path.Combine(d.FullName, marker)))
+                .Select(d => d.FullName).Order(StringComparer.Ordinal);
+            homes.AddRange(found.Where(dir => !string.Equals(Trim(primary), Trim(dir), StringComparison.Ordinal)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // the home folder can't be listed: the primary folder only
+        }
+        return homes;
+    }
+
     private static string UserHome() => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     /// <summary>The agents whose session ids can be found on disk.</summary>

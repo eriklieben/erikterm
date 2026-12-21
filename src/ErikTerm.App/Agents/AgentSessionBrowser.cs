@@ -199,6 +199,10 @@ internal static class AgentSessionText
     /// <summary>"Claude", "Copilot", or the id for an agent erikterm doesn't know.</summary>
     public static string Agent(string agentId) => AgentCatalog.ById(agentId)?.Name ?? agentId;
 
+    /// <summary>The agent, with the profile folder it ran under when that isn't the default one: "Claude Code (claude-work)".</summary>
+    public static string Agent(PastSession s) =>
+        s.Home is { } home && Path.GetFileName(home.TrimEnd('/', '\\')).TrimStart('.') is { Length: > 0 } profile ? $"{Agent(s.Agent)} ({profile})" : Agent(s.Agent);
+
     /// <summary>
     /// The directory with the home folder as ~ and, past three parts, only the last two ("…/erikterm/src"), so rows from
     /// deep worktree folders stay readable.

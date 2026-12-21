@@ -2151,6 +2151,7 @@ internal sealed unsafe class TermWindow
         {
             case "AgentsOverview": _agents.OpenOverview(); break;
             case "AgentUsage": _agents.OpenUsage(); break;
+            case "AgentUsageSettings": _agents.OpenUsageSettings(); break;
             case "AgentSessions": _agents.OpenSessions(); break; // Agents/WindowAgentSessions.cs
             case "ToggleAgentStatus": _agents.ToggleBox(_focused); break; // the corner box (Ui/AgentCornerBox.cs)
             case "ToggleAgentStatusShown": _agents.ToggleBoxesShown(); break;

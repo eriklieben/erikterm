@@ -1,6 +1,8 @@
 using System.Globalization;
 using ErikTerm.App.Agents;
+using ErikTerm.App.Native;
 using ErikTerm.App.Rendering;
+using ErikTerm.Config;
 using ErikTerm.Ui;
 using ErikTerm.Ui.AgentStatus;
 
@@ -8,6 +10,15 @@ namespace ErikTerm.App.Ui;
 
 /// <summary>One running agent in the Agent Usage panel (texts as the overview has them).</summary>
 internal sealed record AgentUsageLine(string Title, string Where, AgentUsage? Usage);
+
+/// <summary>One day of the chart: its totals and each profile's part (none for a day recorded before profiles were kept).</summary>
+internal sealed record AgentUsageDay(DateOnly Day, AgentCostTotals Totals, List<AgentProfileTotals> Profiles);
+
+/// <summary>
+/// The spending per Claude Code profile: each of the chart's days, and today, the last 7 days, this month and last month.
+/// </summary>
+internal sealed record AgentUsageProfiles(List<AgentUsageDay> Days, List<AgentProfileTotals> Today, List<AgentProfileTotals> Week,
+    List<AgentProfileTotals> Month, List<AgentProfileTotals> LastMonth);
 
 /// <summary>
 /// One model of one agent in the Agent Usage panel: the agent's id (Agents/AgentSessionFiles.cs), the model's, and its
@@ -40,11 +51,14 @@ internal readonly record struct AgentModelRow(string Model, string Name, double 
 /// What the Agent Usage panel shows; <see cref="Days"/> is the last seven days' cost, oldest first, ending <see cref="Today"/>.
 /// <see cref="MonthTotals"/> is the calendar month to date, <see cref="LastMonthTotals"/> the whole month before it;
 /// <see cref="Models"/> the models recorded this month (null: none); <see cref="MonthDays"/> this month's cost per day,
-/// from the 1st to today.
+/// from the 1st to today. <see cref="Profiles"/> splits the spending by profile (null: not known); <see cref="Looks"/>
+/// holds the names and colours set for profiles in Agent Usage Settings, keyed by AgentProfileSettings.Key (a profile not
+/// in it: its folder's name).
 /// </summary>
 internal sealed record AgentUsageView(List<AgentUsageLine> Agents, AgentCostTotals TodayTotals, AgentCostTotals WeekTotals, double[] Days, DateOnly Today,
     List<UsageLimit> Limits, DateTimeOffset Now, AgentCostTotals MonthTotals = default, AgentCostTotals LastMonthTotals = default,
-    List<AgentModelLine>? Models = null, double[]? MonthDays = null)
+    List<AgentModelLine>? Models = null, double[]? MonthDays = null, AgentUsageProfiles? Profiles = null,
+    Dictionary<string, AgentProfileLook>? Looks = null)
 {
     /// <summary>The numbers are being worked out again from the agents' session files: shown as "updating" next to Cost.</summary>
     public bool Updating { get; init; }
@@ -53,13 +67,27 @@ internal sealed record AgentUsageView(List<AgentUsageLine> Agents, AgentCostTota
 /// <summary>One line under Cost: a label and its value; a dim one is shown muted.</summary>
 internal readonly record struct AgentCostLine(string Label, string Value, bool Dim = false);
 
+/// <summary>What can be pointed at or picked with the keyboard in the panel: a usage window, a cost line, a day bar or a running agent.</summary>
+internal enum AgentUsagePart { Limit, Cost, Day, Agent }
+
+/// <summary>One of the panel's parts: its kind and its index among them.</summary>
+internal readonly record struct AgentUsageItem(AgentUsagePart Part, int Index);
+
+/// <summary>A line of an item's details; <see cref="Profile"/> puts that profile's dot before it when <see cref="Dot"/>.</summary>
+internal readonly record struct AgentUsageTipLine(string Text, bool Dim = false, bool Dot = false, string? Profile = null);
+
+/// <summary>The details of the item under the pointer or picked with the keyboard: what it is and its amounts.</summary>
+internal sealed record AgentUsageTip(string Title, List<AgentUsageTipLine> Lines, bool TitleDot = false, string? Profile = null);
+
 /// <summary>
 /// Agent Usage (palette, <c>AgentUsage</c>): the account's usage windows as bars with their reset times, what agents
 /// spent today, in the last seven days, this month and (dim, when there was any) last month, a bar per day, what each
 /// agent's models cost (By model, grouped per agent, when any was recorded this month) and each running agent's model,
 /// cost and context use. Tab or a click on By model's title picks this month (a bar for each of its days), today or the
-/// last 7 days (seven bars).
-/// Esc, Enter, the action's key or a click elsewhere closes it. Data comes from Agents/AgentUsageBook.cs.
+/// last 7 days (seven bars). With more than one profile (a Claude Code CLAUDE_CONFIG_DIR, a Copilot CLI account) each
+/// has its own colour: its usage windows under its name, its part of each day's bar, a dot before its agents. Pointing
+/// at a part, or picking it with the arrow keys, shows its amounts. Esc, Enter, the action's key or a click outside
+/// closes it. Data comes from Agents/AgentUsageBook.cs.
 /// </summary>
 internal sealed class AgentUsageOverlay
 {
@@ -69,11 +97,23 @@ internal sealed class AgentUsageOverlay
     private float _animMs = 160;
     private RectF _periodTitle;
 
+    // From the last frame: the panel, where each part was drawn, and the parts in keyboard order.
+    private RectF _panel;
+    private readonly List<(RectF Rect, AgentUsageItem Item)> _hits = [];
+    private readonly List<AgentUsageItem> _order = [];
+    private AgentUsageItem? _selected;
+    private bool _byMouse;
+
+    /// <summary>The key that opens Agent Usage Settings from the panel.</summary>
+    public static readonly string[] SettingsKey = ["s"];
+
     public bool IsOpen => _open;
     public bool IsAnimating(long now) => _visible.IsAnimating(now);
 
     /// <summary>The days the bars and By model show; this month each time the panel opens.</summary>
     public ModelPeriod Period { get; private set; }
+    /// <summary>The part whose details show (pointed at or picked), or null.</summary>
+    public AgentUsageItem? Selected => _selected;
 
     public void Open(Theme th, AgentUsageView view, long now)
     {
@@ -81,6 +121,9 @@ internal sealed class AgentUsageOverlay
         _open = true;
         _view = view;
         Period = ModelPeriod.Month;
+        _selected = null;
+        _hits.Clear();
+        _order.Clear();
         _visible.Set(1, now, _animMs);
     }
 
@@ -120,6 +163,69 @@ internal sealed class AgentUsageOverlay
         _visible.Set(0, now, _animMs * 0.75f);
     }
 
+    /// <summary>The pointer moved: its part shows its details. Off every part, details the pointer opened go away again.</summary>
+    public void MouseMove(float x, float y)
+    {
+        if (!_open) return;
+        if (HitTest(x, y) is { } item) (_selected, _byMouse) = (item, true);
+        else if (_byMouse) _selected = null;
+    }
+
+    /// <summary>A click: false when it was outside the panel (that closes it); inside, it picks the part under it.</summary>
+    public bool MouseDown(float x, float y)
+    {
+        if (!_panel.Contains(x, y)) return false;
+        (_selected, _byMouse) = (HitTest(x, y), false);
+        return true;
+    }
+
+    private AgentUsageItem? HitTest(float x, float y)
+    {
+        foreach (var (rect, item) in _hits)
+            if (rect.Contains(x, y)) return item;
+        return null;
+    }
+
+    /// <summary>
+    /// Moves the pick: ↑/↓ (and k/j) part to part, the day bars counting as one row; ←/→ along the day bars (elsewhere like
+    /// ↑/↓). False when the key isn't one of them (Tab picks the period: <see cref="NextPeriod"/>).
+    /// </summary>
+    public bool Key(uint key)
+    {
+        if (_order.Count == 0) return false;
+        int step;
+        bool rows;
+        switch (key)
+        {
+            case Sdl.K_UP or 'k': (step, rows) = (-1, true); break;
+            case Sdl.K_DOWN or 'j': (step, rows) = (1, true); break;
+            case Sdl.K_LEFT or 'h': (step, rows) = (-1, false); break;
+            case Sdl.K_RIGHT or 'l': (step, rows) = (1, false); break;
+            default: return false;
+        }
+        _selected = Next(_order, _selected, step, rows);
+        _byMouse = false;
+        return true;
+    }
+
+    /// <summary>
+    /// The part after (or before) <paramref name="current"/> in <paramref name="order"/>, wrapping around; with
+    /// <paramref name="rows"/> the day bars are one stop, entered at today. Nothing picked yet: the first part (the last going back).
+    /// </summary>
+    public static AgentUsageItem Next(List<AgentUsageItem> order, AgentUsageItem? current, int step, bool rows)
+    {
+        int n = order.Count;
+        int i = current is { } c ? order.IndexOf(c) : -1;
+        if (i < 0) return order[step > 0 ? 0 : n - 1];
+        int j = (i + step + n) % n;
+        if (!rows) return order[j];
+        while (j != i && order[i].Part == AgentUsagePart.Day && order[j].Part == AgentUsagePart.Day) j = (j + step + n) % n; // leave the day row
+        if (order[j].Part != AgentUsagePart.Day) return order[j];
+        int last = j; // entering the day row: today, its last bar
+        while (order[(last + 1) % n].Part == AgentUsagePart.Day && (last + 1) % n != j) last = (last + 1) % n;
+        return order[last];
+    }
+
     /// <summary>
     /// "$1.23 · 3 sessions · 42m working"; just the cost when the rest is unknown. Sessions only for one day: summed
     /// over days, a session that ran on two of them would count twice.
@@ -139,12 +245,12 @@ internal sealed class AgentUsageOverlay
     {
         var lines = new List<AgentCostLine>(4)
         {
-            new("Today", TotalsText(view.TodayTotals, sessions: true)),
-            new("Last 7 days", TotalsText(view.WeekTotals, sessions: false)),
-            new("This month", TotalsText(view.MonthTotals, sessions: false)),
+            new(TodayLabel, TotalsText(view.TodayTotals, sessions: true)),
+            new(WeekLabel, TotalsText(view.WeekTotals, sessions: false)),
+            new(MonthLabel, TotalsText(view.MonthTotals, sessions: false)),
         };
         var last = view.LastMonthTotals;
-        if (last.CostUsd > 0) lines.Add(new("Last month", TotalsText(last, sessions: false), Dim: true));
+        if (last.CostUsd > 0) lines.Add(new(LastMonthLabel, TotalsText(last, sessions: false), Dim: true));
         return lines;
     }
 
@@ -193,6 +299,17 @@ internal sealed class AgentUsageOverlay
         if (more <= 0) return null;
         return more == 1 ? "1 more model" : $"{more} more models";
     }
+    private const string TodayLabel = "Today", WeekLabel = "Last 7 days", MonthLabel = "This month", LastMonthLabel = "Last month";
+
+    /// <summary>A cost line's totals and their split by profile; null for a line that has none.</summary>
+    private static (AgentCostTotals Totals, List<AgentProfileTotals>? Split)? CostSplit(AgentUsageView view, string label) => label switch
+    {
+        TodayLabel => (view.TodayTotals, view.Profiles?.Today),
+        WeekLabel => (view.WeekTotals, view.Profiles?.Week),
+        MonthLabel => (view.MonthTotals, view.Profiles?.Month),
+        LastMonthLabel => (view.LastMonthTotals, view.Profiles?.LastMonth),
+        _ => null,
+    };
 
     /// <summary>A running agent's model, with Copilot's AI credits after it: "gpt-5.4 · 42 credits".</summary>
     public static string ModelText(AgentUsage? u)
@@ -203,22 +320,202 @@ internal sealed class AgentUsageOverlay
     }
 
     /// <summary>The bar color of a usage window: accent, yellow from 80%, red from 95%.</summary>
-    public static uint LimitColor(Theme th, double percent)
+    public static uint LimitColor(Theme th, double percent) => LimitColor(th, percent, th.Accent);
+
+    /// <summary>A usage window's bar: <paramref name="normal"/> (its profile's colour), yellow from 80%, red from 95%.</summary>
+    public static uint LimitColor(Theme th, double percent, uint normal)
     {
         if (percent >= 95) return th.Danger;
-        return percent >= 80 ? th.Warning : th.Accent;
+        return percent >= 80 ? th.Warning : normal;
     }
+
+    // ---- Profiles -----------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Every profile the view knows of (usage windows, running agents, spending), the default one first: more than one,
+    /// and the panel tells them apart.
+    /// </summary>
+    public static List<string?> ProfilesOf(AgentUsageView view)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var list = new List<string?>();
+        void Take(string? p) { if (seen.Add(p ?? "")) list.Add(p); }
+        foreach (var l in view.Limits) Take(l.Profile);
+        foreach (var a in view.Agents) if (a.Usage is { } u) Take(u.Profile);
+        if (view.Profiles is { } p)
+            foreach (var t in p.Month.Concat(p.LastMonth).Concat(p.Week).Concat(p.Days.SelectMany(d => d.Profiles)))
+                if (t.Totals.CostUsd > 0) Take(t.Profile);
+        list.Sort(AgentProfile.Compare);
+        return list;
+    }
+
+    /// <summary>
+    /// The colour of the <paramref name="index"/>th profile: the accent for the first, then from the scheme's magenta,
+    /// cyan, green and blue each time the one farthest from every colour handed out so far (so a magenta that is nearly
+    /// the accent comes last); round again past the last.
+    /// </summary>
+    public static uint ProfileColor(Theme th, int index)
+    {
+        var picked = new List<uint> { th.Accent };
+        var left = new List<uint> { th.Magenta, th.Cyan, th.Success, th.Info };
+        while (picked.Count <= index && left.Count > 0)
+        {
+            uint best = left.MaxBy(c => picked.Min(p => Distance(p, c)));
+            picked.Add(best);
+            left.Remove(best);
+        }
+        return picked[index % picked.Count];
+    }
+
+    private static float Distance(uint a, uint b)
+    {
+        int dr = Colors.R(a) - Colors.R(b), dg = Colors.G(a) - Colors.G(b), db = Colors.B(a) - Colors.B(b);
+        return MathF.Sqrt(dr * dr + dg * dg + db * db);
+    }
+
+    /// <summary>A profile's colour: the one set in Agent Usage Settings, else <see cref="ProfileColor"/> by its place among <paramref name="profiles"/>.</summary>
+    public static uint ColorOf(Theme th, AgentUsageView view, List<string?> profiles, string? profile)
+    {
+        if (view.Looks?.GetValueOrDefault(AgentProfileSettings.Key(profile)).Color is { } name && TabColors.Resolve(name, th.Ansi, th.Brights) is { } rgb) return rgb;
+        return ProfileColor(th, Math.Max(0, profiles.FindIndex(p => string.Equals(p, profile, StringComparison.Ordinal))));
+    }
+
+    /// <summary>A profile's name: the one set in Agent Usage Settings, else its folder's.</summary>
+    public static string LabelOf(AgentUsageView view, string? profile) =>
+        view.Looks?.TryGetValue(AgentProfileSettings.Key(profile), out var look) == true ? look.Label : AgentProfile.Label(profile);
+
+    // ---- Details ------------------------------------------------------------------------------------
+
+    /// <summary>The parts of <paramref name="view"/> in keyboard order: usage windows, cost lines, day bars, the running agents shown.</summary>
+    public static List<AgentUsageItem> Items(AgentUsageView view, int costLines, int agentsShown)
+    {
+        var list = new List<AgentUsageItem>();
+        for (int i = 0; i < view.Limits.Count; i++) list.Add(new(AgentUsagePart.Limit, i));
+        for (int i = 0; i < costLines; i++) list.Add(new(AgentUsagePart.Cost, i));
+        for (int i = 0; i < view.Days.Length; i++) list.Add(new(AgentUsagePart.Day, i));
+        for (int i = 0; i < Math.Min(agentsShown, view.Agents.Count); i++) list.Add(new(AgentUsagePart.Agent, i));
+        return list;
+    }
+
+    /// <summary>What a part's details say: its amounts, and with more than one profile each one's part; null for a part that isn't there.</summary>
+    public static AgentUsageTip? Tip(AgentUsageView view, AgentUsageItem item, ModelPeriod period = ModelPeriod.Week)
+    {
+        bool several = ProfilesOf(view).Count > 1;
+        return item.Part switch
+        {
+            AgentUsagePart.Limit when item.Index < view.Limits.Count => LimitTip(view, view.Limits[item.Index], several),
+            AgentUsagePart.Cost when CostLines(view) is var costs && item.Index < costs.Count => CostTip(view, costs[item.Index], several),
+            AgentUsagePart.Day when BarDays(view, period) is var bars && item.Index < bars.Length => DayTip(view, bars, item.Index, several),
+            AgentUsagePart.Agent when item.Index < view.Agents.Count => AgentTip(view, view.Agents[item.Index], several),
+            _ => null,
+        };
+    }
+
+    private static AgentUsageTip LimitTip(AgentUsageView view, UsageLimit l, bool several)
+    {
+        var lines = new List<AgentUsageTipLine> { new(Math.Round(l.UsedPercent).ToString("0", CultureInfo.InvariantCulture) + "% used") };
+        if (l.UsedUsd is not null && l.LimitUsd is > 0) lines.Add(new(l.Amount() + " spent"));
+        if (l.ResetAt(view.Now) is { } at) lines.Add(new($"{Capitalize(l.ResetText(view.Now))} · {at}", Dim: true));
+        return new AgentUsageTip(several ? $"{LabelOf(view, l.Profile)} · {l.Label}" : l.Label, lines, several, l.Profile);
+    }
+
+    private static AgentUsageTip CostTip(AgentUsageView view, AgentCostLine c, bool several)
+    {
+        var lines = new List<AgentUsageTipLine> { new(c.Value) };
+        if (several && CostSplit(view, c.Label) is { Split: { } split } s) lines.AddRange(SplitLines(view, s.Totals, split));
+        return new AgentUsageTip(c.Label, lines);
+    }
+
+    /// <summary>The <paramref name="index"/>th of the bars shown (<paramref name="bars"/>: this month's, else the last seven days').</summary>
+    private static AgentUsageTip DayTip(AgentUsageView view, double[] bars, int index, bool several)
+    {
+        var day = view.Today.AddDays(index - bars.Length + 1);
+        var detail = view.Profiles?.Days.FirstOrDefault(d => d.Day == day);
+        var totals = detail?.Totals ?? new AgentCostTotals(bars[index], 0, 0, 0);
+        string title = day.ToString("ddd MMM d", CultureInfo.InvariantCulture) + (day == view.Today ? " · today" : "");
+        if (totals.CostUsd <= 0) return new AgentUsageTip(title, [new("Nothing spent", Dim: true)]);
+        var lines = new List<AgentUsageTipLine> { new(TotalsText(totals, sessions: true)) };
+        if (several && detail is not null) lines.AddRange(SplitLines(view, totals, detail.Profiles));
+        return new AgentUsageTip(title, lines);
+    }
+
+    private static string AmountLabel(AgentUsage u)
+    {
+        if (u.CostEstimated) return "Estimated cost ";
+        return u.CostUsd is null ? "Used " : "Cost ";
+    }
+
+    private static AgentUsageTip AgentTip(AgentUsageView view, AgentUsageLine a, bool several)
+    {
+        var u = a.Usage;
+        var lines = new List<AgentUsageTipLine>();
+        if (a.Where.Length > 0) lines.Add(new(a.Where, Dim: true));
+        if (u is null) { lines.Add(new("Nothing reported yet", Dim: true)); return new AgentUsageTip(a.Title, lines); }
+        if (ModelText(u) is { Length: > 0 } model) lines.Add(new(model));
+        if (u.Amount() is { } amount) lines.Add(new(AmountLabel(u) + amount));
+        if (ContextText(u) is { } ctx) lines.Add(new(ctx));
+        if (several) lines.Add(new(LabelOf(view, u.Profile), Dot: true, Profile: u.Profile));
+        return new AgentUsageTip(a.Title, lines);
+    }
+
+    /// <summary>Each profile's part of <paramref name="totals"/>, and what was recorded before profiles were kept (dim).</summary>
+    private static IEnumerable<AgentUsageTipLine> SplitLines(AgentUsageView view, AgentCostTotals totals, List<AgentProfileTotals> split)
+    {
+        foreach (var p in split.Where(p => p.Totals.CostUsd > 0))
+            yield return new($"{LabelOf(view, p.Profile)}  {TotalsText(p.Totals, sessions: false)}", Dot: true, Profile: p.Profile);
+        double rest = totals.CostUsd - split.Sum(p => p.Totals.CostUsd);
+        if (rest >= 0.005) yield return new($"not by profile  {AgentUsage.Cost(rest)}", Dim: true);
+    }
+
+    /// <summary>"Context 38% · 76k of 200k tokens", "Context 38%", or null when unknown.</summary>
+    public static string? ContextText(AgentUsage u)
+    {
+        if (u.ContextFraction is not { } f) return null;
+        string text = "Context " + Math.Round(f * 100).ToString("0", CultureInfo.InvariantCulture) + "%";
+        return u.ContextTokens is { } t && u.ContextSize is { } s and > 0 ? $"{text} · {Tokens(t)} of {Tokens(s)} tokens" : text;
+    }
+
+    /// <summary>"950", "76k", "1.2M".</summary>
+    public static string Tokens(long n) => n switch
+    {
+        >= 1_000_000 => (n / 1e6).ToString(n >= 10_000_000 ? "0" : "0.#", CultureInfo.InvariantCulture) + "M",
+        >= 1_000 => Math.Round(n / 1e3).ToString("0", CultureInfo.InvariantCulture) + "k",
+        _ => n.ToString(CultureInfo.InvariantCulture),
+    };
+
+    private static string Capitalize(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
+
+    /// <summary>The usage window rows: with several profiles each one's windows under its name (a null limit is that name's row).</summary>
+    private static List<(string? Profile, UsageLimit? Limit, int Index)> LimitRows(AgentUsageView view, bool several)
+    {
+        var rows = new List<(string?, UsageLimit?, int)>();
+        string? group = null;
+        for (int i = 0; i < view.Limits.Count; i++)
+        {
+            var l = view.Limits[i];
+            if (several && (i == 0 || !string.Equals(group, l.Profile, StringComparison.Ordinal))) rows.Add((l.Profile, null, -1));
+            group = l.Profile;
+            rows.Add((l.Profile, l, i));
+        }
+        return rows;
+    }
+
+    // ---- Drawing ------------------------------------------------------------------------------------
 
     public void Draw(DrawList dl, Theme th, RectF window, long now)
     {
         float v = _visible.Value(now);
         if (v <= 0.001f || _view is not { } view) return;
         dl.Rect(window, 0x000000, 0.28f * v);
+        _hits.Clear();
 
+        var profiles = ProfilesOf(view);
+        bool several = profiles.Count > 1;
+        var limitRows = LimitRows(view, several);
         float px = th.UiPx, small = px * 0.85f;
         float headerH = MathF.Round(px * 3.0f), footerH = MathF.Round(px * 2.3f);
         float lineH = MathF.Round(px * 1.9f), sectionH = MathF.Round(px * 2.0f), agentH = MathF.Round(px * 3.1f), chartH = MathF.Round(px * 5.2f);
-        int limitRows = Math.Max(1, view.Limits.Count);
+        int limitCount = Math.Max(1, limitRows.Count);
         var costLines = CostLines(view);
         bool byModel = view.Models is { Count: > 0 };
         int more = 0;
@@ -227,12 +524,16 @@ internal sealed class AgentUsageOverlay
         int costRows = costLines.Count;
         int noteRows = modelNote is null ? 0 : 1;
         float modelsH = byModel ? sectionH + (modelRows.Count + noteRows) * lineH : 0;
-        int maxAgents = Math.Max(1, (int)((window.H * 0.8f - headerH - footerH - 3 * sectionH - limitRows * lineH - costRows * lineH - chartH - modelsH) / agentH));
+        int maxAgents = Math.Max(1, (int)((window.H * 0.8f - headerH - footerH - 3 * sectionH - limitCount * lineH - costRows * lineH - chartH - modelsH) / agentH));
         int agentRows = Math.Clamp(view.Agents.Count, 1, maxAgents);
         float width = MathF.Round(Widgets.FitWidth(px * 46, th.S(420), window.W - th.S(48)));
-        float height = headerH + 3 * sectionH + limitRows * lineH + costRows * lineH + chartH + modelsH + agentRows * agentH + th.S(10) + footerH;
+        float height = headerH + 3 * sectionH + limitCount * lineH + costRows * lineH + chartH + modelsH + agentRows * agentH + th.S(10) + footerH;
         float slide = (1 - Ease.OutCubic(v)) * th.S(-14);
         var panel = new RectF(MathF.Round(window.X + (window.W - width) / 2), MathF.Round(window.Y + MathF.Max(th.S(12), window.H * 0.1f) + slide), width, height);
+        _panel = panel;
+        _order.Clear();
+        _order.AddRange(Items(view, costRows, agentRows));
+        if (_selected is { } sel && !_order.Contains(sel)) _selected = null;
         Widgets.FloatingPanel(dl, th, panel, th.S(14), v);
 
         float pad = th.S(18), left = panel.X + pad, right = panel.Right - pad;
@@ -246,11 +547,16 @@ internal sealed class AgentUsageOverlay
         dl.PushClip(panel);
         float y = panel.Y + headerH;
         y = Section(dl, th, "Usage limits", left, y, sectionH, v);
-        y = DrawLimits(dl, th, view, new RectF(left, y, right - left, lineH), v);
+        y = DrawLimits(dl, th, view, limitRows, profiles, new RectF(left, y, right - left, lineH), v);
         y = Section(dl, th, "Cost", left, y, sectionH, v);
         if (view.Updating) UpdatingNote(dl, th, right, y - sectionH, sectionH, now, v);
-        foreach (var line in costLines) y = Row(dl, th, line.Label, line.Value, new RectF(left, y, right - left, lineH), v, line.Dim);
-        DrawDays(dl, th, BarDays(view, Period), view.Today, new RectF(left, y + th.S(4), right - left, chartH - th.S(8)), v);
+        for (int i = 0; i < costLines.Count; i++)
+        {
+            var row = new RectF(left, y, right - left, lineH);
+            Hit(dl, th, row, new(AgentUsagePart.Cost, i), v);
+            y = Row(dl, th, costLines[i].Label, costLines[i].Value, row, v, costLines[i].Dim);
+        }
+        DrawDays(dl, th, view, BarDays(view, Period), profiles, new RectF(left, y + th.S(4), right - left, chartH - th.S(8)), v);
         y += chartH;
         _periodTitle = default;
         if (byModel)
@@ -264,14 +570,64 @@ internal sealed class AgentUsageOverlay
             if (modelNote is not null) y = Row(dl, th, "", modelNote, new RectF(left, y, right - left, lineH), v, dim: true);
         }
         y = Section(dl, th, "Running agents", left, y, sectionH, v);
-        DrawAgents(dl, th, view, new RectF(left, y, right - left, agentRows * agentH), agentH, v);
+        DrawAgents(dl, th, view, profiles, new RectF(left, y, right - left, agentRows * agentH), agentH, v);
         dl.PopClip();
 
         float fy = panel.Bottom - footerH;
         Divider(dl, th, panel, fy, v);
         var hints = new FooterHints(dl, th, left, fy + footerH / 2, Widgets.Baseline(dl, px * 0.82f, fy, footerH), v, th.S(18));
         hints.Add(AgentSessionsKeys.Tab, "period");
+        hints.Add(AgentsOverlayKeys.Arrows, "details");
+        hints.Add(SettingsKey, "profile settings");
         hints.Add(AgentsOverlayKeys.Esc, "close");
+
+        if (_selected is { } item && Tip(view, item, Period) is { } tip && _hits.FindIndex(h => h.Item == item) is var at and >= 0)
+            DrawTip(dl, th, view, tip, _hits[at].Rect, window, v);
+    }
+
+    /// <summary>Records where a part was drawn, and shades it when it is the one picked.</summary>
+    private void Hit(DrawList dl, Theme th, RectF r, AgentUsageItem item, float v)
+    {
+        _hits.Add((r, item));
+        if (_selected == item)
+            dl.RoundRect(new RectF(r.X - th.S(6), r.Y, r.W + th.S(12), r.H), th.S(6), th.PanelFg, 0.07f * v);
+    }
+
+    /// <summary>The picked part's details in a small panel under it (over it when there's no room below).</summary>
+    private static void DrawTip(DrawList dl, Theme th, AgentUsageView view, AgentUsageTip tip, RectF under, RectF window, float v)
+    {
+        var profiles = ProfilesOf(view);
+        float px = th.UiPx * 0.9f, pad = th.S(10), dot = MathF.Round(px * 0.5f), dotGap = th.S(8);
+        var m = dl.MetricsFor(px);
+        float lineH = MathF.Round(m.Height * 1.4f);
+        float DotW(bool hasDot) => hasDot ? dot + dotGap : 0;
+        float w = DotW(tip.TitleDot) + dl.Measure(tip.Title, px, FontStyle.Bold);
+        foreach (var l in tip.Lines) w = MathF.Max(w, DotW(l.Dot) + dl.Measure(l.Text, px));
+        w = MathF.Min(w, window.W - th.S(24));
+        float pw = MathF.Round(w + pad * 2), ph = MathF.Round(lineH * tip.Lines.Count + m.Height + pad * 2);
+        float tx = Math.Clamp(MathF.Round(under.X), window.X + th.S(12), MathF.Max(window.X + th.S(12), window.Right - pw - th.S(12)));
+        float ty = under.Bottom + th.S(4);
+        if (ty + ph > window.Bottom - th.S(8)) ty = under.Y - ph - th.S(4);
+        var r = new RectF(tx, MathF.Round(ty), pw, ph);
+        Widgets.FloatingPanel(dl, th, r, th.S(8), v);
+
+        float b = r.Y + pad + m.Ascender;
+        void Line(string text, bool hasDot, string? profile, uint color, FontStyle style)
+        {
+            float lx = r.X + pad;
+            if (hasDot)
+            {
+                dl.RoundRect(new RectF(lx, MathF.Round(b - m.Ascender / 2 - dot / 2 + th.S(1)), dot, dot), dot / 2, ColorOf(th, view, profiles, profile), v);
+                lx += dot + dotGap;
+            }
+            dl.Text(dl.Ellipsize(text, px, r.Right - pad - lx, style), lx, b, px, color, v, style);
+        }
+        Line(tip.Title, tip.TitleDot, tip.Profile, th.PanelFg, FontStyle.Bold);
+        foreach (var l in tip.Lines)
+        {
+            b += lineH;
+            Line(l.Text, l.Dot, l.Profile, l.Dim ? th.Muted : th.PanelFg, FontStyle.Regular);
+        }
     }
 
     /// <summary>
@@ -330,11 +686,15 @@ internal sealed class AgentUsageOverlay
         return r.Bottom;
     }
 
-    /// <summary>One line per usage window: name, bar, amount, reset time. A note when there is none.</summary>
-    private static float DrawLimits(DrawList dl, Theme th, AgentUsageView view, RectF line, float v)
+    /// <summary>
+    /// One line per usage window: name, bar, amount, reset time; with several profiles each one's windows under its name
+    /// and dot, the bars in its colour. A note when there is none.
+    /// </summary>
+    private float DrawLimits(DrawList dl, Theme th, AgentUsageView view, List<(string? Profile, UsageLimit? Limit, int Index)> rows,
+        List<string?> profiles, RectF line, float v)
     {
         float px = th.UiPx, small = px * 0.85f;
-        if (view.Limits.Count == 0)
+        if (rows.Count == 0)
         {
             const string none = "Not reported yet: Claude Code sends them on Pro and Max plans";
             dl.Text(dl.Ellipsize(none, small, line.W), line.X, Widgets.Baseline(dl, small, line.Y, line.H), small, th.Muted, v);
@@ -342,14 +702,28 @@ internal sealed class AgentUsageOverlay
         }
         float y = line.Y;
         float labelW = line.W * 0.3f, resetW = dl.Measure("resets in 99h 59m", small), amountW = dl.Measure("$999 of $999", small);
-        foreach (var l in view.Limits)
+        foreach (var (profile, l, index) in rows)
         {
+            uint color = ColorOf(th, view, profiles, profile);
+            if (l is null) // a profile's name over its windows
+            {
+                float sb = Widgets.Baseline(dl, small, y + line.H * 0.15f, line.H);
+                float dot = MathF.Round(small * 0.55f);
+                var m = dl.MetricsFor(small);
+                dl.RoundRect(new RectF(line.X, MathF.Round(sb - m.Ascender / 2 - dot / 2 + th.S(1)), dot, dot), dot / 2, color, v);
+                dl.Text(dl.Ellipsize(LabelOf(view, profile), small, line.W - dot - th.S(8), FontStyle.Bold), line.X + dot + th.S(8), sb, small,
+                    Colors.Mix(th.PanelFg, color, 0.45f), v, FontStyle.Bold);
+                y += line.H;
+                continue;
+            }
+            var row = new RectF(line.X, y, line.W, line.H);
+            Hit(dl, th, row, new(AgentUsagePart.Limit, index), v);
             float b = Widgets.Baseline(dl, px, y, line.H);
             dl.Text(dl.Ellipsize(l.Label, px, labelW - th.S(8)), line.X, b, px, Colors.Mix(th.PanelFg, th.Muted, 0.2f), v);
             float barX = line.X + labelW, barW = MathF.Max(th.S(20), line.W - labelW - resetW - amountW - th.S(24));
             float barH = MathF.Round(MathF.Max(th.S(4), px * 0.38f));
             var track = new RectF(barX, MathF.Round(y + (line.H - barH) / 2), barW, barH);
-            uint c = LimitColor(th, l.UsedPercent);
+            uint c = LimitColor(th, l.UsedPercent, color);
             dl.RoundRect(track, barH / 2, th.Muted, 0.25f * v);
             float fill = MathF.Round(barW * (float)Math.Clamp(l.UsedPercent / 100, 0, 1));
             if (fill > 0) dl.RoundRect(track with { W = MathF.Max(fill, barH) }, barH / 2, c, 0.95f * v);
@@ -377,8 +751,12 @@ internal sealed class AgentUsageOverlay
         return shown ? day.Day.ToString(CultureInfo.InvariantCulture) : "";
     }
 
-    /// <summary>A small bar per day, today's in the accent color, with the day under each and its cost when that fits.</summary>
-    private static void DrawDays(DrawList dl, Theme th, double[] days, DateOnly today, RectF r, float v)
+    /// <summary>
+    /// A small bar per day of <paramref name="days"/> (oldest first, ending today), today's brighter, with what was spent
+    /// above each where it fits the bar's width and the day under it; with several profiles each bar is stacked by profile
+    /// (what came before profiles were kept at the bottom, in the plain colour).
+    /// </summary>
+    private void DrawDays(DrawList dl, Theme th, AgentUsageView view, double[] days, List<string?> profiles, RectF r, float v)
     {
         float small = th.UiPx * 0.72f;
         float labelH = MathF.Round(small * 1.6f);
@@ -386,31 +764,80 @@ internal sealed class AgentUsageOverlay
         int n = days.Length;
         // At least seven slots: early in a month the bars keep their width instead of filling the panel.
         int slots = Math.Max(n, 7);
+        float amountH = MathF.Round(small * 1.5f); // room over the tallest bar for its amount
         float gap = th.S(n > 7 ? 3 : 8), w = (r.W - gap * (slots - 1)) / slots, barArea = r.H - labelH;
         bool narrow = dl.Measure("30", small) > w;
         for (int i = 0; i < n; i++)
         {
             float bx = MathF.Round(r.X + i * (w + gap));
-            bool isToday = i == n - 1;
-            uint c = isToday ? th.Accent : Colors.Mix(th.Accent, th.Muted, 0.55f);
+            var item = new AgentUsageItem(AgentUsagePart.Day, i);
+            bool isToday = i == n - 1, picked = _selected == item;
+            _hits.Add((new RectF(bx - gap / 2, r.Y, w + gap, r.H), item));
+            if (picked) dl.RoundRect(new RectF(bx - th.S(3), r.Y - th.S(2), w + th.S(6), r.H + th.S(2)), th.S(6), th.PanelFg, 0.07f * v);
+            bool bright = isToday || picked;
+            uint text = bright ? th.PanelFg : th.Muted;
             dl.RoundRect(new RectF(bx, r.Y + barArea - th.S(2), w, th.S(2)), th.S(1), th.Muted, 0.25f * v); // the baseline
             if (days[i] > 0) // then max is too
             {
-                float h = MathF.Max(th.S(3), MathF.Round((barArea - th.S(4)) * (float)(days[i] / max)));
-                dl.RoundRect(new RectF(bx, r.Y + barArea - h, w, h), th.S(3), c, (isToday ? 0.95f : 0.8f) * v);
+                float h = MathF.Max(th.S(3), MathF.Round((barArea - amountH - th.S(4)) * (float)(days[i] / max)));
+                var bar = new DayBar(new RectF(bx, r.Y + barArea - h, w, h), days[i], view.Today.AddDays(i - n + 1), (bright ? 0.95f : 0.8f) * v, bright);
+                DrawDayAmount(dl, th, bar, w + gap, v);
+                DrawDayBar(dl, th, view, profiles, bar);
             }
-            string label = WithCost(dl, DayName(today.AddDays(i - n + 1), n, isToday, narrow), days[i], small, w);
-            dl.Text(label, bx + (w - dl.Measure(label, small)) / 2, Widgets.Baseline(dl, small, r.Bottom - labelH, labelH), small,
-                isToday ? th.PanelFg : th.Muted, v);
+            string label = DayName(view.Today.AddDays(i - n + 1), n, isToday, narrow);
+            dl.Text(label, bx + (w - dl.Measure(label, small)) / 2, Widgets.Baseline(dl, small, r.Bottom - labelH, labelH), small, text, v);
         }
     }
 
-    /// <summary>A day's label with what it cost after it, when something was spent and that fits in <paramref name="w"/>.</summary>
-    private static string WithCost(DrawList dl, string label, double cost, float small, float w) =>
-        cost > 0 && AgentUsage.Cost(cost) is { } text && dl.Measure($"{label} {text}", small) <= w ? $"{label} {text}" : label;
+    /// <summary>A day's bar as drawn: where, what was spent that day, how opaque, and whether it is today's or picked (the others are muted).</summary>
+    private readonly record struct DayBar(RectF Rect, double Cost, DateOnly Day, float Alpha, bool Bright)
+    {
+        public uint Shade(Theme th, uint color) => Bright ? color : Colors.Mix(color, th.Muted, 0.55f);
+    }
 
-    /// <summary>Each running agent: title and where on the left, model and cost on the right, a context bar under them.</summary>
-    private static void DrawAgents(DrawList dl, Theme th, AgentUsageView view, RectF area, float rowH, float v)
+    /// <summary>What was spent that day, over its bar, when it fits in <paramref name="room"/>.</summary>
+    private static void DrawDayAmount(DrawList dl, Theme th, DayBar bar, float room, float v)
+    {
+        float small = th.UiPx * 0.72f;
+        if (AgentUsage.Cost(bar.Cost) is not { } spent || dl.Measure(spent, small, FontStyle.Bold) is var width && width > room) return;
+        dl.Text(spent, bar.Rect.X + (bar.Rect.W - width) / 2, MathF.Round(bar.Rect.Y - th.S(4)), small, bar.Bright ? th.PanelFg : th.Muted, v, FontStyle.Bold);
+    }
+
+    /// <summary>
+    /// One day's bar: in the accent colour, or with several <paramref name="profiles"/> stacked by profile from the bottom
+    /// (the unattributed rest first, in the plain colour); the topmost part keeps the rounded top.
+    /// </summary>
+    private static void DrawDayBar(DrawList dl, Theme th, AgentUsageView view, List<string?> profiles, DayBar bar)
+    {
+        var r = bar.Rect;
+        var split = profiles.Count < 2 ? null : view.Profiles?.Days.FirstOrDefault(d => d.Day == bar.Day)?.Profiles.Where(p => p.Totals.CostUsd > 0).ToList();
+        if (split is not { Count: > 0 })
+        {
+            dl.RoundRect(r, th.S(3), bar.Shade(th, th.Accent), bar.Alpha);
+            return;
+        }
+        double rest = Math.Max(0, bar.Cost - split.Sum(p => p.Totals.CostUsd));
+        var parts = new List<(double Cost, uint Color)>();
+        if (rest > 0.005) parts.Add((rest, Colors.Mix(th.Muted, th.PanelBg, 0.2f)));
+        parts.AddRange(split.Select(p => (p.Totals.CostUsd, ColorOf(th, view, profiles, p.Profile))));
+        float bottom = r.Bottom;
+        for (int k = 0; k < parts.Count; k++)
+        {
+            bool last = k == parts.Count - 1;
+            float ph = last ? bottom - r.Y : MathF.Round(r.H * (float)(parts[k].Cost / bar.Cost));
+            if (ph <= 0) continue;
+            var seg = new RectF(r.X, bottom - ph, r.W, ph);
+            if (last) dl.RoundRect(seg, MathF.Min(th.S(3), ph / 2), bar.Shade(th, parts[k].Color), bar.Alpha);
+            else dl.Rect(seg, bar.Shade(th, parts[k].Color), bar.Alpha);
+            bottom -= ph;
+        }
+    }
+
+    /// <summary>
+    /// Each running agent: title and where on the left (with several profiles a dot in its profile's colour first), model
+    /// and cost on the right, a context bar under them.
+    /// </summary>
+    private void DrawAgents(DrawList dl, Theme th, AgentUsageView view, List<string?> profiles, RectF area, float rowH, float v)
     {
         float px = th.UiPx, small = px * 0.85f;
         if (view.Agents.Count == 0)
@@ -419,11 +846,13 @@ internal sealed class AgentUsageOverlay
             dl.Text(none, area.X, Widgets.Baseline(dl, small, area.Y, rowH), small, th.Muted, v);
             return;
         }
+        bool several = profiles.Count > 1;
         int shown = Math.Max(1, (int)(area.H / rowH));
         for (int i = 0; i < Math.Min(shown, view.Agents.Count); i++)
         {
             var a = view.Agents[i];
             float top = area.Y + i * rowH;
+            Hit(dl, th, new RectF(area.X, top + th.S(2), area.W, rowH - th.S(4)), new(AgentUsagePart.Agent, i), v);
             float l1 = MathF.Round(top + rowH * 0.40f), l2 = MathF.Round(top + rowH * 0.78f);
             var u = a.Usage;
             string cost = u?.Amount() ?? "";
@@ -433,12 +862,20 @@ internal sealed class AgentUsageOverlay
             float modelW = model.Length == 0 ? 0 : dl.Measure(model, small);
             float modelX = area.Right - costW - (costW > 0 ? th.S(12) : 0) - modelW;
             if (model.Length > 0) dl.Text(model, modelX, l1, small, th.Muted, v);
-            dl.Text(dl.Ellipsize(a.Title, px, modelX - area.X - th.S(12), FontStyle.Bold), area.X, l1, px, th.PanelFg, v, FontStyle.Bold);
+            float tx = area.X;
+            if (several && u is not null)
+            {
+                float dot = MathF.Round(px * 0.5f);
+                var m = dl.MetricsFor(px);
+                dl.RoundRect(new RectF(tx, MathF.Round(l1 - m.Ascender / 2 - dot / 2 + th.S(1)), dot, dot), dot / 2, ColorOf(th, view, profiles, u.Profile), v);
+                tx += dot + th.S(8);
+            }
+            dl.Text(dl.Ellipsize(a.Title, px, modelX - tx - th.S(12), FontStyle.Bold), tx, l1, px, th.PanelFg, v, FontStyle.Bold);
 
             float ctxW = th.S(90);
             string ctx = AgentUsage.Context(u?.ContextFraction * 100) ?? "";
             float ctxTextW = dl.Measure(ctx, small);
-            dl.Text(dl.Ellipsize(a.Where, small, area.W - ctxW - ctxTextW - th.S(24)), area.X, l2, small, th.Muted, v);
+            dl.Text(dl.Ellipsize(a.Where, small, area.Right - tx - ctxW - ctxTextW - th.S(24)), tx, l2, small, th.Muted, v);
             if (u?.ContextFraction is not { } f) continue;
             dl.Text(ctx, area.Right - ctxTextW, l2, small, th.Muted, v);
             float barH = MathF.Round(MathF.Max(th.S(3), px * 0.3f));

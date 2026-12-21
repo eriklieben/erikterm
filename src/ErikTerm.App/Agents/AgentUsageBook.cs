@@ -8,7 +8,8 @@ namespace ErikTerm.App.Agents;
 /// <see cref="AgentCostLedger"/> (saved a few seconds after the last change, and on quit) and the
 /// <see cref="UsageLimitWatch"/>, which says when a window fills up. The Agent Usage panel reads both.
 /// </summary>
-internal sealed class AgentUsageBook(string? path)
+/// <param name="preferencesPath">preferences.json, where the profiles' names and colours are kept (null: not kept).</param>
+internal sealed class AgentUsageBook(string? path, string? preferencesPath = null)
 {
     private const long SaveDelayMs = 5000;
     private const long RetryMs = 60_000;
@@ -18,6 +19,8 @@ internal sealed class AgentUsageBook(string? path)
     /// <summary>Loaded on first use, so startup doesn't read the file.</summary>
     public AgentCostLedger Ledger => _ledger ??= path is null ? new AgentCostLedger() : AgentCostLedger.Load(path);
     public UsageLimitWatch Limits { get; } = new();
+    /// <summary>The names and colours set for Claude Code profiles (Agent Usage Settings).</summary>
+    public AgentProfileSettings Profiles { get; } = new(preferencesPath);
 
     /// <summary>
     /// What the session files of the agents say (Agents/UsageIndexService.cs); null for none (a test's, or no files to go by).
@@ -53,14 +56,15 @@ internal sealed class AgentUsageBook(string? path)
     /// <summary>Today in local time (a test sets it).</summary>
     public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.Now;
 
-    /// <summary>One status line report; returns the limit warnings it set off.</summary>
-    public List<UsageLimitWarning> Report(UsageInfo u, long now)
+    /// <summary>One status line report, from the pane <paramref name="terminal"/>; returns the limit warnings it set off.</summary>
+    public List<UsageLimitWarning> Report(UsageInfo u, long now, long? terminal = null)
     {
         var at = Clock();
-        Ledger.Record(u.SessionId, new AgentCostReport(u.CostUsd, u.DurationMs, u.ApiDurationMs, u.ForkedFrom),
-            DateOnly.FromDateTime(at.DateTime), at.ToUnixTimeMilliseconds(), now);
+        string? profile = AgentProfile.Clean(u.Profile);
+        Ledger.Record(u.SessionId, new AgentCostReport(u.CostUsd, u.DurationMs, u.ApiDurationMs, u.ForkedFrom, terminal),
+            DateOnly.FromDateTime(at.DateTime), at.ToUnixTimeMilliseconds(), now, profile);
         if (u.Limits is not { Count: > 0 } limits) return [];
-        return Limits.Update(limits.Where(l => l.Kind.Length > 0).Select(l => new UsageLimit(l.Kind, l.UsedPercent, l.ResetsAt, l.UsedUsd, l.LimitUsd, l.Period)),
+        return Limits.Update(limits.Where(l => l.Kind.Length > 0).Select(l => new UsageLimit(l.Kind, l.UsedPercent, l.ResetsAt, l.UsedUsd, l.LimitUsd, l.Period, profile)),
             at.ToUnixTimeSeconds());
     }
 

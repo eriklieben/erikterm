@@ -173,8 +173,9 @@ Claude Code and GitHub Copilot CLI don't need it for that: erikterm finds their 
 - **Usage limits**: your 5-hour and 7-day windows (and a gateway's spend limit) as bars, with when each resets.
   Claude Code reports them only on Pro and Max plans, after the first answer of a session; until then the panel says so.
 - **Cost**: what agents spent today, in the last 7 days and this month (the calendar month so far, in local time), with
-  how long they worked (time waiting for the model) and a bar per day of this month. `Tab` switches the bars and *By
-  model* to today or the last 7 days (the last seven days' bars) and back. Once anything was spent last month, a dim
+  how long they worked (time waiting for the model) and a bar per day of this month, with what was spent above each
+  where it fits. `Tab` switches the bars and *By model* to today or the last 7 days (the last seven days' bars) and
+  back. Once anything was spent last month, a dim
   *Last month* line shows that month's total.
 - **By model**: once a model was recorded this month, what each agent's models cost this month, today or the last 7
   days (`Tab` or a click on the section's title picks the next; the title says which: *By model · this month*). Each
@@ -184,20 +185,46 @@ Claude Code and GitHub Copilot CLI don't need it for that: erikterm finds their 
   [Usage per model](#usage-per-model).
 - **Running agents**: each one's model, session cost and context use.
 
-When a usage window reaches 80% and again at 95%, erikterm tells you once per window: in the
-[notification bar](notifications.md) (and on the desktop when you are away), and as a toast when you're looking at
-that agent's pane.
+Point at a usage window, a cost line, a day bar or an agent, or pick one with the arrow keys, to see its
+amounts: a window's exact reset time, a day's sessions and working time, an agent's context in tokens. A click
+outside the panel closes it, as do Esc and Enter.
+
+**More than one Claude Code profile.** If you keep two subscriptions apart with `CLAUDE_CONFIG_DIR` (say `~/.claude`
+and `~/.claude-work`), erikterm tells them apart on its own: the status line command inherits the variable. Each
+profile gets a colour (the scheme's accent for the default one) and is named after its folder (*claude*,
+*claude-work*). Its usage windows are listed under its name, its share of each day is stacked in its colour, its
+agents get a dot, and the details of a cost line or a day say what each profile spent. Each profile's
+`settings.json` needs the `erikterm cli statusline` status line. Spending from before erikterm kept profiles shows as
+*not by profile*. With one profile the panel names none.
+
+**More than one Copilot CLI account.** Copilot bills the GitHub account, so its spending is kept per account: *copilot ·
+octo-cat*. erikterm reads the account Copilot is signed in to from `config.json` in its folder (`COPILOT_HOME`, else
+`~/.copilot`), which `/login` and `/user` set, whether you keep a second account in its own `COPILOT_HOME` (say
+`~/.copilot-work`) or switch accounts with `/user`. It reads nothing else from that file. When it can't tell (an older
+Copilot, or no account), the spending is kept as *copilot*. Two Copilot sessions from one folder on different accounts
+both count toward the account the folder last switched to.
+
+**Agent Usage Settings…** (palette, `AgentUsageSettings`; or `s` in Agent Usage) lists every profile erikterm has seen
+and lets you give each a name and a colour: type to rename, `←`/`→` to go through *Auto* and the scheme's colours
+(named, so they follow the theme), `Delete` to go back to erikterm's own. Changes apply at once and are kept in
+`preferences.json` next to the usage file, not in your config.
+
+When a usage window reaches 80% and again at 95%, erikterm tells you once per window (with several profiles, naming
+the profile): in the [notification bar](notifications.md) (and on the desktop when you are away), and as a toast when
+you're looking at that agent's pane.
 
 To pick up an earlier session, **Agent Sessions…** (palette, `AgentSessions`) lists past Claude Code and Copilot CLI
 sessions of the focused pane's repository and resumes one in a split or a tab: see
 [Browsing past sessions](sessions.md#browsing-past-sessions).
 
 The daily totals are kept in `~/.local/state/erikterm/agent-usage.json` (on Windows `%LOCALAPPDATA%\erikterm`), readable
-only by you, for 13 months (400 days), so last month is always whole. It holds one record per day, so it stays small.
+only by you, for 13 months (400 days), so last month is always whole. It holds one record per day (with each profile's
+share of it), so it stays small.
 A session's cost is a running total, so erikterm remembers each session's last total for 35 days and adds only what is
 new: a session resumed later, even after erikterm restarted, isn't counted twice. A forked session starts with the
 total of the session it came from, which erikterm doesn't count again (it reads that from the transcript), and a
-resume that brings back a slightly older total adds nothing. A total that fell to near zero started again. Claude Code's costs are its own estimate at list price, not your bill. Each day also keeps what each agent's models cost
+resume that brings back a slightly older total adds nothing. A session open in two panes at once has a
+total in each, and each pane's is counted on its own. A total that fell to near zero started again. Claude Code's costs are its own estimate at list price, not your bill. Each day also keeps what each agent's models cost
 (only while there is anything, so a day without it is written as before). Delete the file to start over.
 
 #### Totals from the agents' own files
