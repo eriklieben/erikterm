@@ -685,6 +685,24 @@ public class WindowsLaunchTests
         await Assert.That(exeStarts).IsTrue();
     }
 
+    [Test]
+    public async Task WithEnvStartsAnNpmAgentThroughItsNodeWithTheProfileSet()
+    {
+        // Arrange: an automation's profile on Windows: erikterm cli with-env COPILOT_HOME=... -- copilot
+        string shim = NpmGlobalCopilot(nodeBeside: true);
+        var env = new Dictionary<string, string> { ["COPILOT_HOME"] = At("R&D/.copilot-work") };
+
+        // Act
+        var psi = ErikTerm.App.Cli.AutomationCli.WithEnvStartInfo(shim, ["copilot", "--banner"], env, null, windows: true);
+        var plan = Plan(psi);
+
+        // Assert
+        await Assert.That(psi.FileName).IsEqualTo(At("npm/node.exe"));
+        await Assert.That(psi.ArgumentList.ToArray()).IsEquivalentTo([At("npm/node_modules/@github/copilot/index.js"), "--banner"], CollectionOrdering.Matching);
+        await Assert.That(psi.Environment["COPILOT_HOME"]).IsEqualTo(At("R&D/.copilot-work"));
+        await Assert.That(plan.How).IsEqualTo(WindowsStart.Direct);
+    }
+
     // ---- The audit --------------------------------------------------------------------------------------------
 
     /// <summary>
@@ -695,6 +713,7 @@ public class WindowsLaunchTests
     private static readonly Dictionary<string, int> AuditedLaunchSites = new(StringComparer.Ordinal)
     {
         ["src/ErikTerm.App/Cli/AgentCli.cs"] = 1,
+        ["src/ErikTerm.App/Cli/AutomationCli.cs"] = 1,
         ["src/ErikTerm.App/Cli/DevcontainerCommand.cs"] = 1,
         ["src/ErikTerm.App/Cli/SshCommand.cs"] = 2,
         ["src/ErikTerm.App/Compare/GitTool.cs"] = 1,

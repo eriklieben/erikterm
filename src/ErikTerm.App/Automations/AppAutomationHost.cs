@@ -15,6 +15,64 @@ namespace ErikTerm.App.Automations;
 internal sealed class AppAutomationHost(App app, ProcessPanes panes, AutomationLog log) : IAutomationHost
 {
     public IReadOnlyList<AutomationSettings> Automations => app.Settings.Automations;
+
+    private Settings? _globalsFrom;
+    private AutomationGlobals _globals = new();
+
+    public AutomationGlobals Globals
+    {
+        get
+        {
+            var settings = app.Settings;
+            if (!ReferenceEquals(settings, _globalsFrom))
+            {
+                _globalsFrom = settings;
+                _globals = new AutomationGlobals(settings.AutomationMaxRunning,
+                    settings.AutomationQuietHours is { } quiet ? AutomationConfig.QuietHours(quiet) : null,
+                    settings.AutomationOnBattery,
+                    settings.AutomationDigest is { } digest ? AutomationConfig.ClockTime(digest) : null);
+            }
+            return _globals;
+        }
+    }
+
+    private bool? _onBattery;
+    private long _batteryAt = long.MinValue;
+
+    /// <summary>Asked at most once a minute.</summary>
+    public bool? OnBattery()
+    {
+        long now = Environment.TickCount64;
+        if (now - _batteryAt < 60_000) return _onBattery;
+        _batteryAt = now;
+        return _onBattery = AutomationPower.OnBattery();
+    }
+
+    /// <summary>The automations' own Issues &amp; PRs fetcher, with its own cache, so the overlay's isn't swapped out.</summary>
+    private readonly Integrations.GitHubInbox _triggerInbox = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> _slugs = new(StringComparer.Ordinal);
+
+    public Task<List<AutomationItem>?> TriggerItems(AutomationSettings automation) => Task.Run(() =>
+    {
+        string? slug = _slugs.GetOrAdd(automation.Repo, static repo =>
+            Integrations.ToolRunner.Run(["git", "-C", repo, "config", "--get-regexp", @"^remote\..*\.url$"], null, 10_000) is { Ok: true } r
+                ? Integrations.GitStatusParser.GitHubSlugFromRemotes(r.Stdout) : null);
+        if (slug is null) return null;
+        string section = automation.Trigger == AutomationTrigger.ReviewRequested ? Integrations.InboxSection.ReviewRequested : Integrations.InboxSection.AssignedIssue;
+        var report = Integrations.InboxProviders.SafeLoad(_triggerInbox, Integrations.InboxScope.Build([(slug, automation.Repo)], []), force: true);
+        if (report.Error is not null) return null;
+        return report.Items.Where(i => i.Section == section && !i.Team && string.Equals(i.Repo, slug, StringComparison.OrdinalIgnoreCase))
+            .Select(i => new AutomationItem($"{i.Repo}#{i.Number}", i.Url, i.Title, i.Number, i.Repo)).ToList();
+    });
+
+    public Task<AutomationPublish> Publish(AutomationSettings automation, string worktree, string branch, string title, string body) =>
+        Task.Run(() => AutomationGit.Publish(worktree, branch, title, body, automation.OnChange == AutomationOnChange.DraftPr));
+
+    public string? ReadPromptFile(AutomationSettings automation, out string? error) =>
+        AutomationPrompt.Read(automation.PromptFile!, Path.GetDirectoryName(Path.GetFullPath(app.ConfigPath)), out error);
+
+    public IReadOnlyList<AutomationLogEntry> LoggedSince(long sinceMs) => log.Read(limit: 2000).Where(e => e.Ended >= sinceMs).ToList();
+
     public DateTimeOffset Now => DateTimeOffset.Now;
     public TimeZoneInfo Zone => TimeZoneInfo.Local;
     public int ProcessId => Environment.ProcessId;
@@ -22,9 +80,13 @@ internal sealed class AppAutomationHost(App app, ProcessPanes panes, AutomationL
     /// <summary>Each automation's latest branch, for the pane's <see cref="AutomationOrigin"/> once it is adopted.</summary>
     private readonly Dictionary<string, string> _branches = new(StringComparer.Ordinal);
 
+    /// <summary>Each automation's latest prompt with its variables filled in, for the pane's <see cref="AutomationOrigin"/>.</summary>
+    private readonly Dictionary<string, string> _prompts = new(StringComparer.Ordinal);
+
     public Task<AutomationLaunch> Launch(AutomationSettings automation, string branch)
     {
         _branches[automation.Name] = branch;
+        _prompts[automation.Name] = automation.Prompt;
         if (FrontWindow() is not { } window) return Task.FromResult(new AutomationLaunch(null, "no erikterm window is open"));
         try
         {
@@ -55,7 +117,7 @@ internal sealed class AppAutomationHost(App app, ProcessPanes panes, AutomationL
         Prompt = automation.PromptInput == AutomationPromptInput.Argument ? automation.Prompt : null,
         Model = automation.Model,
         Effort = automation.Effort,
-        AgentEnvironment = automation.Profile is { } profile ? new Dictionary<string, string> { ["CLAUDE_CONFIG_DIR"] = profile } : null,
+        AgentProfileDir = automation.Profile,
         Branch = branch,
         UniqueBranch = true,
         Placement = "tab",
@@ -75,7 +137,7 @@ internal sealed class AppAutomationHost(App app, ProcessPanes panes, AutomationL
         pane.Agent.Automation = automation;
         if (automation is null || pane.Agent.AutomatedBy is not null) return;
         if (Automations.FirstOrDefault(a => a.Name == automation) is { } s)
-            pane.Agent.AutomatedBy = new AutomationOrigin(s.Name, s.Agent, s.Schedule.Text, s.Prompt, _branches.GetValueOrDefault(s.Name), Now);
+            pane.Agent.AutomatedBy = new AutomationOrigin(s.Name, s.Agent, s.When, _prompts.GetValueOrDefault(s.Name) ?? s.Prompt, _branches.GetValueOrDefault(s.Name), Now);
     }
 
     public AutomationPaneView? Observe(int paneId)

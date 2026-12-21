@@ -466,7 +466,8 @@ the agent reports one) and whether it is enabled.
 
 **Runs happen only while erikterm is running.** erikterm is not a background service: nothing runs while it is closed
 or the computer sleeps. A run missed that way is not made up when erikterm starts again: the list shows
-*missed* with its time, and the next run is the next one on the schedule. A run that is still going (or waiting for
+*missed* with its time, and the next run is the next one on the schedule. With `catch_up = true` the latest missed
+run happens once, 30 seconds after erikterm starts or the computer wakes (never one per missed slot). A run that is still going (or waiting for
 you) when the next one is due skips that one, with a notification, so runs of one automation never overlap, also
 across erikterm processes.
 
@@ -482,29 +483,37 @@ model = "sonnet"                         # optional, as the form's Model field
 effort = "medium"                        # optional, as the form's Effort field
 enabled = true                           # optional
 prompt_input = "type"                    # optional: "type" (default) or "argument"
-profile = "~/.claude-work"               # optional: run Claude Code with this CLAUDE_CONFIG_DIR
+profile = "~/.claude-work"               # optional: CLAUDE_CONFIG_DIR (Claude Code) or COPILOT_HOME (Copilot CLI)
 skip_above = 80                          # optional: skip while a usage limit is at 80% or more
 max_cost = 2                             # optional: stop a run that costs $2 or more
 max_cost_month = 30                      # optional: no runs once this month's cost reaches $30
 cleanup = true                           # optional: remove a run that changed nothing
+when_over = "skip"                       # optional: "wait" runs it once the limit is below skip_above
+catch_up = false                         # optional: run a missed slot once, after erikterm starts or the computer wakes
+on_change = "none"                       # optional: "push" or "draft-pr" for a run that changed something
 ```
 
 | Key | |
 |---|---|
 | `name` | Required. Up to 48 letters, digits, `.`, `_` and `-`. |
-| `schedule` | Required. See below. |
+| `schedule` | When it runs; see below. Required unless it has a `trigger`. |
+| `trigger` | `review-requested`: a run for each new pull request in this repository that asks for your review; `assigned`: for each issue newly assigned to you. See *Triggers* below. Default: none. |
 | `repo` | Required. The repository's directory. It must exist and be a git repository when the run starts, else the run is skipped with a notification. |
 | `agent` | Required. The agent's key, as in the form. It must be on `PATH`. |
-| `prompt` | Required. The agent's first prompt; a multi-line TOML string works. |
+| `prompt` | The agent's first prompt; a multi-line TOML string works. Required unless `prompt_file` is set. |
+| `prompt_file` | A markdown (or text) file holding the prompt instead: `prompt_file = "prompts/telemetry.md"`. A relative path is relative to the folder of your config file (so `~/.config/erikterm/prompts/telemetry.md`); an absolute path or `~/…` works too. It is read when each run starts, so an edit counts from the next run without a reload; the variables below work in it. When it is missing, empty or can't be read, the run is skipped and the notification says which file. |
 | `branch_prefix` | The branch: `{name}`, `{date}` (2026-12-07) and `{time}` (0730) are filled in. Without any `{…}` it is a prefix: `bots/` gives `bots/nightly-deps-2026-12-07`. A taken name gets `-2`, `-3`, …. Default `auto/{name}-{date}`. |
 | `model`, `effort` | Passed with the agent's `model_flag` / `effort_flag`, as the form does. Default: none. |
 | `enabled` | `false` keeps it in the list without running it. Default `true`. |
 | `prompt_input` | `type` (default): start the agent on its own and type the prompt into its input box, as you would, once it is ready: it runs in the foreground, asks nothing, and its screen has been still for a moment. This works with every agent, also one without `prompt_args`. If the agent asks something first (trusting the folder, signing in), nothing is typed: you get the usual *is waiting* notification, and the prompt goes in once you've answered. An agent that shows no input box within 3 minutes ends the run with *prompt not sent*, its tab left open. `argument`: pass the prompt on the command line with the agent's `prompt_args`, as New Agent Worktree does. |
-| `profile` | Claude Code's config folder for the run, for a second subscription: the agent starts with `CLAUDE_CONFIG_DIR` set to it, so it signs in, bills and counts toward the limits of that profile (Agent Usage shows it as that profile). An absolute path or `~/…`. Not on Windows yet. Default: the agent's own. |
+| `profile` | The agent's folder for the run, for a second subscription: Claude Code starts with `CLAUDE_CONFIG_DIR` set to it, GitHub Copilot CLI with `COPILOT_HOME`, so it signs in, bills and counts toward the limits of that profile (Agent Usage shows it as that profile or account). An absolute path or `~/…`. Other agents can't take one: the run fails and says so. Default: the agent's own. |
 | `skip_above` | A percentage, 1–100: when a run is due and the profile's 5-hour or weekly window (as its status line last reported it) is used that much or more, the run is skipped. The notification says so once, not every slot while it stays over. Default: never skipped for this. |
 | `max_cost` | Dollars: a run whose cost reaches this is stopped (Esc to the agent), marked *stopped* with an urgent notification, and its tab is left open. Needs an agent that reports its cost (Claude Code's status line). Default: no limit. |
 | `max_cost_month` | Dollars: once this automation's runs have cost this much in the calendar month, a running run is stopped as with `max_cost` and the next ones are skipped until the month ends. Default: no limit. |
 | `cleanup` | A run that ends **done** (or with the agent exited) and changed nothing (no changed or new file in its worktree, no commit that isn't on another branch) is removed 20 seconds later: its tab closes, `git worktree remove` and the branch are deleted, and the notification says *nothing to do*. Start typing in the tab within those 20 seconds and it is kept. A run that changed something, or needed you, always stays. `false` keeps every run. Default `true`. |
+| `when_over` | `skip` (default): a run due while `skip_above` is reached is skipped. `wait`: it waits, and runs as soon as the window is below `skip_above` again (said once with a notification; the list shows *waiting*). One waiting run covers the slots that pass meanwhile; after 24 hours it is skipped after all. |
+| `catch_up` | `true`: the latest slot missed while erikterm was closed or the computer slept runs once, 30 seconds after it starts or wakes. Default `false`. |
+| `on_change` | For a run that ends **done** having changed something: `push` commits what it left uncommitted (your commit hooks run) and pushes its branch to `origin`; `draft-pr` also opens a draft pull request with `gh`, titled with the agent's last message, with the prompt and the agent's last lines in its description, and the notification links to it. Start typing in the tab within 20 seconds and nothing is pushed. Your hooks run as usual (a pre-push hook can refuse it), and a signed commit needs a key loaded in ssh-agent or gpg-agent, since nothing can ask for its passphrase; a refusal is said with an urgent notification and the tab stays. Default `none`. |
 
 **Schedules** are in local time:
 
@@ -518,6 +527,59 @@ cleanup = true                           # optional: remove a run that changed n
 
 When the clocks go forward, a time that doesn't exist that day runs as much later (02:30 becomes 03:30); when they go
 back, a time that happens twice runs once.
+
+**Prompt variables.** These are filled in when a run starts; any other `{…}` stays as you wrote it:
+
+| Variable | |
+|---|---|
+| `{since}` | When the previous run started, as `2026-12-19T14:00:00+01:00`; 24 hours ago for the first run. *"Check for exceptions since {since}"* doesn't report the same ones every hour. |
+| `{last_run}` | The same, as `2026-12-19 14:00`, or `never`. |
+| `{last_result}` | How the previous run went: `nothing to do`, `done: Opened a draft PR`, `failed: …`, or `none`. |
+| `{date}`, `{time}`, `{name}`, `{repo}`, `{branch}` | Today (`2026-12-19`), now (`14:00`), the automation, its repository, the run's branch. |
+| `{item_url}`, `{item_title}`, `{item_number}`, `{item_repo}` | A triggered run's pull request or issue. |
+
+**Triggers.** `trigger = "review-requested"` starts a run for each new pull request in the repository (its GitHub
+remote) that asks for your review; `trigger = "assigned"` for each issue newly assigned to you. erikterm asks GitHub
+through `gh` every 3 minutes while it runs. The items already there when it first looks don't start runs, nor do
+those that arrive while it is disabled; each item runs once. With several new items they run one after the other.
+`{item}` in `branch_prefix` is the item's number. A trigger and a schedule can be combined.
+
+```toml
+[[automation]]
+name = "review"
+trigger = "review-requested"
+repo = "~/src/shop"
+agent = "claude"
+prompt = "Review {item_url}: check out its branch, run the tests, and write your findings as a review comment draft"
+branch_prefix = "review/{item}"
+```
+
+An hourly check that only stays around when it finds something: with `cleanup` (the default) a run that changes
+nothing closes its tab and removes its worktree, so you only see the runs with a fix to look at.
+
+```toml
+[[automation]]
+name = "telemetry"
+schedule = "@hourly"
+repo = "~/src/shop"
+agent = "claude"
+prompt = "Look in Application Insights for new exceptions since {since}. If one needs a fix, fix it and commit; otherwise change nothing."
+on_change = "draft-pr"
+max_cost_month = 10
+```
+
+**For all automations** (top-level settings):
+
+```toml
+automation_max_running = 2           # at most 2 runs at once; a due one waits for room (0: no limit)
+automation_quiet_hours = "22:00-07:00"  # scheduled runs in this range are skipped (not a trigger's or Run Now)
+automation_on_battery = false        # skip scheduled runs while on battery
+automation_digest = "08:00"          # one notification a day summing up the runs since the day before
+```
+
+Runs skipped for quiet hours or battery are logged but not announced. The digest comes at that time, or as soon as
+erikterm runs after it that day, once across erikterm processes: *5 runs: 3 nothing to do, 1 opened a pull request,
+1 done · 2 skipped · $0.84*, then a line for each pull request and failure.
 
 A tab that a run opened has a **robot** before its title, also after the run is over. In it, **Automation: This
 Tab's Run…** (palette) lists what the run was: the automation, agent, schedule, when it started, the branch and the
@@ -541,12 +603,15 @@ erikterm cli automation run nightly-deps     # run it now
 erikterm cli automation disable nightly-deps # or enable, until enabled changes in the config
 erikterm cli automation log                  # recent runs; works without a running erikterm
 erikterm cli automation log nightly-deps --limit 5 --full   # with prompts and output
+erikterm cli automation digest               # the last 24 hours in a few lines
 ```
 
 **Safety.** Automations run only from your config file: `--set`, `:set` and a launch handed to a running erikterm
-can't add or change one, and `erikterm cli automation` can only list, run, enable, disable and show them. The agent runs with the same permissions
+can't add or change one (the four `automation_…` settings can only hold runs back), and `erikterm cli automation`
+can only list, run, enable, disable and show them. The agent runs with the same permissions
 as when you start it from the form: an automation can't answer its permission prompts, so set them up in the agent
-itself if it should work unattended. A run's branch and worktree stay until you finish or clean them up, unless `cleanup` removed a run that changed nothing.
+itself if it should work unattended. A run's branch and worktree stay until you finish or clean them up, unless `cleanup` removed a run that changed nothing. `on_change` pushes only the run's own branch, and only after a
+run that ended on its own and that you didn't take over.
 
 ## Worktrees
 

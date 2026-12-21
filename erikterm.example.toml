@@ -308,9 +308,10 @@ skip_close_confirmation_for_processes_named = ["bash", "sh", "zsh", "fish", "tmu
 # command = ""                             # an empty command removes an agent from the picker
 
 # --- Scheduled agent runs (docs/guide/coding-agents.md#scheduled-agent-runs) -------
-# An agent started on a schedule in a new worktree and branch (from the default branch), in a background tab. Runs
-# happen only while erikterm is running: a run missed while it wasn't is not made up, the Agents list (Ctrl+Shift+A)
-# says "missed". Only this file can hold one (not --set or :set).
+# An agent started on a schedule (or a trigger) in a new worktree and branch (from the default branch), in a background
+# tab. Runs happen only while erikterm is running: a run missed while it wasn't is not made up (unless catch_up), the
+# Agents list (Ctrl+Shift+A) says "missed". Only this file can hold one (not --set or :set). Every run is logged in
+# automation-runs.jsonl: Automation: Run History…, erikterm cli automation log.
 # schedule: "daily 09:30", "weekdays 07:30", "weekends 10:00", "mon,wed 18:00", "every 2h", "every 30m", or cron "30 9 * * 1-5"
 # [[automation]]
 # name = "nightly-deps"                    # letters, digits, . _ -; part of the branch
@@ -322,3 +323,20 @@ skip_close_confirmation_for_processes_named = ["bash", "sh", "zsh", "fish", "tmu
 # model = "sonnet"                         # optional, as the form's Model and Effort
 # effort = "medium"
 # enabled = true
+# prompt_file = "prompts/nightly-deps.md" # instead of prompt: read at each run, relative to this file's folder
+# prompt_input = "type"                    # "type" it into the agent once ready (default), or pass it as "argument"
+# prompt variables: {since} {last_run} {last_result} {date} {time} {branch} {item_url} {item_title} {item_number}
+# trigger = "review-requested"             # or "assigned": a run per new PR asking your review / issue assigned to you
+# profile = "~/.claude-work"               # CLAUDE_CONFIG_DIR (Claude Code) or COPILOT_HOME (Copilot CLI): a second subscription
+# skip_above = 80                          # skip while the profile's 5-hour or weekly limit is at 80% or more
+# when_over = "skip"                       # or "wait": run once the limit is below skip_above again
+# max_cost = 2                             # stop a run (Esc) once it cost $2; its tab stays
+# max_cost_month = 30                      # no runs once this month's runs cost $30
+# cleanup = true                           # a run that changed nothing: close its tab, remove its worktree and branch
+# on_change = "none"                       # or "push" / "draft-pr" for a run that changed something
+# catch_up = false                         # true: run a missed slot once, after erikterm starts or the computer wakes
+#
+# automation_max_running = 0               # at most this many runs at once; 0: no limit
+# automation_quiet_hours = ""              # "22:00-07:00": scheduled runs in this range are skipped
+# automation_on_battery = true             # false: skip scheduled runs on battery
+# automation_digest = ""                   # "08:00": one notification a day summing up the runs

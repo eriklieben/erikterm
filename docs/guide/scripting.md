@@ -36,6 +36,7 @@ erikterm cli new-worktree --agent claude --prompt "fix the parser"   # prints th
 erikterm cli wait-for-state --pane-id 4 --state done,waiting --timeout 10m   # prints the state it reached
 erikterm cli automation list|run NAME|enable NAME|disable NAME   # scheduled agent runs (see Coding agents)
 erikterm cli automation log [NAME] [--limit N] [--full]          # past runs; needs no running erikterm
+erikterm cli automation digest                                   # the last 24 hours in a few lines
 ```
 
 `erikterm cli --help` lists every flag. The exit status is 0 on success and 1 on error, with a message on stderr.

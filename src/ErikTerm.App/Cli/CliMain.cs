@@ -47,6 +47,8 @@ internal static class CliMain
         if (inv.Request.Command == CliParser.RebuildUsage) return UsageRebuildCli.Run(inv, stdout);
         if (inv.Request.Command == CliParser.InstallStatusline) return StatusLineCli.Run(inv, stdout, env, Environment.ProcessPath);
         if (inv.Request is { Command: "automation", AutomationAction: "log" }) return AutomationCli.Log(inv, stdout, Automations.AutomationLog.DefaultPath());
+        if (inv.Request is { Command: "automation", AutomationAction: "digest" }) return AutomationCli.Digest(stdout, Automations.AutomationLog.DefaultPath());
+        if (inv.Request.Command == "with-env") return AutomationCli.WithEnv(inv, stderr);
 
         string? socket = ResolveSocket(inv, env, out bool ownInstance);
         if (socket is null) return ReportNoInstance(stderr, env);

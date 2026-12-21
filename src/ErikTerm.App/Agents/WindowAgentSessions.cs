@@ -226,12 +226,7 @@ internal sealed class WindowAgentSessions(IAgentSessionsWindow window, AgentSess
             error = $"{AgentSessionText.Agent(session.Agent)} can't resume from {home}";
             return null;
         }
-        if (windowsErikterm is not null || home.Any(char.IsControl))
-        {
-            error = $"can't resume a session from {home} here";
-            return null;
-        }
-        return ["env", $"{name}={home}", .. argv];
+        return Worktrees.WindowWorktrees<Panes.Pane>.WithEnvironment(argv, new Dictionary<string, string> { [name] = home }, windowsErikterm, out error);
     }
 
     /// <summary>Starts the session's resume command; null when it started, else why it didn't.</summary>

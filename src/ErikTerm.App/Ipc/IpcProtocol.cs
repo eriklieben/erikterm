@@ -109,8 +109,13 @@ internal sealed class IpcRequest
     public string? Model { get; set; }
     /// <summary>new-worktree --effort: passed with the agent's effort_flag; null = the agent's own default.</summary>
     public string? Effort { get; set; }
-    /// <summary>new-worktree from an automation: variables the agent starts with (an automation's profile: CLAUDE_CONFIG_DIR).</summary>
+    /// <summary>with-env: the variables the agent starts with.</summary>
     public Dictionary<string, string>? AgentEnvironment { get; set; }
+    /// <summary>
+    /// new-worktree from an automation: its profile folder, which the agent starts with as CLAUDE_CONFIG_DIR (Claude Code)
+    /// or COPILOT_HOME (GitHub Copilot CLI).
+    /// </summary>
+    public string? AgentProfileDir { get; set; }
     /// <summary>automation: what to do (list, run, enable, disable) and to which automation.</summary>
     public string? AutomationAction { get; set; }
     public string? AutomationName { get; set; }
