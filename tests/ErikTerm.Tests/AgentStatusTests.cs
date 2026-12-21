@@ -139,6 +139,45 @@ public class AgentScreenRuleTests
     private static readonly string[] CodexWaiting = ["Would you like to run the following command?", "", "  $ cargo test", "", "› 1. Yes, proceed", "  2. No, and tell Codex what to do differently", "", "  Press enter to confirm or esc to cancel"];
     private static readonly string[] CodexIdle = ["• Done.", "", "› Ask Codex to do anything", "", "  98% context left · ? for shortcuts"];
 
+    // Copilot CLI 1.0.121, captured in a 120x40 terminal.
+    private static readonly string[] CopilotTrust =
+    [
+        "│ Confirm folder trust                                                                │",
+        "│ Copilot can read files in this folder and, with your permission, edit them or run   │",
+        "│ Do you trust the files in this folder?                                              │",
+        "│                                                                                     │",
+        "│ ❯ 1. Yes                                                                            │",
+        "│   2. Yes, and remember this folder for future sessions                              │",
+        "│   3. No (Esc)                                                                       │",
+        "│                                                                                     │",
+        "│ ↑/↓ to navigate · enter to select · esc to cancel                                   │",
+        "╰─────────────────────────────────────────────────────────────────────────────────────╯",
+        " ~/work/repo  Copilot Fusion              8% ",
+    ];
+
+    private static readonly string[] CopilotIdle =
+    [
+        " ~/work/repo       Run on: This computer ctrl+e change environment",
+        "────────────────────────────────────────────────────────────────────────────",
+        "❯",
+        "────────────────────────────────────────────────────────────────────────────",
+        " Update: v1.0.129 · next      · ← open sidebar · Interactive · Manual Approval · / commands     Copilot Fusion",
+        " ~/work/repo  Copilot Fusion              8% ",
+    ];
+
+    [Test]
+    public async Task Copilots_folder_trust_question_waits_for_you_and_its_input_box_is_idle()
+    {
+        // Act
+        var trust = Classify(AgentCatalog.Copilot, CopilotTrust);
+        var idle = Classify(AgentCatalog.Copilot, CopilotIdle);
+
+        // Assert: an automation must not type into the trust question
+        await Assert.That(trust?.State).IsEqualTo(AgentState.Waiting);
+        await Assert.That(trust?.Name).IsEqualTo("trust");
+        await Assert.That(idle?.State).IsEqualTo(AgentState.Idle);
+    }
+
     private static ScreenRule? Classify(AgentDefinition def, string[] rows) => ScreenClassifier.Classify(def.Rules, new StringScreen(rows));
 
     [Test]

@@ -466,6 +466,7 @@ branch_prefix = "auto/{name}-{date}"     # optional; this is the default
 model = "sonnet"                         # optional, as the form's Model field
 effort = "medium"                        # optional, as the form's Effort field
 enabled = true                           # optional
+prompt_input = "type"                    # optional: "type" (default) or "argument"
 ```
 
 | Key | |
@@ -478,6 +479,7 @@ enabled = true                           # optional
 | `branch_prefix` | The branch: `{name}`, `{date}` (2026-12-07) and `{time}` (0730) are filled in. Without any `{…}` it is a prefix: `bots/` gives `bots/nightly-deps-2026-12-07`. A taken name gets `-2`, `-3`, …. Default `auto/{name}-{date}`. |
 | `model`, `effort` | Passed with the agent's `model_flag` / `effort_flag`, as the form does. Default: none. |
 | `enabled` | `false` keeps it in the list without running it. Default `true`. |
+| `prompt_input` | `type` (default): start the agent on its own and type the prompt into its input box, as you would, once it is ready: it runs in the foreground, asks nothing, and its screen has been still for a moment. This works with every agent, also one without `prompt_args`. If the agent asks something first (trusting the folder, signing in), nothing is typed: you get the usual *is waiting* notification, and the prompt goes in once you've answered. An agent that shows no input box within 3 minutes ends the run with *prompt not sent*, its tab left open. `argument`: pass the prompt on the command line with the agent's `prompt_args`, as New Agent Worktree does. |
 
 **Schedules** are in local time:
 
@@ -491,6 +493,10 @@ enabled = true                           # optional
 
 When the clocks go forward, a time that doesn't exist that day runs as much later (02:30 becomes 03:30); when they go
 back, a time that happens twice runs once.
+
+A tab that a run opened has a **robot** before its title, also after the run is over. In it, **Automation: This
+Tab's Run…** (palette) lists what the run was: the automation, agent, schedule, when it started, the branch and the
+prompt, each copied when you pick it, with **Copy Prompt** and **Type Prompt Again** first to redo it by hand.
 
 In the palette, **Automation: Run Now…** starts one at once (also a disabled one) and **Automation: Enable or
 Disable…** turns one off or on until you change its `enabled` in the config. erikterm keeps the last run and these

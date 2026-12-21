@@ -36,6 +36,7 @@ internal sealed class Tab : ITabView
     public string AutoTitle = "";
     public long TitleAt;
     public bool Activity;
+    public bool Automated { get; set; } // a pane was opened by a scheduled run: the tab's robot icon (Automations/AutomationOrigin.cs)
     public bool InContainer { get; set; } // a pane's shell runs in a container: the tab's container icon (WindowFeatures/WindowContainers.cs)
     public bool Unread;                   // a notification not looked at yet, from one of its panes (polled with the title)
     public string? AlertMark;             // an action = "tab" output alert in one of its panes, not looked at yet: the dot's tab color (Notifications/WindowOutputAlerts.cs)

@@ -18,8 +18,12 @@ internal sealed class AppAutomationHost(App app, ProcessPanes panes) : IAutomati
     public TimeZoneInfo Zone => TimeZoneInfo.Local;
     public int ProcessId => Environment.ProcessId;
 
+    /// <summary>Each automation's latest branch, for the pane's <see cref="AutomationOrigin"/> once it is adopted.</summary>
+    private readonly Dictionary<string, string> _branches = new(StringComparer.Ordinal);
+
     public Task<AutomationLaunch> Launch(AutomationSettings automation, string branch)
     {
+        _branches[automation.Name] = branch;
         if (FrontWindow() is not { } window) return Task.FromResult(new AutomationLaunch(null, "no erikterm window is open"));
         try
         {
@@ -38,13 +42,16 @@ internal sealed class AppAutomationHost(App app, ProcessPanes panes) : IAutomati
         return response.Ok && response.PaneId is { } pane ? new AutomationLaunch(pane, null) : new AutomationLaunch(null, response.Error ?? "the launch failed");
     }
 
-    /// <summary>What the run asks of new-worktree: the agent with the prompt, in a background tab, on a branch made unique.</summary>
+    /// <summary>
+    /// What the run asks of new-worktree: the agent in a background tab, on a branch made unique; with the prompt as its
+    /// arguments only for prompt_input = "argument" (else the runner types it once the agent is ready).
+    /// </summary>
     internal static IpcRequest Request(AutomationSettings automation, string branch) => new()
     {
         Command = "new-worktree",
         Cwd = automation.Repo,
         Agent = automation.Agent,
-        Prompt = automation.Prompt,
+        Prompt = automation.PromptInput == AutomationPromptInput.Argument ? automation.Prompt : null,
         Model = automation.Model,
         Effort = automation.Effort,
         Branch = branch,
@@ -62,14 +69,26 @@ internal sealed class AppAutomationHost(App app, ProcessPanes panes) : IAutomati
 
     public void Adopt(int paneId, string? automation)
     {
-        if (panes.Find(paneId, out _, out _) is { } pane) pane.Agent.Automation = automation;
+        if (panes.Find(paneId, out _, out _) is not { } pane) return;
+        pane.Agent.Automation = automation;
+        if (automation is null || pane.Agent.AutomatedBy is not null) return;
+        if (Automations.FirstOrDefault(a => a.Name == automation) is { } s)
+            pane.Agent.AutomatedBy = new AutomationOrigin(s.Name, s.Agent, s.Schedule.Text, s.Prompt, _branches.GetValueOrDefault(s.Name), Now);
     }
 
     public AutomationPaneView? Observe(int paneId)
     {
-        if (panes.Find(paneId, out _, out _) is not { } pane) return null;
+        if (panes.Find(paneId, out _, out var window) is not { } pane) return null;
         var a = pane.Agent;
-        return new AutomationPaneView(a.Active && !pane.Exited, a.State, a.Usage?.CostUsd, a.Tracker.Message, LaunchOver: pane.WorktreeLaunch is null || pane.Exited);
+        bool ready = window is not null && !pane.Exited && window.AutomationPromptReady(pane);
+        return new AutomationPaneView(a.Active && !pane.Exited, a.State, a.Usage?.CostUsd, a.Tracker.Message, LaunchOver: pane.WorktreeLaunch is null || pane.Exited,
+            ReadyForPrompt: ready);
+    }
+
+    public string? TypePrompt(int paneId, string prompt)
+    {
+        if (panes.Find(paneId, out _, out var window) is not { } pane || window is null) return "its tab was closed";
+        return window.TypeAutomationPrompt(pane, prompt);
     }
 
     public void Notify(int paneId, string title, string body, bool urgent)

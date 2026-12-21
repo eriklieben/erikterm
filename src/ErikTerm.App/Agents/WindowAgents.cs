@@ -1251,6 +1251,34 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         return IpcResponse.Success();
     }
 
+    /// <summary>How long an agent's screen must have been still before an automation types its prompt.</summary>
+    public const long PromptQuietMs = 1500;
+
+    /// <summary>
+    /// An automation may type its prompt now: the agent runs in the foreground and is idle, with its input box on screen
+    /// where erikterm can tell (AgentSend.ReadyForPrompt), and has drawn its screen and then been still for <see cref="PromptQuietMs"/>.
+    /// </summary>
+    public bool ReadyForPrompt(TPane pane, long now)
+    {
+        if (RunningAgent(pane) is not { } def) return false;
+        var a = pane.Agent;
+        if (a.LastOutputAt <= 0) return false;
+        bool screenKnowsIdle = Array.Exists(def.Rules, r => r.State == AgentState.Idle);
+        return AgentSend.ReadyForPrompt(a.Tracker.State, a.Tracker.Source, a.Heuristic.State, screenKnowsIdle, now - a.LastOutputAt, PromptQuietMs);
+    }
+
+    /// <summary>An automation's prompt, typed into the agent's input box as Send to Agent does (a paste, then Enter); why not, or null.</summary>
+    public string? TypePrompt(TPane pane, string prompt)
+    {
+        if (RunningAgent(pane) is null) return "the agent isn't running";
+        bool bracketed;
+        lock (gate) bracketed = pane.Term.BracketedPaste;
+        var (payload, _) = AgentSend.Payload(prompt, bracketed, process.Settings.PasteSanitize, submit: true);
+        if (payload.Length == 0) return "the prompt is empty";
+        window.SendInput(pane, payload);
+        return null;
+    }
+
     /// <summary>The agent running in the pane right now; polling knows it only a moment late, so the foreground process decides.</summary>
     private static AgentDefinition? RunningAgent(TPane pane)
     {

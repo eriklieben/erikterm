@@ -343,6 +343,9 @@ internal sealed class TabBarController(
         string label = window.AgentTabLabel(pane, pane.Label ?? ""); // agent name instead of "claude" (Agents/WindowAgents.cs)
         if (pane.Container is { } container && label == (pane.Label ?? "")) label = window.ContainerTitle(container, pane); // WindowFeatures/WindowContainers.cs
         else if (TabTitles.IsShell(label)) label = TabTitles.Auto(label, pane.Term.Title, pane.WorkingDirectory, HomeDirectory); // only shells: WorkingDirectory checks the disk
+        bool automated = false;
+        foreach (var leaf in tab.Layout.LeafList) automated |= leaf.Agent.AutomatedBy is not null;
+        if (automated != tab.Automated) { tab.Automated = automated; window.Redraw(); }
         bool inContainer = window.TabInContainer(tab);
         if (inContainer != tab.InContainer) { tab.InContainer = inContainer; window.Redraw(); }
         if (label != tab.AutoTitle) { tab.AutoTitle = label; window.Redraw(); }
@@ -380,7 +383,7 @@ internal sealed class TabBarController(
                 {
                     Title = tab.Title, Active = ReferenceEquals(tab, tabs.Active), Activity = tab.Activity, Agent = tab.AgentState,
                     Badge = window.TabRepoBadge(tab), // git/GitHub badge (WindowFeatures/WindowIntegrations.cs)
-                    Color = tabColors.ColorOf(tab), Progress = tab.Progress, Attention = NeedsAttention(tab), Container = tab.InContainer, Icon = tab.Focused?.Profile?.Icon, // Tabs/WindowTabColors.cs, Windowing/WindowProgress.cs, Tabs/WindowTabSwitcher.cs
+                    Color = tabColors.ColorOf(tab), Progress = tab.Progress, Attention = NeedsAttention(tab), Container = tab.InContainer, Automated = tab.Automated, Icon = tab.Focused?.Profile?.Icon, // Tabs/WindowTabColors.cs, Windowing/WindowProgress.cs, Tabs/WindowTabSwitcher.cs
                     AlertColor = tab.AlertMark is { } mark ? ErikTerm.Config.TabColors.Resolve(mark, window.Scheme) : null, // Notifications/WindowOutputAlerts.cs
                 }, now);
             }
