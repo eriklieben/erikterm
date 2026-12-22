@@ -29,7 +29,21 @@ internal sealed record AgentModelLine(string Agent, string Model, double Today, 
     /// <summary>The model's name as its agent shows it ("GPT-5.4", "Claude Sonnet 5.5"); by default made from its id.</summary>
     public string Name { get; init; } = ModelCosts.Name(Model);
 
+    /// <summary>Each Claude Code profile's part of it, as far as it is known.</summary>
+    public IReadOnlyList<AgentModelPart> Parts { get; init; } = [];
+
     /// <summary>What it cost in <paramref name="period"/>.</summary>
+    public double In(ModelPeriod period) => period switch
+    {
+        ModelPeriod.Today => Today,
+        ModelPeriod.Week => Week,
+        _ => Month,
+    };
+}
+
+/// <summary>One profile's part of what a model cost (null: the default profile).</summary>
+internal readonly record struct AgentModelPart(string? Profile, double Today, double Week, double Month)
+{
     public double In(ModelPeriod period) => period switch
     {
         ModelPeriod.Today => Today,
@@ -43,9 +57,19 @@ internal enum ModelPeriod { Month, Today, Week }
 
 /// <summary>
 /// A row under By model: an agent's (<see cref="Agent"/>: "Claude Code" and its total), or one of its models: the model's
-/// id (its colour), its name, its share of what was spent in the period (0 to 1) and "~$1.20".
+/// id (its colour; "" for what no model is known for), its name, its share of what was spent in the period (0 to 1) and
+/// "~$1.20".
 /// </summary>
-internal readonly record struct AgentModelRow(string Model, string Name, double Share, string Cost, bool Agent = false);
+internal readonly record struct AgentModelRow(string Model, string Name, double Share, string Cost, bool Agent = false)
+{
+    /// <summary>With several profiles in one list: the main one's share, drawn as a line under the bar; null: not split.</summary>
+    public double? Main { get; init; }
+    /// <summary>With several profiles in one list: what each spent on the model, for its details.</summary>
+    public IReadOnlyList<(string? Profile, double Cost)>? Parts { get; init; }
+    /// <summary>An agent's row that is one profile's (<see cref="Profile"/>): its dot, and its name after the agent's.</summary>
+    public bool OfProfile { get; init; }
+    public string? Profile { get; init; }
+}
 
 /// <summary>
 /// What the Agent Usage panel shows; <see cref="Days"/> is the last seven days' cost, oldest first, ending <see cref="Today"/>.
@@ -84,8 +108,8 @@ internal sealed record AgentUsageAutomation(string Name, double[] Days, AgentCos
 /// <summary>One line under Cost: a label and its value; a dim one is shown muted.</summary>
 internal readonly record struct AgentCostLine(string Label, string Value, bool Dim = false);
 
-/// <summary>What can be pointed at or picked with the keyboard in the panel: a usage window, a cost line, a day bar or a running agent.</summary>
-internal enum AgentUsagePart { Limit, Cost, Day, Automation, Agent }
+/// <summary>What can be pointed at or picked with the keyboard in the panel: a usage window, a cost line, a day bar, a model or a running agent.</summary>
+internal enum AgentUsagePart { Limit, Cost, Day, Model, Automation, Agent }
 
 /// <summary>One of the panel's parts: its kind and its index among them.</summary>
 internal readonly record struct AgentUsageItem(AgentUsagePart Part, int Index);
@@ -124,11 +148,16 @@ internal sealed class AgentUsageOverlay
     /// <summary>The key that opens Agent Usage Settings from the panel.</summary>
     public static readonly string[] SettingsKey = ["s"];
 
+    /// <summary>The key that lists By model per profile, and back in one list.</summary>
+    public static readonly string[] PerProfileKey = ["p"];
+
     public bool IsOpen => _open;
     public bool IsAnimating(long now) => _visible.IsAnimating(now);
 
     /// <summary>The days the bars and By model show; this month each time the panel opens.</summary>
     public ModelPeriod Period { get; private set; }
+    /// <summary>By model has a list per profile instead of one for all; not each time the panel opens.</summary>
+    public bool PerProfile { get; private set; }
     /// <summary>The part whose details show (pointed at or picked), or null.</summary>
     public AgentUsageItem? Selected => _selected;
 
@@ -138,6 +167,7 @@ internal sealed class AgentUsageOverlay
         _open = true;
         _view = view;
         Period = ModelPeriod.Month;
+        PerProfile = false;
         _selected = null;
         _hits.Clear();
         _order.Clear();
@@ -145,7 +175,19 @@ internal sealed class AgentUsageOverlay
     }
 
     /// <summary>Tab: the next period, this month → today → the last 7 days → this month.</summary>
-    public void NextPeriod() => Period = Next(Period);
+    public void NextPeriod()
+    {
+        Period = Next(Period);
+        _selected = null; // the same bar or row is another day or model now
+    }
+
+    /// <summary>p: By model per profile, or in one list again; nothing with one profile.</summary>
+    public void TogglePerProfile()
+    {
+        if (_view is not { } view || ClaudeProfiles(view).Count < 2) return;
+        PerProfile = !PerProfile;
+        _selected = null;
+    }
 
     public static ModelPeriod Next(ModelPeriod p) => p switch
     {
@@ -292,10 +334,13 @@ internal sealed class AgentUsageOverlay
     /// The rows under By model for <paramref name="period"/>: per agent that spent anything then (the most first) a row
     /// with its name and total ("Claude Code", "$12.00"; Copilot CLI's "~", an estimate from AI credits), then its models
     /// that cost anything, the most expensive first, each with its share of what was spent (estimates, so "~$0.42"). What
-    /// no model is known for has a row of its own at the end, so the rows add up to the period's cost. At most <see cref="MaxModelLines"/> models an agent; <paramref name="more"/> the models left out.
+    /// no model is known for has a row of its own at the end, so the rows add up to the period's cost. At most
+    /// <see cref="MaxModelLines"/> models an agent; <paramref name="more"/> the models left out. With several Claude Code
+    /// profiles each model has the main one's share too.
     /// </summary>
     public static List<AgentModelRow> ModelRows(AgentUsageView view, ModelPeriod period, out int more)
     {
+        var claude = ClaudeProfiles(view);
         var spent = (view.Models ?? []).Where(m => m.In(period) > 0).ToList();
         double known = spent.Sum(m => m.In(period)), rest = SpentIn(view, period) - known;
         if (rest < 0.005) rest = 0;
@@ -310,13 +355,63 @@ internal sealed class AgentUsageOverlay
             string cost = AgentUsage.Amount(sum, estimated: agent.Key != AgentSessionFiles.ClaudeAgent) ?? "";
             rows.Add(new AgentModelRow("", AgentTitle(agent.Key), sum / total, cost, Agent: true));
             var models = agent.OrderByDescending(m => m.In(period)).ThenBy(m => m.Model, StringComparer.Ordinal).ToList();
-            rows.AddRange(models.Take(MaxModelLines).Select(m =>
-                new AgentModelRow(m.Model, m.Name, m.In(period) / total, ModelCosts.Cost(m.In(period)))));
+            rows.AddRange(models.Take(MaxModelLines).Select(m => Marked(m, period, total, claude)));
             more += Math.Max(0, models.Count - MaxModelLines);
         }
         if (rest > 0) rows.Add(new AgentModelRow("", UnknownModel, rest / total, AgentUsage.Amount(rest, estimated: false) ?? "", Agent: true));
         return rows;
     }
+
+    /// <summary>A model's row, with its split when there are several <paramref name="claude"/> profiles and it is known; the first is the main one.</summary>
+    private static AgentModelRow Marked(AgentModelLine m, ModelPeriod period, double total, List<string?> claude)
+    {
+        var row = new AgentModelRow(m.Model, m.Name, m.In(period) / total, ModelCosts.Cost(m.In(period)));
+        var parts = claude.Count < 2 ? [] : m.Parts.Where(p => p.In(period) > 0).OrderBy(p => claude.IndexOf(p.Profile)).Select(p => (p.Profile, Cost: p.In(period))).ToList();
+        if (parts.Count == 0) return row;
+        return row with { Parts = parts, Main = parts.Where(p => p.Profile == claude[0]).Sum(p => p.Cost) / total };
+    }
+
+    /// <summary>The Claude Code profiles <paramref name="view"/> knows, the main one first (the default one, else the first by name).</summary>
+    public static List<string?> ClaudeProfiles(AgentUsageView view) => [.. ProfilesOf(view).Where(p => !AgentProfile.IsCopilot(p))];
+
+    /// <summary>
+    /// The rows under By model listed per profile: for each Claude Code profile that spent anything (the most first) a row
+    /// with its total, its models and what no model is known for; the other agents as in <see cref="ModelRows"/>; then what
+    /// isn't known to be any profile's.
+    /// </summary>
+    public static List<AgentModelRow> ProfileModelRows(AgentUsageView view, ModelPeriod period, out int more)
+    {
+        double total = SpentIn(view, period), left = total;
+        var rows = new List<AgentModelRow>();
+        more = 0;
+        foreach (var p in ProfilesIn(view, period).Where(p => !AgentProfile.IsCopilot(p.Profile) && p.Totals.CostUsd >= 0.005).OrderByDescending(p => p.Totals.CostUsd))
+        {
+            double spent = p.Totals.CostUsd;
+            left -= spent;
+            rows.Add(new AgentModelRow("", AgentTitle(AgentSessionFiles.ClaudeAgent), spent / total, AgentUsage.Amount(spent, estimated: false) ?? "", Agent: true) { OfProfile = true, Profile = p.Profile });
+            var models = (view.Models ?? []).Select(m => (m.Model, m.Name, Cost: m.Parts.Where(x => x.Profile == p.Profile).Sum(x => x.In(period))))
+                .Where(m => m.Cost > 0).OrderByDescending(m => m.Cost).ThenBy(m => m.Model, StringComparer.Ordinal).ToList();
+            rows.AddRange(models.Take(MaxModelLines).Select(m => new AgentModelRow(m.Model, m.Name, m.Cost / total, ModelCosts.Cost(m.Cost))));
+            more += Math.Max(0, models.Count - MaxModelLines);
+            double unknown = spent - models.Sum(m => m.Cost);
+            if (unknown >= 0.005) rows.Add(new AgentModelRow("", UnknownModel, unknown / total, AgentUsage.Amount(unknown, estimated: false) ?? ""));
+        }
+        var others = (view.Models ?? []).Where(m => m.Agent != AgentSessionFiles.ClaudeAgent).ToList();
+        double othersSpent = others.Sum(m => m.In(period));
+        var otherRows = ModelRows(view with { Models = others, TodayTotals = default, WeekTotals = default, MonthTotals = default }, period, out int othersMore);
+        rows.AddRange(otherRows.Select(r => r with { Share = total > 0 ? r.Share * othersSpent / total : 0 }));
+        more += othersMore;
+        left -= othersSpent;
+        if (left >= 0.005) rows.Add(new AgentModelRow("", "Not by profile", left / total, AgentUsage.Amount(left, estimated: false) ?? "", Agent: true));
+        return rows;
+    }
+
+    private static List<AgentProfileTotals> ProfilesIn(AgentUsageView view, ModelPeriod period) => period switch
+    {
+        ModelPeriod.Today => view.Profiles?.Today,
+        ModelPeriod.Week => view.Profiles?.Week,
+        _ => view.Profiles?.Month,
+    } ?? [];
 
     /// <summary>An agent's name over its models: "Claude Code", "Copilot CLI", else its id.</summary>
     public static string AgentTitle(string agent) => agent switch
@@ -420,13 +515,19 @@ internal sealed class AgentUsageOverlay
 
     // ---- Details ------------------------------------------------------------------------------------
 
-    /// <summary>The parts of <paramref name="view"/> in keyboard order: usage windows, cost lines, day bars, the running agents shown.</summary>
-    public static List<AgentUsageItem> Items(AgentUsageView view, int costLines, int agentsShown, int automationsShown = 0)
+    /// <summary>
+    /// The parts of <paramref name="view"/> in keyboard order: usage windows, cost lines, the bars of
+    /// <paramref name="period"/>, the <paramref name="models"/> rows that have a split, automations, the running agents shown.
+    /// </summary>
+    public static List<AgentUsageItem> Items(AgentUsageView view, int costLines, int agentsShown, int automationsShown = 0,
+        ModelPeriod period = ModelPeriod.Week, List<AgentModelRow>? models = null)
     {
         var list = new List<AgentUsageItem>();
         for (int i = 0; i < view.Limits.Count; i++) list.Add(new(AgentUsagePart.Limit, i));
         for (int i = 0; i < costLines; i++) list.Add(new(AgentUsagePart.Cost, i));
-        for (int i = 0; i < view.Days.Length; i++) list.Add(new(AgentUsagePart.Day, i));
+        for (int i = 0; i < BarDays(view, period).Length; i++) list.Add(new(AgentUsagePart.Day, i));
+        for (int i = 0; i < (models?.Count ?? 0); i++)
+            if (models![i].Parts is not null) list.Add(new(AgentUsagePart.Model, i));
         for (int i = 0; i < Math.Min(automationsShown, view.Automations?.Count ?? 0); i++) list.Add(new(AgentUsagePart.Automation, i));
         for (int i = 0; i < Math.Min(agentsShown, view.Agents.Count); i++) list.Add(new(AgentUsagePart.Agent, i));
         return list;
@@ -441,6 +542,7 @@ internal sealed class AgentUsageOverlay
             AgentUsagePart.Limit when item.Index < view.Limits.Count => LimitTip(view, view.Limits[item.Index], several),
             AgentUsagePart.Cost when CostLines(view) is var costs && item.Index < costs.Count => CostTip(view, costs[item.Index], several),
             AgentUsagePart.Day when BarDays(view, period) is var bars && item.Index < bars.Length => DayTip(view, bars, item.Index, several),
+            AgentUsagePart.Model when ModelRows(view, period, out _) is var models && item.Index < models.Count => ModelTip(view, models[item.Index]),
             AgentUsagePart.Automation when view.Automations is { } autos && item.Index < autos.Count => AutomationTip(view, autos[item.Index]),
             AgentUsagePart.Agent when item.Index < view.Agents.Count => AgentTip(view, view.Agents[item.Index], several),
             _ => null,
@@ -454,6 +556,10 @@ internal sealed class AgentUsageOverlay
         if (l.ResetAt(view.Now) is { } at) lines.Add(new($"{Capitalize(l.ResetText(view.Now))} · {at}", Dim: true));
         return new AgentUsageTip(several ? $"{LabelOf(view, l.Profile)} · {l.Label}" : l.Label, lines, several, l.Profile);
     }
+
+    /// <summary>A model's cost and what each profile spent of it; null when that isn't known.</summary>
+    private static AgentUsageTip? ModelTip(AgentUsageView view, AgentModelRow row) => row.Parts is not { } parts ? null
+        : new AgentUsageTip(row.Name, [new(row.Cost), .. parts.Select(p => new AgentUsageTipLine($"{LabelOf(view, p.Profile)}  {ModelCosts.Cost(p.Cost)}", Dot: true, Profile: p.Profile))]);
 
     private static AgentUsageTip CostTip(AgentUsageView view, AgentCostLine c, bool several)
     {
@@ -631,9 +737,7 @@ internal sealed class AgentUsageOverlay
         int limitCount = Math.Max(1, limitRows.Count);
         var costLines = CostLines(view);
         bool byModel = view.Models is { Count: > 0 };
-        int more = 0;
-        var modelRows = byModel ? ModelRows(view, Period, out more) : [];
-        string? modelNote = byModel ? ModelNote(modelRows.Count, more, Period) : null;
+        var (modelRows, modelNote) = RowsShown(view);
         int costRows = costLines.Count;
         int noteRows = modelNote is null ? 0 : 1;
         float modelsH = byModel ? sectionH + (modelRows.Count + noteRows) * lineH : 0;
@@ -649,7 +753,7 @@ internal sealed class AgentUsageOverlay
         var panel = new RectF(MathF.Round(window.X + (window.W - width) / 2), MathF.Round(window.Y + MathF.Max(th.S(12), window.H * 0.1f) + slide), width, height);
         _panel = panel;
         _order.Clear();
-        _order.AddRange(Items(view, costRows, agentRows, autoCount));
+        _order.AddRange(Items(view, costRows, agentRows, autoCount, Period, modelRows));
         if (_selected is { } sel && !_order.Contains(sel)) _selected = null;
         Widgets.FloatingPanel(dl, th, panel, th.S(14), v);
 
@@ -676,7 +780,7 @@ internal sealed class AgentUsageOverlay
         DrawDays(dl, th, view, BarDays(view, Period), profiles, new RectF(left, y + th.S(4), right - left, chartH - th.S(8)), v);
         y += chartH;
         _periodTitle = default;
-        if (byModel) y = DrawByModel(dl, th, modelRows, modelNote, new RectF(left, y, right - left, lineH), sectionH, v);
+        if (byModel) y = DrawByModel(dl, th, view, (modelRows, modelNote), new RectF(left, y, right - left, lineH), sectionH, v);
         if (autoCount > 0) y = DrawAutomationsSection(dl, th, view, new RectF(left, y, right - left, autoRowH), autoCount, sectionH, v);
         y = Section(dl, th, "Running agents", left, y, sectionH, v);
         DrawAgents(dl, th, view, profiles, new RectF(left, y, right - left, agentRows * agentH), agentH, v);
@@ -684,15 +788,30 @@ internal sealed class AgentUsageOverlay
 
         float fy = panel.Bottom - footerH;
         Divider(dl, th, panel, fy, v);
-        var hints = new FooterHints(dl, th, left, fy + footerH / 2, Widgets.Baseline(dl, px * 0.82f, fy, footerH), v, th.S(18));
-        hints.Add(AgentSessionsKeys.Tab, "period");
-        hints.Add(AgentsOverlayKeys.Arrows, "details");
-        if (autoCount > 0) hints.Add(CardsKey, view.AutomationCards ? "list" : "cards");
-        hints.Add(SettingsKey, "profile settings");
-        hints.Add(AgentsOverlayKeys.Esc, "close");
+        DrawHints(new FooterHints(dl, th, left, fy + footerH / 2, Widgets.Baseline(dl, px * 0.82f, fy, footerH), v, th.S(18)), view);
 
         if (_selected is { } item && Tip(view, item, Period) is { } tip && _hits.FindIndex(h => h.Item == item) is var at and >= 0)
             DrawTip(dl, th, view, tip, _hits[at].Rect, window, v);
+    }
+
+    /// <summary>The keys in the footer.</summary>
+    private void DrawHints(FooterHints hints, AgentUsageView view)
+    {
+        hints.Add(AgentSessionsKeys.Tab, "period");
+        hints.Add(AgentsOverlayKeys.Arrows, "details");
+        if (view.Models is { Count: > 0 } && ClaudeProfiles(view).Count > 1) hints.Add(PerProfileKey, PerProfile ? "one list" : "per profile");
+        if (view.Automations is { Count: > 0 }) hints.Add(CardsKey, view.AutomationCards ? "list" : "cards");
+        hints.Add(SettingsKey, "profile settings");
+        hints.Add(AgentsOverlayKeys.Esc, "close");
+    }
+
+    /// <summary>By model's rows as they are listed now, and the note under them; none without models.</summary>
+    private (List<AgentModelRow> Rows, string? Note) RowsShown(AgentUsageView view)
+    {
+        if (view.Models is not { Count: > 0 }) return ([], null);
+        bool perProfile = PerProfile && ClaudeProfiles(view).Count > 1;
+        var rows = perProfile ? ProfileModelRows(view, Period, out int more) : ModelRows(view, Period, out more);
+        return (rows, ModelNote(rows.Count, more, Period));
     }
 
     /// <summary>Records where a part was drawn, and shades it when it is the one picked.</summary>
@@ -742,9 +861,10 @@ internal sealed class AgentUsageOverlay
 
     /// <summary>
     /// A row under By model, returning the y under it: an agent's name and total in bold; a model's swatch and name
-    /// indented under it, its share as a bar in its colour, and what it cost.
+    /// indented under it, its share as a bar in its colour, with the main profile's part as a line under it
+    /// (<paramref name="main"/> its colour), and what it cost.
     /// </summary>
-    private static float ModelRow(DrawList dl, Theme th, AgentModelRow row, RectF r, float v)
+    private static float ModelRow(DrawList dl, Theme th, AgentModelRow row, RectF r, uint main, float v)
     {
         float px = th.UiPx, small = px * 0.85f;
         float b = Widgets.Baseline(dl, px, r.Y, r.H);
@@ -755,10 +875,14 @@ internal sealed class AgentUsageOverlay
             return r.Bottom;
         }
         float indent = th.S(14), lw = r.W * 0.3f, costW = dl.Measure("~$9,999", small);
-        float sw = ModelSwatch.Draw(dl, th, row.Model, r.X + indent, r.Y + r.H / 2, v);
-        dl.Text(dl.Ellipsize(row.Name, px, lw - indent - sw - th.S(8)), r.X + indent + sw, b, px, Colors.Mix(th.PanelFg, th.Muted, 0.2f), v);
+        bool unknown = row.Model.Length == 0;
+        float sw = unknown ? 0 : ModelSwatch.Draw(dl, th, row.Model, r.X + indent, r.Y + r.H / 2, v);
+        dl.Text(dl.Ellipsize(row.Name, px, lw - indent - sw - th.S(8)), r.X + indent + sw, b, px, Colors.Mix(th.PanelFg, th.Muted, unknown ? 0.8f : 0.2f), v);
         float barH = MathF.Round(MathF.Max(th.S(4), px * 0.38f)), barW = MathF.Max(th.S(20), r.W - lw - costW - th.S(12));
-        ModelSwatch.Bar(dl, th, row.Model, new RectF(r.X + lw, MathF.Round(r.Y + (r.H - barH) / 2), barW, barH), row.Share, v);
+        var bar = new RectF(r.X + lw, MathF.Round(r.Y + (r.H - barH) / 2), barW, barH);
+        if (!unknown) ModelSwatch.Bar(dl, th, row.Model, bar, row.Share, v);
+        if (row.Main is > 0 and var share)
+            dl.Rect(new RectF(bar.X, bar.Bottom + th.S(2), MathF.Max(th.S(2), MathF.Round(barW * (float)Math.Min(1, share))), MathF.Max(1, th.S(2))), main, v);
         dl.Text(row.Cost, r.Right - dl.Measure(row.Cost, small), b, small, th.PanelFg, v);
         return r.Bottom;
     }
@@ -936,18 +1060,50 @@ internal sealed class AgentUsageOverlay
         }
     }
 
-    /// <summary>By model: its title (which period; a click on it picks the next), a row per agent and model, and the note under them.</summary>
-    private float DrawByModel(DrawList dl, Theme th, List<AgentModelRow> modelRows, string? modelNote, RectF line, float sectionH, float v)
+    /// <summary>
+    /// By model: its title (which period; a click on it picks the next) with whose part the lines under the bars are, a row
+    /// per agent and model, and the note under them.
+    /// </summary>
+    private float DrawByModel(DrawList dl, Theme th, AgentUsageView view, (List<AgentModelRow> Rows, string? Note) models, RectF line, float sectionH, float v)
     {
+        var (modelRows, modelNote) = models;
+        var profiles = ProfilesOf(view);
         float left = line.X, right = line.Right, y = line.Y;
         _periodTitle = new RectF(left, y, right - left, sectionH);
         y = Section(dl, th, PeriodTitle(Period), left, y, sectionH, v);
         const string tabHint = "tab";
         float hintPx = th.UiPx * 0.78f;
-        dl.Text(tabHint, right - dl.Measure(tabHint, hintPx), Widgets.Baseline(dl, hintPx, y - sectionH * 0.8f, sectionH), hintPx, th.Muted, v);
-        foreach (var row in modelRows) y = ModelRow(dl, th, row, new RectF(left, y, right - left, line.H), v);
+        float hintB = Widgets.Baseline(dl, hintPx, y - sectionH * 0.8f, sectionH), hintX = right - dl.Measure(tabHint, hintPx);
+        dl.Text(tabHint, hintX, hintB, hintPx, th.Muted, v);
+        uint main = th.Accent;
+        if (modelRows.Exists(r => r.Main is not null))
+        {
+            string? profile = ClaudeProfiles(view)[0];
+            main = ColorOf(th, view, profiles, profile);
+            string label = LabelOf(view, profile);
+            float labelX = hintX - th.S(18) - dl.Measure(label, hintPx);
+            dl.Text(label, labelX, hintB, hintPx, th.Muted, v);
+            dl.Rect(new RectF(labelX - th.S(22), MathF.Round(hintB - dl.MetricsFor(hintPx).Ascender * 0.35f), th.S(16), MathF.Max(1, th.S(2))), main, v);
+        }
+        for (int i = 0; i < modelRows.Count; i++)
+        {
+            var row = new RectF(left, y, right - left, line.H);
+            if (modelRows[i].Parts is not null) Hit(dl, th, row, new(AgentUsagePart.Model, i), v);
+            if (modelRows[i].OfProfile) row = ProfileMark(dl, th, view, profiles, modelRows[i], row, v);
+            y = ModelRow(dl, th, modelRows[i], row, main, v);
+        }
         if (modelNote is not null) y = Row(dl, th, "", modelNote, new RectF(left, y, right - left, line.H), v, dim: true);
         return y;
+    }
+
+    /// <summary>The dot before a profile's row under By model and its name after the agent's; returns what is left of the row for the rest.</summary>
+    private static RectF ProfileMark(DrawList dl, Theme th, AgentUsageView view, List<string?> profiles, AgentModelRow row, RectF r, float v)
+    {
+        float px = th.UiPx, dot = MathF.Round(px * 0.5f), indent = dot + th.S(8), b = Widgets.Baseline(dl, px, r.Y, r.H);
+        dl.RoundRect(new RectF(r.X, MathF.Round(b - dl.MetricsFor(px).Ascender / 2 - dot / 2 + th.S(1)), dot, dot), dot / 2, ColorOf(th, view, profiles, row.Profile), v);
+        float x = r.X + indent + dl.Measure(row.Name, px, FontStyle.Bold);
+        dl.Text(dl.Ellipsize(" · " + LabelOf(view, row.Profile), px, r.W * 0.4f), x, b, px, th.Muted, v);
+        return new RectF(r.X + indent, r.Y, r.W - indent, r.H);
     }
 
     /// <summary>Automations: the title with its note, and <paramref name="count"/> rows (or cards) of <paramref name="row"/>'s height.</summary>
@@ -974,6 +1130,21 @@ internal sealed class AgentUsageOverlay
     }
 
     /// <summary>
+    /// How high each part of a bar <paramref name="height"/> high is, in whole pixels that add up to it. A part of at least
+    /// 1% gets <paramref name="min"/>, when they all fit, so a small one can be seen; the largest gives that up.
+    /// </summary>
+    public static float[] PartHeights(IReadOnlyList<double> costs, float height, float min)
+    {
+        double total = costs.Sum();
+        if (total <= 0) return new float[costs.Count];
+        float least = height >= min * costs.Count ? min : 0;
+        var heights = costs.Select(c => MathF.Max(c >= total * 0.01 ? least : 0, MathF.Round(height * (float)(c / total)))).ToArray();
+        int largest = Array.IndexOf(heights, heights.Max());
+        heights[largest] = MathF.Max(0, heights[largest] + height - heights.Sum());
+        return heights;
+    }
+
+    /// <summary>
     /// One day's bar: in the accent colour, or with several <paramref name="profiles"/> stacked by profile from the bottom
     /// (the unattributed rest first, in the plain colour); the topmost part keeps the rounded top.
     /// </summary>
@@ -991,10 +1162,12 @@ internal sealed class AgentUsageOverlay
         if (rest > 0.005) parts.Add((rest, Colors.Mix(th.Muted, th.PanelBg, 0.2f)));
         parts.AddRange(split.Select(p => (p.Totals.CostUsd, ColorOf(th, view, profiles, p.Profile))));
         float bottom = r.Bottom;
-        for (int k = 0; k < parts.Count; k++)
+        var heights = PartHeights([.. parts.Select(p => p.Cost)], r.H, th.S(3));
+        int top = Array.FindLastIndex(heights, h => h > 0);
+        for (int k = 0; k <= top; k++)
         {
-            bool last = k == parts.Count - 1;
-            float ph = last ? bottom - r.Y : MathF.Round(r.H * (float)(parts[k].Cost / bar.Cost));
+            bool last = k == top;
+            float ph = heights[k];
             if (ph <= 0) continue;
             var seg = new RectF(r.X, bottom - ph, r.W, ph);
             if (last) dl.RoundRect(seg, MathF.Min(th.S(3), ph / 2), bar.Shade(th, parts[k].Color), bar.Alpha);

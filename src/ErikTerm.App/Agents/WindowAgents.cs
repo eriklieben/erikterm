@@ -1040,20 +1040,32 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         };
     }
 
-    /// <summary>Each agent's models recorded this month: what each cost today, in the last 7 days and this month.</summary>
+    /// <summary>
+    /// Each agent's models recorded this month or in the last 7 days: what each cost today, in the last 7 days and this
+    /// month, and each profile's part of it.
+    /// </summary>
     private static List<AgentModelLine> ModelLines(AgentCostLedger ledger, DateOnly today)
     {
         var day = ledger.ModelsBetween(today, today);
         var week = ledger.ModelsBetween(today.AddDays(-6), today);
-        var month = ledger.ModelsBetween(new DateOnly(today.Year, today.Month, 1), today);
+        var monthStart = new DateOnly(today.Year, today.Month, 1);
+        var month = ledger.ModelsBetween(monthStart, today);
+        var dayParts = ledger.ModelsByProfile(today, today);
+        var weekParts = ledger.ModelsByProfile(today.AddDays(-6), today);
+        var monthParts = ledger.ModelsByProfile(monthStart, today);
+        var profiles = weekParts.Keys.Union(monthParts.Keys, StringComparer.Ordinal).ToList();
         var lines = new List<AgentModelLine>(month.Count);
-        foreach (var (key, cost) in month)
+        foreach (string key in month.Keys.Union(week.Keys, StringComparer.Ordinal)) // the week can start in last month
             if (AgentCostLedger.SplitKey(key) is var (agent, model))
-                lines.Add(new AgentModelLine(agent, model, day.GetValueOrDefault(key), week.GetValueOrDefault(key), cost)
+                lines.Add(new AgentModelLine(agent, model, day.GetValueOrDefault(key), week.GetValueOrDefault(key), month.GetValueOrDefault(key))
                 {
                     Name = ledger.ModelName(key) ?? ModelCosts.Name(model),
+                    Parts = [.. profiles.Select(p => new AgentModelPart(p.Length == 0 ? null : p, Part(dayParts, p, key), Part(weekParts, p, key), Part(monthParts, p, key)))],
                 });
         return lines;
+
+        static double Part(Dictionary<string, Dictionary<string, double>> parts, string profile, string key) =>
+            parts.TryGetValue(profile, out var models) ? models.GetValueOrDefault(key) : 0;
     }
 
     /// <summary>
@@ -1128,6 +1140,11 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             window.Redraw();
         }
         else if (key == 's' && (mod & AnyModifier) == 0) OpenProfileSettings(now);
+        else if (key == 'p' && (mod & AnyModifier) == 0)
+        {
+            _usage.TogglePerProfile();
+            window.Redraw();
+        }
         else if (key == 'c' && (mod & AnyModifier) == 0 && process.Usage is var book)
         {
             // Automations as cards or as a list, kept in preferences.json.
