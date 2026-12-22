@@ -60,6 +60,8 @@ internal sealed class AgentCostShare
     [JsonPropertyName("sessions"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int Sessions { get; set; }
     [JsonPropertyName("cost_usd")] public double CostUsd { get; set; }
     [JsonPropertyName("api_duration_ms"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public long ApiDurationMs { get; set; }
+    /// <summary>What the profile spent per model, for a day read from the agents' files (Agents/UsageIndex.cs); null: not known. Never saved.</summary>
+    [JsonIgnore] public Dictionary<string, double>? Models { get; set; }
 }
 
 /// <summary>A session's running totals as last reported, so the next report adds only what is new.</summary>
@@ -451,6 +453,20 @@ internal sealed class AgentCostLedger
         return sum;
     }
 
+    /// <summary>
+    /// The cost per profile ("" the default one) and model (<see cref="ModelKey"/>) from <paramref name="first"/> to
+    /// <paramref name="last"/>, both included, as far as the days know it.
+    /// </summary>
+    public Dictionary<string, Dictionary<string, double>> ModelsByProfile(DateOnly first, DateOnly last)
+    {
+        string from = DayKey(first), to = DayKey(last);
+        var shares = _days.Values.Where(d => d.Profiles is not null && string.CompareOrdinal(d.Day, from) >= 0 && string.CompareOrdinal(d.Day, to) <= 0)
+            .SelectMany(d => d.Profiles!).Where(p => p.Value.Models is not null);
+        return shares.GroupBy(p => p.Key, StringComparer.Ordinal).ToDictionary(g => g.Key,
+            g => g.SelectMany(p => p.Value.Models!).GroupBy(m => m.Key, StringComparer.Ordinal).ToDictionary(m => m.Key, m => m.Sum(x => x.Value), StringComparer.Ordinal),
+            StringComparer.Ordinal);
+    }
+
     /// <summary>The days from <paramref name="first"/> to <paramref name="last"/>, both included, summed.</summary>
     public AgentCostTotals Between(DateOnly first, DateOnly last)
     {
@@ -642,8 +658,7 @@ internal sealed class AgentCostLedger
     /// Puts <paramref name="rebuilt"/> in place of every day from <paramref name="first"/> to <paramref name="last"/>, both
     /// included (a day not in it is gone), and remembers <paramref name="names"/> of models it doesn't know yet. Sessions
     /// stay as they are: they hold the running totals new reports are measured against. Days outside the range stay too.
-    /// The files don't say which profile or automation spent what, so a rebuilt day keeps the split the status line
-    /// recorded for it.
+    /// What the files don't say (which automation or Copilot account spent what) stays as the status line recorded it.
     /// </summary>
     public void ReplaceDays(DateOnly first, DateOnly last, IEnumerable<AgentCostDay> rebuilt, IReadOnlyDictionary<string, string> names)
     {
@@ -666,16 +681,29 @@ internal sealed class AgentCostLedger
         Dirty = true;
     }
 
-    /// <summary>What a rebuilt day can't know from the files: the profiles' and automations' parts the status line recorded.</summary>
+    /// <summary>
+    /// What a rebuilt day can't know from the files: the automations' and Copilot accounts' parts the status line recorded,
+    /// and the Claude Code profiles' when no file said which profile it was.
+    /// </summary>
     private static void KeepSplit(AgentCostDay rebuilt, AgentCostDay old)
     {
-        rebuilt.Profiles ??= old.Profiles;
+        if (rebuilt.Profiles is null) rebuilt.Profiles = old.Profiles;
+        else
+            foreach (var (profile, share) in (old.Profiles ?? []).Where(p => ErikTerm.Ui.AgentStatus.AgentProfile.IsCopilot(p.Key)))
+                rebuilt.Profiles.TryAdd(profile, share);
         rebuilt.Automations ??= old.Automations;
     }
 
-    private static Dictionary<string, AgentCostShare>? CopyShares(Dictionary<string, AgentCostShare>? shares) =>
-        shares?.ToDictionary(p => p.Key, p => new AgentCostShare { CostUsd = p.Value.CostUsd, ApiDurationMs = p.Value.ApiDurationMs, Sessions = p.Value.Sessions },
-            StringComparer.Ordinal);
+    /// <summary>The shares, copied so a change to one doesn't reach the other.</summary>
+    public static Dictionary<string, AgentCostShare>? CopyShares(Dictionary<string, AgentCostShare>? shares) =>
+        shares?.ToDictionary(p => p.Key, p => new AgentCostShare
+        {
+            CostUsd = p.Value.CostUsd, ApiDurationMs = p.Value.ApiDurationMs, Sessions = p.Value.Sessions,
+            Models = p.Value.Models is { } models ? new Dictionary<string, double>(models, StringComparer.Ordinal) : null,
+        }, StringComparer.Ordinal);
+
+    /// <summary>The status line said that day which profile each session was of, so a session without one was the default's.</summary>
+    public bool KnowsProfiles(string day) => _days.TryGetValue(day, out var d) && d.Profiles is not null;
 
     /// <summary>
     /// A copy of the ledger's days and names (no sessions) with <see cref="ReplaceDays"/> done: what the Agent Usage panel

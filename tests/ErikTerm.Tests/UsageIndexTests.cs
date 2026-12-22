@@ -276,6 +276,35 @@ public class UsageIndexTests
     }
 
     [Test]
+    public async Task Each_day_and_model_is_split_by_the_profile_whose_folder_has_the_file()
+    {
+        // Arrange: a second profile's session spent 7; one of its sessions has a file without a cost yet.
+        var m = ArrangeMachine(FirstDay());
+        string work = Path.Combine(m.Dir, "claude-work"), project = Path.Combine(work, "projects", "-work");
+        const string running = "33333333-3333-3333-3333-333333333333";
+        Directory.CreateDirectory(project);
+        await File.WriteAllLinesAsync(Path.Combine(project, Fork + ".jsonl"), [Message("2026-12-13T11:00:00Z"), CostState(Fork, 7)]);
+        await File.WriteAllLinesAsync(Path.Combine(project, running + ".jsonl"), [Message("2026-12-13T11:00:00Z")]);
+        m = m with { Paths = m.Paths with { ClaudeHomes = [.. m.Paths.ClaudeHomes, work] } };
+        var book = ArrangeBook(m, out var service);
+        var day = new DateOnly(2026, 12, 13);
+        book.Ledger.Record(running, new AgentCostReport(2, 0, 0), day, 1, 1); // from before profiles were kept
+        book.Ledger.Record("copilot", new AgentCostReport(1, 0, 0), day, 1, 1, ":copilot:octo-cat");
+
+        // Act
+        service.Refresh(Today, Since);
+        var shown = book.Shown(Today);
+
+        // Assert
+        var split = shown.ByProfile(day, day).ToDictionary(p => p.Profile ?? "", p => p.Totals.CostUsd);
+        await Assert.That(split[m.Paths.ClaudeHomes[0]]).IsEqualTo(5.0);
+        await Assert.That(split[work]).IsEqualTo(9.0);
+        await Assert.That(split[":copilot:octo-cat"]).IsEqualTo(1.0);
+        await Assert.That(shown.Day(day).CostUsd).IsEqualTo(15.0);
+        await Assert.That(shown.ModelsByProfile(day, day)[work]["claude-code/claude-opus-5-5"]).IsEqualTo(7.0);
+    }
+
+    [Test]
     public async Task A_session_the_files_have_no_cost_for_keeps_the_models_the_ledger_recorded()
     {
         // Arrange: 100, of which 60 was split over its models.

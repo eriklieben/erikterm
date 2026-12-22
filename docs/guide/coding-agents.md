@@ -188,7 +188,7 @@ Claude Code and GitHub Copilot CLI don't need it for that: erikterm finds their 
   [Usage per model](#usage-per-model).
 - **Running agents**: each one's model, session cost and context use.
 
-Point at a usage window, a cost line, a day bar or an agent, or pick one with the arrow keys, to see its
+Point at a usage window, a cost line, a day bar, a model (with several profiles) or an agent, or pick one with the arrow keys, to see its
 amounts: a window's exact reset time, a day's sessions and working time, an agent's context in tokens. A click
 outside the panel closes it, as do Esc and Enter.
 
@@ -196,9 +196,12 @@ outside the panel closes it, as do Esc and Enter.
 and `~/.claude-work`), erikterm tells them apart on its own: the status line command inherits the variable. Each
 profile gets a colour (the scheme's accent for the default one) and is named after its folder (*claude*,
 *claude-work*). Its usage windows are listed under its name, its share of each day is stacked in its colour, its
-agents get a dot, and the details of a cost line or a day say what each profile spent. Each profile's
-`settings.json` needs the `erikterm cli statusline` status line. Spending from before erikterm kept profiles shows as
-*not by profile*. With one profile the panel names none.
+agents get a dot, and the details of a cost line or a day say what each profile spent. *By model* stays one list: the
+thin line under a model's bar is the main profile's part (the default one), and pointing at the model says what each
+spent. `p` lists the models per profile instead, and back. Each profile's `settings.json` needs the
+`erikterm cli statusline` status line. Which profile spent what also comes from the folder a transcript is in
+([Totals from the agents' own files](#totals-from-the-agents-own-files)), so days from before erikterm kept profiles
+have it too; what neither says shows as *not by profile*. With one profile the panel names none.
 
 **More than one Copilot CLI account.** Copilot bills the GitHub account, so its spending is kept per account: *copilot ·
 octo-cat*. erikterm reads the account Copilot is signed in to from `config.json` in its folder (`COPILOT_HOME`, else

@@ -403,6 +403,80 @@ public class AgentProfileUsageTests
         return new AgentUsageView([], default, default, daily, Day, limits, Now, Profiles: profiles);
     }
 
+    /// <summary>12 on Opus (9 the default profile's), 3 on Haiku (the work one's) and 1 of the work one's without a model.</summary>
+    private static AgentUsageView ModelsOfTwoProfiles() => TwoProfiles() with
+    {
+        MonthTotals = new AgentCostTotals(16, 0, 0, 2), MonthDays = new double[20],
+        Profiles = new AgentUsageProfiles([], [], [], [new(null, new(9, 0, 0, 0)), new(Work, new(7, 0, 0, 0))], []),
+        Models =
+        [
+            new AgentModelLine(AgentSessionFiles.ClaudeAgent, "claude-opus-5-5", 0, 0, 12) { Parts = [new(Work, 0, 0, 3), new(null, 0, 0, 9)] },
+            new AgentModelLine(AgentSessionFiles.ClaudeAgent, "claude-haiku-5-5", 0, 0, 3) { Parts = [new(null, 0, 0, 0), new(Work, 0, 0, 3)] },
+        ],
+    };
+
+    [Test]
+    public async Task A_model_of_two_profiles_is_one_row_with_the_main_ones_part_marked()
+    {
+        // Act
+        var view = ModelsOfTwoProfiles();
+        var rows = AgentUsageOverlay.ModelRows(view, ModelPeriod.Month, out _);
+        var tip = AgentUsageOverlay.Tip(view, new AgentUsageItem(AgentUsagePart.Model, 1), ModelPeriod.Month)!;
+
+        // Assert
+        await Assert.That(rows.Select(r => (r.Name, r.Share, r.Main))).IsEquivalentTo(
+            new (string, double, double?)[] { ("Claude Code", 15 / 16.0, null), ("Opus 5.5", 0.75, 9 / 16.0), ("Haiku 5.5", 3 / 16.0, 0), ("Unknown model", 1 / 16.0, null) },
+            TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(tip.Title).IsEqualTo("Opus 5.5");
+        await Assert.That(tip.Lines.Select(l => l.Text)).IsEquivalentTo(["~$12", "claude  ~$9.00", "claude-work  ~$3.00"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task Listed_per_profile_the_rows_add_up_to_the_cost_too()
+    {
+        // Act
+        var rows = AgentUsageOverlay.ProfileModelRows(ModelsOfTwoProfiles(), ModelPeriod.Month, out int more);
+
+        // Assert
+        await Assert.That(rows.Select(r => (r.Name, r.Cost, r.OfProfile ? r.Profile ?? "default" : null))).IsEquivalentTo(
+            new (string, string, string?)[]
+            {
+                ("Claude Code", "$9.00", "default"), ("Opus 5.5", "~$9.00", null),
+                ("Claude Code", "$7.00", Work), ("Haiku 5.5", "~$3.00", null), ("Opus 5.5", "~$3.00", null), ("Unknown model", "$1.00", null),
+            }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(more).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Every_bar_of_the_month_can_be_picked_and_so_can_a_model_with_a_split()
+    {
+        // Arrange: 20 days of the month, 7 in the week
+        var view = ModelsOfTwoProfiles();
+        var rows = AgentUsageOverlay.ModelRows(view, ModelPeriod.Month, out _);
+
+        // Act
+        var month = AgentUsageOverlay.Items(view, 3, 0, period: ModelPeriod.Month, models: rows);
+        var week = AgentUsageOverlay.Items(view, 3, 0, period: ModelPeriod.Week);
+
+        // Assert
+        await Assert.That(month.Count(i => i.Part == AgentUsagePart.Day)).IsEqualTo(20);
+        await Assert.That(week.Count(i => i.Part == AgentUsagePart.Day)).IsEqualTo(7);
+        await Assert.That(month.Where(i => i.Part == AgentUsagePart.Model).Select(i => i.Index)).IsEquivalentTo([1, 2]);
+    }
+
+    [Test]
+    [Arguments(60f, 58f, 2f, 98.0, 2.0)]
+    [Arguments(60f, 60f, 0f, 1000.0, 0.01)]
+    [Arguments(3f, 3f, 0f, 98.0, 2.0)]
+    public async Task A_small_profiles_part_of_a_bar_stays_visible(float height, float first, float second, double a, double b)
+    {
+        // Act: 2 at least, for a part of 1% or more, in a bar that has room for it
+        var heights = AgentUsageOverlay.PartHeights([a, b], height, 2);
+
+        // Assert
+        await Assert.That(heights).IsEquivalentTo(new[] { first, second }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
     [Test]
     public async Task A_day_rebuilt_from_the_session_files_keeps_its_split_by_profile()
     {
