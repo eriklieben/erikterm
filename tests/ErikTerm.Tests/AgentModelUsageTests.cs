@@ -153,7 +153,7 @@ public class AgentModelUsageTests : IDisposable
         Write($"claude/projects/-home-me-repo/{Session}/subagents/agent-a1.jsonl",
             Assistant("msg_2", "claude-haiku-5-5", 10, 5), Assistant("msg_1", "claude-opus-5-5", 10, 5)); // the same response seen twice
         Write("claude/projects/-home-me-other/other.jsonl", Assistant("msg_x", "claude-opus-5-5", 999, 999));
-        var catalog = new AgentModelUsageCatalog(Path.Combine(_dir.FullName, "claude"), Path.Combine(_dir.FullName, "copilot"));
+        var catalog = new AgentModelUsageCatalog([Path.Combine(_dir.FullName, "claude")], [Path.Combine(_dir.FullName, "copilot")]);
 
         // Act
         var usage = await catalog.ReadAsync(AgentSessionFiles.ClaudeAgent, Session);
@@ -163,13 +163,28 @@ public class AgentModelUsageTests : IDisposable
     }
 
     [Test]
+    public async Task A_session_of_another_profile_is_found_in_that_profiles_folder()
+    {
+        // Arrange
+        Write("claude/projects/-home-me-other/other.jsonl", Assistant("msg_x", "claude-opus-5-5", 999, 999));
+        Write($"claude-work/projects/-home-me-repo/{Session}.jsonl", Assistant("msg_1", "claude-haiku-5-5", 10, 5));
+        var catalog = new AgentModelUsageCatalog([Path.Combine(_dir.FullName, "claude"), Path.Combine(_dir.FullName, "claude-work")], [Path.Combine(_dir.FullName, "copilot")]);
+
+        // Act
+        var usage = await catalog.ReadAsync(AgentSessionFiles.ClaudeAgent, Session);
+
+        // Assert
+        await Assert.That(usage!.Models.Select(m => m.Model)).IsEquivalentTo(["claude-haiku-5-5"]);
+    }
+
+    [Test]
     public async Task Subagents_use_per_model_is_kept_apart_from_the_main_transcript()
     {
         // Arrange
         Write($"claude/projects/-home-me-repo/{Session}.jsonl", Assistant("msg_1", "claude-opus-5-5", 10, 5), Assistant("msg_2", "claude-opus-5-5", 10, 5));
         Write($"claude/projects/-home-me-repo/{Session}/subagents/agent-a.jsonl", Assistant("msg_3", "claude-haiku-5-5", 100, 1), Assistant("msg_4", "claude-opus-5-5", 1, 1));
         Write($"claude/projects/-home-me-repo/{Session}/subagents/agent-b.jsonl", Assistant("msg_5", "claude-haiku-5-5", 200, 2));
-        var catalog = new AgentModelUsageCatalog(Path.Combine(_dir.FullName, "claude"), Path.Combine(_dir.FullName, "copilot"));
+        var catalog = new AgentModelUsageCatalog([Path.Combine(_dir.FullName, "claude")], [Path.Combine(_dir.FullName, "copilot")]);
 
         // Act
         var usage = catalog.Read(AgentSessionFiles.ClaudeAgent, Session)!;
@@ -203,7 +218,7 @@ public class AgentModelUsageTests : IDisposable
     public async Task An_unknown_session_or_agent_reads_as_nothing()
     {
         // Arrange
-        var catalog = new AgentModelUsageCatalog(Path.Combine(_dir.FullName, "claude"), Path.Combine(_dir.FullName, "copilot"));
+        var catalog = new AgentModelUsageCatalog([Path.Combine(_dir.FullName, "claude")], [Path.Combine(_dir.FullName, "copilot")]);
 
         // Act
         var missing = catalog.Read(AgentSessionFiles.ClaudeAgent, Session);
@@ -227,7 +242,7 @@ public class AgentModelUsageTests : IDisposable
             UsageRecord("mai-code-2-flash", "MAI Code 2 Flash", 8_628_000, 1.0),
             Fusion("gpt-5.4"),
             UsageRecord("gpt-5.4", "GPT-5.4", 2_000_000_000, 0.33));
-        var catalog = new AgentModelUsageCatalog(Path.Combine(_dir.FullName, "claude"), Path.Combine(_dir.FullName, "copilot"));
+        var catalog = new AgentModelUsageCatalog([Path.Combine(_dir.FullName, "claude")], [Path.Combine(_dir.FullName, "copilot")]);
 
         // Act
         var usage = catalog.Read(AgentSessionFiles.CopilotAgent, Session)!;
@@ -610,6 +625,25 @@ public class AgentModelUsageTests : IDisposable
         // Assert
         await Assert.That(more).IsEqualTo(0);
         await Assert.That(rows.Select(Text)).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task What_no_model_is_known_for_has_its_own_row_so_the_rows_add_up_to_the_cost()
+    {
+        // Arrange: 20 this month of which 5 without a model; today all of it has one
+        var view = ByModel(new AgentModelLine(Claude, "claude-opus-5-5", 2, 15, 15)) with
+        {
+            TodayTotals = new AgentCostTotals(2, 0, 0, 1), WeekTotals = new AgentCostTotals(15, 0, 0, 1), MonthTotals = new AgentCostTotals(20, 0, 0, 2),
+        };
+
+        // Act
+        var month = AgentUsageOverlay.ModelRows(view, ModelPeriod.Month, out _);
+        var today = AgentUsageOverlay.ModelRows(view, ModelPeriod.Today, out _);
+
+        // Assert
+        await Assert.That(month.Select(Text)).IsEquivalentTo(["# Claude Code:$15:0.75", "Opus 5.5:~$15:0.75", "# Unknown model:$5.00:0.25"],
+            TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(today.Select(r => r.Name)).DoesNotContain(AgentUsageOverlay.UnknownModel);
     }
 
     [Test]

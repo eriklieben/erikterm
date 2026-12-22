@@ -1031,7 +1031,13 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         return new AgentUsageView(agents, ledger.Day(today), ledger.LastDays(today, 7), days, today,
             limits, at, ledger.MonthToDate(today), ledger.LastMonth(today),
             ModelLines(ledger, today), Ending(today.Day), profiles, looks,
-            automations, automationDays, book.Profiles.AutomationCards) { Updating = book.Updating };
+            automations, automationDays, book.Profiles.AutomationCards)
+        {
+            Updating = book.Updating,
+            WeekSessions = ledger.SessionsBetween(today.AddDays(-6), today),
+            MonthSessions = ledger.SessionsBetween(monthStart, today),
+            LastMonthSessions = ledger.SessionsBetween(monthStart.AddMonths(-1), monthStart.AddDays(-1)),
+        };
     }
 
     /// <summary>Each agent's models recorded this month: what each cost today, in the last 7 days and this month.</summary>

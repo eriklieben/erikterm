@@ -477,7 +477,7 @@ internal sealed class ModelUsageReader(string agent)
 /// <see cref="MaxSessions"/> readers are kept, the least recently used dropped first (their sessions are read anew when
 /// asked about again).
 /// </summary>
-internal sealed class AgentModelUsageCatalog(string claudeHome, string copilotHome)
+internal sealed class AgentModelUsageCatalog(IReadOnlyList<string> claudeHomes, IReadOnlyList<string> copilotHomes)
 {
     public const int MaxSessions = 48;
 
@@ -487,7 +487,7 @@ internal sealed class AgentModelUsageCatalog(string claudeHome, string copilotHo
     private static AgentModelUsageCatalog? s_process;
 
     /// <summary>The catalog of this machine's agents' folders (main thread).</summary>
-    public static AgentModelUsageCatalog Process => s_process ??= new AgentModelUsageCatalog(AgentSessionFiles.ClaudeHome(), AgentSessionFiles.CopilotHome());
+    public static AgentModelUsageCatalog Process => s_process ??= new AgentModelUsageCatalog(AgentSessionFiles.ClaudeHomes(), AgentSessionFiles.CopilotHomes());
 
     private readonly Lock _gate = new();
     private readonly Dictionary<string, (ModelUsageReader Reader, string? Main, long Used)> _readers = new(StringComparer.Ordinal);
@@ -551,14 +551,15 @@ internal sealed class AgentModelUsageCatalog(string claudeHome, string copilotHo
     /// <summary>
     /// The session's own file: Copilot CLI's <c>session-state/&lt;id&gt;/events.jsonl</c>, or Claude Code's transcript
     /// <c>projects/&lt;folder&gt;/&lt;id&gt;.jsonl</c> (the folder is the session's directory with every other character
-    /// as '-', so it is looked for rather than worked out). Null when there is none.
+    /// as '-', so it is looked for rather than worked out), in whichever profile's folder has it. Null when there is none.
     /// </summary>
     private string? MainFile(string agent, string sessionId)
     {
-        if (agent == AgentSessionFiles.CopilotAgent) return Path.Combine(copilotHome, "session-state", sessionId, "events.jsonl");
-        var projects = new DirectoryInfo(Path.Combine(claudeHome, "projects"));
-        if (!projects.Exists) return null;
-        return projects.EnumerateDirectories().Select(d => Path.Combine(d.FullName, sessionId + ".jsonl")).FirstOrDefault(File.Exists);
+        if (agent == AgentSessionFiles.CopilotAgent)
+            return copilotHomes.Select(home => Path.Combine(home, "session-state", sessionId, "events.jsonl")).FirstOrDefault(File.Exists);
+        return claudeHomes.Select(home => new DirectoryInfo(Path.Combine(home, "projects"))).Where(projects => projects.Exists)
+            .SelectMany(projects => projects.EnumerateDirectories())
+            .Select(d => Path.Combine(d.FullName, sessionId + ".jsonl")).FirstOrDefault(File.Exists);
     }
 
     /// <summary>The files to read: Copilot CLI's events (from its folder, also when given its workspace.yaml); Claude Code's transcript and its subagents'.</summary>

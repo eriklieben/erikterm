@@ -173,15 +173,18 @@ Claude Code and GitHub Copilot CLI don't need it for that: erikterm finds their 
 - **Usage limits**: your 5-hour and 7-day windows (and a gateway's spend limit) as bars, with when each resets.
   Claude Code reports them only on Pro and Max plans, after the first answer of a session; until then the panel says so.
 - **Cost**: what agents spent today, in the last 7 days and this month (the calendar month so far, in local time), with
-  how long they worked (time waiting for the model) and a bar per day of this month, with what was spent above each
-  where it fits. `Tab` switches the bars and *By model* to today or the last 7 days (the last seven days' bars) and
-  back. Once anything was spent last month, a dim
+  how long they worked (time waiting for the model), how many sessions spent something (one that ran on several days
+  counts once; left out while erikterm only has a number per day) and a bar per day of this month, with what was spent
+  above each, shortened (*$1.2k*) when the bars are too narrow for it in full. `Tab` switches the bars and *By model* to
+  today or the last 7 days (the last seven days' bars) and back. Once anything was spent last month, a dim
   *Last month* line shows that month's total.
 - **By model**: once a model was recorded this month, what each agent's models cost this month, today or the last 7
   days (`Tab` or a click on the section's title picks the next; the title says which: *By model · this month*). Each
   agent that spent anything then has a bold line with its total (*Claude Code · $12*, *Copilot CLI · ~$0.40*), and under
-  it a line per model: its colour swatch, its name, a bar for its share of what all agents' models cost, and what it
-  cost (*~$1.20*), the most expensive first. A Claude model that Copilot CLI ran is listed under Copilot CLI. See
+  it a line per model: its colour swatch, its name, a bar for its share of what was spent, and what it
+  cost (*~$1.20*), the most expensive first. A Claude model that Copilot CLI ran is listed under Copilot CLI.
+  What was spent in sessions whose models erikterm doesn't know is on a last line, *Unknown model*, so the section adds
+  up to the period's cost. See
   [Usage per model](#usage-per-model).
 - **Running agents**: each one's model, session cost and context use.
 
@@ -253,10 +256,12 @@ the agents keep and shows what they say for every day they hold everything for.
   total isn't counted again, and a total that fell to near zero started again, as in the totals above.
 - **Copilot CLI**: each model call in `~/.copilot/session-state/*/events.jsonl` has its AI credits, counted as the status
   line does (a credit is a cent) on the day of the call; its time is the model calls' time.
+- Every profile's folder is read: `~/.claude-*` and `~/.copilot-*` next to the default ones.
 - So an agent you ran in another terminal counts too, and so does a day erikterm wasn't running.
 - A day older than the oldest file is left as it is: the agent may have cleaned up what it came from (Claude Code
   keeps transcripts for 30 days unless told otherwise). What was read from a file stays even when the file is gone. A
-  session erikterm saved a total for that has no file keeps that total on the day it was last seen.
+  session erikterm saved a total for whose file is gone, or has no cost in it yet, keeps that total and its models on the
+  day it was last seen.
 
 The first time, reading a month of transcripts takes a few seconds (gigabytes of them): the panel shows the saved
 numbers with a blue *updating…* next to Cost, then switches to the files' when they are read. What was read is kept in

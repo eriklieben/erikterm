@@ -29,7 +29,7 @@ internal static class UsageRebuildCli
         var snapshot = new UsageIndexService(paths, zone).Refresh(today, first);
         if (snapshot.CoveredFrom is null)
         {
-            stdout.WriteLine($"No Claude Code transcripts in {paths.ClaudeHome} or Copilot CLI logs in {paths.CopilotHome}: nothing to rebuild from.");
+            stdout.WriteLine($"No Claude Code transcripts in {string.Join(", ", paths.ClaudeHomes)} or Copilot CLI logs in {string.Join(", ", paths.CopilotHomes)}: nothing to rebuild from.");
             return CliExit.Failed;
         }
         var (from, rebuilt) = snapshot.Rebuilt(ledger, first, today);

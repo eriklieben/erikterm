@@ -33,6 +33,8 @@ internal sealed class AgentCostDay
     [JsonPropertyName("api_duration_ms")] public long ApiDurationMs { get; set; }
     /// <summary>Sessions that spent something that day.</summary>
     [JsonPropertyName("sessions")] public int Sessions { get; set; }
+    /// <summary>Which sessions those were, for a day read from the agents' files (Agents/UsageIndex.cs); null: not known. Never saved.</summary>
+    [JsonIgnore] public HashSet<string>? SessionIds { get; set; }
     /// <summary>
     /// The day's cost per agent and model, keyed "copilot-cli/claude-sonnet-5-5" (<see cref="AgentCostLedger.ModelKey"/>:
     /// GitHub Copilot CLI runs Claude models too), estimates, see <see cref="AgentCostLedger.RecordModels"/>; null, and left
@@ -460,6 +462,18 @@ internal sealed class AgentCostLedger
     }
 
     /// <summary>
+    /// How many sessions spent something from <paramref name="first"/> to <paramref name="last"/>, both included, one that
+    /// did on several days once; null when a day only has its number of sessions, not which they were.
+    /// </summary>
+    public int? SessionsBetween(DateOnly first, DateOnly last)
+    {
+        string from = DayKey(first), to = DayKey(last);
+        var days = _days.Values.Where(d => d.Sessions > 0 && string.CompareOrdinal(d.Day, from) >= 0 && string.CompareOrdinal(d.Day, to) <= 0)
+            .Select(d => d.SessionIds).ToList();
+        return days.Contains(null) ? null : days.SelectMany(ids => ids!).Distinct(StringComparer.Ordinal).Count();
+    }
+
+    /// <summary>
     /// The days from <paramref name="first"/> to <paramref name="last"/> per profile, the default one first; days recorded
     /// before profiles were kept are in none of them (the difference from <see cref="Between"/>).
     /// </summary>
@@ -675,7 +689,7 @@ internal sealed class AgentCostLedger
             {
                 Day = d.Day, CostUsd = d.CostUsd, DurationMs = d.DurationMs, ApiDurationMs = d.ApiDurationMs, Sessions = d.Sessions,
                 Models = d.Models?.ToDictionary(m => m.Key, m => new AgentCostModel { CostUsd = m.Value.CostUsd }, StringComparer.Ordinal),
-                Profiles = CopyShares(d.Profiles), Automations = CopyShares(d.Automations),
+                Profiles = CopyShares(d.Profiles), Automations = CopyShares(d.Automations), SessionIds = d.SessionIds,
             };
         foreach (var (key, name) in _names) copy._names[key] = name;
         copy.ReplaceDays(first, last, rebuilt, names);

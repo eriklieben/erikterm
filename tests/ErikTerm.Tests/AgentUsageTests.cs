@@ -465,6 +465,35 @@ public class AgentUsageTests
         await Assert.That(busyLines[3]).IsEqualTo(new AgentCostLine("Last month", "$1,234", Dim: true));
     }
 
+    [Test]
+    public async Task The_cost_lines_say_how_many_sessions_once_they_are_counted_over_the_days()
+    {
+        // Arrange: 9 is the days' numbers added up
+        var some = new AgentCostTotals(9.5, 0, 0, 9);
+        var view = View(month: some, lastMonth: some) with { WeekTotals = some, WeekSessions = 1, MonthSessions = 4 };
+
+        // Act
+        var lines = AgentUsageOverlay.CostLines(view);
+
+        // Assert
+        await Assert.That(lines.Skip(1).Select(l => l.Value)).IsEquivalentTo(["$9.50 · 1 session", "$9.50 · 4 sessions", "$9.50"],
+            TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    [Arguments(60f, 1f, "$1,163", "$294", "$0.42")]
+    [Arguments(45f, 0.9f, "$1.2k", "$294", "<$1")]
+    [Arguments(36f, 0.9f, "1.2k", "294", "<1")]
+    [Arguments(25f, 0.8f, null, "294", "<1")]
+    public async Task Every_bar_gets_an_amount_that_fits_it(float room, float scale, string? big, string? middle, string? small)
+    {
+        // Act: every character is 10 wide, in whole pixels; nothing was spent on the last day
+        var (texts, size) = AgentUsageOverlay.DayAmounts([1163.4, 294.1, 0.42, 0], (t, scale) => t.Length * MathF.Ceiling(10 * scale), room);
+
+        // Assert
+        await Assert.That(texts).IsEquivalentTo(new[] { big, middle, small, null }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(size).IsEqualTo(scale).Within(1e-4f);
+    }
 
     private static AgentUsageView View(AgentCostTotals month, AgentCostTotals lastMonth) =>
         new([], default, default, new double[7], Day2, [], new DateTimeOffset(2026, 12, 5, 10, 0, 0, TimeSpan.Zero), month, lastMonth);
