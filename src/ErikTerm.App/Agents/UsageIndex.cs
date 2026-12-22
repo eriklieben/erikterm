@@ -54,10 +54,10 @@ internal sealed class UsageIndexFile
 [JsonSerializable(typeof(UsageIndexFile))]
 internal sealed partial class UsageIndexJsonContext : JsonSerializerContext;
 
-/// <summary>Where the agents keep their files, and where erikterm keeps what it read from them.</summary>
-internal sealed record UsagePaths(string Ledger, string Index, string ClaudeHome, string CopilotHome)
+/// <summary>Where the agents keep their files (a folder per profile), and where erikterm keeps what it read from them.</summary>
+internal sealed record UsagePaths(string Ledger, string Index, IReadOnlyList<string> ClaudeHomes, IReadOnlyList<string> CopilotHomes)
 {
-    public static UsagePaths ThisMachine() => new(AgentCostLedger.DefaultPath(), UsageIndex.DefaultPath(), AgentSessionFiles.ClaudeHome(), AgentSessionFiles.CopilotHome());
+    public static UsagePaths ThisMachine() => new(AgentCostLedger.DefaultPath(), UsageIndex.DefaultPath(), AgentSessionFiles.ClaudeHomes(), AgentSessionFiles.CopilotHomes());
 }
 
 /// <summary>What the index holds, as of one read: nothing in it changes, so it can be used from any thread.</summary>
@@ -67,7 +67,8 @@ internal sealed record UsageSnapshot(IReadOnlyList<AgentCostDay> Days, IReadOnly
 {
     /// <summary>
     /// The days from <paramref name="first"/> (or <see cref="CoveredFrom"/>, if later) to <paramref name="last"/> as the files
-    /// say, plus what the ledger counted for a session that has no file left (its last total, on the day it was last seen).
+    /// say, plus what the ledger counted for a session the files have no cost for: its file is gone, or doesn't say yet (its
+    /// last total, split over the models recorded for it, on the day it was last seen).
     /// </summary>
     public (DateOnly From, List<AgentCostDay> Days) Rebuilt(AgentCostLedger ledger, DateOnly first, DateOnly last)
     {
@@ -81,15 +82,33 @@ internal sealed record UsageSnapshot(IReadOnlyList<AgentCostDay> Days, IReadOnly
             d.CostUsd += s.CostUsd;
             d.DurationMs += s.DurationMs;
             d.ApiDurationMs += s.ApiDurationMs;
-            if (s.CostUsd > 0) d.Sessions++;
+            AddModels(d, s);
+            if (s.CostUsd <= 0) continue;
+            d.Sessions++;
+            (d.SessionIds ??= new HashSet<string>(StringComparer.Ordinal)).Add(s.Id);
         }
         return (from, [.. days.Values.OrderBy(d => d.Day, StringComparer.Ordinal)]);
+    }
+
+    /// <summary>The session's models added to the day, never more than the session cost: what isn't split stays without a model.</summary>
+    private static void AddModels(AgentCostDay d, AgentCostSession s)
+    {
+        double sum = s.Models?.Values.Sum(m => m.CostUsd) ?? 0;
+        if (sum <= 0) return;
+        double scale = Math.Min(1, s.CostUsd / sum);
+        d.Models ??= new Dictionary<string, AgentCostModel>(StringComparer.Ordinal);
+        foreach (var (key, m) in s.Models!)
+        {
+            if (!d.Models.TryGetValue(key, out var mine)) d.Models[key] = mine = new AgentCostModel();
+            mine.CostUsd += m.CostUsd * scale;
+        }
     }
 
     private static AgentCostDay Copy(AgentCostDay d) => new()
     {
         Day = d.Day, CostUsd = d.CostUsd, DurationMs = d.DurationMs, ApiDurationMs = d.ApiDurationMs, Sessions = d.Sessions,
         Models = d.Models?.ToDictionary(m => m.Key, m => new AgentCostModel { CostUsd = m.Value.CostUsd }, StringComparer.Ordinal),
+        SessionIds = d.SessionIds is null ? null : new HashSet<string>(d.SessionIds, StringComparer.Ordinal),
     };
 }
 
@@ -158,7 +177,7 @@ internal sealed class UsageIndex
     /// Reads what the session files hold that is new: every file written since <paramref name="since"/> that the index doesn't
     /// have, and what was added to those it has. Claude Code's top-level <c>projects/*/*.jsonl</c> (a subagent's own files are
     /// in its parent's folder, and its cost is in the parent's totals) and Copilot CLI's <c>session-state/*/events.jsonl</c>.
-    /// Days are in <paramref name="zone"/>. True when the index changed.
+    /// Every profile's folder is read. Days are in <paramref name="zone"/>. True when the index changed.
     /// </summary>
     public bool Refresh(UsagePaths paths, DateOnly since, TimeZoneInfo zone, CancellationToken cancel = default)
     {
@@ -189,9 +208,9 @@ internal sealed class UsageIndex
 
     private static IEnumerable<(string Path, string Id, string Agent)> Candidates(UsagePaths paths)
     {
-        foreach (string p in Files(Path.Combine(paths.ClaudeHome, "projects"), "*.jsonl"))
+        foreach (string p in paths.ClaudeHomes.SelectMany(home => Files(Path.Combine(home, "projects"), "*.jsonl")))
             yield return (p, Path.GetFileNameWithoutExtension(p), AgentSessionFiles.ClaudeAgent);
-        foreach (string p in Files(Path.Combine(paths.CopilotHome, "session-state"), "events.jsonl"))
+        foreach (string p in paths.CopilotHomes.SelectMany(home => Files(Path.Combine(home, "session-state"), "events.jsonl")))
             yield return (p, Path.GetFileName(Path.GetDirectoryName(p)) ?? "", AgentSessionFiles.CopilotAgent);
     }
 
@@ -310,18 +329,19 @@ internal sealed class UsageIndex
         foreach (var e in _files.Values)
         {
             if (e.Days.Count > 0 || e.Before is not null) known.Add(e.Id); // a fork with nothing of its own yet still has its file
-            foreach (var (key, d) in e.Days) Sum(days, key, d);
+            foreach (var (key, d) in e.Days) Sum(days, key, d, e.Id);
         }
         return new UsageSnapshot([.. days.Values.OrderBy(d => d.Day, StringComparer.Ordinal)], known, _coveredFrom, new Dictionary<string, string>(_names, StringComparer.Ordinal), _version);
     }
 
-    private static void Sum(Dictionary<string, AgentCostDay> days, string key, AgentCostDay d)
+    private static void Sum(Dictionary<string, AgentCostDay> days, string key, AgentCostDay d, string session)
     {
         if (!days.TryGetValue(key, out var sum)) days[key] = sum = new AgentCostDay { Day = key };
         sum.CostUsd += d.CostUsd;
         sum.DurationMs += d.DurationMs;
         sum.ApiDurationMs += d.ApiDurationMs;
         sum.Sessions += d.Sessions;
+        if (d.Sessions > 0) (sum.SessionIds ??= new HashSet<string>(StringComparer.Ordinal)).Add(session);
         if (d.Models is null) return;
         sum.Models ??= new Dictionary<string, AgentCostModel>(StringComparer.Ordinal);
         foreach (var (id, m) in d.Models)

@@ -43,7 +43,7 @@ internal enum ModelPeriod { Month, Today, Week }
 
 /// <summary>
 /// A row under By model: an agent's (<see cref="Agent"/>: "Claude Code" and its total), or one of its models: the model's
-/// id (its colour), its name, its share of what all agents' models cost in the period (0 to 1) and "~$1.20".
+/// id (its colour), its name, its share of what was spent in the period (0 to 1) and "~$1.20".
 /// </summary>
 internal readonly record struct AgentModelRow(string Model, string Name, double Share, string Cost, bool Agent = false);
 
@@ -63,6 +63,11 @@ internal sealed record AgentUsageView(List<AgentUsageLine> Agents, AgentCostTota
 {
     /// <summary>The numbers are being worked out again from the agents' session files: shown as "updating" next to Cost.</summary>
     public bool Updating { get; init; }
+
+    /// <summary>How many sessions spent something in the last seven days, this month and last month, each counted once; null: not known.</summary>
+    public int? WeekSessions { get; init; }
+    public int? MonthSessions { get; init; }
+    public int? LastMonthSessions { get; init; }
 }
 
 /// <summary>
@@ -239,8 +244,8 @@ internal sealed class AgentUsageOverlay
     }
 
     /// <summary>
-    /// "$1.23 · 3 sessions · 42m working"; just the cost when the rest is unknown. Sessions only for one day: summed
-    /// over days, a session that ran on two of them would count twice.
+    /// "$1.23 · 3 sessions · 42m working"; just the cost when the rest is unknown. Sessions only for one day, or
+    /// counted over several (<see cref="Counted"/>): summed over days, a session that ran on two of them would count twice.
     /// </summary>
     public static string TotalsText(AgentCostTotals t, bool sessions)
     {
@@ -250,6 +255,9 @@ internal sealed class AgentUsageOverlay
         return string.Join(" · ", parts);
     }
 
+    /// <summary>Several days' totals with <paramref name="sessions"/>, each counted once, in place of the days' numbers added up; null (not known) shows none.</summary>
+    private static string Counted(AgentCostTotals t, int? sessions) => TotalsText(t with { Sessions = sessions ?? 0 }, sessions: true);
+
     /// <summary>
     /// The lines under Cost: today, the last 7 days, this month and last month (dim, only when something was spent then).
     /// </summary>
@@ -258,27 +266,40 @@ internal sealed class AgentUsageOverlay
         var lines = new List<AgentCostLine>(4)
         {
             new(TodayLabel, TotalsText(view.TodayTotals, sessions: true)),
-            new(WeekLabel, TotalsText(view.WeekTotals, sessions: false)),
-            new(MonthLabel, TotalsText(view.MonthTotals, sessions: false)),
+            new(WeekLabel, Counted(view.WeekTotals, view.WeekSessions)),
+            new(MonthLabel, Counted(view.MonthTotals, view.MonthSessions)),
         };
         var last = view.LastMonthTotals;
-        if (last.CostUsd > 0) lines.Add(new(LastMonthLabel, TotalsText(last, sessions: false), Dim: true));
+        if (last.CostUsd > 0) lines.Add(new(LastMonthLabel, Counted(last, view.LastMonthSessions), Dim: true));
         return lines;
     }
 
     /// <summary>By model shows at most this many models of each agent, the most expensive first.</summary>
     public const int MaxModelLines = 5;
 
+    /// <summary>The row for what was spent in sessions whose models aren't known.</summary>
+    public const string UnknownModel = "Unknown model";
+
+    /// <summary>Everything spent in <paramref name="period"/>, whichever model it went to.</summary>
+    private static double SpentIn(AgentUsageView view, ModelPeriod period) => period switch
+    {
+        ModelPeriod.Today => view.TodayTotals.CostUsd,
+        ModelPeriod.Week => view.WeekTotals.CostUsd,
+        _ => view.MonthTotals.CostUsd,
+    };
+
     /// <summary>
     /// The rows under By model for <paramref name="period"/>: per agent that spent anything then (the most first) a row
     /// with its name and total ("Claude Code", "$12.00"; Copilot CLI's "~", an estimate from AI credits), then its models
-    /// that cost anything, the most expensive first, each with its share of what all agents' models cost together
-    /// (estimates, so "~$0.42"). At most <see cref="MaxModelLines"/> models an agent; <paramref name="more"/> the models left out.
+    /// that cost anything, the most expensive first, each with its share of what was spent (estimates, so "~$0.42"). What
+    /// no model is known for has a row of its own at the end, so the rows add up to the period's cost. At most <see cref="MaxModelLines"/> models an agent; <paramref name="more"/> the models left out.
     /// </summary>
     public static List<AgentModelRow> ModelRows(AgentUsageView view, ModelPeriod period, out int more)
     {
         var spent = (view.Models ?? []).Where(m => m.In(period) > 0).ToList();
-        double total = spent.Sum(m => m.In(period));
+        double known = spent.Sum(m => m.In(period)), rest = SpentIn(view, period) - known;
+        if (rest < 0.005) rest = 0;
+        double total = known + rest;
         var rows = new List<AgentModelRow>();
         more = 0;
         var agents = spent.GroupBy(m => m.Agent, StringComparer.Ordinal)
@@ -293,6 +314,7 @@ internal sealed class AgentUsageOverlay
                 new AgentModelRow(m.Model, m.Name, m.In(period) / total, ModelCosts.Cost(m.In(period)))));
             more += Math.Max(0, models.Count - MaxModelLines);
         }
+        if (rest > 0) rows.Add(new AgentModelRow("", UnknownModel, rest / total, AgentUsage.Amount(rest, estimated: false) ?? "", Agent: true));
         return rows;
     }
 
@@ -839,9 +861,43 @@ internal sealed class AgentUsageOverlay
         return shown ? day.Day.ToString(CultureInfo.InvariantCulture) : "";
     }
 
+    /// <summary>How much smaller than usual the day amounts' text may be to fit over the bars, tried in turn.</summary>
+    private static readonly float[] AmountScales = [1, 0.95f, 0.9f, 0.85f, 0.8f];
+
+    /// <summary>
+    /// What is written over each day's bar (null: nothing was spent) and how much smaller than usual, so that each fits in
+    /// <paramref name="room"/>: the amounts in full ("$1,163"), else short ("$1.2k"), else without the dollar sign ("1.2k");
+    /// all of them the same way. <paramref name="width"/> measures a text at a scale (not in proportion: a font's widths are
+    /// rounded to pixels). One that still doesn't fit is left out.
+    /// </summary>
+    public static (string?[] Texts, float Scale) DayAmounts(double[] days, Func<string, float, float> width, float room)
+    {
+        var full = Texts(d => AgentUsage.Cost(d));
+        if (Fits(full, 1)) return (full, 1);
+        var dollars = Texts(d => ShortCost(d, "$"));
+        if (Largest(dollars) is { } scale) return (dollars, scale);
+        var bare = Texts(d => ShortCost(d, ""));
+        if (Largest(bare) is { } smaller) return (bare, smaller);
+        float smallest = AmountScales[^1];
+        return (Array.ConvertAll(bare, t => Fits([t], smallest) ? t : null), smallest);
+
+        string?[] Texts(Func<double, string?> text) => Array.ConvertAll(days, d => d > 0 ? text(d) : null);
+        bool Fits(string?[] all, float at) => Array.TrueForAll(all, t => t is null || width(t, at) <= room);
+        float? Largest(string?[] all) => AmountScales.Where(s => Fits(all, s)).Select(s => (float?)s).FirstOrDefault();
+    }
+
+    /// <summary>An amount in as few characters as say something: "$1.2k", "$12k", "$294", "&lt;$1".</summary>
+    private static string ShortCost(double usd, string sign) => usd switch
+    {
+        < 1 => "<" + sign + "1",
+        < 999.5 => sign + usd.ToString("0", CultureInfo.InvariantCulture),
+        < 9950 => sign + (usd / 1000).ToString("0.#", CultureInfo.InvariantCulture) + "k",
+        _ => sign + (usd / 1000).ToString("0", CultureInfo.InvariantCulture) + "k",
+    };
+
     /// <summary>
     /// A small bar per day of <paramref name="days"/> (oldest first, ending today), today's brighter, with what was spent
-    /// above each where it fits the bar's width and the day under it; with several profiles each bar is stacked by profile
+    /// above each (<see cref="DayAmounts"/>) and the day under it; with several profiles each bar is stacked by profile
     /// (what came before profiles were kept at the bottom, in the plain colour).
     /// </summary>
     private void DrawDays(DrawList dl, Theme th, AgentUsageView view, double[] days, List<string?> profiles, RectF r, float v)
@@ -855,6 +911,7 @@ internal sealed class AgentUsageOverlay
         float amountH = MathF.Round(small * 1.5f); // room over the tallest bar for its amount
         float gap = th.S(n > 7 ? 3 : 8), w = (r.W - gap * (slots - 1)) / slots, barArea = r.H - labelH;
         bool narrow = dl.Measure("30", small) > w;
+        var (amounts, amountScale) = n == 0 ? ([], 1f) : DayAmounts(days, (t, scale) => dl.Measure(t, small * scale, FontStyle.Bold), w + gap - th.S(2));
         for (int i = 0; i < n; i++)
         {
             float bx = MathF.Round(r.X + i * (w + gap));
@@ -869,7 +926,7 @@ internal sealed class AgentUsageOverlay
             {
                 float h = MathF.Max(th.S(3), MathF.Round((barArea - amountH - th.S(4)) * (float)(days[i] / max)));
                 var bar = new DayBar(new RectF(bx, r.Y + barArea - h, w, h), days[i], view.Today.AddDays(i - n + 1), (bright ? 0.95f : 0.8f) * v, bright);
-                DrawDayAmount(dl, th, bar, w + gap, v);
+                if (amounts[i] is { } spent) DrawDayAmount(dl, th, bar, spent, small * amountScale, v);
                 DrawDayBar(dl, th, view, profiles, bar);
                 if (view.AutomationDays is { } autoDays && autoDays.Length - n + i is var ai and >= 0 && autoDays[ai] >= 0.005)
                     DrawAutomationPart(dl, th, bar, autoDays[ai] / days[i]);
@@ -910,12 +967,10 @@ internal sealed class AgentUsageOverlay
         public uint Shade(Theme th, uint color) => Bright ? color : Colors.Mix(color, th.Muted, 0.55f);
     }
 
-    /// <summary>What was spent that day, over its bar, when it fits in <paramref name="room"/>.</summary>
-    private static void DrawDayAmount(DrawList dl, Theme th, DayBar bar, float room, float v)
+    /// <summary>What was spent that day, over its bar.</summary>
+    private static void DrawDayAmount(DrawList dl, Theme th, DayBar bar, string spent, float px, float v)
     {
-        float small = th.UiPx * 0.72f;
-        if (AgentUsage.Cost(bar.Cost) is not { } spent || dl.Measure(spent, small, FontStyle.Bold) is var width && width > room) return;
-        dl.Text(spent, bar.Rect.X + (bar.Rect.W - width) / 2, MathF.Round(bar.Rect.Y - th.S(4)), small, bar.Bright ? th.PanelFg : th.Muted, v, FontStyle.Bold);
+        dl.Text(spent, bar.Rect.X + (bar.Rect.W - dl.Measure(spent, px, FontStyle.Bold)) / 2, MathF.Round(bar.Rect.Y - th.S(4)), px, bar.Bright ? th.PanelFg : th.Muted, v, FontStyle.Bold);
     }
 
     /// <summary>

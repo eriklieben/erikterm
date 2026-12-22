@@ -28,7 +28,7 @@ public class UsageIndexTests
         string transcript = Path.Combine(project, Me + ".jsonl");
         File.WriteAllLines(transcript, lines);
         File.SetLastWriteTime(transcript, new DateTime(2026, 12, 13, 10, 0, 0)); // the day it is about
-        var paths = new UsagePaths(Path.Combine(dir, "agent-usage.json"), Path.Combine(dir, "agent-usage-index.json"), Path.Combine(dir, "claude"), Path.Combine(dir, "copilot"));
+        var paths = new UsagePaths(Path.Combine(dir, "agent-usage.json"), Path.Combine(dir, "agent-usage-index.json"), [Path.Combine(dir, "claude")], [Path.Combine(dir, "copilot")]);
         return new Machine(dir, paths, transcript);
     }
 
@@ -254,6 +254,66 @@ public class UsageIndexTests
 
         // Assert
         await Assert.That(book.Shown(Today).Day(new DateOnly(2026, 12, 13)).CostUsd).IsEqualTo(5.0);
+    }
+
+    [Test]
+    public async Task Every_profiles_folder_is_read()
+    {
+        // Arrange: another profile's session spent 7 on the 13th.
+        var m = ArrangeMachine(FirstDay());
+        string work = Path.Combine(m.Dir, "claude-work");
+        string project = Path.Combine(work, "projects", "-work");
+        Directory.CreateDirectory(project);
+        await File.WriteAllLinesAsync(Path.Combine(project, Fork + ".jsonl"), [Message("2026-12-13T11:00:00Z"), CostState(Fork, 7)]);
+        m = m with { Paths = m.Paths with { ClaudeHomes = [.. m.Paths.ClaudeHomes, work] } };
+
+        // Act
+        var snapshot = Refreshed(m).Snapshot();
+
+        // Assert
+        await Assert.That(Cost(snapshot, "2026-12-13")).IsEqualTo(12.0);
+        await Assert.That(snapshot.Known).Contains(Fork);
+    }
+
+    [Test]
+    public async Task A_session_the_files_have_no_cost_for_keeps_the_models_the_ledger_recorded()
+    {
+        // Arrange: 100, of which 60 was split over its models.
+        var m = ArrangeMachine(FirstDay());
+        var book = ArrangeBook(m, out var service);
+        var day = new DateOnly(2026, 12, 13);
+        book.Ledger.Record("running", new AgentCostReport(60, 0, 0), day, 1, 1);
+        book.Ledger.RecordModels("running", AgentSessionFiles.ClaudeAgent, [new ModelCost("claude-haiku-5-5", "Haiku 5.5", 60, 1)], day, 1);
+        book.Ledger.Record("running", new AgentCostReport(100, 0, 0), day, 2, 2);
+
+        // Act
+        service.Refresh(Today, Since);
+        var shown = book.Shown(Today);
+
+        // Assert
+        var models = shown.ModelsBetween(day, day);
+        await Assert.That(shown.Day(day).CostUsd).IsEqualTo(105.0);
+        await Assert.That(models["claude-code/claude-haiku-5-5"]).IsEqualTo(60.0);
+        await Assert.That(models["claude-code/claude-opus-5-5"]).IsEqualTo(5.0);
+    }
+
+    [Test]
+    public async Task A_session_that_spent_on_two_days_is_one_session_of_the_week()
+    {
+        // Arrange: one session on the 13th and 14th, and one only the ledger knows.
+        var m = ArrangeMachine([.. FirstDay(), Message("2026-12-14T09:00:00Z"), CostState(Me, 8)]);
+        var book = ArrangeBook(m, out var service);
+        book.Ledger.Record("no-file", new AgentCostReport(1, 0, 0), Today, 1, 1);
+        book.Ledger.Record("before", new AgentCostReport(1, 0, 0), new DateOnly(2026, 12, 2), 1, 1);
+
+        // Act
+        service.Refresh(Today, Since);
+        var shown = book.Shown(Today);
+
+        // Assert: before the oldest file only a day's number is known, not which sessions.
+        await Assert.That(shown.LastDays(Today, 7).Sessions).IsEqualTo(3);
+        await Assert.That(shown.SessionsBetween(Today.AddDays(-6), Today)).IsEqualTo(2);
+        await Assert.That(shown.SessionsBetween(Since, Today)).IsNull();
     }
 
     [Test]

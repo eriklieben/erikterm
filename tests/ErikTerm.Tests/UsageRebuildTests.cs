@@ -245,7 +245,7 @@ public class UsageRebuildTests
         File.WriteAllLines(events, [Call("2026-12-14T09:00:00Z", "gpt-5.4", 3e9)]);
         File.SetLastWriteTime(events, new DateTime(2026, 12, 14, 9, 0, 0));
         string ledger = LedgerFile(dir, ("2026-12-01", 10), ("2026-12-13", 500), ("2026-12-14", 700));
-        return new Machine(dir, new UsagePaths(ledger, Path.Combine(dir, "agent-usage-index.json"), Path.Combine(dir, "claude"), Path.Combine(dir, "copilot")));
+        return new Machine(dir, new UsagePaths(ledger, Path.Combine(dir, "agent-usage-index.json"), [Path.Combine(dir, "claude")], [Path.Combine(dir, "copilot")]));
     }
 
     private static (int Exit, string Output) Rebuild(Machine m, params string[] args)
@@ -337,7 +337,7 @@ public class UsageRebuildTests
         // Arrange
         string dir = TempDir();
         string ledger = LedgerFile(dir, ("2026-12-14", 700));
-        var m = new Machine(dir, new UsagePaths(ledger, Path.Combine(dir, "agent-usage-index.json"), Path.Combine(dir, "none"), Path.Combine(dir, "none2")));
+        var m = new Machine(dir, new UsagePaths(ledger, Path.Combine(dir, "agent-usage-index.json"), [Path.Combine(dir, "none")], [Path.Combine(dir, "none2")]));
 
         // Act
         var (exit, output) = Rebuild(m, "--apply");
