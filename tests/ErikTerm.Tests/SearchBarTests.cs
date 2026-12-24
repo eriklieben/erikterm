@@ -36,6 +36,12 @@ public class SearchBarTests
             Bar.CompleteScan(Term);
             return reveal;
         }
+        /// <summary>Esc, then Ctrl+Shift+F again: with the text of a selection in the pane, or without one (null).</summary>
+        public void Reopen(string? selection = null)
+        {
+            Bar.Close(0);
+            Bar.Open(Pane, selection, new Theme(), Term.ViewTopLine + Term.Rows - 1, Term.Columns, 0);
+        }
         public void Dispose() => Pane.Dispose();
     }
 
@@ -242,6 +248,123 @@ public class SearchBarTests
         // Assert
         await Assert.That(result).IsEqualTo(SearchKeyResult.Handled);
         await Assert.That(h.Bar.Query).IsEqualTo("");
+    }
+
+    [Test]
+    public async Task TypingAfterOpeningAgainReplacesTheLastSearch()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.Search("foo");
+        h.Reopen();
+
+        // Act
+        h.Search("bar");
+
+        // Assert: not "foobar".
+        await Assert.That(h.Bar.Query).IsEqualTo("bar");
+        await Assert.That(h.Bar.Engine.Matches.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task OpeningAgainKeepsTheLastSearchSoEnterRepeatsIt()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.Search("foo");
+
+        // Act
+        h.Reopen();
+        h.Update();
+        var enter = h.Key(Sdl.K_RETURN);
+        var older = h.Bar.Step(-1, 0);
+
+        // Assert
+        await Assert.That(h.Bar.Query).IsEqualTo("foo");
+        await Assert.That(h.Bar.QuerySelected).IsTrue();
+        await Assert.That(enter).IsEqualTo(SearchKeyResult.Previous);
+        await Assert.That(older).IsEqualTo(h.Bar.Engine.Matches[1]);
+    }
+
+    [Test]
+    public async Task ASelectionHandedInIsReplacedByTypingToo()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.Reopen(selection: "baz");
+
+        // Act
+        h.Bar.HandleText("end", 0);
+
+        // Assert
+        await Assert.That(h.Bar.Query).IsEqualTo("end");
+    }
+
+    [Test]
+    public async Task PastingAfterOpeningAgainReplacesTheLastSearch()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.Search("foo");
+        h.Reopen();
+
+        // Act
+        h.Bar.Paste("bar", 0);
+
+        // Assert
+        await Assert.That(h.Bar.Query).IsEqualTo("bar");
+    }
+
+    [Test]
+    [Arguments((ushort)0)]
+    [Arguments(Sdl.KMOD_CTRL)]
+    public async Task BackspaceAfterOpeningAgainDeletesTheWholeSearch(ushort mod)
+    {
+        // Arrange
+        using var h = new Harness();
+        h.Search("foo bar");
+        h.Reopen();
+
+        // Act
+        h.Key(Sdl.K_BACKSPACE, mod);
+
+        // Assert
+        await Assert.That(h.Bar.Query).IsEqualTo("");
+        await Assert.That(h.Bar.QuerySelected).IsFalse();
+    }
+
+    [Test]
+    [Arguments(Sdl.K_RIGHT)]
+    [Arguments(Sdl.K_END)]
+    public async Task RightOrEndAfterOpeningAgainKeepsTheTextToAddToIt(uint key)
+    {
+        // Arrange
+        using var h = new Harness();
+        h.Search("fo");
+        h.Reopen();
+
+        // Act
+        var result = h.Key(key);
+        h.Bar.HandleText("o", 0);
+
+        // Assert
+        await Assert.That(result).IsEqualTo(SearchKeyResult.Handled);
+        await Assert.That(h.Bar.Query).IsEqualTo("foo");
+    }
+
+    [Test]
+    public async Task WhatWasTypedSinceOpeningIsNotSelected()
+    {
+        // Arrange
+        using var h = new Harness();
+
+        // Act
+        h.Bar.HandleText("fo", 0);
+        h.Bar.HandleText("o", 0);
+
+        // Assert
+        await Assert.That(h.Bar.QuerySelected).IsFalse();
+        await Assert.That(h.Bar.Query).IsEqualTo("foo");
     }
 
     [Test]

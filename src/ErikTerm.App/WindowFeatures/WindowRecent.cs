@@ -19,17 +19,23 @@ internal interface IRecentWindow : IFeatureWindow
 
 /// <summary>
 /// Recent commands and directories in the palette (remember_commands): "Run again › cmd" types it into the focused pane
-/// through the paste path (sanitized, bracketed) without pressing Enter — Shift+Enter runs it too; "Go to › dir" sends a
+/// through the paste path (sanitized, bracketed) without pressing Enter — Shift+Enter runs it too, when the palette
+/// showed all of it; "Go to › dir" sends a
 /// <c>cd</c> quoted for the pane's shell and presses Enter, or opens a new tab there with Alt+Enter (also when something
 /// else than a shell is running in the pane). What is remembered and how: Session/RecentHistory.cs. The walk over every
 /// pane that feeds it also finds the long commands that finished out of sight (<see cref="CollectFinishedCommands"/>).
+/// <para>
+/// Only what the pane's own shell reported is remembered: a command line that came with the shell's key (Core's
+/// ShellKey), and a directory that came with it or is where the pane really is (Pane.BelievedDirectory). Anything
+/// printed in a pane can send the same sequences, and what is remembered here is offered to run again later.
+/// </para>
 /// </summary>
 internal sealed class WindowRecent(IRecentWindow window, IPaneLauncher launcher, IPaneInput input, Lock gate)
 {
     private const int InlineRecentCommands = 30, InlineRecentDirectories = 20;
 
-    private readonly List<(string Text, bool Private, string? CwdUri)> _recentCommands = [];
-    private readonly List<string> _recentDirectories = [];
+    private readonly List<(string Text, bool Private, Pane Pane)> _recentCommands = [];
+    private readonly List<Pane> _recentDirectories = [];
 
     /// <summary>
     /// Hook from WindowNotifications: every pane's commands that finished since the last look, long ones into
@@ -68,18 +74,23 @@ internal sealed class WindowRecent(IRecentWindow window, IPaneLauncher launcher,
         string? uri = pane.Term.WorkingDirectoryUri;
         if (ReferenceEquals(uri, pane.SeenCwdUri)) return;
         pane.SeenCwdUri = uri;
-        if (uri is not null && window.Recent is not null) _recentDirectories.Add(uri);
+        if (uri is not null && window.Recent is not null) _recentDirectories.Add(pane);
     }
 
     /// <summary>With the terminal locked: the commands that finished since the last look, oldest first.</summary>
     private void CollectRecentCommands(Pane pane, long seen, long finished)
     {
         if (window.Recent is null) return;
-        string? uri = pane.Term.WorkingDirectoryUri;
         for (long i = seen; i < finished; i++)
-            if (pane.Term.TryGetFinishedCommand(i, out var command))
-                _recentCommands.Add((pane.Term.CommandText(command), command.Private || command.MultiLine, uri));
+            if (pane.Term.TryGetFinishedCommand(i, out var command) && RememberedText(command) is { } text)
+                _recentCommands.Add((text, command.Private || command.MultiLine, pane));
     }
+
+    /// <summary>
+    /// The text Recent Commands keeps for a finished command: the line its mark carried with the shell's key, or null.
+    /// Never the text read off the screen: a command without the key may be something a program printed.
+    /// </summary>
+    internal static string? RememberedText(in Core.FinishedCommand command) => command.CommandLine;
 
     /// <summary>Outside the lock: into the history.</summary>
     private void FlushRecent(long now)
@@ -88,10 +99,11 @@ internal sealed class WindowRecent(IRecentWindow window, IPaneLauncher launcher,
         if (window.Recent is { } recent)
         {
             long unix = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            foreach (var (text, isPrivate, uri) in _recentCommands)
-                recent.AddCommand(text, PaneCwd.FromOsc7(uri), unix, isPrivate, now);
-            foreach (string uri in _recentDirectories)
-                if (PaneCwd.FromOsc7(uri) is { } path && Directory.Exists(path)) recent.AddDirectory(path, unix, now);
+            // The directory lookups (Pane.BelievedDirectory may read /proc) are made here, outside the terminals' lock.
+            foreach (var (text, isPrivate, pane) in _recentCommands)
+                recent.AddCommand(text, pane.BelievedDirectory, unix, isPrivate, now);
+            foreach (var pane in _recentDirectories)
+                if (pane.BelievedDirectory is { } path) recent.AddDirectory(path, unix, now);
         }
         _recentCommands.Clear();
         _recentDirectories.Clear();
@@ -106,9 +118,11 @@ internal sealed class WindowRecent(IRecentWindow window, IPaneLauncher launcher,
 
     private Command RecentCommandEntry(RecentEntry e) => new()
     {
-        Id = "recent-command:" + e.Text, Category = "Run again", Title = e.Text, Icon = Icons.Rerun,
+        // White space collapsed: padding can't push the end of the line out of the row.
+        Id = "recent-command:" + e.Text, Category = "Run again", Title = Core.CommandLineText.Collapse(e.Text), Icon = Icons.Rerun,
+        TitleIsPayload = true,
         Detail = e.Cwd is { } cwd ? ShortPath(cwd) : null,
-        RunWith = mods => RunAgain(e.Text, run: (mods & RunModifiers.Shift) != 0),
+        RunWith = mods => RunAgain(e.Text, mods),
     };
 
     private Command RecentDirectoryEntry(RecentEntry e) => new()
@@ -155,12 +169,24 @@ internal sealed class WindowRecent(IRecentWindow window, IPaneLauncher launcher,
         window.OpenPalette(list, new CommandPalette.Options { Placeholder = "Search recent directories…", Noun = "directories", Hints = RecentDirectoryHints });
     }
 
-    /// <summary>Types a command line into the focused pane as a paste; <paramref name="run"/> presses Enter after it.</summary>
-    private void RunAgain(string text, bool run)
+    /// <summary>
+    /// Types a command line into the focused pane as a paste; with Shift it presses Enter after it, unless the palette
+    /// had cut the line (RunModifiers.Cut): what wasn't shown in full is only typed, to be read at the prompt first.
+    /// </summary>
+    private void RunAgain(string text, RunModifiers mods)
     {
         input.PasteText(window.Focused, text, broadcast: true);
-        if (run) PressEnter();
+        if (!ShouldRun(mods))
+        {
+            if ((mods & RunModifiers.Shift) != 0)
+                window.Toast(ToastKind.Info, "Typed, not run", "The command was too long to show in full: check it, then press Enter");
+            return;
+        }
+        PressEnter();
     }
+
+    /// <summary>Shift runs the line, when all of it was on screen.</summary>
+    internal static bool ShouldRun(RunModifiers mods) => (mods & (RunModifiers.Shift | RunModifiers.Cut)) == RunModifiers.Shift;
 
     /// <summary>Enter in the focused pane (and, with broadcast input, in the others).</summary>
     public void PressEnter()

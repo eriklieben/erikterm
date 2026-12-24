@@ -11,6 +11,9 @@ public static class SettingsLoader
 {
     public const string FileName = "erikterm.toml";
 
+    /// <summary>What a config file that was named but does not exist is reported as, after its path.</summary>
+    public const string MissingFileMessage = "file not found: using the built-in settings";
+
     /// <summary>The final file a symlinked config resolves to, or null when it isn't a link (or the link is broken).</summary>
     public static string? ConfigLinkTarget(string configPath)
     {
@@ -46,6 +49,14 @@ public static class SettingsLoader
     }
 
     /// <summary>
+    /// The config file was asked for by name (--config-file or $ERIKTERM_CONFIG_FILE) and is not just the usual place.
+    /// A file that isn't there then is a mistake to report (<see cref="LoadOptions.ReportMissingFile"/>): a typo in the
+    /// path, which would otherwise start erikterm with the built-in settings and not say why.
+    /// </summary>
+    public static bool IsChosenPath(string? explicitPath = null) =>
+        !string.IsNullOrEmpty(explicitPath) || Environment.GetEnvironmentVariable("ERIKTERM_CONFIG_FILE") is { Length: > 0 };
+
+    /// <summary>
     /// The settings a live reload should apply: the new ones, or — when the file has a syntax error (half saved, an
     /// autosave mid-edit) — <paramref name="current"/>, so every window keeps its font, colors and keys. Kept says which.
     /// </summary>
@@ -59,7 +70,12 @@ public static class SettingsLoader
             options = options with { Schemes = ColorSchemeFiles.LoadDirectories(options.SchemeDirectories, schemeDiagnostics) };
         LoadResult result;
         if (!File.Exists(path))
+        {
+            // At the usual place no file means no config yet. A file that was named and isn't there gets a line.
             result = Parse("", path, options) with { Path = null };
+            if (options is { ReportMissingFile: true })
+                result = result with { Diagnostics = [$"{path}: {MissingFileMessage}", .. result.Diagnostics] };
+        }
         else
         {
             try

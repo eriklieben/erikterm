@@ -27,7 +27,7 @@ Split a window into panes and tabs, and reach every action from the keyboard. If
 | `Ctrl+Shift+Space` | Quick select: labels URLs, paths, hashes, IPs, UUIDs and numbers on screen. Type a label to copy, `Shift`+label to copy and paste, `Ctrl`+label to open the URL, file or commit. |
 | `Shift+↑` / `Shift+↓` | Previous / next shell prompt (needs [shell integration](shell-integration.md); while a command runs, the key goes to the program) |
 | `Shift+PgUp` / `PgDn` / `Home` / `End` | Scroll back |
-| `Ctrl+Shift+F` | Search the scrollback: `Enter`/`↑` older, `Shift+Enter`/`↓` newer, `Alt+C` case, `Alt+R` regex, `Esc` closes |
+| `Ctrl+Shift+F` | Search the scrollback: `Enter`/`↑` older, `Shift+Enter`/`↓` newer, `Alt+C` case, `Alt+R` regex, `Ctrl+U` empties the field, `Esc` closes. Opened again, the bar still holds the last search, selected: `Enter` repeats it, typing replaces it, `→` or `End` keeps it to add to |
 | `Ctrl+Shift+S` | Search all panes of every tab and window; `Enter` goes to a match |
 | `Ctrl+Shift+X` | [Vim mode](vim-mode.md) |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Font size, per window |
@@ -121,6 +121,9 @@ paused, moving when the length is unknown. It goes away at the next shell prompt
 ## Mouse and scrollbar
 
 Drag to select; double-click selects a word, triple-click a line, and selecting copies to the primary selection.
+A word or a line that wraps onto the next row is selected whole, so a double-click takes all of a long URL.
+Drag past the pane's top or bottom edge to select more than is on screen: the history scrolls for as long as you hold
+the button there, faster the further out the pointer is.
 Drag a divider to resize. The wheel scrolls the pane under the pointer (`smooth_scrolling = false` scrolls whole
 lines). When a program uses the mouse (vim, htop, tmux), hold `Shift` to select anyway.
 

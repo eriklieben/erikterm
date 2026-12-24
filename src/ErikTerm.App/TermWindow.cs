@@ -185,6 +185,9 @@ internal sealed unsafe class TermWindow
     private LayoutTree<Pane>.Node? _hoverDivider, _dragDivider;
     private Tween _dividerGlow = new(0);
     private Pane? _selecting;
+    // A selection drag held past the pane's edge goes on scrolling by itself: where the pointer was last seen, and the lines due.
+    private EdgeScroll _selectScroll = new();
+    private float _selectX, _selectY;
     private Pane? _mouseReportPane;
     private int _buttonsDown;
 
@@ -509,7 +512,9 @@ internal sealed unsafe class TermWindow
         if (cwd is not null && !Directory.Exists(cwd)) cwd = null;
         Worktrees.WorktreePorts.Shared.AddEnvironment(env, cwd); // ERIKTERM_PORT_BASE / ERIKTERM_PORT_COUNT
         // LaunchArgv stays the plain command: a restart injects again (Windowing/ExitHoldFlow.cs).
-        string[] spawnArgv = command is null && !fromTmux ? WithShellIntegration(argv, env) : argv;
+        bool shell = command is null && !fromTmux;
+        string? markKey = shell ? AddMarkKey(env) : null; // the pane's own shell proves its reports with it (Core: ShellKey)
+        string[] spawnArgv = shell ? WithShellIntegration(argv, env) : argv;
 
         var term = NewTerminal(cols, rows, env.GetValueOrDefault("TERM"), profile?.Scheme);
         prepare?.Invoke(term);
@@ -523,6 +528,7 @@ internal sealed unsafe class TermWindow
             Rows = rows,
         });
         var pane = new Pane(term, pty) { LaunchArgv = argv, LaunchCwd = cwd, Profile = profile }; // Restart Pane runs them again (Windowing/ExitHoldFlow.cs)
+        pane.TrustMarkKey(markKey);
         pane.Alerts = new OutputAlertMatcher(_app.OutputAlerts); // [[alert]]: completed lines, on the reader thread
         term.Response = data => pty.WriteReply(data); // queued and capped: never blocks the reader under the lock
         pane.StartReader(_lock, Wake);
@@ -573,6 +579,7 @@ internal sealed unsafe class TermWindow
             TmuxTitle = live.TmuxTitle, LaunchedAgent = live.LaunchedAgent,
             Teammate = live.Teammate is { } t ? new Teammate { LeadId = t.LeadId, Name = t.Name, Team = t.Team, AgentId = t.AgentId, Color = t.Color, Parked = t.Parked, Confirmed = t.Confirmed } : null,
         };
+        pane.TrustMarkKey(live.MarkKey); // its shell goes on sending the key it was started with
         if (live.ExitCode is int code) pane.PresetExitCode(code);
         pane.Agent.HandedOverAt = Now; // its status comes back without notifying again (Agents/WindowAgents.cs)
         try { pty.Resize(cols, rows); }
@@ -598,8 +605,13 @@ internal sealed unsafe class TermWindow
             env["TERM"] = TerminfoLocator.Resolve(_settings.Term, k => lookup.TryGetValue(k, out var v) ? v : null, home);
         }
         foreach (var (k, v) in _settings.SetEnvironmentVariables) env[k] = v;
+        // A key is one pane's shell's: never the one this erikterm inherited from a pane it was started in, nor one from the settings.
+        env.Remove(ShellIntegration.MarkKeyVariable);
         return env;
     }
+
+    /// <summary>A new key for the shell about to start with <paramref name="env"/>, in its environment (ShellIntegration.MarkKeyVariable).</summary>
+    private static string AddMarkKey(Dictionary<string, string> env) => env[ShellIntegration.MarkKeyVariable] = ShellIntegration.NewMarkKey();
 
     /// <summary>Shell integration for the shell erikterm starts itself (Integrations/ShellIntegration.cs): the argv to run, with the injection added to env.</summary>
     private string[] WithShellIntegration(string[] argv, Dictionary<string, string> env) =>
@@ -805,6 +817,7 @@ internal sealed unsafe class TermWindow
             if (pane.Scrollbar.Target != want) pane.Scrollbar.Set(want, now, want > 0 ? 120 : 400);
 #pragma warning restore S1244
         }
+        TickSelectionScroll(now); // a selection dragged past the pane's edge keeps scrolling
         _chrome.Tick(now); // tab bar, search bar, floating chrome (Chrome/WindowChrome.cs)
         TickShell(now); // links, OSC 52 (WindowFeatures/WindowLinks.cs, WindowOsc52.cs)
         TickIntegrations(now); // git status, GitHub, drag and drop (WindowFeatures/WindowIntegrations.cs, WindowDrop.cs)
@@ -1464,14 +1477,32 @@ internal sealed unsafe class TermWindow
 
     private void ExtendSelection(Pane pane, Selection sel, float x, float y, long now)
     {
-        _redraw = true;
         var r = pane.Target;
+        (_selectX, _selectY) = (x, y);
+        // Dragging past the top or bottom edge scrolls the history, and it goes on scrolling while the button is held
+        // there (TickSelectionScroll): no need to keep the mouse moving.
+        float cellsOut = 0;
+        if (y < r.Y) cellsOut = (y - r.Y) / _fonts.CellHeight;
+        else if (y >= r.Bottom) cellsOut = (y - r.Bottom + 1) / _fonts.CellHeight;
+        ScrollSelection(pane, sel, _selectScroll.Move(cellsOut, now), now);
+    }
+
+    /// <summary>Per frame: the lines that became due while a selection drag is held past its pane's edge (Ui/EdgeScroll.cs).</summary>
+    private void TickSelectionScroll(long now)
+    {
+        if (!_selectScroll.Active) return;
+        if (_selecting is not { Selection: { Dragging: true } sel } pane) { _selectScroll.Stop(); return; }
+        if (_selectScroll.Due(now) is var lines and not 0) ScrollSelection(pane, sel, lines, now);
+    }
+
+    /// <summary>Scrolls the history by <paramref name="lines"/> and puts the selection's head under the pointer again.</summary>
+    private void ScrollSelection(Pane pane, Selection sel, int lines, long now)
+    {
+        _redraw = true;
         lock (_lock)
         {
-            // Dragging past the edge scrolls the history.
-            if (y < r.Y) { pane.Term.ScrollView(1); pane.ScrollActivityAt = now; }
-            else if (y >= r.Bottom) { pane.Term.ScrollView(-1); pane.ScrollActivityAt = now; }
-            var (col, row, boundary) = CellAt(pane, x, y);
+            if (lines != 0) { pane.Term.ScrollView(lines); pane.ScrollActivityAt = now; }
+            var (col, row, boundary) = CellAt(pane, _selectX, _selectY);
             sel.HeadLine = pane.Term.ViewTopLine + row;
             sel.HeadCol = sel.Mode == SelectionMode.Cell ? boundary : col;
         }
@@ -1597,6 +1628,7 @@ internal sealed unsafe class TermWindow
             pane.Selection = new Selection { AnchorLine = line, AnchorCol = c, HeadLine = line, HeadCol = c, Mode = mode, Dragging = true };
         }
         _selecting = pane;
+        _selectScroll.Stop();
     }
 
     private void OnMouseUp(byte button, float x, float y, long now)
@@ -1635,6 +1667,7 @@ internal sealed unsafe class TermWindow
     private void FinishSelection(Pane pane)
     {
         _selecting = null;
+        _selectScroll.Stop();
         string text = "";
         lock (_lock)
         {
@@ -1952,7 +1985,8 @@ internal sealed unsafe class TermWindow
     // ==== Entry points for App and Host/ ===========================================================
 
     internal int ChromeWakeMs(long now) => _chrome.WakeMs(now);
-    internal int ScrollbarWakeMs(long now) => WindowScrollbar.WakeMs(_layout, now);
+    // The scrollbar's fade-out, and the next line of a selection drag held past the pane's edge.
+    internal int ScrollbarWakeMs(long now) => Math.Min(WindowScrollbar.WakeMs(_layout, now), _selectScroll.WakeMs(now));
     internal void ReportFrameStats(long now) => _frames.ReportStats(_paneRenderer, now, Id);
     internal bool HoldsFloodFrame(long now) => _frames.IsHolding(now);
     internal int FloodFrameWakeMs(long now) => _frames.WakeMs(now);
@@ -2084,6 +2118,7 @@ internal sealed unsafe class TermWindow
     void IWindowHost.TakePaneOut(Pane pane) => TakePaneOut(pane);
     Theme IWindowHost.PaneOverlayTheme(Pane? pane, long now) => PaneOverlayTheme(pane, now);
     string[] IWindowHost.WithShellIntegration(string[] argv, Dictionary<string, string> env) => WithShellIntegration(argv, env);
+    string IWindowHost.AddMarkKey(Dictionary<string, string> env) => AddMarkKey(env);
     void IWindowHost.Wake() => Wake();
 
     Dictionary<string, string> IWindowHost.PaneEnvironment(Pane pane, string? cwd)
@@ -2131,6 +2166,7 @@ internal sealed unsafe class TermWindow
     string[] IWindowHost.ShortcutFor(ActionSpec action) => _commands.ShortcutFor(action);
     string? IWindowHost.ShortcutText(string action) => _commands.ShortcutText(action);
     void IWindowHost.OpenConfigFile() => _commands.OpenConfigFile();
+    void IWindowHost.OpenFileAtLine(string path, int line) => _editor.OpenFile(path, line, 1, forceSplit: _editor.Mode != EditorOpenMode.Nvim);
     void IWindowHost.ReloadConfiguration() => _app.OnConfigChanged();
     void IWindowHost.RestartKeepShells() => _app.RequestUpgradeRestart(this);
     void IWindowHost.CloseOverlaysAfterError(long now) => CloseOverlaysAfterError(now);

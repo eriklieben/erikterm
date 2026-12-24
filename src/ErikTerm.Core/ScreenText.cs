@@ -63,6 +63,54 @@ internal static class ScreenText
         bool SameClass(in Cell c) => (c.Flags & CellAttributes.WideTrail) != 0 || IsWordChar(c.Rune) == word && (word || c.Rune is 0 or ' ');
     }
 
+    // How far a word or a line is followed across soft wraps, each way: more rows than a real line has, and a bound
+    // for a screen that one endless line filled.
+    private const int MaxWrappedRows = 512;
+
+    /// <summary>
+    /// The "word" under a position, followed across soft wraps (for double-click selection): a URL or path that
+    /// continues on the next row is one word, as it is to search and to quick select. Blanks stay on their row.
+    /// </summary>
+    public static (long StartLine, int StartCol, long EndLine, int EndCol) WordSpan(ITerminalLines lines, long line, int col)
+    {
+        var row = lines.GetLine(line);
+        var (start, end) = WordAt(row, col);
+        if (row is null || !IsWordChar(row.CellAt(start).Rune)) return (line, start, line, end);
+
+        // Back: the word starts its row, and the row above wraps into it and ends in a word.
+        long startLine = line;
+        var first = row;
+        while (start == 0 && line - startLine < MaxWrappedRows && lines.GetLine(startLine - 1) is { Wrapped: true } above)
+        {
+            int last = LastWrappedColumn(above, first);
+            var (wordStart, wordEnd) = WordAt(above, last);
+            if (wordEnd < last || !IsWordChar(above.CellAt(wordStart).Rune)) break;
+            (startLine, start, first) = (startLine - 1, wordStart, above);
+        }
+
+        // On: the word ends its row, and the row wraps into one that starts with a word.
+        long endLine = line;
+        var final = row;
+        while (final.Wrapped && endLine - line < MaxWrappedRows && lines.GetLine(endLine + 1) is { } below
+            && end >= LastWrappedColumn(final, below) && IsWordChar(below.CellAt(0).Rune))
+        {
+            (endLine, end, final) = (endLine + 1, WordAt(below, 0).End, below);
+        }
+        return (startLine, start, endLine, end);
+    }
+
+    /// <summary>The last column with text of a row that wraps into <paramref name="next"/>: its last one, or the one before the blank left by a wide character that didn't fit.</summary>
+    private static int LastWrappedColumn(Row row, Row next) => row.Width - (RowContent.IsWidePadding(row, next) ? 2 : 1);
+
+    /// <summary>The first and last row of the soft-wrapped line that <paramref name="line"/> is a row of (for triple-click selection).</summary>
+    public static (long First, long Last) WrappedLine(ITerminalLines lines, long line)
+    {
+        long first = line, last = line;
+        while (line - first < MaxWrappedRows && lines.GetLine(first - 1) is { Wrapped: true }) first--;
+        while (last - line < MaxWrappedRows && lines.GetLine(last) is { Wrapped: true } && lines.GetLine(last + 1) is not null) last++;
+        return (first, last);
+    }
+
     private static bool IsWordChar(int rune) =>
         rune > 0x20 && (rune > 0x7F || char.IsLetterOrDigit((char)rune) || "_-./~:@#%+=?&".Contains((char)rune));
 

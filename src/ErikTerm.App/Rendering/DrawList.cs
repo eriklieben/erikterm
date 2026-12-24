@@ -349,6 +349,10 @@ internal sealed unsafe class DrawList
         return sb.Append('…').ToString();
     }
 
+    /// <summary>Cuts the middle out with an ellipsis so the text fits in maxWidth: its start and its end both stay (TextCut.Middle).</summary>
+    public string EllipsizeMiddle(string text, float px, float maxWidth, FontStyle style = FontStyle.Regular) =>
+        ErikTerm.Ui.TextCut.Middle(text, maxWidth, rune => Atlas.Get(rune.Value, style, px).Advance);
+
     /// <summary>Vertical metrics for UI text at a pixel size.</summary>
     public FontSet.Metrics MetricsFor(float px) => Fonts.MetricsFor(px);
 

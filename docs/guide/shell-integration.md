@@ -31,6 +31,30 @@ supported, not cmd. Your prompt, themed or your own, keeps working, and if it al
 prompt theme with its own OSC 133 support, fish 4), nothing is marked twice.
 erikterm also has a prompt of its own: see [Shell prompt](prompt.md).
 
+### Your shell's key
+
+The marks are plain text in the pane's output, so anything printed there can send them: a file you `cat`, a log, a
+remote host in an `ssh` session. A mark can also say which command line ran and which directory the shell is in, and
+erikterm keeps those: in *Recent Commands*, in a saved [layout](layouts.md), as the folder of the next split. So
+erikterm only takes that from the pane's own shell.
+
+When erikterm starts a pane's shell, it puts a random key in the shell's environment (`ERIKTERM_MARK_KEY`, a new one
+for every pane). The scripts send the key back with the command line and the directory, and take it out of the
+environment, so the programs you start don't get it. A report that carries the key is your shell's own word. One
+without it still marks where a prompt, a command and its output are, so jumping between prompts and copying a
+command's output work as before, but:
+
+- its command line is not used: erikterm shows the text that is on the screen after the prompt instead, and the
+  command is not added to *Recent Commands*, nor saved in a layout;
+- its directory is used only when it is where the pane's shell, or the program in front, really is. Any other is
+  ignored, and a split opens in the real directory.
+
+That is what happens in a shell you start inside your shell (`bash`, `sudo -s`, `nix develop`), inside tmux, over
+`ssh` and in a container: those shells don't have the key, and `erikterm ssh` never passes it on. It is also what
+happens with a copy of the scripts from before the key existed: replace a copy you source by hand with the current
+one. For another shell, your own integration can send the key the same way: `OSC 133 ; C ; key=$ERIKTERM_MARK_KEY ;
+cmdline_url=…` and `OSC 7 ; file://host/path ; key=$ERIKTERM_MARK_KEY`, then unset the variable.
+
 ### Sourcing the scripts by hand
 
 For a shell erikterm doesn't start, source the script **after** your prompt setup (after whatever line in
@@ -47,7 +71,8 @@ if ($env:TERM_PROGRAM -eq 'erikterm') { . /path/to/contrib/shell/erikterm.ps1 }
 ```
 
 `contrib/shell/erikterm.bash` (in `~/.bashrc`) and `erikterm.fish` work the same way. The scripts do nothing inside
-tmux, and bash-preexec keeps working.
+tmux, and bash-preexec keeps working. In a pane whose shell erikterm started they use [its key](#your-shells-key); in
+any other shell they send the marks without one.
 
 To use other keys for prompts, rebind them, for example `"CTRL+SHIFT+k" = "ScrollToPrompt(-1)"`.
 
@@ -83,6 +108,11 @@ palette, most recent first. More are under *Recent Commands…* and *Recent Dire
 *Go to* opens a new tab when something other than a shell runs in the pane. What your shell keeps out of its
 history (such as a command typed with a leading space) stays out of this list too, and multi-line commands aren't
 kept. *Clear Recent Commands and Directories* deletes the list.
+
+Only what a pane's own shell reported is remembered (see [Your shell's key](#your-shells-key)): never a command line
+or a directory that something printed. A command is listed the way it runs: runs of spaces are shown as one, and a
+line too long for its row has its middle cut out, so its end stays in view. `Shift+Enter` runs a command only when
+the row showed all of it; a longer one is typed at the prompt for you to read, with a note that it wasn't run.
 
 ```toml
 remember_commands = true   # false: record, show and save nothing

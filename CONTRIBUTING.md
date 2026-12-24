@@ -71,6 +71,10 @@ Commits use the Angular format that semantic-release reads: `type(scope): subjec
 [Commit messages and releases](docs/development/README.md#commit-messages-and-releases) has the types, the scopes
 and how a release is made.
 
+`pnpm install` in the repository root adds a git hook that checks the message when you commit. A new git worktree
+needs the hook's tooling once more, from the lockfile: `pnpm install --frozen-lockfile --ignore-scripts` (not
+`npm install`, which ignores the lockfile).
+
 Please sign your commits (SSH or GPG, see
 [GitHub's guide](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits)).
 

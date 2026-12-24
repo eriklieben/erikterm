@@ -129,6 +129,17 @@ written to `$XDG_STATE_HOME/erikterm/shell-integration/<hash>` (mode 0700). Bash
 in `PS0` and uses no DEBUG trap; PowerShell uses PSReadLine's `AddToHistoryHandler`. pwsh's `-Login`, `-NoLogo` and
 `-Interactive` count as a plain start.
 
+**The shell's key.** OSC 133 and OSC 7 are output, so a file or a remote host can send them. The shell erikterm starts
+in a pane (its default program or profile, also on Restart Pane; not `-e`, layout commands or tmux emulation panes)
+gets 128 random bits as hex in `ERIKTERM_MARK_KEY`, and the pane's `Terminal` knows them (`TrustShellKey`, Core's
+`ShellKey`: compared in constant time, never stored with the text, never in a reply). The scripts send
+`133;C;key=K;cmdline_url=…` and `7;file://host/path;key=K`, and move the key to a shell variable: the injected
+wrappers do that before any startup file runs, PowerShell after its profile. A `C` without the key marks the row but
+its text is dropped; a second `C` at the same position (fish 4 or a prompt theme marks without the key, the script
+adds the keyed one) is the same command. An OSC 7 without the key counts when it names the directory of the pane's
+shell or of the foreground program, symbolic links followed (`PaneCwd.Believable`); it is taken as before when neither
+can be read or the foreground program enters a container. The key crosses an upgrade restart in the handoff file only.
+
 **`erikterm ssh`.** Hosts that already have the terminfo entry are recorded in `$XDG_STATE_HOME/erikterm/ssh-terminfo`,
 keyed by the output of `ssh -G`. The install runs over a separate connection without a tty or forwarding.
 
@@ -143,7 +154,8 @@ frames are timed redraws. Claude Code detects image support through XTVERSION.
 8 seconds and erikterm at most one a second, and text that comes from programs is escaped and length-capped.
 
 **History and session files.** `history.json` keeps 200 commands and 100 directories, merged between processes, and
-drops lines over 1 KiB. `session.json` is written atomically, holds a `windows` array, and records at most 256
+drops lines over 1 KiB and lines with bidirectional or zero-width characters. Only command lines that came with the
+shell's key are added. `session.json` is written atomically, holds a `windows` array, and records at most 256
 arguments or 32 KiB per program line. A file from an incompatible version is ignored.
 
 **Control socket.** `$XDG_RUNTIME_DIR/erikterm/erikterm-<pid>.sock`, mode 0600 in a 0700 directory that must be owned
@@ -272,6 +284,18 @@ straight to `main` are checked by the local hook only.
 runs commitlint on every commit (skip it once with `git commit --no-verify`; don't install it:
 `SKIP_INSTALL_SIMPLE_GIT_HOOKS=1 pnpm install`). The hook goes into the repository's shared hooks folder, so it also
 checks commits made in its worktrees. By hand: `echo "feat(tabs): reopen a closed tab" | pnpm exec commitlint`.
+
+**A new worktree** has the hook but not the tooling it runs (the hook looks for commitlint in the folder you commit
+in), so a commit there fails until you install it:
+
+```sh
+pnpm install --frozen-lockfile --ignore-scripts
+```
+
+That installs exactly what `pnpm-lock.yaml` names, checked against its checksums, and runs no install script. Don't
+use `npm install` for it: the repository has no npm lockfile, so npm would pick every package afresh from the
+registry, and the hook runs that code on each commit, next to your signing key. `pnpm-workspace.yaml` also keeps out
+versions younger than three days (`minimumReleaseAge`), for the lockfile as well as for new installs.
 
 **Cutting a release.** Nothing is released by a push alone. After pushing straight to `main`: **Actions → Release →
 Run workflow** with *Dry run* unticked (ticked, it only shows the next version and its notes). For a pull request: the

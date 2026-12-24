@@ -17,6 +17,12 @@ if [[ -n ${ERIKTERM_BASH_UNEXPORT_HISTFILE+X} ]]; then
   builtin unset ERIKTERM_BASH_UNEXPORT_HISTFILE
 fi
 
+# The key for the marks (see erikterm.bash) leaves the environment here, before a startup file starts a program.
+if [[ -n ${ERIKTERM_MARK_KEY+X} ]]; then
+  __erikterm_key=$ERIKTERM_MARK_KEY
+  builtin unset ERIKTERM_MARK_KEY
+fi
+
 builtin set +o posix
 builtin shopt -u inherit_errexit 2>/dev/null # bash 4.4+ turns it on with posix mode; set +o posix doesn't undo that
 

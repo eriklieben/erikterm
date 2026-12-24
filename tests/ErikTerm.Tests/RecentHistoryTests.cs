@@ -320,9 +320,18 @@ public class RecentHistoryTests
 
     private static void Feed(Terminal t, string s) => t.Feed(Encoding.UTF8.GetBytes(s));
 
+    /// <summary>A terminal whose own shell has a key, as a pane erikterm started a shell in.</summary>
+    private static Terminal Shell()
+    {
+        var t = new Terminal(40, 5);
+        t.TrustShellKey("k1");
+        return t;
+    }
+
+    /// <summary>One command from the pane's own shell: its C mark carries the key, then <paramref name="cparams"/>.</summary>
     private static FinishedCommand Run(Terminal t, string cparams, string typed = "ls")
     {
-        Feed(t, $"\e]133;A\e\\$ \e]133;B\e\\{typed}\r\n\e]133;C{cparams}\e\\out\r\n\e]133;D;0\e\\");
+        Feed(t, $"\e]133;A\e\\$ \e]133;B\e\\{typed}\r\n\e]133;C;key=k1{cparams}\e\\out\r\n\e]133;D;0\e\\");
         return t.LastFinishedCommand;
     }
 
@@ -330,7 +339,7 @@ public class RecentHistoryTests
     public async Task ACommandLineWithALeadingSpaceIsPrivate()
     {
         // Arrange
-        var t = new Terminal(40, 5);
+        var t = Shell();
 
         // Act
         var c = Run(t, ";cmdline_url=%20export%20TOKEN");
@@ -343,7 +352,7 @@ public class RecentHistoryTests
     public async Task AnOrdinaryCommandLineIsNotPrivate()
     {
         // Arrange
-        var t = new Terminal(40, 5);
+        var t = Shell();
 
         // Act
         var c = Run(t, ";cmdline_url=make%20test");
@@ -356,7 +365,7 @@ public class RecentHistoryTests
     public async Task AScreenCommandTypedWithALeadingSpaceIsPrivate()
     {
         // Arrange
-        var t = new Terminal(40, 5);
+        var t = Shell();
 
         // Act
         var c = Run(t, "", typed: " secret");
@@ -369,7 +378,7 @@ public class RecentHistoryTests
     public async Task AScreenCommandIsNotPrivateByItself()
     {
         // Arrange
-        var t = new Terminal(40, 5);
+        var t = Shell();
 
         // Act
         var c = Run(t, "", typed: "ls");
@@ -382,7 +391,7 @@ public class RecentHistoryTests
     public async Task AShellThatSendsCommandLinesHoldingOneBackMeansPrivate()
     {
         // Arrange
-        var t = new Terminal(40, 5);
+        var t = Shell();
         Run(t, ";cmdline_url=ls");
 
         // Act
@@ -396,7 +405,7 @@ public class RecentHistoryTests
     public async Task AMultiLineCommandIsFlagged()
     {
         // Arrange
-        var t = new Terminal(40, 5);
+        var t = Shell();
 
         // Act
         var c = Run(t, ";cmdline_url=for%20x%20in%20a%3B%20do%0Aecho%20x%0Adone");
@@ -409,7 +418,7 @@ public class RecentHistoryTests
     public async Task ATrailingNewlineIsNotMultiLine()
     {
         // Arrange
-        var t = new Terminal(40, 5);
+        var t = Shell();
 
         // Act
         var c = Run(t, ";cmdline_url=ls%0A");
@@ -422,7 +431,7 @@ public class RecentHistoryTests
     public async Task CommandsFinishingBetweenTwoLooksAreAllThere()
     {
         // Arrange
-        var t = new Terminal(40, 5);
+        var t = Shell();
         Run(t, ";cmdline_url=first");
         Run(t, ";cmdline_url=second");
         Run(t, ";cmdline_url=third");
@@ -440,7 +449,7 @@ public class RecentHistoryTests
     public async Task OnlyTheLatestFinishedCommandsAreKept()
     {
         // Arrange
-        var t = new Terminal(40, 5);
+        var t = Shell();
         for (int i = 0; i < 20; i++) Run(t, $";cmdline_url=c{i}");
 
         // Act

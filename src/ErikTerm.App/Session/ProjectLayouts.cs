@@ -456,8 +456,14 @@ internal static class ProjectLayouts
     /// <summary>
     /// What a pane's layout entry runs, from what it runs now: null for a shell. A coding agent gets its plain command
     /// (a fresh agent: its arguments may hold a one-off prompt or a session to resume); otherwise the command line the
-    /// shell reported for it (OSC 133;C), else the foreground program's argv. A process that renamed itself (node's
-    /// process.title: "npm run dev" as one argument) counts as a command line.
+    /// pane's own shell reported for it (<paramref name="typedLine"/>: it keeps an alias or a pipeline as typed), else
+    /// the foreground program's argv. A process that renamed itself (node's process.title: "npm run dev" as one
+    /// argument) counts as a command line.
+    /// <para>
+    /// The line is started again with <c>sh -c</c> when the layout opens, so <paramref name="typedLine"/> has to be
+    /// Terminal.RunningCommandLine, which is only what came with the shell's key: a command line that anything printed
+    /// in the pane could have reported (a remote host in an ssh session, a file) is never what is saved.
+    /// </para>
     /// </summary>
     public static LayoutCommand? CaptureCommand(string? foreground, IReadOnlyList<string>? argv, AgentDefinition? agent, string? typedLine)
     {
@@ -467,6 +473,21 @@ internal static class ProjectLayouts
         if (argv is { Count: > 0 } && CommandFromArgv(foreground, argv) is (true, var fromArgv)) return fromArgv;
         string name = RestorePrograms.NameOf(foreground);
         return name.Length > 0 && RestoreLaunch.IsSafeArgument(name) ? LayoutCommand.FromArgv([name]) : null;
+    }
+
+    private const int ShownCommands = 3, ShownCommandLength = 40;
+
+    /// <summary>
+    /// The commands a layout keeps, for the step that saves it: what will be started when the layout opens is shown
+    /// before it is written. Each with its white space collapsed and, when long, its middle cut out (its start and its
+    /// end stay), the first few and then how many more; "" when every pane is a shell.
+    /// </summary>
+    public static string DescribeCommands(IEnumerable<LayoutCommand> commands)
+    {
+        var all = commands.Select(c => TextCut.Middle(Core.CommandLineText.Collapse(c.Display), ShownCommandLength, static _ => 1)).ToList();
+        if (all.Count == 0) return "";
+        string shown = string.Join(" · ", all.Take(ShownCommands));
+        return all.Count > ShownCommands ? $"{shown} · +{all.Count - ShownCommands} more" : shown;
     }
 
     /// <summary>
