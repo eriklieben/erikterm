@@ -113,7 +113,7 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
     /// </summary>
     public bool Mark(ReadOnlySpan<byte> arg, Row row, long line, int x)
     {
-        row.Touch(); // marks are drawn in the gutter
+        row.TouchKeepingSplit(); // marks are drawn in the gutter
         switch ((char)arg[0])
         {
             case 'A':
@@ -187,7 +187,7 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
         if (lines.GetLine(PromptLine) is { } prompt && (prompt.Marks & SemanticMarks.Prompt) != 0)
         {
             prompt.ExitCode = code;
-            prompt.Touch();
+            prompt.TouchKeepingSplit();
         }
         long duration = Math.Max(0, CommandClock() - _commandStartedAt);
         LastFinishedCommand = new FinishedCommand(_runningCommandLine, code, duration,

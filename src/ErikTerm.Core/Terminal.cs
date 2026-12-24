@@ -422,7 +422,13 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     /// </summary>
     private void Osc7502(ReadOnlySpan<byte> arg)
     {
-        if (_altActive || !arg.SequenceEqual("gap"u8) || !_shell.TakeGap() || _y == 0) return;
+        if (_altActive) return;
+        if (arg.StartsWith("right;"u8))
+        {
+            MarkBarSplit(arg["right;".Length..]);
+            return;
+        }
+        if (!arg.SequenceEqual("gap"u8) || !_shell.TakeGap() || _y == 0) return;
         var row = _lines[_y];
         bool prompt = _shell.PromptLine == ScreenTopLine + _y && (row.Marks & SemanticMarks.Prompt) != 0;
         if (prompt)
@@ -435,6 +441,22 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         _lines[_y].Marks |= SemanticMarks.Prompt;
         _lines[_y].Touch();
         _shell.PromptLine = ScreenTopLine + _y;
+    }
+
+    /// <summary>
+    /// OSC 7502 ; right ; FILL ; RIGHT, from erikterm's shell prompt at the end of its bar: on this row the columns from
+    /// FILL up to RIGHT hold the filler between the bar's two sides, and what starts at RIGHT belongs at the right edge.
+    /// A resize then moves that part instead of wrapping the row (<see cref="Row.HasSplit"/>); a shell can't draw a
+    /// prompt again that has scrolled up, and only zsh draws the current one again.
+    /// </summary>
+    private void MarkBarSplit(ReadOnlySpan<byte> arg)
+    {
+        int sep = arg.IndexOf((byte)';');
+        if (sep < 0 || !System.Buffers.Text.Utf8Parser.TryParse(arg[..sep], out int fill, out int used) || used != sep) return;
+        var rest = arg[(sep + 1)..];
+        if (!System.Buffers.Text.Utf8Parser.TryParse(rest, out int right, out used) || used != rest.Length) return;
+        if (fill < 0 || right <= fill || right >= _cols) return;
+        _lines[_y].SetSplit(fill, right);
     }
 
     /// <summary>

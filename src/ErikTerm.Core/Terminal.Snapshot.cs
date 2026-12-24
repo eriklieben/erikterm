@@ -49,11 +49,12 @@ public sealed partial class Terminal
             bool wraps = row.Wrapped && i < total - 1;
             s.Lines.Add(SnapshotRows.Encode(row, _cols, wraps, GetHyperlink));
             if (wraps) wrapped.Add(i);
-            if (row.Marks != SemanticMarks.None || row.ExitCode != Row.NoExitCode || row.CommandLine is not null)
+            if (row.Marks != SemanticMarks.None || row.ExitCode != Row.NoExitCode || row.CommandLine is not null || row.HasSplit)
                 marks.Add(new SnapshotRowMarks
                 {
                     Row = i, Marks = (int)row.Marks, Column = row.CommandColumn,
                     ExitCode = row.ExitCode != Row.NoExitCode ? row.ExitCode : null, CommandLine = row.CommandLine,
+                    Fill = row.HasSplit ? row.Split.Fill : null, Right = row.HasSplit ? row.Split.Right : null,
                 });
         }
         s.Wrapped = wrapped.Count > 0 ? wrapped : null;
@@ -155,6 +156,7 @@ public sealed partial class Terminal
             row.CommandColumn = m.Column;
             row.ExitCode = m.ExitCode ?? Row.NoExitCode;
             row.CommandLine = m.CommandLine;
+            if (m is { Fill: { } fill, Right: { } right }) row.SetSplit(fill, right);
             if ((row.Marks & SemanticMarks.Prompt) != 0) _shell.PromptLine = firstLine + m.Row;
         }
     }

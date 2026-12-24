@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using ErikTerm.App.Prompt;
@@ -272,6 +273,32 @@ public partial class PromptLayoutTests
         await Assert.That(always).StartsWith("\n").And.DoesNotContain(PromptBuilder.GapSequence);
         await Assert.That(first).DoesNotContain(PromptBuilder.GapSequence).And.DoesNotStartWith("\n");
         await Assert.That(never).DoesNotContain(PromptBuilder.GapSequence).And.DoesNotStartWith("\n");
+    }
+
+    [Test]
+    [Arguments("")]
+    [Arguments("filler = \"·\"\n")]
+    public async Task The_bar_tells_erikterm_where_its_gap_and_its_right_side_start(string filler)
+    {
+        // Arrange
+        using var tmp = new PromptTempDir();
+        var builder = new PromptBuilder(new FixedGit(null), _ => null);
+        var settings = SettingsLoader.Parse("[prompt]\nsegments = [\"path\", \"time\"]\n" + filler + "caps = \"none\"\n[prompt.segment.path]\npath_style = \"folder\"\n").Settings.Prompt;
+
+        // Act
+        string inside = Left(builder.Prompt(Input(tmp.Path, 40, erikterm: true), settings)).Split('\n')[0];
+        string elsewhere = Left(builder.Prompt(Input(tmp.Path, 40), settings));
+        var mark = Regex.Match(inside, @"\e\]7502;right;(\d+);(\d+)\e\\$");
+        string row = Visible(inside);
+        int fill = int.Parse(mark.Groups[1].Value, CultureInfo.InvariantCulture), right = int.Parse(mark.Groups[2].Value, CultureInfo.InvariantCulture);
+
+        // Assert: the mark ends the row; between the two columns one character repeated, and other text on both sides of it
+        await Assert.That(mark.Success).IsTrue();
+        await Assert.That(row[fill..right].Distinct().Count()).IsEqualTo(1);
+        await Assert.That(row[..fill].TrimEnd()).EndsWith(Path.GetFileName(tmp.Path));
+        await Assert.That(row[right..].TrimStart()).IsEqualTo("14:02");
+        await Assert.That(row).HasLength(39);
+        await Assert.That(elsewhere).DoesNotContain("7502;right");
     }
 
     [Test]

@@ -80,6 +80,121 @@ public class ReflowMetadataTests
         await Assert.That(t.GetScreenText()).IsEqualTo("one\n\ntwo\n\n\n\n");
     }
 
+    /// <summary>erikterm's prompt bar on a terminal 30 wide: "~/app main", a gap, "node 22" ending a column before the edge, and the marker row.</summary>
+    private static Terminal Bar(int rows = 6, string gap = "            ", int fill = 10, int right = 22) =>
+        Feed(new Terminal(30, rows), A + "~/app main" + gap + "node 22\e]7502;right;" + fill + ";" + right + "\e\\\r\n> " + B);
+
+    [Test]
+    public async Task APromptBarsRightSideMovesToTheNewEdgeWhenTheTerminalGetsNarrower()
+    {
+        // Arrange
+        var t = Bar();
+
+        // Act: 24 columns hold both sides, the 29 cells as printed don't fit
+        t.Resize(24, 6);
+
+        // Assert: one row, the right side ending a column before the edge as the prompt drew it; the cursor still after the marker
+        await Assert.That(t.GetLineText(0)).IsEqualTo("~/app main      node 22");
+        await Assert.That(t.GetLineText(1).TrimEnd()).IsEqualTo(">");
+        await Assert.That((t.CursorX, t.CursorY)).IsEqualTo((2, 1));
+    }
+
+    [Test]
+    public async Task APromptBarsRightSideMovesOutWhenTheTerminalGetsWider()
+    {
+        // Arrange
+        var t = Bar();
+
+        // Act
+        t.Resize(40, 6);
+
+        // Assert
+        await Assert.That(t.GetLineText(0)).IsEqualTo("~/app main" + new string(' ', 22) + "node 22");
+    }
+
+    [Test]
+    public async Task APromptBarTooWideForOneRowPutsItsRightSideOnARowOfItsOwnAndComesBackWhole()
+    {
+        // Arrange
+        var t = Bar();
+
+        // Act
+        t.Resize(15, 6);
+        string narrow = t.GetScreenText();
+        t.Resize(30, 6);
+
+        // Assert: the right side at the right edge of the second row; at the old width the row as it was printed
+        await Assert.That(narrow).StartsWith("~/app main\n       node 22\n>\n");
+        await Assert.That(t.GetLineText(0)).IsEqualTo("~/app main            node 22");
+        await Assert.That(t.GetLineText(1).TrimEnd()).IsEqualTo(">");
+    }
+
+    [Test]
+    public async Task APromptBarWithADrawnFillerKeepsASpaceOnBothSidesOfIt()
+    {
+        // Arrange: a space, ten dashes and a space between the two sides
+        var t = Bar(gap: " ────────── ", fill: 11, right: 21);
+
+        // Act
+        t.Resize(24, 6);
+
+        // Assert
+        await Assert.That(t.GetLineText(0)).IsEqualTo("~/app main ──── node 22");
+    }
+
+    [Test]
+    public async Task ARowWrittenToAfterItsBarWasMarkedWrapsLikeAnyOtherRow()
+    {
+        // Arrange: something prints over the start of the bar
+        var t = Feed(Bar(), "\e[A\rx\e[B");
+
+        // Act
+        t.Resize(24, 6);
+
+        // Assert: the 29 cells wrap where the row ends
+        await Assert.That(t.GetScreenText()).StartsWith("x/app main            no\nde 22\n");
+    }
+
+    [Test]
+    public async Task APromptBarThatScrolledUpStillMovesItsRightSide()
+    {
+        // Arrange: the bar leaves a screen of three rows, its command's exit code arrives, and the scrollback is packed
+        var t = Feed(Bar(rows: 3), "ls\r\n" + C + "one\r\ntwo\r\nthree\r\n\e]133;D;0\e\\four");
+        t.CompactScrollback(int.MaxValue);
+
+        // Act
+        t.Resize(24, 3);
+
+        // Assert
+        await Assert.That(t.GetText(0, 0, 0, 24)).IsEqualTo("~/app main      node 22");
+    }
+
+    [Test]
+    public async Task APromptRowPaddedWithSpacesPastItsLastColumnIsNotJoinedToTheNextRow()
+    {
+        // Arrange: PSReadLine draws a shorter prompt over a longer one with spaces that run past the edge, then the output follows
+        var t = Feed(new Terminal(20, 6), A + "> " + B + "ls" + new string(' ', 17) + "\r" + C + "out");
+
+        // Act
+        t.Resize(10, 6);
+
+        // Assert: the command and its output on rows of their own, no empty row between them
+        await Assert.That(t.GetScreenText()).StartsWith("> ls\nout\n");
+    }
+
+    [Test]
+    public async Task ACommandThatFillsItsPromptRowStillJoinsWhenTheTerminalGetsWider()
+    {
+        // Arrange: a typed command wraps at 20 columns
+        var t = Feed(new Terminal(20, 6), A + "> " + B + "echo 0123456789abcdefgh");
+
+        // Act
+        t.Resize(40, 6);
+
+        // Assert
+        await Assert.That(t.GetLineText(0)).IsEqualTo("> echo 0123456789abcdefgh");
+    }
+
     [Test]
     public async Task SpacesWithABackgroundAtTheEndOfARowStillWrap()
     {

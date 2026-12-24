@@ -258,6 +258,12 @@ keeps its rows, which is what makes the redraw land in the right place; other te
 Ghostty) behave alike. The script uses `TRAPWINCH` for this; one of your own that is defined before the prompt's
 line keeps running.
 
+bash, fish and PowerShell can't draw a prompt again in place, and no shell can for a prompt that has scrolled up. In
+erikterm those bars stay whole as well: the prompt tells the terminal where its right side starts, and the terminal
+moves that side to the new right edge when the width changes. In a pane too narrow for both sides, the right side
+goes to a row of its own, and comes back when the pane is wide enough again. In other terminals such a bar wraps
+like any other line.
+
 **Frame and filler** (off by default) tie the two lines together and lead the eye to the right side:
 
 ```

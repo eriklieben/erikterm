@@ -155,7 +155,7 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
         {
             RowStart(line, s, first: i == 0);
             PromptRender.Segments(line, rows[i], look);
-            if (i == 0) PlaceRight(line, right, input.Width, s.Filler);
+            if (i == 0) PlaceRight(line, right, input.Width, s.Filler, mark: input.Facts.Erikterm);
             line.NewLine();
         }
         if (s.Frame) line.Style(PromptRender.Gray).Text(FrameBottom).Reset();
@@ -173,9 +173,10 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
 
     /// <summary>
     /// The right-hand segments at the end of the row drawn so far, a gap of at least two columns before them. Without a
-    /// known width they follow the row directly.
+    /// known width they follow the row directly. With <paramref name="mark"/> the row ends by telling erikterm where the
+    /// gap and the right-hand segments start (<see cref="SplitSequence"/>).
     /// </summary>
-    private static void PlaceRight(AnsiLine line, List<Segment> right, int width, string filler)
+    private static void PlaceRight(AnsiLine line, List<Segment> right, int width, string filler, bool mark)
     {
         if (right.Count == 0) return;
         if (width <= 0)
@@ -194,10 +195,25 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
         r.Reset();
         int pad = width - 1 - line.Width - r.Width;
         line.Reset();
-        if (filler.Length > 0 && pad > 4) line.Text(" ").Style(PromptRender.Gray).Text(string.Concat(Enumerable.Repeat(filler, pad - 2))).Reset().Text(" ");
+        bool drawn = filler.Length > 0 && pad > 4;
+        if (drawn) line.Text(" ");
+        int from = line.Width;
+        if (drawn) line.Style(PromptRender.Gray).Text(string.Concat(Enumerable.Repeat(filler, pad - 2))).Reset();
         else line.Spaces(pad);
+        int to = line.Width;
+        if (drawn) line.Text(" ");
         line.Append(r);
+        if (mark) line.Raw(SplitSequence(from, to));
     }
+
+    /// <summary>
+    /// erikterm's own, at the end of the bar: the columns from <paramref name="fill"/> up to <paramref name="right"/> are
+    /// the gap between the bar's two sides, and what starts at <paramref name="right"/> belongs at the right edge. A
+    /// shell can't draw a prompt again once it has scrolled up, and only zsh draws the current one again after a resize;
+    /// with this the terminal moves the right-hand side itself when a pane gets narrower or wider, where the row would
+    /// otherwise wrap in the middle. Only sent to erikterm, like <see cref="GapSequence"/>.
+    /// </summary>
+    internal static string SplitSequence(int fill, int right) => string.Create(CultureInfo.InvariantCulture, $"\e]7502;right;{fill};{right}\e\\");
 
     /// <summary>
     /// The right-hand segments that fit in <paramref name="room"/> columns. Too many: starting from the lowest

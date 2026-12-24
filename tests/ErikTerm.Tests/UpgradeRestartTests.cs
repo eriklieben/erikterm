@@ -174,6 +174,21 @@ public class TerminalSnapshotTests
     }
 
     [Test]
+    public async Task APromptBarStillMovesItsRightSideAfterTheRestart()
+    {
+        // Arrange: erikterm's prompt bar, which ends by saying where its gap and its right side start
+        var t = new Terminal(30, 6, 1000);
+        Feed(t, "\e]133;A\a~/app main            node 22\e]7502;right;10;22\e\\\r\n> \e]133;B\a");
+
+        // Act: through the restart, then a narrower pane
+        var back = RoundTrip(t);
+        back.Resize(24, 6);
+
+        // Assert: one row with the right side at the new edge, not 24 cells and the rest on a second row
+        await Assert.That(back.GetLineText(0)).IsEqualTo("~/app main      node 22");
+    }
+
+    [Test]
     public async Task ARowCanOnlyPrintNotControlTheTerminal()
     {
         // Arrange: a hand-edited row trying to switch modes and answer queries

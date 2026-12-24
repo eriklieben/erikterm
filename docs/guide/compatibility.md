@@ -28,8 +28,9 @@ The escape sequences and protocols erikterm supports, for checking whether a pro
 - Agent status (OSC 7501, see [Coding agents](coding-agents.md))
 - For the [shell prompt](prompt.md), erikterm's own: a palette colour at a percentage over the background
   (`SGR 38:5:N:P` and `48:5:N:P`, the soft blocks), an empty line only after a command that printed something
-  (OSC 7502;gap), and a prompt its shell draws again after a resize (OSC 133;A;redraw=1) is erased first, not
-  re-wrapped
+  (OSC 7502;gap), a prompt its shell draws again after a resize (OSC 133;A;redraw=1) is erased first, not
+  re-wrapped, and a bar that says where its right side starts (OSC 7502;right;FILL;RIGHT) keeps that side at the
+  right edge when the width changes
 
 ## Queries answered
 
