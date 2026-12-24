@@ -87,12 +87,13 @@ public class GitTrustRuleTests
     [Test]
     public async Task A_trusted_folder_gets_the_full_status_and_submodules_without_asking_git()
     {
-        // Arrange
-        var head = new GitHead("/home/u/src/work/shop", "/home/u/src/work/shop/.git", "/home/u/src/work/shop/.git", "main", false, 1);
+        // Arrange: a path this system takes for a full one (a drive letter on Windows), listed as the settings keep it
+        string work = Path.Combine(Path.GetTempPath(), "src", "work"), shop = Path.Combine(work, "shop"), gitDir = Path.Combine(shop, ".git");
+        var head = new GitHead(shop, gitDir, gitDir, "main", false, 1);
         int asked = 0;
 
         // Act
-        var read = GitTrust.WorkTree(head, ["/home/u/src/work"], _ => { asked++; return new GitConfigPrograms("strip", null, false); });
+        var read = GitTrust.WorkTree(head, [TrustedFolders.Normalize(work)!], _ => { asked++; return new GitConfigPrograms("strip", null, false); });
 
         // Assert
         await Assert.That(read.Blocked).IsNull();

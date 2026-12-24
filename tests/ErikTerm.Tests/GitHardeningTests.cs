@@ -248,7 +248,9 @@ public class GitHardeningBareRepositoryTests
         // Assert
         await Assert.That(bareError).IsNull();
         await Assert.That(worktreeError).IsNull();
-        await Assert.That(Path.GetFullPath(fromWorktree!.MainRoot)).IsEqualTo(Path.GetFullPath(fromBare!.MainRoot));
+        // The same folder, with links followed: on macOS the temp folder is under /var, a link to /private/var, and git
+        // names the bare repository by its real path from a worktree.
+        await Assert.That(PromptPaths.RealPath(fromWorktree!.MainRoot)).IsEqualTo(PromptPaths.RealPath(fromBare!.MainRoot));
         await Assert.That(fromWorktree.Branches).Contains("main");
         await Assert.That(created).IsNull();
         await Assert.That(File.Exists(Path.Combine(second, "a.txt"))).IsTrue();
