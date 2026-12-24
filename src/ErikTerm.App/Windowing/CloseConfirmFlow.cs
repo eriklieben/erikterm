@@ -25,11 +25,20 @@ internal sealed class CloseConfirmFlow(IWindowHost window, TabList<Tab> tabs)
     public bool IsPromptShown => _closeConfirmed is not null;
 
     /// <summary>Close Pane (Ctrl+Shift+W, palette, menu, vim mode).</summary>
-    public void RequestClosePane(Pane pane) => ConfirmClose(CloseScope.Pane, [pane], () => window.ClosePane(pane));
+    public void RequestClosePane(Pane pane) => ConfirmClose(CloseScope.Pane, [pane], () =>
+    {
+        window.RememberClosed(pane); // Reopen Closed Pane (Windowing/WindowReopen.cs)
+        window.ClosePane(pane);
+    });
 
     /// <summary>Close Tab (palette, tab ✕, tab menu, vim mode).</summary>
     public void RequestCloseTab(Tab tab) =>
-        ConfirmClose(CloseScope.Tab, PanesOf(tab), () => { if (tabs.IndexOf(tab) >= 0) window.CloseTab(tab); });
+        ConfirmClose(CloseScope.Tab, PanesOf(tab), () =>
+        {
+            if (tabs.IndexOf(tab) < 0) return;
+            window.RememberClosed(tab);
+            window.CloseTab(tab);
+        });
 
     /// <summary>
     /// The window's close button or the compositor's close. True when the window may close now; otherwise a prompt is up

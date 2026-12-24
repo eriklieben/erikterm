@@ -136,6 +136,7 @@ internal sealed unsafe class TermWindow
     // Feature classes. What they may ask of this window is at the end of this file.
     private readonly WindowNotifications _notifications;
     private readonly WindowOutputAlerts _outputAlerts;
+    private readonly WindowReopen _reopen; // Reopen Closed Pane (Windowing/WindowReopen.cs)
     private readonly WindowWorktrees<Pane> _worktrees;
     private readonly WindowAgents<Pane> _agents;
     private readonly WindowStatusLines _statusLines; // Set Up Agent Status Lines… and the offer (Agents/WindowStatusLines.cs)
@@ -185,6 +186,7 @@ internal sealed unsafe class TermWindow
     private LayoutTree<Pane>.Node? _hoverDivider, _dragDivider;
     private Tween _dividerGlow = new(0);
     private Pane? _selecting;
+    private ushort _scriptMods; // the keys a debug script holds for its mouse steps (mods:shift)
     // A selection drag held past the pane's edge goes on scrolling by itself: where the pointer was last seen, and the lines due.
     private EdgeScroll _selectScroll = new();
     private float _selectX, _selectY;
@@ -241,6 +243,7 @@ internal sealed unsafe class TermWindow
             case "boxmore": // a click on the focused pane's box's "+2 more" / "show fewer" (Agents/WindowAgents.cs)
                 if (_focused.Agent.ModelMoreRect is { W: > 0 } more) _agents.BoxClick(_focused, more.X + more.W / 2, more.Y + more.H / 2);
                 break;
+            case "mods": _scriptMods = MouseSelection.ScriptMods(arg); break; // Shift / Alt held for the mouse steps that follow (Panes/MouseSelection.cs)
             case "infobar": // presses the shown bar's N-th button
                 if (int.TryParse(arg, out int button) && _infoBar.Current is { } bar && button < bar.Buttons.Length) bar.Buttons[button].Run();
                 break;
@@ -281,6 +284,7 @@ internal sealed unsafe class TermWindow
             _windowSearch, _closeConfirm, _exitHold, _menu, _paneSelect);
         _tearOff = new TabTearOff(this, _lock, _tabs, _tabBar, _tabCtl, _tabColors, _keyInput, _windowSearch, _closeConfirm, _menu, _paneSelect);
         _session = new WindowSession(this, _lock, _tabs, _floating, _backgroundTabs);
+        _reopen = new WindowReopen(this, _tabs, _tabCtl, _session);
         _themes = new WindowThemes(this, _menu, _palette, _toasts);
         _errors = new WindowErrors(this);
         _aboutPanel = new AboutPanel(this, _about, _menu, _palette, _paneSelect);
@@ -983,6 +987,13 @@ internal sealed unsafe class TermWindow
     private Theme PaneOverlayTheme(Pane? pane, long now) =>
         pane is not null && pane.Rect.Value(now).W >= _overlayTheme.S(240) ? _overlayTheme : _theme;
 
+    /// <summary>How far the pane's padding color reaches: its rectangle, and the window padding it lies against.</summary>
+    private RectF PaddingReach(Pane pane, RectF rect)
+    {
+        var (w, h) = WindowPixels();
+        return PaddingFill.Reach(rect, pane.Target, ContentBounds(), new RectI(0, 0, w, h), ScaledPadding(), pane.BottomPx > 0);
+    }
+
     private void DrawPanes(long now)
     {
         _tabCtl.DrawOutgoing(_dl, _theme, _windowFocused, now); // Windowing/TabBarController.cs
@@ -991,6 +1002,7 @@ internal sealed unsafe class TermWindow
         {
             RectF r = pane.Rect.Value(now);
             if (pane.BottomPx > 0) r = r with { H = MathF.Max(0, r.H - pane.BottomPx) }; // the teammate strip, a held pane's exit bar
+            if (_paneRenderer.ExtendPadding) _paneRenderer.DrawPadding(_dl, pane, r, PaddingReach(pane, r), _theme, now); // window_padding_color (Rendering/PaddingFill.cs)
             _paneRenderer.Draw(_dl, pane, r, _theme, pane == _focused, _windowFocused, now);
         }
         if (_zoomed is not null) return;
@@ -1137,6 +1149,7 @@ internal sealed unsafe class TermWindow
     internal bool Handle(ref Sdl.Event ev)
     {
         if (ScreensaverInput(ref ev)) return true; // the input that ends the screensaver goes no further (Windowing/WindowScreensaver.cs)
+        if (PointerInputOf(ev.Type) is var pointer and not PointerInput.Other) _app.PointerInput(pointer); // mouse_hide_while_typing (Ui/TypingPointer.cs)
         if (ev.Type is not (Sdl.EVENT_TEXT_INPUT or Sdl.EVENT_MOUSE_MOTION))
             _keyInput.FlushPendingKey(); // input stays in order behind a key held for its text (Windowing/KeyInputRouter.cs)
         long now = Now;
@@ -1215,6 +1228,15 @@ internal sealed unsafe class TermWindow
         _redraw = true;
         return true;
     }
+
+    /// <summary>What an event means to the pointer that hides while you type: text hides it, the mouse or a window left behind shows it.</summary>
+    private static PointerInput PointerInputOf(uint type) => type switch
+    {
+        Sdl.EVENT_TEXT_INPUT => PointerInput.Typed,
+        Sdl.EVENT_MOUSE_MOTION or Sdl.EVENT_MOUSE_BUTTON_DOWN or Sdl.EVENT_MOUSE_BUTTON_UP or Sdl.EVENT_MOUSE_WHEEL
+            or Sdl.EVENT_WINDOW_MOUSE_LEAVE or Sdl.EVENT_WINDOW_FOCUS_LOST => PointerInput.Mouse,
+        _ => PointerInput.Other,
+    };
 
     private void OnWindowFocusChanged(bool focused)
     {
@@ -1613,16 +1635,19 @@ internal sealed unsafe class TermWindow
 
     private void StartSelection(Pane pane, byte clicks, float x, float y)
     {
+        ushort mod = (ushort)(Sdl.GetModState() | _scriptMods);
         lock (_lock)
         {
             var (col, row, boundary) = CellAt(pane, x, y);
             long line = pane.Term.ViewTopLine + row;
-            var mode = clicks switch
+            if (MouseSelection.Extends(pane.Selection, clicks, (mod & Sdl.KMOD_SHIFT) != 0)) // Shift+click (Panes/MouseSelection.cs)
             {
-                >= 3 => SelectionMode.Line,
-                2 => SelectionMode.Word,
-                _ => SelectionMode.Cell,
-            };
+                MouseSelection.Extend(pane.Selection!, line, col, boundary);
+                _selecting = pane;
+                _redraw = true;
+                return;
+            }
+            var mode = MouseSelection.ModeFor(clicks, alt: (mod & Sdl.KMOD_LALT) != 0); // Alt+drag: a block
             int c = mode == SelectionMode.Cell ? boundary : col;
             foreach (var other in _layout.LeafList) other.Selection = null;
             pane.Selection = new Selection { AnchorLine = line, AnchorCol = c, HeadLine = line, HeadCol = c, Mode = mode, Dragging = true };
@@ -1674,7 +1699,7 @@ internal sealed unsafe class TermWindow
             if (pane.Selection is { } sel)
             {
                 sel.Dragging = false;
-                if (sel.Range(pane.Term) is null) pane.Selection = null;
+                if (sel.Range(pane.Term) is null || MouseSelection.IsBlockClick(sel)) pane.Selection = null;
                 else text = sel.Text(pane.Term);
             }
         }
@@ -2116,6 +2141,20 @@ internal sealed unsafe class TermWindow
     Pane? IWindowHost.PaneAt(float x, float y) => PaneAt(x, y);
     void IWindowHost.ForgetPane(Pane pane) => ForgetPane(pane);
     void IWindowHost.TakePaneOut(Pane pane) => TakePaneOut(pane);
+    void IWindowHost.RememberClosed(Pane pane) => _reopen.RememberPane(pane);
+    void IWindowHost.RememberClosed(Tab tab) => _reopen.RememberTab(tab);
+    WindowReopen IWindowHost.Reopen => _reopen;
+
+    void IWindowHost.PutPaneBack(Pane pane, LayoutTree<Pane>.Slot? slot)
+    {
+        if (_zoomed is not null) SetZoom(null);
+        if (slot is not { } place || !_layout.PutBack(place, pane)) _layout.Split(_focused, pane, slot?.Axis ?? SplitAxis.Horizontal);
+        pane.Appear.Snap(0);
+        pane.Appear.Set(1, Now, Anim * 1.5f);
+        pane.Focus.Snap(0);
+        Focus(pane);
+        ApplyLayout(animate: true);
+    }
     Theme IWindowHost.PaneOverlayTheme(Pane? pane, long now) => PaneOverlayTheme(pane, now);
     string[] IWindowHost.WithShellIntegration(string[] argv, Dictionary<string, string> env) => WithShellIntegration(argv, env);
     string IWindowHost.AddMarkKey(Dictionary<string, string> env) => AddMarkKey(env);
@@ -3111,7 +3150,16 @@ internal sealed unsafe class TermWindow
     {
         pane.Bell.Snap(1); // the visual bell, also with visual_bell = false: the rule asked for it
         pane.Bell.Set(0, now, 450);
-        if (!_windowFocused) Sdl.FlashWindow(_window, Sdl.FLASH_UNTIL_FOCUSED);
+        AskForAttention();
         _redraw = true;
+    }
+
+    bool IOutputAlertWindow.BellAttention => _settings.BellAttention;
+    bool IOutputAlertWindow.IsTabSeen(Tab tab) => _windowFocused && ReferenceEquals(tab, _tabs.Active);
+    void IOutputAlertWindow.AskForAttention() => AskForAttention();
+
+    private void AskForAttention()
+    {
+        if (!_windowFocused) Sdl.FlashWindow(_window, Sdl.FLASH_UNTIL_FOCUSED);
     }
 }

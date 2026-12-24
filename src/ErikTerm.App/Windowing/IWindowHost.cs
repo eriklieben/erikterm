@@ -151,6 +151,12 @@ internal interface IWindowHost : IWindowSurface, IWindowPanes<Pane>, ITabSync, I
     void ForgetPane(Pane pane);
     /// <summary>Takes <paramref name="pane"/> out of the active tab's split (unzooming first), fixing focus and pointer state.</summary>
     void TakePaneOut(Pane pane);
+    /// <summary>Close Pane / Close Tab is about to close this: Reopen Closed Pane keeps it (Windowing/WindowReopen.cs).</summary>
+    void RememberClosed(Pane pane);
+    void RememberClosed(Tab tab);
+    WindowReopen Reopen { get; }
+    /// <summary>A reopened pane joins the open tab's split: in <paramref name="slot"/> when that place still exists, else beside the focused pane; it gets the focus.</summary>
+    void PutPaneBack(Pane pane, LayoutTree<Pane>.Slot? slot);
     Theme PaneOverlayTheme(Pane? pane, long now);
     /// <summary>The environment for a program started again in <paramref name="pane"/>: its own ids, its profile's variables.</summary>
     Dictionary<string, string> PaneEnvironment(Pane pane, string? cwd);

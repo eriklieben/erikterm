@@ -91,6 +91,21 @@ finishes in a pane you aren't looking at is announced: *✓ cargo build finished
 notify_command_duration = 10   # seconds; 0 turns it off
 ```
 
+## The bell
+
+A program rings the bell (`BEL`) to say "look here": the end of a long script, a chat client, a remote shell. In the
+tab you are looking at, the pane flashes (`visual_bell`). A bell you can't see asks for attention instead:
+
+- in a tab that isn't showing, a bell appears on that tab and stays until you open it;
+- in a window without focus, the window asks for attention in the taskbar or dock, and its tab gets the bell too.
+
+```toml
+bell_attention = true    # false: a bell only flashes the pane
+```
+
+A coding agent's bell means it waits for you: its tab dot, `agent_urgency` and `agent_notifications` cover that. To be
+told about a line of output instead of a bell, use an alert:
+
 ## Alerts on output
 
 Tell erikterm what to watch for in the output of panes you aren't looking at, such as a watch-mode build failing or a

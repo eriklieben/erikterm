@@ -83,6 +83,9 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     public ErikTerm.App.Notifications.OutputAlertMatcher? Alerts { get; set; }
     /// <summary>An action = "tab" alert fired here and you haven't looked yet: its color (a tab color), shown as a dot on the tab. Main thread.</summary>
     public string? AlertMark;
+    /// <summary>The bells already acted on for attention (bell_attention), and whether one rang here while you weren't looking at its tab: a bell on the tab. Main thread.</summary>
+    public int AttentionBellCount;
+    public bool BellMark;
     /// <summary>The OSC 7 report last looked at (remembered directories: WindowFeatures/WindowRecent.cs).</summary>
     public string? SeenCwdUri;
     /// <summary>Made through the tmux emulation (split-window / new-window), so respawn-pane and kill-pane may target it.</summary>
@@ -185,6 +188,7 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
         Term = term;
         Pty = pty;
         SeenBellCount = term.BellCount;
+        AttentionBellCount = term.BellCount;
         Scroll = new SmoothScroll(term);
         SeenReflowCount = term.ReflowCount;
     }

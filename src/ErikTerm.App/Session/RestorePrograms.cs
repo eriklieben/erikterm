@@ -119,12 +119,15 @@ internal static class SessionScrollback
         return j < line.Length && line[j] == 'm' ? j : -1;
     }
 
-    /// <summary>The bytes to feed: each line, reset, CR LF, then the dim separator line.</summary>
-    public static byte[] Replay(IReadOnlyList<string> lines)
+    /// <summary>The line under the text of a pane that was closed and reopened (Reopen Closed Pane).</summary>
+    public const string ReopenedSeparator = "\e[0;2m── reopened ──\e[0m";
+
+    /// <summary>The bytes to feed: each line, reset, CR LF, then the dim <paramref name="separator"/> line.</summary>
+    public static byte[] Replay(IReadOnlyList<string> lines, string separator = Separator)
     {
         var sb = new StringBuilder();
         foreach (var line in lines) sb.Append(Sanitize(line)).Append("\e[0m\r\n");
-        sb.Append(Separator).Append("\r\n");
+        sb.Append(separator).Append("\r\n");
         return Encoding.UTF8.GetBytes(sb.ToString());
     }
 }

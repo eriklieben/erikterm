@@ -112,7 +112,7 @@ internal static class ScreenText
     }
 
     private static bool IsWordChar(int rune) =>
-        rune > 0x20 && (rune > 0x7F || char.IsLetterOrDigit((char)rune) || "_-./~:@#%+=?&".Contains((char)rune));
+        WordCharacters.Contains(rune); // selection_word_characters
 
     /// <summary>A row's text, trailing blanks trimmed.</summary>
     public static string Row(Row row, int capacity)

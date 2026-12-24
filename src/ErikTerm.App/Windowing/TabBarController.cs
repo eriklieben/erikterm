@@ -341,7 +341,9 @@ internal sealed class TabBarController(
     {
         var pane = ReferenceEquals(tab, tabs.Active) ? window.Focused : tab.Focused;
         string label = window.AgentTabLabel(pane, pane.Label ?? ""); // agent name instead of "claude" (Agents/WindowAgents.cs)
-        if (pane.Container is { } container && label == (pane.Label ?? "")) label = window.ContainerTitle(container, pane); // WindowFeatures/WindowContainers.cs
+        bool agent = pane.Agent.Definition is not null || label != (pane.Label ?? "");
+        if (!agent && TabTitles.FromProgram(window.Settings.TabTitle, pane.Term.ProgramTitle) is { } title) label = title; // tab_title = "title"
+        else if (pane.Container is { } container && label == (pane.Label ?? "")) label = window.ContainerTitle(container, pane); // WindowFeatures/WindowContainers.cs
         else if (TabTitles.IsShell(label)) label = TabTitles.Auto(label, pane.Term.Title, pane.WorkingDirectory, HomeDirectory); // only shells: WorkingDirectory checks the disk
         bool automated = false;
         foreach (var leaf in tab.Layout.LeafList) automated |= leaf.Agent.AutomatedBy is not null;
@@ -364,7 +366,7 @@ internal sealed class TabBarController(
 
     /// <summary>The bar's "more" button shows a dot for a hidden tab like this: an agent waiting or finished unseen, or something unread.</summary>
     private static bool NeedsAttention(Tab tab) =>
-        tab.AgentState is ErikTerm.Ui.AgentStatus.AgentState.Waiting or ErikTerm.Ui.AgentStatus.AgentState.Done || tab.Unread || tab.AlertMark is not null;
+        tab.AgentState is ErikTerm.Ui.AgentStatus.AgentState.Waiting or ErikTerm.Ui.AgentStatus.AgentState.Done || tab.Unread || tab.AlertMark is not null || tab.BellMark;
 
     public void Draw(DrawList dl, long now)
     {
@@ -385,6 +387,7 @@ internal sealed class TabBarController(
                     Badge = window.TabRepoBadge(tab), // git/GitHub badge (WindowFeatures/WindowIntegrations.cs)
                     Color = tabColors.ColorOf(tab), Progress = tab.Progress, Attention = NeedsAttention(tab), Container = tab.InContainer, Automated = tab.Automated, Icon = tab.Focused?.Profile?.Icon, // Tabs/WindowTabColors.cs, Windowing/WindowProgress.cs, Tabs/WindowTabSwitcher.cs
                     AlertColor = tab.AlertMark is { } mark ? ErikTerm.Config.TabColors.Resolve(mark, window.Scheme) : null, // Notifications/WindowOutputAlerts.cs
+                    Bell = tab.BellMark,
                 }, now);
             }
         }

@@ -62,6 +62,7 @@ chrome_reveal = "grow"               # borderless Windows/macOS only: how the wi
                                      # "grow" moves the window up and makes it taller, so the text stays put;
                                      # "push" keeps the window still and slides the text down with the bar
 window_padding = { left = 6, right = 6, top = 6, bottom = 6 }   # pixels (or a single number)
+window_padding_color = "background"  # "extend": next to a program that paints its own background (Neovim, btop) the padding takes that color
 initial_cols = 120
 initial_rows = 32
 screensaver_after = 0                # minutes idle before digital rain covers the windows; 0 = off
@@ -94,9 +95,11 @@ text_scale = "auto"                  # the font sizes follow the system's text s
 # --- Panes & UI --------------------------------------------------------------
 inactive_pane_hsb = { saturation = 0.9, brightness = 0.8 }   # how unfocused panes are dimmed
 visual_bell = true
+bell_attention = true                # a bell in a tab that isn't showing: a bell on the tab; in a window without focus: the window asks for attention
 animation_duration_ms = 160          # 0 turns UI animations off
 enable_tab_bar = true
 hide_tab_bar_if_only_one_tab = true  # with one tab nothing changes
+tab_title = "program"                # what a tab you didn't name shows: "program" (the program in front; a shell: its folder) or "title" (the title that program set, e.g. an ssh host)
 ctrl_tab_order = "recent"            # Ctrl+Tab: "recent" (the list, most recently used first, hold and release) or "position" (next tab in the bar)
 tab_switcher_double_ctrl = true      # tap Ctrl twice on its own: the tab list, which stays up (again closes it)
 command_palette_font_size = 12
@@ -172,6 +175,8 @@ git_conflict_check = true                         # a warning on a tab when merg
 # (per repository, as a table: [git_worktree_setup] then  my-app = "pnpm install"  and  "*" = "make deps"  for any other)
 editor_open = "nvim"                 # Ctrl+click on path:line → "nvim" (a running Neovim in the tab, else a split), "split", "system", "none"
 drop_files = true                    # dropping files on a pane pastes their shell-quoted paths
+mouse_hide_while_typing = false      # true: typing hides the mouse pointer until you move the mouse
+selection_word_characters = "_-./~:@#%+=?&"   # punctuation a double-click takes as part of a word, next to letters and digits
 remember_commands = true             # recent commands (OSC 133) and directories (OSC 7) in the palette, kept in the state directory;
                                      # a command typed with a leading space never is, nor anything but what the pane's own shell
                                      # reported. false: nothing recorded, shown or written
@@ -197,6 +202,7 @@ skip_close_confirmation_for_processes_named = ["bash", "sh", "zsh", "fish", "tmu
 # --- Keys --------------------------------------------------------------------
 # Chords: CTRL, SHIFT, ALT, SUPER joined with + (or |). Actions use wezterm's names:
 #   ActivateCommandPalette, ShowContextMenu, SplitHorizontal, SplitVertical, CloseCurrentPane,
+#   ReopenClosedPane (the pane or tab you closed last, with its folder and text),
 #   TogglePaneZoomState, PaneSelect, ActivatePaneDirection(Left|Right|Up|Down),
 #   AdjustPaneSize(Left|Right|Up|Down[, cells]), CopyTo(Clipboard|PrimarySelection),
 #   PasteFrom(Clipboard|PrimarySelection), ReloadConfiguration, Increase/Decrease/ResetFontSize,

@@ -29,4 +29,17 @@ internal sealed class SystemCursors
         _current = cursor;
         Sdl.SetCursor(cursor);
     }
+
+    private readonly ErikTerm.Ui.TypingPointer _typing = new();
+
+    /// <summary>
+    /// mouse_hide_while_typing (<paramref name="enabled"/>): typed text hides the pointer over erikterm's windows, and
+    /// the mouse brings it back (Ui/TypingPointer.cs). One pointer for the process, as there is one cursor.
+    /// </summary>
+    public void OnInput(ErikTerm.Ui.PointerInput input, bool enabled)
+    {
+        if (_typing.Next(input, enabled) is not { } hide) return;
+        if (hide) Sdl.HideCursor();
+        else Sdl.ShowCursor();
+    }
 }
