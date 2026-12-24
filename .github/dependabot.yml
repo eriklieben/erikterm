@@ -2,8 +2,9 @@
 #
 # The PR title is the squash-merge commit message, so it decides about releases:
 # - ci(deps): ...        GitHub Actions, the CI tools in .config/dotnet-tools.json (the SonarQube Cloud scanner,
-#                        SharpFuzz), the fuzz harness's SharpFuzz package and coverage.py for the fuzz report's tests.
-# - build(deps): ...     the .NET SDK (global.json) and the test project's NuGet packages (TUnit).
+#                        SharpFuzz), the quality gate's analyzer (SonarAnalyzer.CSharp in Directory.Build.props), the
+#                        fuzz harness's SharpFuzz package and coverage.py for the fuzz report's tests.
+# - build(deps): ...     the .NET SDK (global.json) and the test projects' NuGet packages (TUnit, FsCheck).
 # - build(deps-dev): ... the release and commit tooling in package.json (devDependencies).
 # None of them releases: the shipped binary takes no packages (src/ and bench/ have no PackageReference), so there is
 # no fix(deps). Should something that ships ever get a dependency, give it its own entry with prefix "fix".
@@ -31,9 +32,10 @@ updates:
       github-actions:
         patterns: ['*']
 
-  # The test project, the only one with packages.
+  # The test projects, the only ones with packages: the unit tests and the integration scenarios. One entry for both,
+  # so TUnit moves in one pull request and stays at the same version in both.
   - package-ecosystem: nuget
-    directory: /tests/ErikTerm.Tests
+    directories: [/tests/ErikTerm.Tests, /tests/ErikTerm.IntegrationTests]
     schedule:
       interval: weekly
       day: monday
@@ -49,10 +51,11 @@ updates:
       tunit:
         patterns: ['TUnit', 'TUnit.*']
 
-  # The root: only the .NET tool manifest (.config/dotnet-tools.json), and the fuzz harness (fuzz/ErikTerm.Fuzz, not
-  # shipped). The allow list keeps the test project's packages, which the solution also leads to, in the entry above.
-  # SharpFuzz (the harness's library) and SharpFuzz.CommandLine (the tool that instruments for it) come in one pull
-  # request: they must stay at the same version.
+  # The root: only the .NET tool manifest (.config/dotnet-tools.json), the analyzer of the quality gate
+  # (SonarAnalyzer.CSharp in Directory.Build.props: analysis only, nothing of it ships), and the fuzz harness
+  # (fuzz/ErikTerm.Fuzz, not shipped). The allow list keeps the test projects' packages, which the solution also leads
+  # to, in the entry above. SharpFuzz (the harness's library) and SharpFuzz.CommandLine (the tool that instruments for
+  # it) come in one pull request: they must stay at the same version.
   - package-ecosystem: nuget
     directories: [/, /fuzz/ErikTerm.Fuzz]
     schedule:
@@ -68,6 +71,7 @@ updates:
     labels: [dependencies]
     allow:
       - dependency-name: dotnet-sonarscanner
+      - dependency-name: SonarAnalyzer.CSharp
       - dependency-name: SharpFuzz
       - dependency-name: SharpFuzz.CommandLine
     groups:

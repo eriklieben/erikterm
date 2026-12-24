@@ -97,11 +97,12 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     private int _wakePending;
     private bool _quit;
 
-    public App(string configPath, string[]? command, IReadOnlyList<ConfigOverride> overrides)
+    /// <param name="configPathChosen">The config path was given (--config-file, $ERIKTERM_CONFIG_FILE): say so when the file isn't there.</param>
+    public App(string configPath, string[]? command, IReadOnlyList<ConfigOverride> overrides, bool configPathChosen = false)
     {
         _command = command;
         _accessibility = new AccessibilityWatcher(this);
-        _config = new ProcessConfig(configPath, overrides, this, _accessibility);
+        _config = new ProcessConfig(configPath, overrides, this, _accessibility, pathChosen: configPathChosen);
         _panes = new ProcessPanes(Windows);
         _socket = new ControlSocket(Wake, () => _config.Settings);
         _ipc = new IpcRequests(this, _config, _panes, Inbox, AutomationIpc);

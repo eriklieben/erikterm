@@ -28,7 +28,7 @@ Split a window into panes and tabs, and reach every action from the keyboard. If
 | `Shift+↑` / `Shift+↓` | Previous / next shell prompt (needs [shell integration](shell-integration.md); while a command runs, the key goes to the program) |
 | `Shift+PgUp` / `PgDn` / `Home` / `End` | Scroll back |
 | `Ctrl+Shift+K` | Clear the scrollback (what is on screen stays) |
-| `Ctrl+Shift+F` | Search the scrollback: `Enter`/`↑` older, `Shift+Enter`/`↓` newer, `Alt+C` case, `Alt+R` regex, `Esc` closes |
+| `Ctrl+Shift+F` | Search the scrollback: `Enter`/`↑` older, `Shift+Enter`/`↓` newer, `Alt+C` case, `Alt+R` regex, `Ctrl+U` empties the field, `Esc` closes. Opened again, the bar still holds the last search, selected: `Enter` repeats it, typing replaces it, `→` or `End` keeps it to add to |
 | `Ctrl+Shift+S` | Search all panes of every tab and window; `Enter` goes to a match |
 | `Ctrl+Shift+X` | [Vim mode](vim-mode.md) |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Font size, per window |
@@ -141,6 +141,9 @@ paused, moving when the length is unknown. It goes away at the next shell prompt
 ## Mouse and scrollbar
 
 Drag to select; double-click selects a word, triple-click a line, and selecting copies to the primary selection.
+A word or a line that wraps onto the next row is selected whole, so a double-click takes all of a long URL.
+Drag past the pane's top or bottom edge to select more than is on screen: the history scrolls for as long as you hold
+the button there, faster the further out the pointer is.
 `Shift+click` extends the selection to where you click (and you can drag on from there). `Alt+drag` (the left Alt) selects a block:
 the same columns on every line, as vim mode's `Ctrl-v` does.
 Drag a divider to resize. The wheel scrolls the pane under the pointer (`smooth_scrolling = false` scrolls whole

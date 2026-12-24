@@ -36,6 +36,11 @@ erikterm runs the programs you start, as your user. The text it shows comes from
 - **Pasting.** Escape sequences and control characters other than Tab and Enter are removed from every paste, drag
   and drop, quick select and `erikterm cli send-text`, so pasted text can't press keys.
   [Pasting](docs/guide/shell-integration.md#pasting).
+- **Command lines and directories (OSC 133, OSC 7).** Shell integration reports which command ran and where the
+  shell is, and anything printed can send the same sequences. erikterm keeps a command line (Recent Commands, a saved
+  layout) only when the report carries the key it gave the pane's own shell, and uses a reported directory only with
+  that key or when it is where the pane really is. *Run again* never runs a line that wasn't shown in full.
+  [Your shell's key](docs/guide/shell-integration.md#your-shells-key).
 - **Kitty images from files.** Images sent as a file path, temp file or shared memory are off by default, or anything
   printed could make erikterm read your local files. When on, only regular, non-empty files are read.
   [Supported protocols](docs/guide/images.md#supported-protocols).
@@ -57,6 +62,12 @@ the saved session stay on your machine. It only uses the network through program
 needs them: `gh` for the GitHub status of your branch (`github_status = false` turns it off), `git` when you download
 color schemes, fetch in the review screen or push a worktree, `ssh` for `erikterm ssh`, and docker or podman for
 `erikterm devcontainer`. [FAQ](docs/faq.md#does-erikterm-collect-telemetry) has the details.
+
+## Checking a download
+
+Every file of a release is built by this repository's release workflow and has a signed attestation that says so.
+[Check a download](README.md#check-a-download) has the command; the pacman package is signed, and Scoop and winget
+check a hash.
 
 ## What is not a vulnerability
 

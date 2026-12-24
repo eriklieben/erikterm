@@ -84,10 +84,13 @@ jobs:
           esac
           echo "Building erikterm $VERSION."
 
-      # ---- Windows: SDL3, FreeType and HarfBuzz DLLs from vcpkg (cached), shipped next to erikterm.exe ----
-      # The same packages and cache key as build.yml's test-windows job, so whichever job saves the cache saves all.
+      # ---- Windows: SDL3, FreeType and HarfBuzz DLLs from vcpkg, shipped next to erikterm.exe ----
+      # A development build shares its cache of built packages with build.yml's Windows jobs (the same packages and
+      # cache key, so whichever job saves the cache saves all). A release (inputs.version) neither restores nor saves
+      # it: every job on main can write that cache, vcpkg doesn't check what it restores from it, and these DLLs are
+      # shipped. A release builds the libraries from source into an empty folder (about ten minutes).
       - name: Cache vcpkg packages
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && inputs.version == ''
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}\vcpkg-cache
@@ -163,16 +166,32 @@ jobs:
           cd out
           if [ "${{ runner.os }}" = "Windows" ]; then 7z a -tzip ../erikterm-${{ matrix.rid }}.zip erikterm >/dev/null
           else tar czf ../erikterm-${{ matrix.rid }}.tar.gz erikterm; fi
-      # A per-user installer: no administrator rights needed (packaging/windows/erikterm.iss).
+      # A per-user installer: no administrator rights needed (packaging/windows/erikterm.iss). Compiled with one Inno
+      # Setup version: its installer from the release on GitHub that jrsoftware.org's download page links to, checked
+      # against its SHA-256 and installed into a folder of its own. Not the copy the runner image happens to have, and
+      # not what Chocolatey would fetch when the image has none. To update: the version and the hash together (the
+      # digest of innosetup-<version>.exe on https://github.com/jrsoftware/issrc/releases).
       - name: Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install innosetup --no-progress -y
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          # For the installer's SBOM: its setup and uninstall program come from this Inno Setup.
-          "INNO_SETUP_VERSION=$((Get-Item $iscc).VersionInfo.ProductVersion)" >> $env:GITHUB_ENV
+          $innoVersion = '6.7.1'
+          $innoSha256 = '4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0'
+          $setup = "$env:RUNNER_TEMP\innosetup-$innoVersion.exe"
+          Invoke-WebRequest -UseBasicParsing -OutFile $setup `
+            -Uri "https://github.com/jrsoftware/issrc/releases/download/is-$($innoVersion.Replace('.', '_'))/innosetup-$innoVersion.exe"
+          $got = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($got -ne $innoSha256) { throw "innosetup-$innoVersion.exe has SHA-256 $got, expected $innoSha256" }
+          # /DIR wins over the folder of a copy that is already installed (the runner image's).
+          $inno = "$env:RUNNER_TEMP\innosetup"
+          $install = Start-Process -FilePath $setup -Wait -PassThru `
+            -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=`"$inno`""
+          if ($install.ExitCode -ne 0) { throw "Installing Inno Setup $innoVersion failed ($($install.ExitCode))" }
+          $iscc = "$inno\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "Inno Setup $innoVersion did not install into $inno" }
+          # For the installer's SBOM: its setup and uninstall program come from this Inno Setup. (ISCC.exe has no
+          # version of its own to read: its file version is 0.0.0.0.)
+          "INNO_SETUP_VERSION=$innoVersion" >> $env:GITHUB_ENV
           & $iscc "/DAppVersion=$env:ERIKTERM_VERSION" "/DSourceDir=$PWD\out\erikterm" "/DOutputDir=$PWD" packaging\windows\erikterm.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

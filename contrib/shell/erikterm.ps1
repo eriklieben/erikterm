@@ -17,6 +17,11 @@
 # called first, and a line it keeps out of history (or out of the history file) is marked without its text.
 # A prompt that emits OSC 133 itself (a prompt theme with its own OSC 133 support) keeps its own marks; then
 # this script only reports the directory.
+#
+# The key: erikterm starts the pane's shell with a random key in $env:ERIKTERM_MARK_KEY. It is sent back with the
+# C mark and the directory, so erikterm knows they come from this shell and not from something a program printed
+# (a file, a remote host). The key is kept in a variable and taken out of the environment: the programs started
+# here, a nested shell or ssh included, don't get it. Without a key the marks are sent without one.
 
 if ($Host.Name -ne 'ConsoleHost') { return }
 if ($env:TMUX -and -not $env:TMUX.StartsWith("$env:ERIKTERM_SOCKET,")) { return }  # real tmux (not erikterm's emulation)
@@ -28,6 +33,11 @@ $global:__ErikTermState = @{
     LastHistoryId  = $null    # set by the first prompt: the -Command that loaded this script is in the history too
     OwnMarks       = $false   # the prompt marks itself
     OriginalPrompt = $function:prompt
+    Key            = ''       # ";key=…" for the marks, when erikterm gave this shell a key
+}
+if ($env:ERIKTERM_MARK_KEY) {
+    $global:__ErikTermState.Key = ";key=$env:ERIKTERM_MARK_KEY"
+    $env:ERIKTERM_MARK_KEY = $null
 }
 
 # Percent-encodes a string (UTF-8) for a URL, keeping '/'.
@@ -42,7 +52,7 @@ function global:__ErikTermOsc7 {
     $path = $location.ProviderPath -replace '\\', '/'
     if (-not $path.StartsWith('/')) { $path = '/' + $path }
     $s = $global:__ErikTermState
-    "$($s.Esc)]7;file://$([Environment]::MachineName)$(__ErikTermUrlEncode $path)$($s.Esc)\"
+    "$($s.Esc)]7;file://$([Environment]::MachineName)$(__ErikTermUrlEncode $path)$($s.Key)$($s.Esc)\"
 }
 
 function global:prompt {
@@ -77,7 +87,9 @@ function global:prompt {
     $out + "$e]133;A$e\" + $inner + "$e]133;B$e\"
 }
 
-# Output starts: C, with the command line unless the history handler keeps the line out of the history file.
+# Output starts: C with the key, and the command line unless the history handler keeps the line out of the history
+# file. A prompt that marks the command itself does so without the key: with one, this mark is sent as well, and
+# erikterm takes the two for one.
 # PSReadLine: loaded by the console host already (no module search for its commands); its options set on the object itself.
 if (('Microsoft.PowerShell.PSConsoleReadLine' -as [type]) -or (Import-Module PSReadLine -PassThru -ErrorAction Ignore)) {
     $global:__ErikTermState.OriginalHistoryHandler = [Microsoft.PowerShell.PSConsoleReadLine]::GetOptions().AddToHistoryHandler
@@ -88,11 +100,11 @@ if (('Microsoft.PowerShell.PSConsoleReadLine' -as [type]) -or (Import-Module PSR
         $original = $s.OriginalHistoryHandler
         if ($original -is [scriptblock]) { $result = & $original $line }
         elseif ($original) { $result = $original.Invoke($line) }
-        if (-not $s.OwnMarks) {
+        if (-not $s.OwnMarks -or $s.Key) {
             $e = $s.Esc
             $private = ($result -eq $false) -or ("$result" -in 'SkipAdding', 'MemoryOnly')
             $text = if ($private -or $line.Contains("`n")) { '' } else { ";cmdline_url=$(__ErikTermUrlEncode ($line.Substring(0, [Math]::Min($line.Length, 2048))))" }
-            [Console]::Write("$e]133;C$text$e\")
+            [Console]::Write("$e]133;C$($s.Key)$text$e\")
         }
         $result
     }

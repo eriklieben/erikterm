@@ -1,3 +1,4 @@
+using ErikTerm.App.Host;
 using ErikTerm.App.Native;
 using ErikTerm.App.Ui;
 
@@ -6,7 +7,8 @@ namespace ErikTerm.App.Windowing;
 /// <summary>
 /// The About screen (opened by the ShowAbout action: palette › Help › About erikterm, context menu) and palette › Show
 /// Config Problems: every diagnostic of the last config (re)load plus font warnings, as a list in the palette (the
-/// toast only has room for the first, and stderr is invisible when erikterm was started from a launcher).
+/// toast only has room for the first, and stderr is invisible when erikterm was started from a launcher). Enter on a
+/// problem opens the file at its line.
 /// </summary>
 internal sealed class AboutPanel(IWindowHost window, AboutScreen about, ContextMenu menu, CommandPalette palette, PaneSelect paneSelect)
 {
@@ -73,17 +75,27 @@ internal sealed class AboutPanel(IWindowHost window, AboutScreen about, ContextM
             },
             new() { Id = "config-problems-open", Category = "Config", Title = "Open Configuration File", Icon = Icons.Gear, Run = window.OpenConfigFile },
         };
-        for (int i = 0; i < problems.Count; i++)
-        {
-            string text = problems[i];
-            list.Add(new Command
-            {
-                Id = "config-problem:" + i, Category = "Problem", Title = text, Icon = Icons.Warning,
-                Run = () => window.CopyText(text, "Copied"),
-            });
-        }
+        list.AddRange(ProblemCommands(problems, window.ConfigPath, window.OpenFileAtLine, text => window.CopyText(text, "Copied")));
         menu.Close(now);
         palette.Open(list, window.Theme, now);
         window.Redraw();
+    }
+
+    /// <summary>
+    /// A row for each problem: the line number and what is wrong, not the file's path, which is the same on every row and
+    /// long enough to push the rest out of sight. Enter opens the file at that line, or copies a problem that names no file.
+    /// </summary>
+    internal static IEnumerable<Command> ProblemCommands(IReadOnlyList<string> problems, string configPath, Action<string, int> open, Action<string> copy)
+    {
+        for (int i = 0; i < problems.Count; i++)
+        {
+            string text = problems[i];
+            var problem = ConfigProblem.Parse(text, configPath);
+            yield return new Command
+            {
+                Id = "config-problem:" + i, Category = problem.Label(configPath), Title = problem.Message, Icon = Icons.Warning,
+                Run = problem.File is { } file ? () => open(file, Math.Max(1, problem.Line)) : () => copy(text),
+            };
+        }
     }
 }

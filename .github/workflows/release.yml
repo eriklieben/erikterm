@@ -361,7 +361,8 @@ jobs:
     secrets: inherit
 
   # The released installer into winget (microsoft/winget-pkgs), as a pull request there made by wingetcreate
-  # (github.com/microsoft/winget-create) from the owner's fork: the first release submits the manifests in
+  # (github.com/microsoft/winget-create) from the fork of the account WINGET_TOKEN belongs to (an account made for this,
+  # not the owner's: docs/releasing.md, "winget"): the first release submits the manifests in
   # packaging/winget/ filled in for it (wingetcreate submit, a new package), later ones update the package once it is
   # in winget-pkgs (wingetcreate update --submit). Skipped with a notice without the secret WINGET_TOKEN (release
   # environment; docs/releasing.md, "winget") and for prerelease versions. It runs after the GitHub release and the
@@ -424,7 +425,9 @@ jobs:
         if: steps.gate.outputs.submit == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          OWNER: ${{ github.repository_owner }}
+          # Who opens the pull requests in winget-pkgs: the account WINGET_TOKEN belongs to. Repository variable
+          # WINGET_ACCOUNT when that is an account of its own (docs/releasing.md, winget), else the repository's owner.
+          AUTHOR: ${{ vars.WINGET_ACCOUNT || github.repository_owner }}
         run: |
           # The versions of the package in winget-pkgs (its master branch): none yet means a new package.
           $out = gh api "repos/microsoft/winget-pkgs/contents/$env:PACKAGE_PATH" --jq '.[].name' 2>&1
@@ -441,7 +444,7 @@ jobs:
           } elseif ($versions.Count -eq 0) {
             # Not in winget-pkgs yet: while a new-package pull request of ours is still open there, another one would
             # only be a duplicate for the moderators. Wait until it is merged (later releases then update it).
-            $query = "repo:microsoft/winget-pkgs is:pr is:open author:$env:OWNER in:title `"New package: $env:PACKAGE_ID`""
+            $query = "repo:microsoft/winget-pkgs is:pr is:open author:$env:AUTHOR in:title `"New package: $env:PACKAGE_ID`""
             $open = gh api -X GET search/issues -f q="$query" --jq '.items[].html_url' 2>&1
             if ($LASTEXITCODE -ne 0) { throw "Looking up open pull requests in microsoft/winget-pkgs failed: $open" }
             $open = @($open | Where-Object { $_ })

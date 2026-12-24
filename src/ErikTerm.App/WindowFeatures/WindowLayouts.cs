@@ -77,9 +77,18 @@ internal sealed class WindowLayouts(IFeatureWindow window, IPaneLauncher launche
             Placeholder = "Layout name…",
             Initial = suggestion,
             Prompt = (text, _) => ChooseName(text.Trim(), state),
-            PromptHint = $"Enter saves {Plural(state.Panes, "pane")} to {LayoutStore.FolderName}/<name>{LayoutStore.Extension}",
+            PromptHint = SaveHint(state.Panes, ProjectLayouts.DescribeCommands(commands.Values)),
         });
     }
+
+    /// <summary>The line under the name field: what Enter saves, with the commands the layout will start when it opens.</summary>
+    internal static string SaveHint(int panes, string commands) => commands.Length > 0
+        ? $"Enter saves {Plural(panes, "pane")}, running: {commands}"
+        : $"Enter saves {Plural(panes, "pane")} to {LayoutStore.FolderName}/<name>{LayoutStore.Extension}";
+
+    /// <summary>The saved layout's toast: the panes, the commands it starts and the file.</summary>
+    internal static string SavedDetail(int panes, string commands, string path) =>
+        $"{Plural(panes, "pane")}{(commands.Length > 0 ? " · runs " + commands : "")} · {path}";
 
     private SessionPane CapturePane(Pane pane, Dictionary<SessionPane, LayoutCommand> commands)
     {
@@ -89,7 +98,7 @@ internal sealed class WindowLayouts(IFeatureWindow window, IPaneLauncher launche
         if (foreground is null || RestorePrograms.IsShell(foreground) || Windowing.WindowSession.IsProfileProgram(pane, foreground)) return saved;
         var argv = pane.Pty.ForegroundArguments();
         string? typed;
-        lock (gate) typed = pane.Term.RunningCommandLine;
+        lock (gate) typed = pane.Term.RunningCommandLine; // only what the pane's own shell reported (with its key)
         var agent = pane.Agent.Definition ?? AgentCatalog.Identify(foreground, argv);
         if (ProjectLayouts.CaptureCommand(foreground, argv, agent, typed) is { } command) commands[saved] = command;
         return saved;
@@ -141,8 +150,7 @@ internal sealed class WindowLayouts(IFeatureWindow window, IPaneLauncher launche
         try
         {
             string path = LayoutStore.Save(Directory, layout);
-            int programs = layout.Commands.Count;
-            string detail = $"{Plural(state.Panes, "pane")}{(programs > 0 ? $", {Plural(programs, "command")}" : "")} · {SessionKeeper.ShortPath(path)}";
+            string detail = SavedDetail(state.Panes, ProjectLayouts.DescribeCommands(layout.Commands.Values), SessionKeeper.ShortPath(path));
             window.ToastWithAction(ToastKind.Success, $"Saved layout “{name}”", detail, "Edit", () => editFile(path));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

@@ -942,6 +942,50 @@ public class PromptConfigTests
     }
 
     [Test]
+    [Arguments("Zsh")]
+    [Arguments("Bash")]
+    [Arguments("Fish")]
+    public async Task No_shell_script_redirects_the_shells_own_error_output(string shellName)
+    {
+        // Arrange
+        string script = PromptInit.Script(Enum.Parse<PromptShell>(shellName), "/usr/bin/erikterm");
+
+        // Act: an exec without a command keeps its redirects for the rest of the shell
+        string[] lasting = [.. script.Split('\n').Where(l => Regex.IsMatch(l, @"^\s*exec\s[^|;]*\s2>"))];
+
+        // Assert
+        await Assert.That(lasting).IsEmpty();
+    }
+
+    [Test]
+    public async Task Zsh_still_prints_errors_after_the_redraw_connection_closes()
+    {
+        // Arrange: the function as the script has it, and a descriptor for it to close
+        string zsh = new[] { "/usr/bin/zsh", "/bin/zsh", "/usr/local/bin/zsh" }.FirstOrDefault(File.Exists) ?? "";
+        if (zsh.Length == 0) { Skip.Test("zsh is not installed"); return; }
+        string script = PromptInit.Script(PromptShell.Zsh, "/usr/bin/erikterm");
+        int start = script.IndexOf("__erikterm_prompt_close() {", StringComparison.Ordinal);
+        string close = script[start..(script.IndexOf("\n}", start, StringComparison.Ordinal) + 2)];
+        string program = close + "\nexec {fd}>/dev/null\n__erikterm_prompt_fd=$fd\n__erikterm_prompt_close\n"
+            + "print -u2 to-stderr\nprint \"fd=[$__erikterm_prompt_fd]\"\n";
+        var info = new System.Diagnostics.ProcessStartInfo(zsh) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        info.ArgumentList.Add("-f");
+        info.ArgumentList.Add("-c");
+        info.ArgumentList.Add(program);
+
+        // Act
+        using var process = System.Diagnostics.Process.Start(info)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        string stderr = await process.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(10_000);
+        await process.WaitForExitAsync(timeout.Token);
+
+        // Assert: the descriptor is closed, and what the shell writes to stderr afterwards still arrives
+        await Assert.That((await stdout).Trim()).IsEqualTo("fd=[]");
+        await Assert.That(stderr.Trim()).IsEqualTo("to-stderr");
+    }
+
+    [Test]
     public async Task PowerShell_binds_Enter_at_load_and_follows_the_prompts_lines_without_the_slow_cmdlets()
     {
         // Arrange

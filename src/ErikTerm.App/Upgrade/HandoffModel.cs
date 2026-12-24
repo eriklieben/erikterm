@@ -48,6 +48,11 @@ internal sealed class HandoffPane
     public int? ExitCode { get; set; }
     public HandoffTeammate? Teammate { get; set; }
     public List<string>? LaunchedAgent { get; set; }
+    /// <summary>
+    /// The key the pane's shell proves its reports with (Pane.MarkKey): the shell keeps sending it, so the new process
+    /// has to know it. Only here, in the private file that is deleted once read; never in session.json.
+    /// </summary>
+    public string? MarkKey { get; set; }
     public TerminalSnapshot Terminal { get; set; } = new();
 }
 

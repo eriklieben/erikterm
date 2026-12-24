@@ -40,10 +40,13 @@ internal sealed class Selection
                 }
                 break;
             case SelectionMode.Word:
-                sc = t.WordAt(sl, sc).Start;
-                ec = t.WordAt(el, ec).End;
+                // A word goes on over a soft wrap, so the selection can start above the row that was clicked and end below it.
+                (sl, sc, _, _) = t.WordSpan(sl, sc);
+                (_, _, el, ec) = t.WordSpan(el, ec);
                 break;
             case SelectionMode.Line:
+                // Lines as they were printed, not screen rows. Vim's V counts rows, and its selection only mirrors vim's range.
+                if (!Vim) (sl, el) = (t.WrappedLine(sl).First, t.WrappedLine(el).Last);
                 sc = 0;
                 ec = t.Columns - 1;
                 break;

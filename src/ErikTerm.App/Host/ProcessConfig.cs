@@ -35,6 +35,7 @@ internal sealed class ProcessConfig : IDisposable
     /// <summary>The settings as the config file has them, before the overlay.</summary>
     private Settings _configured = new();
     private readonly IReadOnlyList<string> _schemeDirectories;
+    private readonly bool _pathChosen;
     private readonly List<ConfigOverride> _sessionOverrides = [];
     private readonly List<SchemeDirectoryWatch> _schemeWatchers = [];
     private IReadOnlyList<ColorScheme> _customSchemes = [];
@@ -45,10 +46,12 @@ internal sealed class ProcessConfig : IDisposable
 
     /// <param name="overlay">Put on top of every load's settings; null: none.</param>
     /// <param name="schemeDirectories">Where color scheme files are read from; null: the usual places (ColorSchemeFiles.DefaultDirectories).</param>
+    /// <param name="pathChosen">The path came from --config-file or $ERIKTERM_CONFIG_FILE: a file that isn't there is reported.</param>
     public ProcessConfig(string configPath, IReadOnlyList<ConfigOverride> overrides, IConfigOwner owner, ISettingsOverlay? overlay = null,
-        IReadOnlyList<string>? schemeDirectories = null)
+        IReadOnlyList<string>? schemeDirectories = null, bool pathChosen = false)
     {
         _overlay = overlay;
+        _pathChosen = pathChosen;
         _configPath = configPath;
         _schemeDirectories = schemeDirectories ?? ColorSchemeFiles.DefaultDirectories(configPath);
         Overrides = overrides;
@@ -108,6 +111,7 @@ internal sealed class ProcessConfig : IDisposable
     {
         Overrides = AllOverrides(), // --set, then :set
         SchemeDirectories = _schemeDirectories,
+        ReportMissingFile = _pathChosen,
     };
 
     /// <summary>The overrides every load applies: --set first, then :set (later ones win).</summary>

@@ -317,6 +317,7 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
             TmuxTitle = pane.TmuxTitle,
             ExitCode = pane.Exited ? pane.ExitCode : null,
             LaunchedAgent = pane.LaunchedAgent?.ToList(),
+            MarkKey = pane.MarkKey,
             Teammate = pane.Teammate is { } t ? new HandoffTeammate
             {
                 LeadId = t.LeadId, Name = t.Name, Team = t.Team, AgentId = t.AgentId, Color = t.Color, Parked = t.Parked, Confirmed = t.Confirmed,
