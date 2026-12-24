@@ -62,6 +62,7 @@ chrome_reveal = "grow"               # borderless Windows/macOS only: how the wi
                                      # "grow" moves the window up and makes it taller, so the text stays put;
                                      # "push" keeps the window still and slides the text down with the bar
 window_padding = { left = 6, right = 6, top = 6, bottom = 6 }   # pixels (or a single number)
+window_padding_color = "background"  # "extend": next to a program that paints its own background (Neovim, btop) the padding takes that color
 initial_cols = 120
 initial_rows = 32
 screensaver_after = 0                # minutes idle before digital rain covers the windows; 0 = off

@@ -972,6 +972,13 @@ internal sealed unsafe class TermWindow
     private Theme PaneOverlayTheme(Pane? pane, long now) =>
         pane is not null && pane.Rect.Value(now).W >= _overlayTheme.S(240) ? _overlayTheme : _theme;
 
+    /// <summary>How far the pane's padding color reaches: its rectangle, and the window padding it lies against.</summary>
+    private RectF PaddingReach(Pane pane, RectF rect)
+    {
+        var (w, h) = WindowPixels();
+        return PaddingFill.Reach(rect, pane.Target, ContentBounds(), new RectI(0, 0, w, h), ScaledPadding(), pane.BottomPx > 0);
+    }
+
     private void DrawPanes(long now)
     {
         _tabCtl.DrawOutgoing(_dl, _theme, _windowFocused, now); // Windowing/TabBarController.cs
@@ -980,6 +987,7 @@ internal sealed unsafe class TermWindow
         {
             RectF r = pane.Rect.Value(now);
             if (pane.BottomPx > 0) r = r with { H = MathF.Max(0, r.H - pane.BottomPx) }; // the teammate strip, a held pane's exit bar
+            if (_paneRenderer.ExtendPadding) _paneRenderer.DrawPadding(_dl, pane, r, PaddingReach(pane, r), _theme, now); // window_padding_color (Rendering/PaddingFill.cs)
             _paneRenderer.Draw(_dl, pane, r, _theme, pane == _focused, _windowFocused, now);
         }
         if (_zoomed is not null) return;

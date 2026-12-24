@@ -282,6 +282,7 @@ internal static class SettingRules
         ("chrome_reveal", Named<ChromeRevealMode>("expected \"grow\" or \"push\"", (s, v) => s with { ChromeReveal = v })),
         ("window_blur", Named<WindowBlurMode>("expected \"auto\", \"none\", \"acrylic\" or \"mica\"", (s, v) => s with { WindowBlur = v })),
         ("window_padding", (c, key, s) => c.Reader.Padding(key) is { } padding ? s with { WindowPadding = padding } : s),
+        ("window_padding_color", Named<WindowPaddingColor>("expected \"background\" or \"extend\"", (s, v) => s with { WindowPaddingColor = v })),
         ("initial_cols", Whole(10, 1000, (s, v) => s with { InitialCols = v })),
         ("initial_rows", Whole(3, 500, (s, v) => s with { InitialRows = v })),
         ("scrollback_lines", Whole(0, 1_000_000, (s, v) => s with { ScrollbackLines = v })),

@@ -17,6 +17,15 @@ public enum TmuxAgentPanes
     Split,
 }
 
+/// <summary>window_padding_color: what fills the room around a pane's cells (the window padding and the pixels no whole cell fits in).</summary>
+public enum WindowPaddingColor
+{
+    /// <summary>The terminal's background.</summary>
+    Background,
+    /// <summary>The background of the cells next to it, row by row and column by column: a program's own background reaches the window's edge.</summary>
+    Extend,
+}
+
 /// <summary>tab_title: what a tab that wasn't named shows.</summary>
 public enum TabTitleMode
 {
@@ -205,6 +214,8 @@ public sealed record Settings
     /// <summary>Windows only; needs window_background_opacity below 1 to be visible at all.</summary>
     public WindowBlurMode WindowBlur { get; init; } = WindowBlurMode.Auto;
     public Padding WindowPadding { get; init; } = Padding.All(6);
+    /// <summary>window_padding_color: "background", or "extend" for the color of the program next to the padding (ghostty's window-padding-color).</summary>
+    public WindowPaddingColor WindowPaddingColor { get; init; } = WindowPaddingColor.Background;
     public int InitialCols { get; init; } = 120;
     public int InitialRows { get; init; } = 32;
 

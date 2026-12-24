@@ -135,6 +135,8 @@ public static class SettingsCatalog
             with { Platforms = Borderless },
         InFile(Window, "window_padding", "Padding",
             "Space between the window's edge and the text, in pixels: one number, or { left, right, top, bottom }."),
+        Choice(Window, "window_padding_color", "Padding colour", "background", ["background", "extend"],
+            "background: the padding is the terminal's background. extend: next to a program that paints its own background (Neovim, btop, lazygit) the padding takes the colour of the cells beside it, so a status line reaches the window's edge too. Shell output leaves it alone."),
         Number(Window, "screensaver_after", "Screensaver", 0, new(0, 1440, 1, "min"),
             "Minutes without a key, click or mouse move before digital rain covers the window. Any key or mouse move ends it, and that input isn't passed on. It doesn't start while an agent waits for you or a notification is showing, nor with reduce motion on. 0 turns it off.")
             with { DefaultLabel = "off" },
