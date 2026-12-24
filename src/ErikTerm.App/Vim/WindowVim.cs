@@ -962,7 +962,7 @@ internal static class VimCompletionLists
     [
         "font_size", "line_height", "font", "color_scheme", "window_background_opacity", "text_background_opacity",
         "default_cursor_style", "cursor_blink_rate", "cursor_blink_style", "cursor_thickness", "cursor_height", "cursor_animation", "smooth_scrolling", "window_padding", "window_controls", "chrome_reveal", "window_blur",
-        "scrollback_lines", "inactive_pane_hsb", "visual_bell", "animation_duration_ms", "enable_tab_bar",
+        "scrollback_lines", "inactive_pane_hsb", "visual_bell", "bell_attention", "animation_duration_ms", "enable_tab_bar",
         "hide_tab_bar_if_only_one_tab", "tab_title", "ctrl_tab_order", "tab_switcher_double_ctrl", "bold_brightens_ansi_colors", "harfbuzz_features", "git_status", "github_status",
         "editor_open", "agent_status", "agent_notifications", "notification_bar_scope", "tmux_emulation", "command_palette_font_size",
         "minimum_contrast", "exit_behavior", "shell_integration", "notify_command_duration", "remember_commands", "sticky_command_header", "snippets", "git_worktree_dir", "git_worktree_setup", "worktree_open_in", "git_conflict_check",

@@ -3063,7 +3063,16 @@ internal sealed unsafe class TermWindow
     {
         pane.Bell.Snap(1); // the visual bell, also with visual_bell = false: the rule asked for it
         pane.Bell.Set(0, now, 450);
-        if (!_windowFocused) Sdl.FlashWindow(_window, Sdl.FLASH_UNTIL_FOCUSED);
+        AskForAttention();
         _redraw = true;
+    }
+
+    bool IOutputAlertWindow.BellAttention => _settings.BellAttention;
+    bool IOutputAlertWindow.IsTabSeen(Tab tab) => _windowFocused && ReferenceEquals(tab, _tabs.Active);
+    void IOutputAlertWindow.AskForAttention() => AskForAttention();
+
+    private void AskForAttention()
+    {
+        if (!_windowFocused) Sdl.FlashWindow(_window, Sdl.FLASH_UNTIL_FOCUSED);
     }
 }

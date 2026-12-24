@@ -189,6 +189,8 @@ public static class SettingsCatalog
         InFile(Tabs, "inactive_pane_hsb", "Dimming of unfocused panes",
             "Saturation and brightness of the panes you're not typing in, as { saturation = 0.9, brightness = 0.8 }."),
         Toggle(Tabs, "visual_bell", "Visual bell", true, "A bell flashes the pane."),
+        Toggle(Tabs, "bell_attention", "A bell asks for attention", true,
+            "A bell in a tab that isn't showing puts a bell on that tab until you open it, and a bell in a window without focus makes the window ask for attention in the taskbar or dock. Coding agents have their own settings."),
         Number(Tabs, "animation_duration_ms", "Animation length", 160, new(0, 2000, 20, "ms"),
             "Length of splits, tab and menu animations. 0 turns them off."),
         Number(Tabs, "pane_select_font_size", "Pane select letters", 36, new(8, 200, 2, "pt"),

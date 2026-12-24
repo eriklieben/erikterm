@@ -366,7 +366,7 @@ internal sealed class TabBarController(
 
     /// <summary>The bar's "more" button shows a dot for a hidden tab like this: an agent waiting or finished unseen, or something unread.</summary>
     private static bool NeedsAttention(Tab tab) =>
-        tab.AgentState is ErikTerm.Ui.AgentStatus.AgentState.Waiting or ErikTerm.Ui.AgentStatus.AgentState.Done || tab.Unread || tab.AlertMark is not null;
+        tab.AgentState is ErikTerm.Ui.AgentStatus.AgentState.Waiting or ErikTerm.Ui.AgentStatus.AgentState.Done || tab.Unread || tab.AlertMark is not null || tab.BellMark;
 
     public void Draw(DrawList dl, long now)
     {
@@ -387,6 +387,7 @@ internal sealed class TabBarController(
                     Badge = window.TabRepoBadge(tab), // git/GitHub badge (WindowFeatures/WindowIntegrations.cs)
                     Color = tabColors.ColorOf(tab), Progress = tab.Progress, Attention = NeedsAttention(tab), Container = tab.InContainer, Automated = tab.Automated, Icon = tab.Focused?.Profile?.Icon, // Tabs/WindowTabColors.cs, Windowing/WindowProgress.cs, Tabs/WindowTabSwitcher.cs
                     AlertColor = tab.AlertMark is { } mark ? ErikTerm.Config.TabColors.Resolve(mark, window.Scheme) : null, // Notifications/WindowOutputAlerts.cs
+                    Bell = tab.BellMark,
                 }, now);
             }
         }

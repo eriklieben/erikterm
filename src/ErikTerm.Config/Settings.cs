@@ -241,6 +241,11 @@ public sealed record Settings
     public double PaneSelectFontSize { get; init; } = 36;
     public bool VisualBell { get; init; } = true;
     /// <summary>
+    /// bell_attention: a bell (BEL) in a tab that isn't showing puts a bell on that tab until you open it, and a bell in
+    /// a window without focus makes the window ask for attention. Agents' bells are theirs (agent_urgency).
+    /// </summary>
+    public bool BellAttention { get; init; } = true;
+    /// <summary>
     /// Text is drawn with at least this contrast ratio (WCAG: 1 = off, 4.5 = AA, 7 = AAA) against its cell's background,
     /// moving its color toward white or black as far as needed (kitty / ghostty's minimum_contrast). Null when the config
     /// doesn't set it: the color scheme's own default applies (<see cref="ColorScheme.MinimumContrast"/>, 4.5 for the

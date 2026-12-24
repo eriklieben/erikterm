@@ -303,6 +303,7 @@ internal static class SettingRules
         ("pane_select_fg_color", Color((s, v) => s with { PaneSelectFgColor = v })),
         ("pane_select_font_size", Number(8, 200, (s, v) => s with { PaneSelectFontSize = v })),
         ("visual_bell", Flag((s, v) => s with { VisualBell = v })),
+        ("bell_attention", Flag((s, v) => s with { BellAttention = v })),
         ("minimum_contrast", Number(1, 21, (s, v) => s with { MinimumContrast = v })),
         ("animation_duration_ms", Whole(0, 2000, (s, v) => s with { AnimationDurationMs = v })),
         ("screensaver_after", Whole(0, 1440, (s, v) => s with { ScreensaverAfterMinutes = v })),
