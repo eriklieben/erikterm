@@ -398,6 +398,30 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     /// </summary>
     public CommandBlock? CommandAt(long line) => _altActive ? null : _shell.CommandAt(line, ScreenTopLine + _y);
 
+    /// <summary>
+    /// OSC 7502 ; gap, from erikterm's shell prompt at the start of its first row: an empty line before the prompt, but
+    /// only when the command before it printed something, and once however often the shell draws the prompt again
+    /// (<see cref="SemanticPrompts.TakeGap"/>). Commands without output then follow each other without gaps. The prompt
+    /// mark set just before moves down with the prompt. Nothing on the screen's first row: there is nothing above it to
+    /// stand apart from (after <c>clear</c>).
+    /// </summary>
+    private void Osc7502(ReadOnlySpan<byte> arg)
+    {
+        if (_altActive || !arg.SequenceEqual("gap"u8) || !_shell.TakeGap() || _y == 0) return;
+        var row = _lines[_y];
+        bool prompt = _shell.PromptLine == ScreenTopLine + _y && (row.Marks & SemanticMarks.Prompt) != 0;
+        if (prompt)
+        {
+            row.Marks &= ~SemanticMarks.Prompt;
+            row.Touch();
+        }
+        Index();
+        if (!prompt) return;
+        _lines[_y].Marks |= SemanticMarks.Prompt;
+        _lines[_y].Touch();
+        _shell.PromptLine = ScreenTopLine + _y;
+    }
+
     /// <summary>OSC 133 ; A|B|C|D [; params]; ignored on the alternate screen.</summary>
     private void Osc133(ReadOnlySpan<byte> arg)
     {
@@ -1215,6 +1239,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
             case 99: _signals.Osc99(arg); break;
             case 777: _signals.Osc777(arg); break;
             case 7501: _signals.Osc7501(arg); break;
+            case 7502: Osc7502(arg); break;
             default: Unhandled?.Osc(data); break;
         }
     }
@@ -1575,7 +1600,13 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         while (last + 1 < p.Count && p.IsSub(last + 1)) last++;
         int values = last - first;
         i = last;
-        if (kind == 5 && values >= 1) { color = TermColor.Indexed(p[first + 1]); return true; }
+        if (kind == 5 && values >= 1)
+        {
+            // 38:5:N:P and 48:5:N:P, erikterm's own: palette colour N at P percent over the background (TermColor.Tint).
+            bool tint = values >= 2 && p[first + 2] is > 0 and < 100;
+            color = tint ? TermColor.Tint(p[first + 1], p[first + 2]) : TermColor.Indexed(p[first + 1]);
+            return true;
+        }
         if (kind != 2 || values < 3) return false;
         int o = values >= 4 ? first + 2 : first + 1; // optional color-space id
         color = TermColor.Rgb(p[o], p[o + 1], p[o + 2]);

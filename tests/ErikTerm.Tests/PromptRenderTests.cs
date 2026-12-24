@@ -67,7 +67,7 @@ public partial class PromptRenderTests
     }
 
     [Test]
-    [Arguments("Round", "\uE0B6 ~/Repository/erikterm \uE0B0 main ↓3 \uE0B0")]
+    [Arguments("Round", "\uE0B6 ~/Repository/erikterm \uE0B0 main ↓3 \uE0B4")]
     [Arguments("Sharp", " ~/Repository/erikterm \uE0B0 main ↓3 \uE0B0")]
     [Arguments("None", " ~/Repository/erikterm \uE0B0 main ↓3 ")]
     public async Task Powerline_caps_are_round_sharp_or_flat(string capsName, string expected)
@@ -160,7 +160,7 @@ public partial class PromptRenderTests
         string text = Draw([.. blocks, cache, weekly, limits], PromptPreset.Powerline);
 
         // Assert
-        await Assert.That(Visible(text)).IsEqualTo("\uE0B6 ~/Repository/erikterm \uE0B0 \uE0B6 59m/1h \uE0B4 7d 55% · 5h 10%");
+        await Assert.That(Visible(text)).IsEqualTo("\uE0B6 ~/Repository/erikterm \uE0B4 \uE0B6 59m/1h \uE0B4 7d 55% · 5h 10%");
         await Assert.That(text).Contains("\e[27;32;40m 59m/1h "); // the pill: green on the surface
     }
 
@@ -253,7 +253,7 @@ public partial class PromptRenderTests
         // Assert
         await Assert.That(ok.Length).IsEqualTo(3);
         await Assert.That(ok[2]).IsEqualTo("\e[27;90;49m❯\e[0m "); // dim after a command that worked
-        await Assert.That(failed[2]).IsEqualTo("\e[27;31;49m❯\e[0m "); // red after one that failed
+        await Assert.That(failed[2]).IsEqualTo("\e[27;90;49m❯\e[0m "); // dim too: red would sit beside the next command in the scrollback
         await Assert.That(off[2]).IsEmpty();
     }
 
@@ -292,7 +292,7 @@ public partial class PromptRenderTests
         // Assert
         await Assert.That(lines.Length).IsEqualTo(2);
         await Assert.That(lines[0].Length).IsEqualTo(99);
-        await Assert.That(lines[0]).Contains("\uF43A 4.2s").And.EndsWith("✘ 1 · 14:02");
+        await Assert.That(lines[0]).EndsWith("✘ 1 · \uF43A 4.2s · 14:02");
         await Assert.That(lines[1]).IsEqualTo("❯ ");
         await Assert.That(text).Contains("\e[27;31;49m\x02❯"); // a failed command turns the marker red
     }
@@ -385,7 +385,7 @@ public partial class PromptRenderTests
         string text = Visible(Parts(builder.Prompt(Input(tmp.Path, 0, shell: PromptShell.Pwsh), settings))[0]);
 
         // Assert
-        await Assert.That(text).IsEqualTo("\uE0A0 main ↓3 \uF044 ~2 · +12 -3\n❯ ");
+        await Assert.That(text).IsEqualTo("\uE0A0 main ↓3 ●2 · +12 -3\n❯ ");
     }
 
     [Test]
@@ -549,7 +549,7 @@ public partial class PromptRenderTests
         string line = builder.Statusline(usage, new StatuslineSettings { Configured = true }, null, Now);
 
         // Assert
-        await Assert.That(Visible(line)).EndsWith(" \uE0B0 \uF073 7d 55% · resets " + day);
+        await Assert.That(Visible(line)).EndsWith(" \uE0B4 \uF073 7d 55% · resets " + day);
         await Assert.That(Visible(line)).DoesNotContain("Opus").And.DoesNotContain("$");
         await Assert.That(line).Contains("\e[27;90;49m\uF073 7d 55%");
     }
@@ -578,7 +578,7 @@ public partial class PromptRenderTests
 
         // Assert
         await Assert.That(Visible(line)).IsEqualTo(
-            "\uE0B6 Opus 5.5 · medium \uE0B1 \uF27B 380K/1M " + new string(' ', 10) + " 38% \uE0B0 \uE0B6 \uF1C0 59m/1h · 99% hit \uE0B4 \uE0B6 \uF073 55% \uE0B4");
+            "\uE0B6 Opus 5.5 · medium \uE0B1 \uF27B 380K/1M " + new string(' ', 10) + " 38% \uE0B4 \uE0B6 \uF1C0 59m/1h · 99% hit \uE0B4 \uE0B6 \uF073 55% \uE0B4");
         await Assert.That(line).Contains("\e[27;32;42m    \e[27;90;100m      "); // 4 of 10 cells in the level's green
         await Assert.That(line).Contains("\e[27;33;40m \uF073 55% "); // the weekly pill in its level's yellow
         await Assert.That(NonPaletteCodes(line)).IsEmpty();

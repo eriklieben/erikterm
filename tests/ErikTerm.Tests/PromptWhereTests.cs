@@ -157,8 +157,11 @@ public partial class PromptWhereTests
         await Assert.That(Visible(Left(nerd))).Contains(" " + tmp.Path);
         await Assert.That(nerd).Contains(";31;").And.DoesNotContain("");
         await Assert.That(words).Contains("# " + tmp.Path);
-        string block = Regex.Match(normal, @"\e\[[0-9;]*m(?=" + Regex.Escape(tmp.Path) + ")").Value;
-        await Assert.That(nerd).Contains(block + tmp.Path); // the same block style as without the bolt
+        // The path is in runs (its last folder stands out): what its first folders are drawn in is the block's own style.
+        string parents = tmp.Path[..(tmp.Path.LastIndexOfAny(['/', '\\']) + 1)];
+        string StyleBefore(string prompt) => Regex.Match(prompt, @"(\e\[[0-9;]*m) ?" + Regex.Escape(parents)).Groups[1].Value;
+        await Assert.That(StyleBefore(normal)).IsNotEmpty();
+        await Assert.That(StyleBefore(nerd)).IsEqualTo(StyleBefore(normal)); // the same block style as without the bolt
     }
 
     // ---- The segments ---------------------------------------------------------------------------------------------------
@@ -180,9 +183,9 @@ public partial class PromptWhereTests
         string none = Visible(Left(builder.Prompt(Input(tmp.Path, new PromptFacts(), PromptShell.None), settings)));
 
         // Assert
-        await Assert.That(all).StartsWith(" root ·  erik@build-01 ·  zsh");
-        await Assert.That(words).StartsWith("root · erik@build-01 · arch bash");
-        await Assert.That(admin).StartsWith(" admin ·  erik ·  pwsh");
+        await Assert.That(all).StartsWith(" root ·  erik@build-01   zsh");
+        await Assert.That(words).StartsWith("root · erik@build-01  arch bash");
+        await Assert.That(admin).StartsWith(" admin ·  erik   pwsh");
         await Assert.That(none).DoesNotContain("root").And.DoesNotContain("@");
     }
 

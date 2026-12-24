@@ -76,7 +76,7 @@ internal sealed class PromptService
     {
         long ms = q.DurationMs is { } d && d >= s.DurationMinMs ? d : -1;
         var f = q.Facts ?? new PromptFacts();
-        return string.Join('\u001f', q.Shell, q.Cwd, q.Path, q.Width, q.Exit ?? 0, ms, q.First, f.Elevated, f.Ssh, f.Container, f.Codespaces, f.User, f.Host, f.Os);
+        return string.Join('\u001f', q.Shell, q.Cwd, q.Path, q.Width, q.Exit ?? 0, ms, q.First, f.Elevated, f.Ssh, f.Container, f.Codespaces, f.User, f.Host, f.Os, f.Erikterm);
     }
 
     /// <summary>The answer sent before for <paramref name="key"/>, when it may be sent again (see the class).</summary>

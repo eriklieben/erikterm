@@ -135,10 +135,24 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
                 break;
             case 'D':
                 row.Marks |= SemanticMarks.End;
-                if (_commandRunning) OnCommandEnd(arg); // not running: e.g. an empty command line, nothing ran
+                if (_commandRunning) OnCommandEnd(arg, line, x); // not running: e.g. an empty command line, nothing ran
                 break;
         }
         return false;
+    }
+
+    private bool _gapDue; // the command that just finished printed something, and no prompt has taken its empty line yet
+
+    /// <summary>
+    /// Whether the prompt's empty line (OSC 7502;gap) is due, and takes it: after a command that printed something, once.
+    /// Without prompt marks the terminal can't tell, so it always is.
+    /// </summary>
+    public bool TakeGap()
+    {
+        if (!HasPromptMarks) return true;
+        bool due = _gapDue;
+        _gapDue = false;
+        return due;
     }
 
     /// <summary>A new program starts (Restart Pane): no command of the old one is running, and its shell may not send command lines.</summary>
@@ -164,9 +178,10 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
             promptRow.CommandLine = cmd;
     }
 
-    private void OnCommandEnd(ReadOnlySpan<byte> arg)
+    private void OnCommandEnd(ReadOnlySpan<byte> arg, long line, int x)
     {
         _commandRunning = false;
+        _gapDue = line != _commandOutputLine || x > 0; // the cursor is no longer where the output began: it printed something
         int code = ExitCodeParam(arg);
         LastExitCode = code;
         if (lines.GetLine(PromptLine) is { } prompt && (prompt.Marks & SemanticMarks.Prompt) != 0)

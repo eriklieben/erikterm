@@ -97,15 +97,16 @@ internal static class PromptInit
 
         # Where this shell runs (root, ssh, a container), sent with each request: a prompt drawn elsewhere describes the shell.
         () {
-          local -a f=(false false false false)
+          local -a f=(false false false false false)
           local user host REPLY
           (( EUID == 0 )) && f[1]=true
           [[ -n $SSH_CONNECTION || -n $SSH_TTY ]] && f[2]=true
           [[ -n $REMOTE_CONTAINERS || -e /.dockerenv || -e /run/.containerenv ]] && f[3]=true
           [[ ${CODESPACES:l} == true ]] && f[4]=true
+          [[ $TERM_PROGRAM == erikterm ]] && f[5]=true
           __erikterm_prompt_json "${USER:-$USERNAME}"; user=$REPLY
           __erikterm_prompt_json "${HOST%%.*}"; host=$REPLY
-          __erikterm_prompt_facts="{\"elevated\":$f[1],\"ssh\":$f[2],\"container\":$f[3],\"codespaces\":$f[4],\"user\":\"$user\",\"host\":\"$host\",\"os\":@OS@}"
+          __erikterm_prompt_facts="{\"elevated\":$f[1],\"ssh\":$f[2],\"container\":$f[3],\"codespaces\":$f[4],\"erikterm\":$f[5],\"user\":\"$user\",\"host\":\"$host\",\"os\":@OS@}"
         }
 
         # Lets go of the connection kept open for a redraw.
@@ -468,6 +469,7 @@ internal static class PromptInit
             ',"ssh":', ([bool]($env:SSH_CONNECTION -or $env:SSH_TTY)).ToString().ToLowerInvariant(),
             ',"container":', ([bool]($env:REMOTE_CONTAINERS -or [IO.File]::Exists('/.dockerenv') -or [IO.File]::Exists('/run/.containerenv'))).ToString().ToLowerInvariant(),
             ',"codespaces":', ($env:CODESPACES -eq 'true').ToString().ToLowerInvariant(),
+            ',"erikterm":', ($env:TERM_PROGRAM -eq 'erikterm').ToString().ToLowerInvariant(),
             ',"user":"', (__ErikTermPromptJson ([Environment]::UserName)), '","host":"', (__ErikTermPromptJson ([Environment]::MachineName)),
             '","os":@OS@}')
 
