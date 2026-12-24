@@ -63,6 +63,11 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
     /// <summary>Absolute line of the latest prompt (OSC 133;A), or -1; reflow moves it with its row.</summary>
     public long PromptLine { get; set; } = -1;
 
+    /// <summary>
+    /// The latest prompt said its shell draws it again after a resize (OSC 133;A;redraw=1, kitty's parameter; zsh does).
+    /// </summary>
+    public bool PromptRedraws { get; private set; }
+
     /// <summary>Commands started so far (OSC 133;C): lets callers tell command output from a prompt redraw.</summary>
     public long CommandsStarted { get; private set; }
 
@@ -115,6 +120,7 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
             case 'N': // "new command" (iTerm2/kitty): a prompt start that also ends any previous command
                 row.Marks |= SemanticMarks.Prompt;
                 PromptLine = line;
+                PromptRedraws = arg.IndexOf(";redraw=1"u8) >= 0;
                 _commandRunning = false;
                 return true;
             case 'P': // prompt continuation (secondary prompts): not a navigation target

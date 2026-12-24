@@ -511,6 +511,23 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     // ---- Resize -------------------------------------------------------------------------------
 
     /// <summary>
+    /// Before a reflow: the prompt on the main screen is erased, from its first row to the end of the screen, when its
+    /// shell draws it again after a resize (<see cref="SemanticPrompts.PromptRedraws"/>) and no command runs. The rows
+    /// stay where they are, blank, so the cursor keeps its distance to the prompt's first row. That distance is what the
+    /// shell goes by when it moves up to draw the prompt again: a prompt re-wrapped to a narrower width takes more rows
+    /// than the shell knows of, and it would leave the top ones behind, above the new prompt. True when it erased.
+    /// </summary>
+    private bool ErasePromptBeforeReflow(int cursorY)
+    {
+        if (_altActive || !_shell.PromptRedraws || _shell.CommandRunning) return false;
+        long first = _shell.PromptLine - ScreenTopLine;
+        if (first < 0 || first > cursorY) return false; // it began above the screen, or the cursor isn't in it
+        for (int y = (int)first; y < _main.Length; y++) _main[y].Clear(0);
+        _main[first].Marks |= SemanticMarks.Prompt; // the shell marks it again as it draws; until then it is still the prompt
+        return true;
+    }
+
+    /// <summary>
     /// Resizes the grid. When the column count changes, soft-wrapped lines of the main screen and scrollback are
     /// re-wrapped to the new width (reflow) and the main cursor stays on the same character; the alternate screen
     /// is only truncated/extended. Reflow renumbers absolute lines (<see cref="FirstLine"/> etc. stay coherent, but
@@ -532,6 +549,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         var imageAnchors = _placements.Capture(_scrollback, _main, _alt);
         if (cols != _cols)
         {
+            if (ErasePromptBeforeReflow(mainY)) (mainX, mainPending) = (Math.Min(mainX, cols - 1), false);
             var cursor = new ResizeCursor { X = mainX, Y = mainY, Pending = mainPending, AutoWrap = _autoWrap };
             long promptLine = _shell.PromptLine;
             _main = _resizer.ReflowMain(_main, _cols, cols, rows, ref promptLine, ref cursor);

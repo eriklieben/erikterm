@@ -43,7 +43,8 @@ __erikterm_osc7() {
   printf '\e]7;file://%s%s\e\\' "${HOST}" "${REPLY}"
 }
 
-typeset -g __erikterm_A=$'%{\e]133;A\e\\%}' __erikterm_B=$'%{\e]133;B\e\\%}'
+# redraw=1: zsh draws its whole prompt again after a resize, so erikterm erases it first rather than re-wrapping it.
+typeset -g __erikterm_A=$'%{\e]133;A;redraw=1\e\\%}' __erikterm_B=$'%{\e]133;B\e\\%}'
 
 # A prompt theme with its own OSC 133 support marks prompts and commands itself, and so does a prompt with
 # OSC 133 of its own in PS1 (ours are stripped first).

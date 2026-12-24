@@ -22,6 +22,78 @@ public class ReflowMetadataTests
     /// <summary>A long prompt that wraps; the command starts on its second row at 10 columns.</summary>
     private static Terminal WrappedPrompt() => Feed(new Terminal(10, 6), A + "0123456789abc" + B + "ls\r\n" + C + "out\r\n");
 
+    /// <summary>Output, then a two-row prompt (20 columns wide and a marker row) with the cursor after "git".</summary>
+    private static Terminal PromptOfTwoRows(string promptMark) =>
+        Feed(new Terminal(20, 8), "out\r\n" + promptMark + "~/src/app main bar..\r\n> " + B + "git");
+
+    [Test]
+    public async Task APromptItsShellDrawsAgainIsErasedBeforeTheReflowAndKeepsItsRows()
+    {
+        // Arrange
+        var t = PromptOfTwoRows("\e]133;A;redraw=1\e\\");
+
+        // Act: narrower, where the prompt's first row would wrap into two
+        t.Resize(10, 8);
+
+        // Assert: the prompt's rows are blank and the cursor is still one row below the prompt's first row
+        await Assert.That(t.GetScreenText()).IsEqualTo("out\n\n\n\n\n\n\n\n");
+        await Assert.That((t.CursorX, t.CursorY)).IsEqualTo((5, 2));
+        await Assert.That(t.FindPrompt(t.ScreenTopLine + 7, -1)).IsEqualTo(t.ScreenTopLine + 1);
+    }
+
+    [Test]
+    public async Task APromptWithoutTheRedrawMarkIsRewrappedAsBefore()
+    {
+        // Arrange
+        var t = PromptOfTwoRows(A);
+
+        // Act
+        t.Resize(10, 8);
+
+        // Assert
+        await Assert.That(t.GetScreenText()).IsEqualTo("out\n~/src/app\nmain bar..\n> git\n\n\n\n\n");
+    }
+
+    [Test]
+    public async Task ARunningCommandsOutputIsNotErasedByAResize()
+    {
+        // Arrange: the command started, so what follows the prompt is its output
+        var t = Feed(PromptOfTwoRows("\e]133;A;redraw=1\e\\"), "\r\n" + C + "0123456789abcdef");
+
+        // Act
+        t.Resize(10, 8);
+
+        // Assert
+        await Assert.That(t.GetScreenText()).Contains("0123456789\nabcdef").And.Contains("main bar..");
+    }
+
+    [Test]
+    public async Task ARowOfPrintedSpacesStaysOneRowWhenShrinking()
+    {
+        // Arrange: what zsh prints before each prompt (PROMPT_SP): a mark, spaces to the edge, back, a space over the mark
+        var t = Feed(new Terminal(20, 6), "one\r\n\e[7m%\e[27m" + new string(' ', 19) + "\r \r\r\ntwo");
+
+        // Act
+        t.Resize(8, 6);
+
+        // Assert: still one empty row between the two lines, not three
+        await Assert.That(t.GetScreenText()).IsEqualTo("one\n\ntwo\n\n\n\n");
+    }
+
+    [Test]
+    public async Task SpacesWithABackgroundAtTheEndOfARowStillWrap()
+    {
+        // Arrange: two letters and eight spaces on blue fill the row
+        var t = Feed(new Terminal(10, 6), "ab\e[44m        \e[0m\r\nnext");
+
+        // Act
+        t.Resize(5, 6);
+
+        // Assert: the blue spaces take a second row; the next line follows them
+        await Assert.That(t.GetScreenText()).IsEqualTo("ab\n\nnext\n\n\n\n");
+        await Assert.That(t.CellAt(4, 1).Bg).IsNotEqualTo(0u);
+    }
+
     [Test]
     public async Task ShrinkingRewrapsTheLinkedText()
     {

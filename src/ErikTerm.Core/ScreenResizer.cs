@@ -173,7 +173,7 @@ internal sealed class ScreenResizer(Scrollback scrollback, CellArrayPool cellPoo
         return screen;
     }
 
-    private static bool FitsOnOneRow(Row row, int cols) => row.Cells.Length <= cols || RowContent.ContentLength(row) <= cols;
+    private static bool FitsOnOneRow(Row row, int cols) => row.Cells.Length <= cols || RowContent.ReflowLength(row) <= cols;
 
     /// <summary>Lists the scrollback and the used part of the screen in <paramref name="src"/>; returns the cursor row's index in it.</summary>
     private int CollectReflowRows(List<Row> src, Row[] main, int cols, int cy)
@@ -272,7 +272,7 @@ internal sealed class ScreenResizer(Scrollback scrollback, CellArrayPool cellPoo
         for (int k = i; k <= j; k++)
         {
             Row r = src[k];
-            int take = k < j ? r.Width : RowContent.ContentLength(r);
+            int take = k < j ? r.Width : RowContent.ReflowLength(r);
             if (k < j && take > 0 && RowContent.IsWidePadding(r, src[k + 1])) take--;
             if (k == pass.CursorSource) line.CursorOffset = line.Length + pass.CursorCol;
             if (r.Links is { Count: > 0 } spans) AppendLinks(spans, take, line.Length);
