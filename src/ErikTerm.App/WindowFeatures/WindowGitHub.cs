@@ -66,6 +66,7 @@ internal sealed class WindowGitHub(IFeatureWindow window, BackgroundJobs jobs, P
     public GhInfo? InfoFor(RepoInfo? repo)
     {
         if (!Enabled || repo is not { Status: { Detached: false } status, Root: { } root, Slug: { } slug }) return null;
+        if (!WorktreeList.IsSafeBranch(status.Branch)) return null; // the HEAD file's text, not yet a branch name: never an argument of gh
         string key = root + "\n" + status.Branch;
         if (!_ghInfos.TryGetValue(key, out var info))
         {

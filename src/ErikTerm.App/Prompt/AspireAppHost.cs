@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using ErikTerm.App.Integrations;
 
 namespace ErikTerm.App.Prompt;
 
@@ -84,9 +85,7 @@ internal sealed class AspireAppHost(Func<long>? clock = null, Func<string, bool>
 
     internal static string? AppHostName(string project)
     {
-        string text;
-        try { text = File.ReadAllText(project); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        if (SmallFile.ReadText(project) is not { } text) return null;
         if (!text.Contains("Aspire.AppHost.Sdk", StringComparison.OrdinalIgnoreCase) && !text.Contains("Aspire.Hosting.AppHost", StringComparison.OrdinalIgnoreCase))
             return null;
         int start = text.IndexOf("<AssemblyName>", StringComparison.Ordinal);

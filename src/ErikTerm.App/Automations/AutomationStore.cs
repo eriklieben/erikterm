@@ -79,6 +79,10 @@ internal sealed class AutomationRecord
     [JsonPropertyName("seen")] public List<string>? Seen { get; set; }
     public const int SeenKept = 300;
 
+    /// <summary>trigger: the local day (days since year 1) the count below is for, and how many triggered runs started on it (max_triggered_day).</summary>
+    [JsonPropertyName("triggered_day")] public long? TriggeredDay { get; set; }
+    [JsonPropertyName("triggered_runs")] public int TriggeredRuns { get; set; }
+
     public void MarkSeen(string key)
     {
         Seen ??= [];

@@ -343,6 +343,12 @@ public sealed record Settings
     // --- Developer-tool integrations (erikterm's own) ---
     /// <summary>Branch, ahead/behind and change counts per pane (git status in the background) on tabs and panes.</summary>
     public bool GitStatus { get; init; } = true;
+    /// <summary>
+    /// git_trusted_folders: folders (and everything below them, ~ expanded) where erikterm's own git may run the programs
+    /// a repository's configuration names: a content filter other than git-lfs and git-crypt, a merge driver, a
+    /// submodule's configuration (<see cref="TrustedFolders"/>). Elsewhere such a repository shows its branch only.
+    /// </summary>
+    public IReadOnlyList<string> GitTrustedFolders { get; init; } = [];
     /// <summary>The branch's pull request and CI checks via the GitHub CLI (gh), when it is installed and logged in.</summary>
     public bool GithubStatus { get; init; } = true;
     /// <summary>An Azure DevOps branch's pull request, pipelines and policies in the corner box, via az (azure-devops extension) when logged in.</summary>

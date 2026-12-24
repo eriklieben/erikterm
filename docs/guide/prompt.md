@@ -409,6 +409,14 @@ When the service can't start, `erikterm prompt print` does it all itself. It run
 --show-stash` and `git diff --numstat HEAD` side by side, for at most 300 ms. Past that it shows only the branch, read
 from `.git/HEAD`.
 
+The prompt also shows the branch only in a repository whose own configuration names a content filter that isn't
+git-lfs or git-crypt, because `git status` would run that program: see
+[What erikterm's own git never runs](developer-tools.md#what-erikterms-own-git-never-runs) and `git_trusted_folders`.
+Outside those folders a submodule with uncommitted changes inside doesn't count as a change (one on another commit
+does), because looking inside would run git with the submodule's own configuration.
+The project files the prompt reads (`global.json`, `package.json`, `.nvmrc`, project files) count only when they
+are ordinary files of at most 1 MB.
+
 **Redrawn when git is done.** The prompt shows what git said last time. When git's run for this prompt finishes and
 changes what the prompt shows (a new file, a branch now ahead), the prompt is redrawn in place:
 

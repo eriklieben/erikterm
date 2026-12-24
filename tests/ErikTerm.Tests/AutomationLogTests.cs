@@ -79,4 +79,33 @@ public class AutomationLogTests
         await Assert.That(lines[1]).Contains("Fri Dec 19 14:00").And.Contains("nothing to do").And.Contains("$0.12").And.Contains("14m");
         await Assert.That(lines[2]).Contains("skipped").And.Contains("its previous run is still going");
     }
+
+    [Test]
+    [RunOn(OS.Linux | OS.MacOs)] // file modes
+    public async Task The_log_is_private_from_its_first_line_and_stays_so_when_it_is_trimmed()
+    {
+        // Arrange
+        var dir = Directory.CreateTempSubdirectory("erikterm-log-").FullName;
+        try
+        {
+            var log = new AutomationLog(Path.Combine(dir, AutomationLog.FileName));
+            var entry = Entry("deps", 1000);
+            entry.Output = new string('x', AutomationLog.MaxOutputChars);
+
+            // Act
+            log.Append(entry);
+            var first = File.GetUnixFileMode(log.Path);
+            for (int i = 0; new FileInfo(log.Path).Length < AutomationLog.MaxBytes - 2 * AutomationLog.MaxOutputChars && i < 5000; i++) log.Append(entry);
+            long beforeTrim = new FileInfo(log.Path).Length;
+            log.Append(entry);
+            log.Append(entry);
+
+            // Assert
+            await Assert.That(first).IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            await Assert.That(new FileInfo(log.Path).Length).IsLessThan(beforeTrim);
+            await Assert.That(File.GetUnixFileMode(log.Path)).IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            await Assert.That(File.Exists(log.Path + ".tmp")).IsFalse();
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
 }

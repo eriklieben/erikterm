@@ -73,7 +73,12 @@ internal sealed class ProcessConfig : IDisposable
     public bool ReloadPending => Volatile.Read(ref _configChangedAt) != 0;
 
     /// <summary>Startup: reads the file (and says which), before anything else uses the settings.</summary>
-    public void LoadInitial() => Settings = Load(initial: true);
+    public void LoadInitial()
+    {
+        Settings = Load(initial: true);
+        // The folders where erikterm's own git may run what a repository configures: always the settings of now, also after a reload.
+        Integrations.GitTrust.Folders = () => Settings.GitTrustedFolders;
+    }
 
     private Settings Load(bool initial = false)
     {

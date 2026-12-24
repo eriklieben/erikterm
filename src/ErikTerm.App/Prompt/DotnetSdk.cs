@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
+using ErikTerm.App.Integrations;
 
 namespace ErikTerm.App.Prompt;
 
@@ -149,9 +150,8 @@ internal static class DotnetSdk
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
             if (GlobalJsons.TryGetValue(file, out var known) && known.Stamp == stamp) return known.Value;
-            GlobalJson? parsed;
-            try { parsed = GlobalJson.Parse(file, File.ReadAllText(file)); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { parsed = null; }
+            // The folder's own file: a link to a device or a FIFO under this name is not read (SmallFile).
+            var parsed = SmallFile.ReadText(file) is { } text ? GlobalJson.Parse(file, text) : null;
             GlobalJsons[file] = (stamp, parsed);
             return parsed;
         }
