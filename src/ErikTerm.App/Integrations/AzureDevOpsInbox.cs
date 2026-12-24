@@ -188,7 +188,7 @@ internal sealed class AzureDevOpsInbox(Func<string[], ToolResult>? az = null, Fu
     private static string[] Common(string org) => ["--org", OrgUrl(org), "--detect", "false", "--only-show-errors", "--output", "json"];
 
     /// <summary>The project and organization, explicitly: <c>--project</c> and <see cref="Common"/>.</summary>
-    private static string[] InProject(InboxAzureProject p) => ["--project", p.Project, .. Common(p.Organization)];
+    private static string[] InProject(InboxAzureProject p) => ["--project=" + p.Project, .. Common(p.Organization)]; // as one argument: a project's name can come from a remote URL
 
     /// <summary>The signed-in identity, from the location service's connection data.</summary>
     internal static string[] ConnectionDataArgv(string org) =>

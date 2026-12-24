@@ -300,7 +300,7 @@ public class AzureDevOpsInboxTests
             await Assert.That(string.Join(' ', argv)).Contains("--org https://dev.azure.com/contoso --detect false --only-show-errors --output json");
         }
         foreach (var argv in calls.Where(a => a[1] is "boards" || (a[1] == "repos" && a[3] == "list") || a[2] == "team"))
-            await Assert.That(string.Join(' ', argv)).Contains("--project web");
+            await Assert.That(string.Join(' ', argv)).Contains("--project=web");
     }
 
     [Test]
@@ -507,7 +507,7 @@ public class AzureDevOpsInboxTests
     {
         // Arrange
         var az = new FakeAz();
-        az.Overrides["--project gone"] = AzInboxJson.Err("ERROR: TF200016: The following project does not exist: gone. Verify that the name of the project is correct.");
+        az.Overrides["--project=gone"] = AzInboxJson.Err("ERROR: TF200016: The following project does not exist: gone. Verify that the name of the project is correct.");
         var scope = Scope(new InboxAzureDevOpsSettings("contoso", "gone"), new InboxAzureDevOpsSettings("contoso", "web"));
 
         // Act

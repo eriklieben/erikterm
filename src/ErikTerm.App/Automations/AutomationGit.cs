@@ -3,7 +3,13 @@ using ErikTerm.Ui;
 
 namespace ErikTerm.App.Automations;
 
-/// <summary>The git a run's cleanup needs (off the main thread): whether it changed anything, and removing its worktree and branch.</summary>
+/// <summary>
+/// The git a run's cleanup needs (off the main thread): whether it changed anything, removing its worktree and branch,
+/// and on_change. All of it runs unattended in a tree an agent just edited, so nothing that tree or its repository
+/// names runs: none of the repository's hooks (unless the automation sets on_change_hooks; the hooks of the user's own
+/// git configuration do run for the commit and push), and no git status or git add where a content filter of the
+/// repository's own would run (<see cref="GitTrust"/>).
+/// </summary>
 internal static class AutomationGit
 {
     private const int TimeoutMs = 20_000;
@@ -15,7 +21,9 @@ internal static class AutomationGit
     public static bool? IsQuiet(string worktree, string branch)
     {
         if (!Directory.Exists(worktree) || WorktreeLauncher.BranchProblem(branch) is not null) return null;
-        var status = ToolRunner.Run(["git", "-C", worktree, "status", "--porcelain", "--untracked-files=normal"], null, TimeoutMs);
+        var read = GitTrust.WorkTree(worktree);
+        if (!read.Ok) return null; // git can't be asked here: the run is kept
+        var status = ToolRunner.Run(["git", "-C", worktree, "status", "--porcelain", "--untracked-files=normal"], null, TimeoutMs, git: read.Allow);
         if (!status.Ok) return null;
         if (status.Stdout.Trim().Length > 0) return false;
         var head = ToolRunner.Run(["git", "-C", worktree, "symbolic-ref", "--quiet", "--short", "HEAD"], null, TimeoutMs);
@@ -51,27 +59,154 @@ internal static class AutomationGit
     }
 
     /// <summary>
-    /// on_change: commits what the run left uncommitted (your commit hooks run), pushes the branch to origin, and with
-    /// <paramref name="draftPr"/> opens a draft pull request with gh. The pull request's URL, "pushed", or why it couldn't.
+    /// on_change: commits what the run left uncommitted, pushes the branch to origin, and with <paramref name="draftPr"/>
+    /// opens a draft pull request with gh in origin's repository. The pull request's URL, "pushed", or why it couldn't.
+    /// <paramref name="hooks"/> (on_change_hooks): the repository's commit and push hooks run. Off by default: the agent
+    /// just edited this tree, and a hook script, or a file one reads, may be among what it changed; running it would
+    /// turn "may edit files" into "may run programs". The hooks of the user's own git configuration (a global
+    /// core.hooksPath outside the worktree, <see cref="UserHooksPath"/>) run either way: an agent's edits don't reach
+    /// them, and a push guard there is meant to hold for every push.
     /// </summary>
-    public static AutomationPublish Publish(string worktree, string branch, string title, string body, bool draftPr)
+    public static AutomationPublish Publish(string worktree, string branch, string title, string body, bool draftPr, bool hooks = false) =>
+        Publish(worktree, branch, title, body, draftPr, hooks, hooks ? null : UserHooksPath(worktree));
+
+    /// <summary><see cref="Publish(string, string, string, string, bool, bool)"/> with the user's own hooks folder given (null: none), for tests.</summary>
+    internal static AutomationPublish Publish(string worktree, string branch, string title, string body, bool draftPr, bool hooks, string? ownHooks)
     {
         if (WorktreeLauncher.BranchProblem(branch) is not null) return new AutomationPublish(null, $"{branch} isn't a branch name");
-        var status = ToolRunner.Run(["git", "-C", worktree, "status", "--porcelain"], null, TimeoutMs);
-        if (!status.Ok) return new AutomationPublish(null, Why(status, "git status failed"));
-        if (status.Stdout.Trim().Length > 0)
-        {
-            var add = ToolRunner.Run(["git", "-C", worktree, "add", "-A"], null, TimeoutMs);
-            if (!add.Ok) return new AutomationPublish(null, Why(add, "git add failed"));
-            var commit = ToolRunner.Run(["git", "-C", worktree, "commit", "-m", title], null, 120_000);
-            if (!commit.Ok) return new AutomationPublish(null, SigningFailed(commit) ? SigningHint : Why(commit, "git commit failed"));
-        }
-        var push = ToolRunner.Run(["git", "-C", worktree, "push", "-u", "origin", branch], null, 180_000);
+        var read = GitTrust.WorkTree(worktree);
+        if (read.Blocked is { } blocked) return new AutomationPublish(null, $"not committed: {GitTrust.Explain(blocked)}");
+        if (CommitChanges(worktree, title, hooks, ownHooks, read.Allow) is { } problem) return new AutomationPublish(null, problem);
+        // A push from a partial clone may have to fetch an object it left out.
+        var push = ToolRunner.Run(PushCommand(worktree, branch, hooks, ownHooks), null, 180_000, git: Allow(hooks) | GitPermissions.LazyFetch);
         if (!push.Ok) return new AutomationPublish(null, Why(push, "git push failed"));
-        if (!draftPr) return new AutomationPublish("pushed", null);
-        var pr = ToolRunner.Run(["gh", "pr", "create", "--draft", "--head", branch, "--title", title, "--body", body], worktree, 120_000);
+        return draftPr ? OpenPullRequest(worktree, branch, title, body) : new AutomationPublish("pushed", null);
+    }
+
+    /// <summary>Commits what the run left uncommitted, when there is something; why it couldn't, or null.</summary>
+    private static string? CommitChanges(string worktree, string title, bool hooks, string? ownHooks, GitPermissions read)
+    {
+        var status = ToolRunner.Run(["git", "-C", worktree, "status", "--porcelain"], null, TimeoutMs, git: read);
+        if (!status.Ok) return Why(status, "git status failed");
+        if (status.Stdout.Trim().Length == 0) return null;
+        var add = ToolRunner.Run(["git", "-C", worktree, "add", "-A"], null, TimeoutMs, git: read);
+        if (!add.Ok) return Why(add, "git add failed");
+        var commit = ToolRunner.Run(CommitCommand(worktree, title, hooks, ownHooks), null, 120_000, git: Allow(hooks));
+        if (commit.Ok) return null;
+        return SigningFailed(commit) ? SigningHint : Why(commit, "git commit failed");
+    }
+
+    /// <summary>The draft pull request for the pushed <paramref name="branch"/>, in origin's repository: its URL, or why there is none.</summary>
+    private static AutomationPublish OpenPullRequest(string worktree, string branch, string title, string body)
+    {
+        var origin = ToolRunner.Run(["git", "-C", worktree, "config", "--get", "remote.origin.url"], null, TimeoutMs);
+        if (!origin.Ok || GhRepository(origin.Stdout) is not { } repository)
+            return new AutomationPublish(null, $"pushed {branch}, but origin isn't a repository gh can open a pull request in");
+        var pr = ToolRunner.Run(PullRequestCommand(repository, branch, title, body), worktree, 120_000);
         if (!pr.Ok) return new AutomationPublish(null, Why(pr, $"pushed {branch}, but gh pr create failed"));
         string? url = pr.Stdout.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("https://", StringComparison.Ordinal));
         return new AutomationPublish(url ?? "pushed", null);
+    }
+
+    private static GitPermissions Allow(bool hooks) => hooks ? GitPermissions.Hooks : GitPermissions.None;
+
+    /// <summary>
+    /// The options that decide which hooks on_change's commit and push run. With <paramref name="hooks"/>: none, git
+    /// uses the repository's as configured. Without: the user's own hooks folder when there is one
+    /// (<paramref name="ownHooks"/>), named explicitly so the repository can't put another in its place (it comes after
+    /// the null device <see cref="GitHardening"/> sets, and the later option counts); else no hooks at all.
+    /// </summary>
+    private static string[] HookOptions(bool hooks, string? ownHooks)
+    {
+        if (hooks) return [];
+        return ownHooks is null ? [] : ["-c", "core.hooksPath=" + ownHooks];
+    }
+
+    /// <summary>The commit of on_change. <c>--no-verify</c> only when no hooks run at all: with the user's own hooks it would skip those too.</summary>
+    internal static string[] CommitCommand(string worktree, string title, bool hooks, string? ownHooks = null) =>
+        hooks || ownHooks is not null
+            ? ["git", "-C", worktree, .. HookOptions(hooks, ownHooks), "commit", "-m", title]
+            : ["git", "-C", worktree, "commit", "--no-verify", "-m", title];
+
+    /// <summary>The push of on_change: the run's branch to origin, under its own name.</summary>
+    internal static string[] PushCommand(string worktree, string branch, bool hooks, string? ownHooks = null) =>
+        hooks || ownHooks is not null
+            ? ["git", "-C", worktree, .. HookOptions(hooks, ownHooks), "push", "-u", "origin", branch]
+            : ["git", "-C", worktree, "push", "--no-verify", "-u", "origin", branch];
+
+    /// <summary>
+    /// The hooks folder of the user's own git configuration: <c>core.hooksPath</c> from the global file, else the system
+    /// one (asking git, which runs nothing; the repository's own config is not looked at). Only a folder that exists and
+    /// lies outside <paramref name="worktree"/> and outside the repository's git directory counts, because that is
+    /// where the agent's edits can't have reached; a relative path would be looked up in the worktree, so it doesn't.
+    /// </summary>
+    internal static string? UserHooksPath(string worktree, Func<string[], ToolResult>? git = null)
+    {
+        git ??= argv => ToolRunner.Run(argv, null, TimeoutMs);
+        foreach (string scope in (ReadOnlySpan<string>)["--global", "--system"])
+        {
+            var r = git(["git", "-C", worktree, "config", scope, "--includes", "--type=path", "--get", "core.hooksPath"]);
+            if (!r.Ok) continue; // not set in this file (exit 1), or unreadable
+            return OutsideWorktree(r.Stdout.Trim('\r', '\n'), worktree);
+        }
+        return null;
+    }
+
+    /// <summary><paramref name="hooksPath"/> as a full path when it is an existing folder outside the worktree and its git directories; else null.</summary>
+    internal static string? OutsideWorktree(string hooksPath, string worktree)
+    {
+        try
+        {
+            if (hooksPath.Length == 0 || !Path.IsPathFullyQualified(hooksPath) || !Directory.Exists(hooksPath)) return null;
+            string full = Path.GetFullPath(hooksPath);
+            string real = Directory.ResolveLinkTarget(full, returnFinalTarget: true)?.FullName ?? full; // a link must not lead back inside
+            var head = Prompt.GitHead.Find(worktree);
+            string[] inside = head is null ? [worktree] : [worktree, head.Root, head.GitDir, head.CommonDir];
+            bool windows = OperatingSystem.IsWindows();
+            string[] folders = [.. inside.Select(f => Path.TrimEndingDirectorySeparator(Path.GetFullPath(f)))];
+            bool within = ErikTerm.Config.TrustedFolders.Contains(folders, full, windows) || ErikTerm.Config.TrustedFolders.Contains(folders, real, windows);
+            return within ? null : full;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The draft pull request, in <paramref name="repository"/> by name: left to itself gh picks the base repository
+    /// from the remotes, and in a fork's clone that is the project it was forked from.
+    /// </summary>
+    internal static string[] PullRequestCommand(string repository, string branch, string title, string body) =>
+        ["gh", "pr", "create", "--repo", repository, "--draft", "--head", branch, "--title", title, "--body", body];
+
+    /// <summary>
+    /// origin's repository as gh's <c>--repo</c> takes it: <c>owner/name</c> on github.com, <c>host/owner/name</c> on a
+    /// GitHub Enterprise host; null for a URL that isn't one of the forms a GitHub remote has.
+    /// </summary>
+    internal static string? GhRepository(string originUrl)
+    {
+        string url = originUrl.Trim();
+        if (GitStatusParser.GitHubSlug(url) is { } slug) return slug;
+        string rest;
+        #pragma warning disable S5332 // no connection is made: these are the forms a configured remote can take
+        if (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || url.StartsWith("ssh://", StringComparison.OrdinalIgnoreCase))
+        #pragma warning restore S5332
+        {
+            rest = url[(url.IndexOf("://", StringComparison.Ordinal) + 3)..];
+            int at = rest.IndexOf('@'), slash = rest.IndexOf('/');
+            if (at >= 0 && at < slash) rest = rest[(at + 1)..]; // user@host/…
+        }
+        else if (url.IndexOf('@') is var user and > 0 && url.IndexOf(':', user) is var colon and > 0) rest = url[(user + 1)..colon] + "/" + url[(colon + 1)..]; // git@host:owner/name
+        else return null;
+        rest = rest.TrimEnd('/');
+        if (rest.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) rest = rest[..^4];
+        string[] parts = rest.Split('/');
+        return parts.Length == 3 && parts.All(IsNamePart) && parts[0].Contains('.') ? string.Join('/', parts) : null;
+
+        // Letters, digits, '.', '_' and '-', not starting with '-': nothing gh could take for an option.
+        static bool IsNamePart(string s) =>
+            s.Length is > 0 and <= 100 && s[0] != '-' && s.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.') && s != "." && s != "..";
     }
 }

@@ -154,7 +154,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         if (_probe == (pane, line, col)) return;
         _probe = (pane, line, col);
         if (_linkPane is { } old && old != pane) { old.Links.Hovered.Clear(); old.Links.HoverFade.Snap(0); }
-        bool found = FindLinkAt(pane, line, col, _scratchSegments, out string uri, out bool isExplicit, out var foundSmart);
+        bool found = FindLinkAt(pane, line, col, LinkLookup.Hover, out string uri, out bool isExplicit, out var foundSmart);
         links.HoveredSmart = foundSmart; // file / commit / issue links (WindowEditor)
         float anim = window.Anim;
         if (!found)
@@ -196,7 +196,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         if (links.HoveredSmart is { } smart && armed)
             _linkHint.Show(pane, new LinkHint.Message(WindowEditor.SmartLinkIcon(smart), smart.Display, editor.SmartLinkAction(smart)), armed, nearBottom, window.Theme, now);
         else if (links.HoveredExplicit || armed)
-            _linkHint.Show(pane, new LinkHint.Message(armed ? ShellIcons.LinkExternal : ShellIcons.Link, target, armed ? "Click to open" : how), armed, nearBottom, window.Theme, now);
+            _linkHint.Show(pane, new LinkHint.Message(armed ? ShellIcons.LinkExternal : ShellIcons.Link, target, armed ? "Click to open" : how, IsLink: true), armed, nearBottom, window.Theme, now);
         else _linkHint.Hide(now);
         return armed;
     }
@@ -215,14 +215,23 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
 
     /// <summary>The link at a cell (vim mode's gx): its target, and the smart link when it is one. Caller holds the lock.</summary>
     public bool FindLinkAt(Pane pane, long line, int col, out string uri, out SmartLink? smart) =>
-        FindLinkAt(pane, line, col, _scratchSegments, out uri, out _, out smart);
+        FindLinkAt(pane, line, col, LinkLookup.Open, out uri, out _, out smart);
+
+    /// <summary>Why a link is looked up: the pointer passing over it, or the user acting on it (a click, the menu, gx).</summary>
+    private enum LinkLookup { Hover, Open }
 
     /// <summary>
     /// The link at a cell: an OSC 8 span (extended over soft wraps) or a URL detected in the
     /// logical line. Caller holds the lock. Detection runs only when the pointer enters a new cell.
+    /// <para>
+    /// A hyperlink's target is whatever a program printed, so the pointer passing over one (<see cref="LinkLookup.Hover"/>)
+    /// only reads it: whether a <c>file:</c> target exists, and so opens in the editor, is asked when the user acts on
+    /// the link. A path detected in the text has to be checked to be a link at all (<see cref="FileRefResolver"/>).
+    /// </para>
     /// </summary>
-    private bool FindLinkAt(Pane pane, long line, int col, List<LineSegment> segments, out string uri, out bool isExplicit, out SmartLink? smart)
+    private bool FindLinkAt(Pane pane, long line, int col, LinkLookup why, out string uri, out bool isExplicit, out SmartLink? smart)
     {
+        var segments = _scratchSegments; // the link's cells, for the hover underline
         var t = pane.Term;
         uri = "";
         isExplicit = false;
@@ -236,7 +245,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
             segments.Clear();
             uri = link.Uri;
             isExplicit = true;
-            smart = LocalFileLink(uri);
+            smart = why == LinkLookup.Open ? LocalFileLink(uri) : null;
             AddOsc8Segments(t, line, col, id, segments);
             return true;
         }
@@ -409,7 +418,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
     {
         var (col, row) = window.CellAt(pane, x, y);
         lock (gate)
-            return FindLinkAt(pane, pane.Term.ViewTopLine + row, col, _scratchSegments, out string uri, out _, out var smart) ? (uri, smart) : null;
+            return FindLinkAt(pane, pane.Term.ViewTopLine + row, col, LinkLookup.Open, out string uri, out _, out var smart) ? (uri, smart) : null;
     }
 
     // ==== Prompt gutter ========================================================================

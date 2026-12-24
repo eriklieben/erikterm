@@ -45,6 +45,31 @@ public class FuzzyTests
     }
 
     [Test]
+    public async Task AMatchThatStartsTheTextProperBeatsOneThatStartsItsPrefix()
+    {
+        // Arrange: "Category: Title", as the palette searches its entries; the title starts after the prefix.
+        const string plain = "Pane: Split Right", profile = "Split Right: bash  /bin/bash";
+
+        // Act
+        Fuzzy.Match("split", plain, out int plainScore, mainStart: "Pane: ".Length);
+        Fuzzy.Match("split", profile, out int profileScore, mainStart: "Split Right: ".Length);
+
+        // Assert
+        await Assert.That(plainScore).IsGreaterThan(profileScore);
+    }
+
+    [Test]
+    public async Task WithoutAPrefixTheStartOfTheTextIsTheBestPlace()
+    {
+        // Act
+        Fuzzy.Match("split", "Split Right", out int atStart);
+        Fuzzy.Match("split", "Pane: Split Right", out int later);
+
+        // Assert
+        await Assert.That(atStart).IsGreaterThan(later);
+    }
+
+    [Test]
     public async Task EmptyPatternMatchesEverything()
     {
         // Act

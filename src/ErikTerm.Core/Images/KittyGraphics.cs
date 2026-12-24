@@ -426,9 +426,10 @@ internal sealed class KittyGraphics(ImageStore images, IImageGrid grid, Terminal
     }
 
     /// <summary>
-    /// Most cells a placement covers in either direction. The cursor moves past a placement one line feed per row and
-    /// to its right edge, so a size a program makes up (c=, r=, or one derived from an extreme aspect ratio) must stay
-    /// small enough for both: far more than any screen, far less than int.MaxValue.
+    /// Most cells a placement covers in either direction. The cursor moves to a placement's last row and to its right
+    /// edge, so a size a program makes up (c=, r=, or one derived from an extreme aspect ratio) must stay small enough
+    /// to count with: far more than any screen, far less than int.MaxValue. It doesn't bound the work: the grid feeds
+    /// only the lines that can show (<see cref="IImageGrid.MoveCursorPastPlacement"/>).
     /// </summary>
     private const int MaxPlacementCells = ImageLimits.MaxDimension;
 

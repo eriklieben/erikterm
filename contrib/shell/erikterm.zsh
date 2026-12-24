@@ -19,12 +19,23 @@
 # row that had the 133;B mark; the command line is also sent with 133;C (cmdline_url=) so erikterm still
 # knows it. A prompt theme with its own OSC 133 support emits the 133 marks itself (in the transient prompt
 # too), and then this script only reports the directory.
+#
+# The key: erikterm starts the pane's shell with a random key in $ERIKTERM_MARK_KEY. It is sent back with the
+# command line (133;C;key=…) and the directory, so erikterm knows they come from this shell and not from something
+# a program printed (a file, a remote host). The key is kept in a shell variable and taken out of the
+# environment: the programs started here, a nested shell or ssh included, don't get it. Without a key (a shell
+# erikterm didn't start, another terminal) the marks are sent without one, and erikterm reads the command off the
+# screen.
 
 [[ -o interactive ]] || return 0
 [[ -n $TMUX && $TMUX != "$ERIKTERM_SOCKET",* ]] && return 0  # real tmux (not erikterm's emulation)
 (( ${+__erikterm_integration} )) && return 0
 typeset -g __erikterm_integration=1
 typeset -gi __erikterm_running=0
+if (( ${+ERIKTERM_MARK_KEY} )); then
+  typeset -g +x __erikterm_key=$ERIKTERM_MARK_KEY
+  unset ERIKTERM_MARK_KEY
+fi
 
 autoload -Uz add-zsh-hook
 
@@ -40,7 +51,7 @@ __erikterm_urlencode() {
 __erikterm_osc7() {
   local REPLY
   __erikterm_urlencode "$PWD"
-  printf '\e]7;file://%s%s\e\\' "${HOST}" "${REPLY}"
+  printf '\e]7;file://%s%s%s\e\\' "${HOST}" "${REPLY}" "${__erikterm_key:+;key=$__erikterm_key}"
 }
 
 # redraw=1: zsh draws its whole prompt again after a resize, so erikterm erases it first rather than re-wrapping it.
@@ -81,14 +92,16 @@ __erikterm_precmd_last() {
   return $ret
 }
 
-# Output starts; $1 is the command line as typed (sent so erikterm knows it even after a transient prompt).
+# Output starts; $1 is the command line as typed (sent so erikterm knows it even after a transient prompt), with
+# the key. A prompt theme that marks the command itself does so without the key: with one, this mark is sent as
+# well, and erikterm takes the two for one.
 __erikterm_preexec() {
   emulate -L zsh
   __erikterm_running=1
-  __erikterm_prompt_marks_by_framework && return
+  [[ -z $__erikterm_key ]] && __erikterm_prompt_marks_by_framework && return
   local REPLY
   __erikterm_urlencode "${1[1,2048]}"
-  printf '\e]133;C;cmdline_url=%s\e\\' "$REPLY"
+  printf '\e]133;C;%scmdline_url=%s\e\\' "${__erikterm_key:+key=$__erikterm_key;}" "$REPLY"
 }
 
 precmd_functions=(__erikterm_precmd_first ${precmd_functions:#__erikterm_precmd_*} __erikterm_precmd_last)

@@ -231,6 +231,19 @@ internal static class SettingRules
         return s with { InboxBotBranches = patterns };
     }
 
+    /// <summary>git_trusted_folders: absolute folders (~ expanded); one that isn't, or that is the root of everything, is reported and left out.</summary>
+    private static Settings ReadGitTrustedFolders(ParseContext c, string key, Settings s)
+    {
+        if (c.Reader.StringList(key) is not { } list) return s;
+        var folders = new List<string>();
+        foreach (string entry in list)
+        {
+            if (TrustedFolders.Normalize(entry) is { } folder) folders.Add(folder);
+            else c.Reader.Warn(key, $"\"{entry}\" isn't a folder below the root, given as an absolute path or starting with ~/ (left out)");
+        }
+        return s with { GitTrustedFolders = folders };
+    }
+
     private static bool IsRepoSlug(string text)
     {
         int slash = text.IndexOf('/');
@@ -282,6 +295,7 @@ internal static class SettingRules
         ("chrome_reveal", Named<ChromeRevealMode>("expected \"grow\" or \"push\"", (s, v) => s with { ChromeReveal = v })),
         ("window_blur", Named<WindowBlurMode>("expected \"auto\", \"none\", \"acrylic\" or \"mica\"", (s, v) => s with { WindowBlur = v })),
         ("window_padding", (c, key, s) => c.Reader.Padding(key) is { } padding ? s with { WindowPadding = padding } : s),
+        ("window_padding_color", Named<WindowPaddingColor>("expected \"background\" or \"extend\"", (s, v) => s with { WindowPaddingColor = v })),
         ("initial_cols", Whole(10, 1000, (s, v) => s with { InitialCols = v })),
         ("initial_rows", Whole(3, 500, (s, v) => s with { InitialRows = v })),
         ("scrollback_lines", Whole(0, 1_000_000, (s, v) => s with { ScrollbackLines = v })),
@@ -303,6 +317,7 @@ internal static class SettingRules
         ("pane_select_fg_color", Color((s, v) => s with { PaneSelectFgColor = v })),
         ("pane_select_font_size", Number(8, 200, (s, v) => s with { PaneSelectFontSize = v })),
         ("visual_bell", Flag((s, v) => s with { VisualBell = v })),
+        ("bell_attention", Flag((s, v) => s with { BellAttention = v })),
         ("minimum_contrast", Number(1, 21, (s, v) => s with { MinimumContrast = v })),
         ("animation_duration_ms", Whole(0, 2000, (s, v) => s with { AnimationDurationMs = v })),
         ("screensaver_after", Whole(0, 1440, (s, v) => s with { ScreensaverAfterMinutes = v })),
@@ -318,11 +333,13 @@ internal static class SettingRules
         ("hide_tab_bar_if_only_one_tab", Flag((s, v) => s with { HideTabBarIfOnlyOneTab = v })),
         ("remote_control", Choice("expected \"ask\", \"full\" or \"off\"", (s, v) => s with { RemoteControl = v }, "ask", "full", "off")),
         ("remote_control_agents", Flag((s, v) => s with { RemoteControlAgents = v })),
+        ("tab_title", Named<TabTitleMode>("expected \"program\" or \"title\"", (s, v) => s with { TabTitle = v })),
         ("ctrl_tab_order", Choice("expected \"recent\" or \"position\"", (s, v) => s with { CtrlTabOrder = v }, "recent", "position")),
         ("tab_switcher_double_ctrl", Flag((s, v) => s with { TabSwitcherDoubleCtrl = v })),
         ("enable_osc52", ReadLegacyOsc52),
         ("osc52", ReadOsc52),
         ("paste_sanitize", Flag((s, v) => s with { PasteSanitize = v })),
+        ("paste_confirm_multiline", Flag((s, v) => s with { PasteConfirmMultiline = v })),
         ("allow_kitty_file_transmission", Flag((s, v) => s with { AllowKittyFileTransmission = v })),
         ("tmux_emulation", Flag((s, v) => s with { TmuxEmulation = v })),
         ("tmux_agent_panes", Named<TmuxAgentPanes>("expected \"pills\" or \"split\"", (s, v) => s with { TmuxAgentPanes = v })),
@@ -342,6 +359,7 @@ internal static class SettingRules
         ("notify_command_duration", Number(0, 86_400, (s, v) => s with { NotifyCommandDuration = v })),
         ("alert", ReadAlerts),
         ("git_status", Flag((s, v) => s with { GitStatus = v })),
+        (TrustedFolders.Key, ReadGitTrustedFolders),
         ("github_status", Flag((s, v) => s with { GithubStatus = v })),
         ("azure_devops_status", Flag((s, v) => s with { AzureDevopsStatus = v })),
         ("pr_watch_fix_rounds", Whole(0, 10, (s, v) => s with { PrWatchFixRounds = v })),
@@ -372,6 +390,11 @@ internal static class SettingRules
         ("worktree_open_in", Choice("expected \"tab\" or \"split\"", (s, v) => s with { WorktreeOpenIn = v }, "tab", "split")),
         ("git_conflict_check", Flag((s, v) => s with { GitConflictCheck = v })),
         ("editor_open", Choice("expected \"nvim\", \"split\", \"system\" or \"none\"", (s, v) => s with { EditorOpen = v }, "nvim", "split", "system", "none")),
+        ("selection_word_characters", Checked(
+            chars => chars.All(c => c is > ' ' and < '\x7f' && !char.IsAsciiLetterOrDigit(c)),
+            _ => "expected ASCII punctuation such as \"_-./~\" (letters, digits and characters outside ASCII always count; spaces never do)",
+            (s, v) => s with { SelectionWordCharacters = v })),
+        ("mouse_hide_while_typing", Flag((s, v) => s with { MouseHideWhileTyping = v })),
         ("drop_files", Flag((s, v) => s with { DropFiles = v })),
         ("recording_folder", Text((s, v) => s with { RecordingFolder = v.Trim().Length == 0 ? null : SettingsLoader.ExpandHome(v.Trim()) })),
         ("recording_idle_limit", Number(0, 3600, (s, v) => s with { RecordingIdleLimit = v })),

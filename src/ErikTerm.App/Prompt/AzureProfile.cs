@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ErikTerm.App.Integrations;
 
 namespace ErikTerm.App.Prompt;
 
@@ -9,6 +10,8 @@ namespace ErikTerm.App.Prompt;
 internal static class AzureProfile
 {
     private static readonly Lock s_gate = new();
+    /// <summary>azureProfile.json lists every subscription you can see: far more than a project file holds.</summary>
+    private const int ProfileMaxBytes = 16 << 20;
     private static (string Path, long Stamp, string? Name) s_last;
 
     public static string? Subscription(Func<string, string?> env)
@@ -23,9 +26,8 @@ internal static class AzureProfile
         {
             if (s_last.Path == path && s_last.Stamp == stamp) return s_last.Name;
         }
-        string? name = null;
-        try { name = DefaultName(File.ReadAllBytes(path)); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* unreadable: nothing shows */ }
+        // Your own file, but its place comes from the environment (AZURE_CONFIG_DIR): read like the folder's files. Many subscriptions make it big.
+        string? name = SmallFile.ReadBytes(path, ProfileMaxBytes) is { } profile ? DefaultName(profile) : null;
         lock (s_gate) s_last = (path, stamp, name);
         return name;
     }
@@ -87,7 +89,8 @@ internal static class AngularVersion
             if (stamp == 0) return null;
             if (s_versions.TryGetValue(path, out var cached) && cached.Stamp == stamp) return cached.Version;
             string? version = null;
-            using (var doc = JsonDocument.Parse(File.ReadAllBytes(path)))
+            if (SmallFile.ReadBytes(path) is not { } json) return null;
+            using (var doc = JsonDocument.Parse(json))
                 if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("version", out var v)
                     && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 and <= 40 } s) version = s;
             s_versions[path] = (stamp, version);

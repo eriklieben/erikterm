@@ -206,6 +206,17 @@ public class WindowWorktreesTests
     }
 
     [Test]
+    public async Task StatusTextSaysNoStatusWhereGitWasNotRun()
+    {
+        // Act
+        string text = WindowWorktrees<FakePane>.StatusText(new WorktreeRowStatus(0, 0, 0, false, Limited: "custom git filter"), null, out bool warn);
+
+        // Assert
+        await Assert.That(text).IsEqualTo("no status");
+        await Assert.That(warn).IsFalse();
+    }
+
+    [Test]
     public async Task StatusTextSaysSlowWhenTheCheckTimedOut()
     {
         // Act

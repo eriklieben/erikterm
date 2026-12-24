@@ -145,6 +145,33 @@ public class ConfigOverrideTests
     }
 
     [Test]
+    public async Task AMissingFileIsReportedOnlyWhenItsPathWasChosen()
+    {
+        // Arrange
+        string missing = Path.Combine(Path.GetTempPath(), "et-none-" + Guid.NewGuid().ToString("N"), "erikterm.toml");
+
+        // Act
+        var usualPlace = SettingsLoader.Load(missing);
+        var chosen = SettingsLoader.Load(missing, new LoadOptions { ReportMissingFile = true, Overrides = [O("font_size=13")] });
+
+        // Assert: reported, and the overrides still apply over the built-in settings.
+        await Assert.That(usualPlace.Diagnostics).IsEmpty();
+        await Assert.That(chosen.Diagnostics).IsEquivalentTo([$"{missing}: file not found: using the built-in settings"]);
+        await Assert.That(chosen.Path).IsNull();
+        await Assert.That(chosen.Settings.FontSize).IsEqualTo(13);
+    }
+
+    [Test]
+    public async Task APathGivenOnTheCommandLineIsAChosenOne()
+    {
+        // Act
+        bool chosen = SettingsLoader.IsChosenPath("~/other.toml");
+
+        // Assert
+        await Assert.That(chosen).IsTrue();
+    }
+
+    [Test]
     [Arguments("font_size")]
     [Arguments("=13")]
     [Arguments("bad key=1")]

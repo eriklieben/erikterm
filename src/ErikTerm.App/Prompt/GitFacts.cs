@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
+using ErikTerm.App.Integrations;
 
 namespace ErikTerm.App.Prompt;
 
@@ -82,8 +83,7 @@ internal sealed partial record GitFacts(GitOpState State, bool IsWorktree, int W
     private static string? ReadFile(string dir, string file)
     {
         string path = Path.Combine(dir, file.Replace('/', Path.DirectorySeparatorChar));
-        try { return File.Exists(path) ? File.ReadAllText(path).Trim() : null; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        return File.Exists(path) ? SmallFile.ReadText(path)?.Trim() : null;
     }
 
     private static int Int(string dir, string file) => int.TryParse(ReadFile(dir, file), out int n) ? n : 0;
@@ -137,7 +137,7 @@ internal sealed partial record GitFacts(GitOpState State, bool IsWorktree, int W
     private static IEnumerable<(string Sha, string Name)> PackedRefs(string commonDir)
     {
         string path = Path.Combine(commonDir, "packed-refs");
-        if (!File.Exists(path)) yield break;
+        if (!SmallFile.IsRegular(path)) yield break; // read line by line (it can be big), so not something that never ends
         string? last = null;
         foreach (string line in File.ReadLines(path))
         {
@@ -199,7 +199,7 @@ internal sealed partial record GitFacts(GitOpState State, bool IsWorktree, int W
         if (stamp == 0) return GitHost.None;
         if (!s_configs.TryGetValue(path, out var cached) || cached.Stamp != stamp)
         {
-            cached = (stamp, GitConfigFile.Parse(File.ReadAllText(path)));
+            cached = (stamp, GitConfigFile.Parse(SmallFile.ReadText(path) ?? ""));
             s_configs[path] = cached;
         }
         var config = cached.Config;

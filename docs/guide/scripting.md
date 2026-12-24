@@ -50,12 +50,35 @@ are root or logged in to a server. `remote_control` decides how far that goes:
 
 | `remote_control` | |
 |---|---|
-| `ask` (default) | `send-text`, `get-text` and tmux's `send-keys` / `capture-pane` go straight through for the caller's own pane, the panes it opened (`split-pane`, `spawn`, tmux `split-window`) and its agent-team teammates. For any other pane a bar in its window asks first, saying who wants to read or type into which pane, and showing what would be typed: **Allow**, **Always for …** (that pane, until erikterm restarts) or **Deny**. The command waits for the answer, up to a minute, then fails. |
+| `ask` (default) | Reading a pane (`get-text`, tmux's `capture-pane`), typing into one (`send-text`, tmux's `send-keys`) and sending text to a coding agent go straight through for the caller's own pane, the panes it opened (`split-pane`, `spawn`, tmux `split-window`) and its agent-team teammates. For any other pane a bar in its window asks first, saying who wants to read or type into which pane, and showing what would be typed: **Allow**, **Always for …** or **Deny**. The command waits for the answer, up to a minute, then fails. |
 | `full` | No questions, as before. `erikterm --remote-control` starts a process with this. |
 | `off` | No control socket at all. `erikterm cli`, the tmux emulation (agent teams), agent status reports and opening a window in the running erikterm stop working. Takes a restart; `erikterm --no-remote-control` starts a process with it. |
 
 erikterm knows who calls by asking the system which process is at the other end of the socket, and which pane that
-process runs in, never by what the request says, so a program can't pass itself off as another pane.
+process runs in, never by what the request says, so a program can't pass itself off as another pane. The name in
+the bar is the pane's title or the program's own name, which a program chooses; the pane number is what erikterm
+vouches for.
+
+**What `ask` covers, and what it doesn't.** It asks before a program reads another pane, types into one, or sends
+text to a coding agent there. These go through without a question:
+
+- starting a program in a new pane, tab or window (`split-pane`, `spawn`, `new-worktree`, tmux's `split-window` and
+  `new-window`), with the command the caller gives;
+- replacing the program in a pane (tmux's `respawn-pane -k`) and closing a pane (`kill-pane`);
+- listing panes and agents (`list`, `agents`): titles, folders, and each agent's state and last message;
+- moving the focus, resizing, and changing layouts, titles and colors.
+
+So `ask` keeps a program from reading or typing where you work. It doesn't keep it from starting programs as you:
+anything that reaches the socket can do that. Don't make the socket reachable from a sandbox or a container that
+shouldn't be able to start programs outside it: don't mount `$XDG_RUNTIME_DIR` or its `erikterm` folder into it.
+
+**Always for …** trusts the pane the request came from, not the program: whatever runs in that pane later may also
+read and type into other panes, until erikterm restarts.
+
+**The review.** The review erikterm opens itself (**Git: Compare with main**, a pull request from Issues & PRs,
+**Show What This Agent Changed**) sends your comments to the agent without a question. An `erikterm review` you
+start in a pane is asked about like any other program in that pane, and so is a review whose agent runs in another
+erikterm.
 
 **Agents using other panes.** To let a coding agent (Claude Code, Codex, Copilot…) read and type into any pane
 without asking, for example an agent that runs commands for you in a pane next to it, turn on

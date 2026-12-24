@@ -97,11 +97,12 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     private int _wakePending;
     private bool _quit;
 
-    public App(string configPath, string[]? command, IReadOnlyList<ConfigOverride> overrides)
+    /// <param name="configPathChosen">The config path was given (--config-file, $ERIKTERM_CONFIG_FILE): say so when the file isn't there.</param>
+    public App(string configPath, string[]? command, IReadOnlyList<ConfigOverride> overrides, bool configPathChosen = false)
     {
         _command = command;
         _accessibility = new AccessibilityWatcher(this);
-        _config = new ProcessConfig(configPath, overrides, this, _accessibility);
+        _config = new ProcessConfig(configPath, overrides, this, _accessibility, pathChosen: configPathChosen);
         _panes = new ProcessPanes(Windows);
         _socket = new ControlSocket(Wake, () => _config.Settings);
         _ipc = new IpcRequests(this, _config, _panes, Inbox, AutomationIpc);
@@ -746,6 +747,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     internal nint CursorNs => _cursors.Ns;
     internal nint CursorPointer => _cursors.Pointer;
     internal void SetCursor(nint cursor) => _cursors.Set(cursor);
+    internal void PointerInput(PointerInput input) => _cursors.OnInput(input, Settings.MouseHideWhileTyping); // mouse_hide_while_typing
 
     // Moving tabs between windows (Host/TabTearOff.cs)
     /// <summary>The compositor places windows and doesn't tell their positions (no global pointer between windows).</summary>

@@ -1173,4 +1173,334 @@ public class ShellIntegrationInjectionTests
         }
         finally { DeleteTempDir(state); DeleteTempDir(home); }
     }
+
+    // ---- The shell's key (ERIKTERM_MARK_KEY) -----------------------------------------------------------
+    //
+    // erikterm starts a pane's shell with a key in its environment; the scripts send it back with the command line and
+    // the directory, and take it out of the environment so that nothing the shell starts gets it.
+
+    private const string MarkKey = "0123456789abcdef0123456789abcdef";
+
+    private static Dictionary<string, string> KeyedEnv(string home)
+    {
+        var env = CleanEnv(home);
+        env[MarkKeyVariable] = MarkKey;
+        return env;
+    }
+
+    /// <summary>What a terminal with the key makes of the shell's output: the last finished command's line and whose directory it has.</summary>
+    private static (string? CommandLine, bool DirectoryFromShell, string? DirectoryUri) Understood(string output)
+    {
+        var t = new ErikTerm.Core.Terminal(200, 40);
+        t.TrustShellKey(MarkKey);
+        t.Feed(Encoding.UTF8.GetBytes(output));
+        return (t.CommandsFinished > 0 ? t.LastFinishedCommand.CommandLine : null, t.WorkingDirectoryFromShell, t.WorkingDirectoryUri);
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task RealZsh_SendsTheKeyWithTheCommandLineAndTheDirectory()
+    {
+        // Arrange
+        string zsh = RequireShell("zsh");
+        string state = NewTempDir(), home = NewTempDir();
+        try
+        {
+            using var s = StartInjected(ShellKind.Zsh, zsh, state, home, KeyedEnv(home));
+            await Assert.That(await s.WaitFor(PromptMark)).IsTrue();
+
+            // Act
+            await Assert.That(await s.Run("echo DONE$((6*7))", "\e]133;D;0")).IsTrue();
+            await s.WaitForCount(PromptMark, 2, 5_000);
+            string output = s.Output;
+            var seen = Understood(output);
+            int code = await ExitCleanly(s);
+
+            // Assert: on the wire, and a terminal that knows the key takes the line and the directory as the shell's.
+            await Assert.That(output).Contains($"\e]133;C;key={MarkKey};cmdline_url=echo%20DONE");
+            await Assert.That(Regex.IsMatch(output, $"\e\\]7;file://[^\e]*;key={MarkKey}\e\\\\")).IsTrue();
+            await Assert.That(seen.CommandLine).IsEqualTo("echo DONE$((6*7))");
+            await Assert.That(seen.DirectoryFromShell).IsTrue();
+            await Assert.That(seen.DirectoryUri!).DoesNotContain(MarkKey);
+            await Assert.That(code).IsEqualTo(0);
+        }
+        finally { DeleteTempDir(state); DeleteTempDir(home); }
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task RealZsh_KeepsTheKeyOutOfWhatItStarts()
+    {
+        // Arrange: a program started from .zshrc, one started at the prompt, and a shell inside the shell.
+        string zsh = RequireShell("zsh");
+        string state = NewTempDir(), home = NewTempDir();
+        try
+        {
+            File.WriteAllText(Path.Combine(home, ".zshrc"), "/usr/bin/env > $HOME/rc-env\n");
+            using var s = StartInjected(ShellKind.Zsh, zsh, state, home, KeyedEnv(home));
+            await Assert.That(await s.WaitFor(PromptMark)).IsTrue();
+
+            // Act
+            await Assert.That(await s.Run("/usr/bin/env > $HOME/child-env; echo DONE$((6*7))", "DONE42")).IsTrue();
+            await Assert.That(await s.Run($"{zsh} -fc 'print -r -- nested=${{{MarkKeyVariable}-none}}.'", "nested=none.")).IsTrue();
+            await ExitCleanly(s);
+
+            // Assert
+            await Assert.That(File.ReadAllText(Path.Combine(home, "rc-env"))).DoesNotContain(MarkKey);
+            await Assert.That(File.ReadAllText(Path.Combine(home, "child-env"))).DoesNotContain(MarkKey);
+            await Assert.That(File.ReadAllText(Path.Combine(home, "child-env"))).DoesNotContain(MarkKeyVariable);
+        }
+        finally { DeleteTempDir(state); DeleteTempDir(home); }
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task RealZsh_WithoutAKeyTheMarksHaveNone()
+    {
+        // Arrange: a shell erikterm didn't start, or another terminal.
+        string zsh = RequireShell("zsh");
+        string state = NewTempDir(), home = NewTempDir();
+        try
+        {
+            using var s = StartInjected(ShellKind.Zsh, zsh, state, home, CleanEnv(home));
+            await Assert.That(await s.WaitFor(PromptMark)).IsTrue();
+
+            // Act
+            await Assert.That(await s.Run("echo DONE$((6*7))", "\e]133;D;0")).IsTrue();
+            string output = s.Output;
+            await ExitCleanly(s);
+
+            // Assert: the marks as they always were.
+            await Assert.That(output).Contains("\e]133;C;cmdline_url=echo%20DONE");
+            await Assert.That(output).DoesNotContain("key=");
+        }
+        finally { DeleteTempDir(state); DeleteTempDir(home); }
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task RealZsh_SourcedByHandUsesTheKeyToo()
+    {
+        // Arrange: shell_integration = "off" and the script sourced from .zshrc, in a shell erikterm started.
+        string zsh = RequireShell("zsh");
+        string state = NewTempDir(), home = NewTempDir();
+        try
+        {
+            string script = Path.Combine(Prepare(state)!, "erikterm.zsh");
+            File.WriteAllText(Path.Combine(home, ".zshrc"), $"PS1='%% '\nsource {script}\n");
+            using var s = new Session([zsh], KeyedEnv(home), home);
+            await Assert.That(await s.WaitFor(PromptMark)).IsTrue();
+
+            // Act
+            await Assert.That(await s.Run("/usr/bin/env > $HOME/child-env; echo DONE$((6*7))", "\e]133;D;0")).IsTrue();
+            string output = s.Output;
+            await ExitCleanly(s);
+
+            // Assert
+            await Assert.That(output).Contains($"\e]133;C;key={MarkKey};cmdline_url=");
+            await Assert.That(File.ReadAllText(Path.Combine(home, "child-env"))).DoesNotContain(MarkKey);
+        }
+        finally { DeleteTempDir(state); DeleteTempDir(home); }
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task RealZsh_APromptWithItsOwnMarksStillGetsTheKeyedCommandLine()
+    {
+        // Arrange: a prompt theme that marks prompts and commands itself, without the key.
+        string zsh = RequireShell("zsh");
+        string state = NewTempDir(), home = NewTempDir();
+        try
+        {
+            File.WriteAllText(Path.Combine(home, ".zshrc"),
+                "PROMPT=$'%{\\e]133;A\\a%}my> %{\\e]133;B\\a%}'\npreexec() { print -n $'\\e]133;C\\a' }\nprecmd() { print -n $'\\e]133;D;0\\a' }\n");
+            using var s = StartInjected(ShellKind.Zsh, zsh, state, home, KeyedEnv(home));
+            await Assert.That(await s.WaitFor("my> ")).IsTrue();
+
+            // Act
+            await Assert.That(await s.Run("echo DONE$((6*7))", "DONE42")).IsTrue();
+            await s.WaitForCount("my> ", 2, 5_000);
+            string output = s.Output;
+            var t = new ErikTerm.Core.Terminal(200, 40);
+            t.TrustShellKey(MarkKey);
+            t.Feed(Encoding.UTF8.GetBytes(output));
+            await ExitCleanly(s);
+
+            // Assert: the theme's mark and the keyed one are one command, with the line the shell reported.
+            await Assert.That(t.CommandsStarted).IsEqualTo(1);
+            await Assert.That(t.LastFinishedCommand.CommandLine).IsEqualTo("echo DONE$((6*7))");
+        }
+        finally { DeleteTempDir(state); DeleteTempDir(home); }
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task RealBash_SendsTheKeyWithTheCommandLineAndTheDirectory()
+    {
+        // Arrange
+        string bash = RequireShell("bash");
+        string state = NewTempDir(), home = NewTempDir();
+        try
+        {
+            using var s = StartInjected(ShellKind.Bash, bash, state, home, KeyedEnv(home));
+            await Assert.That(await s.WaitFor(PromptMark)).IsTrue();
+
+            // Act
+            await Assert.That(await s.Run("echo DONE$((6*7))", "\e]133;D;0")).IsTrue();
+            await s.WaitForCount(PromptMark, 2, 5_000);
+            string output = s.Output;
+            var seen = Understood(output);
+            int code = await ExitCleanly(s);
+
+            // Assert
+            await Assert.That(output).Contains($"\e]133;C;key={MarkKey};cmdline_url=echo%20DONE");
+            await Assert.That(Regex.IsMatch(output, $"\e\\]7;file://[^\e]*;key={MarkKey}\e\\\\")).IsTrue();
+            await Assert.That(seen.CommandLine).IsEqualTo("echo DONE$((6*7))");
+            await Assert.That(seen.DirectoryFromShell).IsTrue();
+            await Assert.That(code).IsEqualTo(0);
+        }
+        finally { DeleteTempDir(state); DeleteTempDir(home); }
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task RealBash_KeepsTheKeyOutOfWhatItStarts()
+    {
+        // Arrange: a program started from .bashrc, one started at the prompt, and a shell inside the shell.
+        string bash = RequireShell("bash");
+        string state = NewTempDir(), home = NewTempDir();
+        try
+        {
+            File.WriteAllText(Path.Combine(home, ".bashrc"), "/usr/bin/env > $HOME/rc-env\n");
+            using var s = StartInjected(ShellKind.Bash, bash, state, home, KeyedEnv(home));
+            await Assert.That(await s.WaitFor(PromptMark)).IsTrue();
+
+            // Act
+            await Assert.That(await s.Run("/usr/bin/env > $HOME/child-env; echo DONE$((6*7))", "DONE42")).IsTrue();
+            await Assert.That(await s.Run($"{bash} --norc -c 'echo nested=${{{MarkKeyVariable}-none}}.'", "nested=none.")).IsTrue();
+            await ExitCleanly(s);
+
+            // Assert
+            await Assert.That(File.ReadAllText(Path.Combine(home, "rc-env"))).DoesNotContain(MarkKey);
+            await Assert.That(File.ReadAllText(Path.Combine(home, "child-env"))).DoesNotContain(MarkKey);
+            await Assert.That(File.ReadAllText(Path.Combine(home, "child-env"))).DoesNotContain(MarkKeyVariable);
+        }
+        finally { DeleteTempDir(state); DeleteTempDir(home); }
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task RealBash_ALineKeptOutOfHistoryIsMarkedWithTheKeyAlone()
+    {
+        // Arrange: ignorespace keeps a line typed with a leading space out of the history.
+        string bash = RequireShell("bash");
+        string state = NewTempDir(), home = NewTempDir();
+        try
+        {
+            File.WriteAllText(Path.Combine(home, ".bashrc"), "HISTCONTROL=ignorespace\n");
+            using var s = StartInjected(ShellKind.Bash, bash, state, home, KeyedEnv(home));
+            await Assert.That(await s.WaitFor(PromptMark)).IsTrue();
+
+            // Act
+            await Assert.That(await s.Run(" echo SECRET$((6*7))", "\e]133;D;0")).IsTrue();
+            string output = s.Output;
+            await ExitCleanly(s);
+
+            // Assert: the shell says a command ran, with its key, and not which.
+            await Assert.That(output).Contains($"\e]133;C;key={MarkKey}\e\\");
+            await Assert.That(output).DoesNotContain("cmdline_url=%20echo");
+        }
+        finally { DeleteTempDir(state); DeleteTempDir(home); }
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task RealBash_WithoutAKeyTheMarksHaveNone()
+    {
+        // Arrange
+        string bash = RequireShell("bash");
+        string state = NewTempDir(), home = NewTempDir();
+        try
+        {
+            using var s = StartInjected(ShellKind.Bash, bash, state, home, CleanEnv(home));
+            await Assert.That(await s.WaitFor(PromptMark)).IsTrue();
+
+            // Act
+            await Assert.That(await s.Run("echo DONE$((6*7))", "\e]133;D;0")).IsTrue();
+            string output = s.Output;
+            await ExitCleanly(s);
+
+            // Assert
+            await Assert.That(output).Contains("\e]133;C;cmdline_url=echo%20DONE");
+            await Assert.That(output).DoesNotContain("key=");
+        }
+        finally { DeleteTempDir(state); DeleteTempDir(home); }
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task RealFish_SendsTheKeyAndKeepsItOutOfWhatItStarts()
+    {
+        // Arrange
+        string fish = RequireShell("fish");
+        string state = NewTempDir(), home = NewTempDir();
+        try
+        {
+            string config = Path.Combine(home, ".config", "fish");
+            Directory.CreateDirectory(config);
+            File.WriteAllText(Path.Combine(config, "config.fish"), "/usr/bin/env > $HOME/rc-env\n");
+            using var s = StartInjected(ShellKind.Fish, fish, state, home, KeyedEnv(home));
+            await Assert.That(await s.WaitFor("\e]7;file://")).IsTrue();
+
+            // Act
+            await Assert.That(await s.Run("/usr/bin/env > $HOME/child-env; echo DONE(math 6*7)", "DONE42")).IsTrue();
+            await s.WaitForCount("\e]133;A", 2, 5_000);
+            string output = s.Output;
+            var t = new ErikTerm.Core.Terminal(200, 40);
+            t.TrustShellKey(MarkKey);
+            t.Feed(Encoding.UTF8.GetBytes(output));
+            int code = await ExitCleanly(s);
+
+            // Assert: fish 4 marks the command itself as well; with the keyed mark it is still one command.
+            await Assert.That(output).Contains($"\e]133;C;key={MarkKey};cmdline_url=");
+            await Assert.That(Regex.IsMatch(output, $"\e\\]7;file://[^\e]*;key={MarkKey}\e\\\\")).IsTrue();
+            await Assert.That(t.CommandsStarted).IsEqualTo(1);
+            await Assert.That(t.WorkingDirectoryFromShell).IsTrue();
+            await Assert.That(File.ReadAllText(Path.Combine(home, "rc-env"))).DoesNotContain(MarkKey);
+            await Assert.That(File.ReadAllText(Path.Combine(home, "child-env"))).DoesNotContain(MarkKey);
+            await Assert.That(code).IsEqualTo(0);
+        }
+        finally { DeleteTempDir(state); DeleteTempDir(home); }
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task RealPwsh_SendsTheKeyAndKeepsItOutOfWhatItStarts()
+    {
+        // Arrange
+        string state = NewTempDir(), home = NewTempDir();
+        try
+        {
+            var (pwsh, env) = RequirePwsh(home);
+            env[MarkKeyVariable] = MarkKey;
+            using var s = StartInjected(ShellKind.PowerShell, pwsh, state, home, env, "-NoLogo");
+            await Assert.That(await s.WaitFor("\e]133;B", 30_000)).IsTrue();
+
+            // Act
+            await Assert.That(await s.Run("/usr/bin/env > $HOME/child-env; Write-Output ('DONE' + 6*7)", "\e]133;D;0")).IsTrue();
+            await s.WaitForCount("\e]133;B", 2, 10_000);
+            string output = s.Output;
+            var seen = Understood(output);
+            int code = await ExitCleanly(s);
+
+            // Assert
+            await Assert.That(output).Contains($"\e]133;C;key={MarkKey};cmdline_url=");
+            await Assert.That(Regex.IsMatch(output, $"\e\\]7;file://[^\e]*;key={MarkKey}\e\\\\")).IsTrue();
+            await Assert.That(seen.CommandLine!).Contains("Write-Output");
+            await Assert.That(seen.DirectoryFromShell).IsTrue();
+            await Assert.That(File.ReadAllText(Path.Combine(home, "child-env"))).DoesNotContain(MarkKey);
+            await Assert.That(code).IsEqualTo(0);
+        }
+        finally { DeleteTempDir(state); DeleteTempDir(home); }
+    }
 }

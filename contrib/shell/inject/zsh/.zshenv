@@ -15,6 +15,12 @@ else
   'builtin' 'unset' 'ZDOTDIR'
 fi
 
+# The key for the marks (see erikterm.zsh) leaves the environment here, before any rc file starts a program.
+if [[ -n ${ERIKTERM_MARK_KEY+X} ]]; then
+  'builtin' 'typeset' -g +x __erikterm_key=$ERIKTERM_MARK_KEY
+  'builtin' 'unset' 'ERIKTERM_MARK_KEY'
+fi
+
 # The integration's directory; before the user's .zshenv can touch anything.
 'builtin' 'typeset' __erikterm_root=${${(%):-%x}:A:h:h}
 

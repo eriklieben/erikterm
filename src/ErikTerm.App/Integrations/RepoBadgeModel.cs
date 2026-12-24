@@ -20,6 +20,8 @@ internal sealed record RepoBadgeModel
     public string? ModifiedText { get; init; }   // 2 (unstaged changes, drawn after a dot)
     public string? UntrackedText { get; init; }  // ?1
     public string? ConflictText { get; init; }   // !1
+    /// <summary>"no status: custom git filter": why the pill has no counts (<see cref="GitStatus.Limited"/>), null for a real status.</summary>
+    public string? LimitedText { get; init; }
     /// <summary>All changes as one count for the compact tab badge (drawn after a dot), null when clean.</summary>
     public string? DirtyText { get; init; }
     public bool Conflicted { get; init; }
@@ -46,6 +48,7 @@ internal sealed record RepoBadgeModel
             ModifiedText = git.Modified > 0 ? Count(git.Modified) : null,
             UntrackedText = git.Untracked > 0 ? "?" + Count(git.Untracked) : null,
             ConflictText = git.Conflicts > 0 ? "!" + Count(git.Conflicts) : null,
+            LimitedText = git.Limited is { } why ? "no status: " + why : null,
             DirtyText = changes > 0 ? Count(changes) : null,
             Conflicted = git.Conflicts > 0,
             PrText = gh is { HasPr: true } ? "#" + gh.PrNumber : null,

@@ -1,3 +1,4 @@
+using ErikTerm.App;
 using ErikTerm.App.Integrations;
 using ErikTerm.Ui;
 
@@ -358,7 +359,7 @@ internal class EditorCommandTests
     public async Task RemoteSendKeysEscapeKeyNotation()
     {
         // Act
-        string keys = EditorCommands.RemoteSendKeys("/p/<CR>:q!.cs", 12, 5);
+        string keys = EditorCommands.RemoteSendKeys("/p/<CR>:q!.cs", 12, 5)!;
         int carriageReturns = keys.Split("<CR>").Length - 1;
 
         // Assert
@@ -371,17 +372,80 @@ internal class EditorCommandTests
     public async Task RemoteSendWithoutLine()
     {
         // Act
-        string keys = EditorCommands.RemoteSendKeys("/p/a b.cs", 0, 0);
+        string? keys = EditorCommands.RemoteSendKeys("/p/a b.cs", 0, 0);
 
         // Assert
         await Assert.That(keys).IsEqualTo(@"<C-\><C-N>:<C-U>drop /p/a\ b.cs<CR>");
     }
 
     [Test]
+    [Arguments("/p/notes.txt\u001b:=os.exit(1)")]   // ESC leaves the command line: the rest would be typed as commands
+    [Arguments("/p/a\rb.cs")]
+    [Arguments("/p/a\nb.cs")]
+    [Arguments("/p/a\u0016b.cs")]                  // Ctrl+V: takes the next key literally
+    [Arguments("/p/a\u007fb.cs")]
+    [Arguments("/p/a\u009bb.cs")]                  // C1 CSI
+    [Arguments("/p/a\0b.cs")]
+    public async Task APathWithAControlCharacterIsNeverTypedIntoNeovim(string path)
+    {
+        // Act
+        string? keys = EditorCommands.RemoteSendKeys(path, 3, 1);
+        string[]? argv = EditorCommands.RemoteSendArgv("/usr/bin/nvim", "/run/user/1000/nvim.1.0", path, 3, 1);
+        string? readOnly = EditorCommands.ReadOnlyRemoteSendKeys(path, 3);
+
+        // Assert: nothing to send; the caller starts an editor with the path as an argument instead.
+        await Assert.That(keys).IsNull();
+        await Assert.That(argv).IsNull();
+        await Assert.That(readOnly).IsNull();
+    }
+
+    [Test]
+    public async Task APathWithAControlCharacterStillOpensAsOneArgument()
+    {
+        // Arrange
+        string path = "/p/notes.txt\u001b:=os.exit(1)";
+
+        // Act
+        string[] argv = EditorCommands.EditorArgv("nvim", path, 0, 0);
+
+        // Assert
+        await Assert.That(argv).IsEquivalentTo(["nvim", path], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task ProgramOutputOpensInARunningNeovimWithModelinesOffWhileItLoads()
+    {
+        // Act
+        string? keys = EditorCommands.ReadOnlyRemoteSendKeys("/run/user/1000/erikterm/exports/output-1.txt", 7);
+
+        // Assert: the user's setting is remembered, switched off, and put back after the file is open.
+        await Assert.That(keys).IsEqualTo(
+            @"<C-\><C-N>:<C-U>let g:erikterm_modeline = &g:modeline | setglobal nomodeline<CR>"
+            + @"<C-\><C-N>:<C-U>drop /run/user/1000/erikterm/exports/output-1.txt<CR>:<C-U>call cursor(7,1) | execute 'normal! zvzz' | echo ''<CR>"
+            + ":<C-U>setlocal readonly nomodifiable | let &g:modeline = g:erikterm_modeline | unlet g:erikterm_modeline<CR>");
+    }
+
+    [Test]
+    [Arguments("nvim", new[] { "nvim", "-R", "--cmd", "set nomodeline", "+call cursor(7,1)", "/x/out.txt" })]
+    [Arguments("/usr/bin/vim", new[] { "/usr/bin/vim", "-R", "--cmd", "set nomodeline", "+call cursor(7,1)", "/x/out.txt" })]
+    [Arguments("vi", new[] { "vi", "-R", "+call cursor(7,1)", "/x/out.txt" })]   // may not be Vim: no --cmd
+    [Arguments("view", new[] { "view", "-R", "+7", "/x/out.txt" })]
+    [Arguments("code -w", new[] { "code", "-w", "+7", "/x/out.txt" })]
+    [Arguments(null, new[] { "nvim", "-R", "--cmd", "set nomodeline", "+call cursor(7,1)", "/x/out.txt" })]
+    public async Task ProgramOutputOpensInANewEditorReadOnlyWithModelinesOff(string? editor, string[] expected)
+    {
+        // Act
+        string[] argv = EditorCommands.ReadOnlyArgv(editor, "/x/out.txt", 7);
+
+        // Assert
+        await Assert.That(argv).IsEquivalentTo(expected, CollectionOrdering.Matching);
+    }
+
+    [Test]
     public async Task RemoteSendArgv()
     {
         // Act
-        string[] argv = EditorCommands.RemoteSendArgv("/usr/bin/nvim", "/run/user/1000/nvim.1.0", "/a.cs", 3, 0);
+        string[]? argv = EditorCommands.RemoteSendArgv("/usr/bin/nvim", "/run/user/1000/nvim.1.0", "/a.cs", 3, 0);
 
         // Assert
         await Assert.That(argv).IsEquivalentTo(
@@ -1050,5 +1114,98 @@ public class RepoBadgeModelTests
         // Assert
         await Assert.That(m.BranchShort.Length).IsEqualTo(RepoBadgeModel.MaxBranchChars);
         await Assert.That(m.BranchShort).EndsWith("…");
+    }
+}
+
+/// <summary>
+/// Network paths on Windows (\\server\share, //server/share, device paths): asking whether such a file exists makes
+/// Windows contact the server, so the resolver refuses them before its file test runs. Run with <c>windows: true</c>
+/// here, and with a file test that records what it was asked.
+/// </summary>
+public class FileRefResolverNetworkPathTests
+{
+    private readonly List<string> _asked = [];
+
+    private bool Exists(string path)
+    {
+        _asked.Add(path);
+        return true; // every file "exists": only a refusal keeps a path from resolving
+    }
+
+    [Test]
+    [Arguments(@"\\files.example\share\a.cs")]
+    [Arguments(@"\\files.example@SSL\share\a.cs")]
+    [Arguments("//files.example/share/a.cs")]
+    [Arguments(@"\\?\C:\src\a.cs")]
+    [Arguments(@"\\.\pipe\x")]
+    [Arguments(@"\\?\UNC\files.example\share\a.cs")]
+    [Arguments(@"\??\C:\src\a.cs")]
+    [Arguments(@"/\files.example\share\a.cs")]
+    [Arguments("file:////files.example/share/a.cs")]
+    [Arguments("file://localhost//files.example/share/a.cs")]
+    [Arguments("file://files.example/share/a.cs")]
+    public async Task OnWindowsANetworkOrDevicePathIsRefusedWithoutLookingAtIt(string path)
+    {
+        // Act
+        string? resolved = FileRefResolver.Resolve(path, "/work/repo", "/work/repo", "/home/me", Exists, windows: true);
+
+        // Assert
+        await Assert.That(resolved).IsNull();
+        await Assert.That(_asked).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(@"\\files.example\share\repo")]
+    [Arguments("//files.example/share/repo")]
+    public async Task OnWindowsARelativePathInANetworkFolderIsRefusedToo(string folder)
+    {
+        // Act: the pane's directory is the network path (a program can report any directory with OSC 7).
+        string? resolved = FileRefResolver.Resolve("src/App.cs", folder, folder, "/home/me", Exists, windows: true);
+
+        // Assert
+        await Assert.That(resolved).IsNull();
+        await Assert.That(_asked).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(@"\\files.example\share\a.cs(1)")]
+    [Arguments(@"   at App.Main() in \\files.example\share\App.cs:line 42")]
+    [Arguments("File \"\\\\files.example\\share\\x.py\", line 3")]
+    public async Task OnWindowsANetworkPathFoundInPrintedTextIsNotLookedAt(string printed)
+    {
+        // Arrange: what hovering does: find the file references in the text, then resolve each.
+        var found = ErikTerm.Ui.TextPatterns.FindFileRefs(printed);
+        var network = found.Where(m => m.Path.StartsWith(@"\\", StringComparison.Ordinal)).ToList();
+
+        // Act
+        var resolved = network.Select(m => FileRefResolver.Resolve(m.Path, "/work/repo", null, "/home/me", Exists, windows: true)).ToList();
+        foreach (var m in found.Except(network)) FileRefResolver.Resolve(m.Path, "/work/repo", null, "/home/me", Exists, windows: true);
+
+        // Assert: the text is still recognized as a path (it can be copied), and the server is never asked about it.
+        // Other names in the same text (a bare file name) are looked up in the pane's own folder, as always.
+        await Assert.That(network.Count).IsGreaterThan(0);
+        await Assert.That(resolved.All(r => r is null)).IsTrue();
+        await Assert.That(_asked.Where(p => NetworkPaths.IsNetworkOrDevice(p, windows: true))).IsEmpty();
+    }
+
+    [Test]
+    public async Task ElsewhereTwoLeadingSlashesAreAnOrdinaryPath()
+    {
+        // Act
+        string? resolved = FileRefResolver.Resolve("//work/repo/a.cs", "/x", null, "/home/me", Exists, windows: false);
+
+        // Assert
+        await Assert.That(resolved).IsEqualTo(Path.GetFullPath("//work/repo/a.cs"));
+    }
+
+    [Test]
+    public async Task OnWindowsADriveLetterPathStillResolves()
+    {
+        // Act: "C:/src/a.cs" is rooted on Windows only; on Linux it is looked up in the pane's directory.
+        string? resolved = FileRefResolver.Resolve("C:/src/a.cs", "/work/repo", null, "/home/me", Exists, windows: true);
+
+        // Assert
+        await Assert.That(resolved).IsNotNull();
+        await Assert.That(_asked.Count).IsEqualTo(1);
     }
 }

@@ -391,6 +391,14 @@ internal static unsafe partial class Sdl
     [return: MarshalAs(UnmanagedType.U1)]
     public static partial bool SetCursor(nint cursor);
 
+    [LibraryImport(Lib, EntryPoint = "SDL_HideCursor")]
+    [return: MarshalAs(UnmanagedType.U1)]
+    public static partial bool HideCursor();
+
+    [LibraryImport(Lib, EntryPoint = "SDL_ShowCursor")]
+    [return: MarshalAs(UnmanagedType.U1)]
+    public static partial bool ShowCursor();
+
     [LibraryImport(Lib, EntryPoint = "SDL_SetRenderClipRect")]
     [return: MarshalAs(UnmanagedType.U1)]
     public static partial bool SetRenderClipRect(nint renderer, Rect* rect);

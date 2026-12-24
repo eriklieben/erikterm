@@ -378,17 +378,18 @@ public class ShellIntegrationTests
     [Test]
     // A transient prompt redraws the prompt shorter and erases the row that had the B mark;
     // the shell's cmdline_url still names the command.
-    [Arguments($"{A}\r\n~/src\r\n> {B}\e[2A\r\e[J> git log | head\r\n\e]133;C;cmdline_url=git%20log%20%7C%20head%20%C3%A9\e\\x\r\n{D0}{A}$ {B}", "git log | head é")]
+    [Arguments($"{A}\r\n~/src\r\n> {B}\e[2A\r\e[J> git log | head\r\n\e]133;C;key=k1;cmdline_url=git%20log%20%7C%20head%20%C3%A9\e\\x\r\n{D0}{A}$ {B}", "git log | head é")]
     // Raw kitty form, which may contain ';'.
-    [Arguments($"{A}$ {B}a\r\n\e]133;C;cmdline=echo a; echo b\e\\x\r\n{D0}", "echo a; echo b")]
+    [Arguments($"{A}$ {B}a\r\n\e]133;C;key=k1;cmdline=echo a; echo b\e\\x\r\n{D0}", "echo a; echo b")]
     // Multi-line commands are shown on one line.
-    [Arguments($"{A}$ {B}a\r\n\e]133;C;cmdline_url=for%20x%20in%201%0Ado%20:%0Adone\e\\x\r\n{D0}", "for x in 1 do : done")]
+    [Arguments($"{A}$ {B}a\r\n\e]133;C;key=k1;cmdline_url=for%20x%20in%201%0Ado%20:%0Adone\e\\x\r\n{D0}", "for x in 1 do : done")]
     // Without it, the text after B.
     [Arguments($"{A}$ {B}ls -l\r\n{C}x\r\n{D0}", "ls -l")]
     public async Task CommandAt_PrefersTheCommandLineReportedWithC(string output, string expected)
     {
-        // Arrange
+        // Arrange: the pane's own shell sends its key with the mark.
         var t = new Terminal(30, 8);
+        t.TrustShellKey("k1");
 
         // Act
         Feed(t, output);

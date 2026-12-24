@@ -494,7 +494,8 @@ user that answers prompts only, with the same caching as erikterm itself.
 - It starts by itself: the first prompt that finds none draws the prompt the slow way (`erikterm prompt print`) and
   starts the service for the prompts after it.
 - Its socket is `prompt-<id>.sock` in erikterm's runtime folder (`$XDG_RUNTIME_DIR/erikterm` on Linux, a folder only
-  you can open). On Linux and macOS it answers only processes of the same user.
+  you can open). On Linux and macOS it answers only processes of the same user, and zsh and `erikterm prompt print`
+  only ask a socket that is your own.
 - It follows changes to `[prompt]` in the config file, and leaves after 30 minutes without a prompt.
 - After an update it answers once more and leaves; the next prompt starts the new version.
 - zsh and PowerShell 7 ask it over its socket; bash and fish run `erikterm prompt print`, which asks it.
@@ -502,6 +503,14 @@ user that answers prompts only, with the same caching as erikterm itself.
 When the service can't start, `erikterm prompt print` does it all itself. It runs `git status --porcelain=v2 --branch
 --show-stash` and `git diff --numstat HEAD` side by side, for at most 300 ms. Past that it shows only the branch, read
 from `.git/HEAD`.
+
+The prompt also shows the branch only in a repository whose own configuration names a content filter that isn't
+git-lfs or git-crypt, because `git status` would run that program: see
+[What erikterm's own git never runs](developer-tools.md#what-erikterms-own-git-never-runs) and `git_trusted_folders`.
+Outside those folders a submodule with uncommitted changes inside doesn't count as a change (one on another commit
+does), because looking inside would run git with the submodule's own configuration.
+The project files the prompt reads (`global.json`, `package.json`, `.nvmrc`, project files) count only when they
+are ordinary files of at most 1 MB.
 
 **Never out of date.** The prompt shows what git said last time. When git's run for this prompt finishes and changes
 what the prompt shows (a new file, a branch now ahead), the prompt is redrawn in place. After that it follows its

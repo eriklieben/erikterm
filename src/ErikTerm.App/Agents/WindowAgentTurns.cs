@@ -93,6 +93,7 @@ internal sealed class WindowAgentTurns(IFeatureWindow window, BackgroundJobs job
         if (pane.Agent.Turns.Last is not null) return null;
         var track = tracks.Of(pane);
         if (track?.Repo is { Root: null, State.Ever: true }) return "not a git repository";
+        if (track?.Repo?.Status?.Limited is { } why) return $"turns aren't recorded here: {why}";
         return "no turn recorded yet";
     }
 

@@ -20,6 +20,12 @@ internal interface IOutputAlertWindow
     void DeliverAlert(int tabIndex, Pane pane, string title, string body, bool seen, long now);
     /// <summary>The pane flashes like a bell, and an unfocused window asks for attention.</summary>
     void RingAlertBell(Pane pane, long now);
+    /// <summary>bell_attention: a bell (BEL) you can't see marks its tab, and makes an unfocused window ask for attention.</summary>
+    bool BellAttention { get; }
+    /// <summary>The tab is the open one and the window has focus: a bell in it flashes in front of you.</summary>
+    bool IsTabSeen(Tab tab);
+    /// <summary>An unfocused window asks for attention (the taskbar, the dock); nothing while it has focus.</summary>
+    void AskForAttention();
     void Toast(ToastKind kind, string title, string? detail = null);
     void OpenPalette(List<Command> commands, CommandPalette.Options options);
     void Redraw();
@@ -31,6 +37,8 @@ internal interface IOutputAlertWindow
 /// the pane's tab (<see cref="Pane.AlertMark"/>, until you look at the pane), or a bell. when = "unfocused" (the
 /// default) leaves out the pane you're looking at. The palette pauses and resumes them for the running erikterm,
 /// and "Alert When This Pane Prints…" adds a rule for the focused pane that fires once.
+/// A program's own bell (BEL) asks for attention here too (bell_attention): a bell on its tab until you open the tab,
+/// and an unfocused window asks for attention, as a rule's bell does. An agent's bell is the agents' (WindowAgents.cs).
 /// </summary>
 internal sealed class WindowOutputAlerts(IOutputAlertWindow window)
 {
@@ -46,10 +54,37 @@ internal sealed class WindowOutputAlerts(IOutputAlertWindow window)
             var tab = tabs[t];
             if (tab.Layout is null) continue;
             string? mark = TickPanes(t, tab, now);
-            if (mark == tab.AlertMark) continue; // the tab's dot: its first marked pane's color (panes move between tabs)
+            bool bell = TickBells(tab);
+            if (mark == tab.AlertMark && bell == tab.BellMark) continue; // the tab's dot: its first marked pane's color (panes move between tabs)
             tab.AlertMark = mark;
+            tab.BellMark = bell;
             window.Redraw();
         }
+    }
+
+    /// <summary>
+    /// The bells the tab's panes rang since the last tick. One you couldn't see (another tab, or a window without focus)
+    /// marks its pane and makes the window ask for attention; opening the tab clears the marks. Returns the tab's mark.
+    /// </summary>
+    private bool TickBells(Tab tab)
+    {
+        var panes = tab.Layout.LeafList;
+        bool seen = window.IsTabSeen(tab), attention = window.BellAttention, mark = false;
+        for (int p = 0; p < panes.Count; p++)
+        {
+            var pane = panes[p];
+            int bells = pane.Term.BellCount;
+            bool rang = bells != pane.AttentionBellCount;
+            pane.AttentionBellCount = bells;
+            if (seen || !attention) pane.BellMark = false;
+            else if (rang && pane.Agent.Definition is null) // an agent's bell means it waits: its dot and agent_urgency say so
+            {
+                pane.BellMark = true;
+                window.AskForAttention();
+            }
+            mark |= pane.BellMark;
+        }
+        return mark;
     }
 
     /// <summary>Fires the tab's panes' matched lines; returns the tab's mark, its first marked pane's color.</summary>

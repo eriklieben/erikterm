@@ -163,7 +163,7 @@ internal sealed class WindowCi(IFeatureWindow window, IPaneInput input, Backgrou
     private CiTrack? Wanted(Pane pane)
     {
         if (tracks.Of(pane)?.Repo is not { Root: { } root, Status: { Detached: false } status, Ci: { } remote }) return null;
-        if (!Enabled(remote.Host)) return null;
+        if (!Enabled(remote.Host) || !WorktreeList.IsSafeBranch(status.Branch)) return null; // a branch name as git would accept it, before it reaches gh or az
         string key = CiFollow.Key(root, status.Branch);
         if (_tracks.TryGetValue(key, out var t)) return t;
         // GitHub: only a branch the badge's poll found a PR for (it runs anyway); Azure DevOps looks for itself.

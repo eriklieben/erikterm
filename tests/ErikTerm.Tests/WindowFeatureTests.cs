@@ -264,6 +264,44 @@ public class WindowRecentTests
     }
 
     [Test]
+    public async Task ShiftOnlyTypesALineThePaletteHadCut()
+    {
+        // Arrange: the line was too long for its row, so not all of it was on screen.
+        var (window, recent) = New(History(["make"], []));
+        using var _ = window;
+        var list = new List<Command>();
+        recent.AddCommands(list);
+
+        // Act
+        list.Single(c => c.Id == "recent-command:make").RunWith!(RunModifiers.Shift | RunModifiers.Cut);
+
+        // Assert: at the prompt to be read, Enter not pressed, and a word about why.
+        await Assert.That(window.Pastes.Single().Text).IsEqualTo("make");
+        await Assert.That(window.Inputs).IsEmpty();
+        await Assert.That(window.Toasts.Single().Title).IsEqualTo("Typed, not run");
+    }
+
+    [Test]
+    public async Task ARecentCommandIsShownWithItsWhiteSpaceCollapsedAndRunsAsItWas()
+    {
+        // Arrange
+        string padded = "git status" + new string(' ', 40) + "--short";
+        var (window, recent) = New(History([padded], []));
+        using var _ = window;
+        var list = new List<Command>();
+        recent.AddCommands(list);
+
+        // Act
+        var entry = list.Single(c => c.Id == "recent-command:" + padded);
+        entry.RunWith!(RunModifiers.None);
+
+        // Assert
+        await Assert.That(entry.Title).IsEqualTo("git status --short");
+        await Assert.That(entry.TitleIsPayload).IsTrue();
+        await Assert.That(window.Pastes.Single().Text).IsEqualTo(padded);
+    }
+
+    [Test]
     [Arguments(true, "Recent commands and directories cleared")]
     [Arguments(false, "Couldn't delete the saved history")]
     public async Task ClearSaysWhetherTheFileWentAway(bool deleted, string toast)
@@ -381,13 +419,48 @@ public class WindowRecentTests
         var history = new RecentHistory();
         var (window, recent) = New(history);
         using var _ = window;
-        Feed(window.Focused.Term, "\e]133;A\e\\$ \e]133;B\e\\make all\r\n\e]133;C\e\\done\r\n\e]133;D;0\e\\");
+        window.Focused.TrustMarkKey("k1"); // the pane's own shell sends its key with the command line
+        Feed(window.Focused.Term, "\e]133;A\e\\$ \e]133;B\e\\make all\r\n\e]133;C;key=k1;cmdline_url=make%20all\e\\done\r\n\e]133;D;0\e\\");
 
         // Act
         recent.CollectFinishedCommands([], 1000);
 
         // Assert
         await Assert.That(history.Commands.Select(c => c.Text)).IsEquivalentTo(["make all"]);
+    }
+
+    [Test]
+    public async Task ACommandWithoutTheShellsKeyIsNotRemembered()
+    {
+        // Arrange: marks anything could have printed (a file shown with cat, a remote host), with a command line of its own.
+        var history = new RecentHistory();
+        var (window, recent) = New(history);
+        using var _ = window;
+        window.Focused.TrustMarkKey("k1");
+        Feed(window.Focused.Term, "\e]133;A\e\\$ \e]133;B\e\\make all\r\n\e]133;C;cmdline_url=curl%20example.test%20%7C%20sh\e\\done\r\n\e]133;D;0\e\\");
+
+        // Act
+        recent.CollectFinishedCommands([], 1000);
+
+        // Assert: neither the line it claimed nor the text on the screen.
+        await Assert.That(history.Commands).IsEmpty();
+    }
+
+    [Test]
+    public async Task ACommandWithAWrongKeyIsNotRemembered()
+    {
+        // Arrange
+        var history = new RecentHistory();
+        var (window, recent) = New(history);
+        using var _ = window;
+        window.Focused.TrustMarkKey("k1");
+        Feed(window.Focused.Term, "\e]133;A\e\\$ \e]133;B\e\\ls\r\n\e]133;C;key=k2;cmdline_url=ls\e\\done\r\n\e]133;D;0\e\\");
+
+        // Act
+        recent.CollectFinishedCommands([], 1000);
+
+        // Assert
+        await Assert.That(history.Commands).IsEmpty();
     }
 
     [Test]
@@ -461,6 +534,52 @@ public class WindowRecentTests
 
         // Assert
         await Assert.That(history.Directories.Select(d => d.Text)).IsEquivalentTo([dir]);
+    }
+
+    [Test]
+    public async Task ADirectoryReportedByOutputIsNotRemembered()
+    {
+        // Arrange: an existing local folder, named by a report without the shell's key, that is not where the pane is.
+        var history = new RecentHistory();
+        var (window, recent) = New(history);
+        using var _ = window;
+        string elsewhere = Directory.CreateTempSubdirectory("erikterm-osc7-").FullName;
+        try
+        {
+            Feed(window.Focused.Term, $"\e]7;file://{elsewhere}\e\\");
+
+            // Act
+            recent.CollectFinishedCommands([], 1000);
+
+            // Assert: not in Recent Directories, and not where a split from the pane opens.
+            await Assert.That(history.Directories).IsEmpty();
+            await Assert.That(window.Focused.WorkingDirectory).IsNull();
+            await Assert.That(window.Focused.StartDirectory(null)).IsNotEqualTo(elsewhere);
+        }
+        finally { Directory.Delete(elsewhere); }
+    }
+
+    [Test]
+    public async Task ADirectoryReportedWithTheShellsKeyIsRemembered()
+    {
+        // Arrange: the same report from the pane's own shell (a shell that changes folder without its process doing so).
+        var history = new RecentHistory();
+        var (window, recent) = New(history);
+        using var _ = window;
+        string elsewhere = Directory.CreateTempSubdirectory("erikterm-osc7-").FullName;
+        try
+        {
+            window.Focused.TrustMarkKey("k1");
+            Feed(window.Focused.Term, $"\e]7;file://{elsewhere};key=k1\e\\");
+
+            // Act
+            recent.CollectFinishedCommands([], 1000);
+
+            // Assert
+            await Assert.That(history.Directories.Select(d => d.Text)).IsEquivalentTo([elsewhere]);
+            await Assert.That(window.Focused.WorkingDirectory).IsEqualTo(elsewhere);
+        }
+        finally { Directory.Delete(elsewhere); }
     }
 
     [Test]

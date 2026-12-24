@@ -66,7 +66,7 @@ internal sealed class AppAutomationHost(App app, ProcessPanes panes, AutomationL
     });
 
     public Task<AutomationPublish> Publish(AutomationSettings automation, string worktree, string branch, string title, string body) =>
-        Task.Run(() => AutomationGit.Publish(worktree, branch, title, body, automation.OnChange == AutomationOnChange.DraftPr));
+        Task.Run(() => AutomationGit.Publish(worktree, branch, title, body, automation.OnChange == AutomationOnChange.DraftPr, automation.OnChangeHooks));
 
     public string? ReadPromptFile(AutomationSettings automation, out string? error) =>
         AutomationPrompt.Read(automation.PromptFile!, Path.GetDirectoryName(Path.GetFullPath(app.ConfigPath)), out error);

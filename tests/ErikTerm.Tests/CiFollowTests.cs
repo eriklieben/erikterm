@@ -66,6 +66,61 @@ public class CiFollowTests
     }
 
     [Test]
+    [Arguments("https://dev.azure.com/contoso/--query/_git/shop")]              // a project that would read as an option of az
+    [Arguments("https://dev.azure.com/contoso/web/_git/--debug")]
+    [Arguments("https://dev.azure.com/-contoso/web/_git/shop")]
+    [Arguments("https://dev.azure.com/contoso/%2D%2Dhelp/_git/shop")]           // the same, percent-encoded
+    [Arguments("git@ssh.dev.azure.com:v3/contoso/--output=tsv/shop")]
+    [Arguments("https://dev.azure.com/contoso/web%1B%5D52/_git/shop")]          // a control character
+    [Arguments("https://github.com/-R/x.git")]                                  // an owner that would read as an option of gh
+    [Arguments("git@github.com:--repo/x")]
+    public async Task A_remote_whose_parts_would_read_as_options_is_no_CI_host(string url)
+    {
+        // Arrange
+        // Act
+        var parsed = CiRemote.Parse(url);
+        var fromConfig = CiRemote.FromRemotes("remote.origin.url " + url + "\n");
+        string? slug = GitStatusParser.GitHubSlugFromRemotes("remote.origin.url " + url + "\n");
+
+        // Assert
+        await Assert.That(parsed).IsNull();
+        await Assert.That(fromConfig).IsNull();
+        await Assert.That(slug).IsNull();
+    }
+
+    [Test]
+    public async Task Values_from_a_remote_or_a_branch_reach_az_and_gh_as_one_argument_with_their_option()
+    {
+        // Arrange: a project with a space and a branch as the HEAD file could name it
+        var remote = CiRemote.Parse("https://dev.azure.com/contoso/My%20Project/_git/shop")!;
+        var query = new CiQuery("/repo", "feature/x", remote);
+
+        // Act
+        string[] pr = AzureDevOpsCi.PrArgv(query), runs = AzureDevOpsCi.RunsArgv(remote, "refs/heads/main", 20), gh = GitHubCi.RunsArgv("main", null);
+
+        // Assert
+        await Assert.That(pr).Contains("--source-branch=feature/x").And.Contains("--project=My Project").And.Contains("--repository=shop");
+        await Assert.That(runs).Contains("--branch=refs/heads/main").And.Contains("--project=My Project");
+        await Assert.That(gh).Contains("--branch=main");
+        await Assert.That(pr[Array.IndexOf(pr, "--org") + 1]).IsEqualTo("https://dev.azure.com/contoso");
+    }
+
+    [Test]
+    [Arguments("-R", false)]
+    [Arguments("--repo=other/repo", false)]
+    [Arguments("main\u001b]52", false)]
+    [Arguments("feature/x", true)]
+    public async Task Only_a_branch_name_git_would_accept_starts_a_lookup(string branch, bool expected)
+    {
+        // Arrange
+        // Act
+        bool safe = ErikTerm.Ui.WorktreeList.IsSafeBranch(branch);
+
+        // Assert
+        await Assert.That(safe).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task Origin_wins_over_other_remotes_and_GitHub_is_recognised()
     {
         // Arrange

@@ -67,17 +67,17 @@ internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, Proc
             r.FromName = pane.Agent.Definition?.Name ?? pane.Label;
         }
         else r.FromName = ErikTerm.Pty.ProcessInfo.NameOf(r.FromPid) ?? "A program outside erikterm";
-        r.FromReview = r.Command == "send-to-agent" && IsOwnReview(r.FromPid);
+        r.FromReview = IsFromOwnReview(r, panes.IsOwnReview);
     }
 
     /// <summary>
-    /// The process is this erikterm's own executable running `erikterm review`: the one thing that sends comments to an
-    /// agent. Asked of the system (its executable and command line), not of anything the process could set itself.
+    /// Whether <paramref name="r"/> is the review erikterm started itself sending comments to an agent, the one request
+    /// that goes through without remote_control's question. <paramref name="ownReview"/> says whether a connection (its
+    /// process, when it was accepted) is such a review's (ProcessPanes.IsOwnReview). Not judged by the caller's
+    /// executable and arguments: any program can run `erikterm review`, or turn into it once connected.
     /// </summary>
-    private static bool IsOwnReview(int pid) =>
-        pid > 0 && Environment.ProcessPath is { } self
-        && string.Equals(ErikTerm.Pty.ProcessInfo.ExecutablePath(pid), self, OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase)
-        && ErikTerm.Pty.ProcessInfo.CommandLine(pid) is { Length: > 1 } argv && argv[1] == "review";
+    internal static bool IsFromOwnReview(IpcRequest r, Func<int, long, bool> ownReview) =>
+        r.Command == "send-to-agent" && ownReview(r.FromPid, r.ConnectedAt);
 
     private IpcResponse Agents()
     {

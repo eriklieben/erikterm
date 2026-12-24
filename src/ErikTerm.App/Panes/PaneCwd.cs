@@ -2,7 +2,8 @@ namespace ErikTerm.App.Panes;
 
 /// <summary>
 /// Where a split, tab or window opened from a pane starts: the directory the shell reported (OSC 7), else the
-/// foreground program's current directory, else the shell's (both from /proc on Linux), else default_cwd.
+/// foreground program's current directory, else the shell's (both from /proc on Linux), else default_cwd. A report
+/// counts when it is the pane's own shell's or fits where the pane really is (<see cref="Believable"/>).
 /// </summary>
 internal static class PaneCwd
 {
@@ -63,4 +64,62 @@ internal static class PaneCwd
     });
 
     private static bool Usable(string? dir, Func<string, bool> exists) => dir is { Length: > 0 } && exists(dir);
+
+    /// <summary>
+    /// Whether an OSC 7 report that came without the shell's key can be taken as the pane's directory. Such a report can
+    /// come from anything that prints in the pane: a shell started inside the pane's shell, but also a remote host in
+    /// an ssh session or a file shown with cat, and its directory is where splits open, where git runs and what Recent
+    /// Directories keeps. So it counts only when it names where the pane's shell (<paramref name="shellCwd"/>) or the
+    /// program in front (<paramref name="frontCwd"/>) really is; symbolic links are followed on both sides, since a
+    /// shell reports the path it was given. It also counts when there is nothing to compare with: neither directory can
+    /// be read here, or the program in front (<paramref name="frontProgram"/>) runs a shell in a container, whose
+    /// directory is not that program's.
+    /// </summary>
+    public static bool Believable(string reported, string? shellCwd, string? frontCwd, string? frontProgram, Func<string, string>? physical = null)
+    {
+        if (shellCwd is null && frontCwd is null) return true;
+        if (frontProgram is not null && EntersContainer(frontProgram)) return true;
+        physical ??= Physical;
+        string wanted = physical(reported);
+        return (shellCwd is not null && SameDirectory(wanted, physical(shellCwd))) || (frontCwd is not null && SameDirectory(wanted, physical(frontCwd)));
+    }
+
+    /// <summary>docker, podman, toolbox or distrobox: the shell that reports is inside a container, the program in front is outside it.</summary>
+    internal static bool EntersContainer(string program)
+    {
+        string name = Path.GetFileNameWithoutExtension(program);
+        return Containers.ContainerExec.IsEngine(name) || name is "toolbox" or "distrobox" or "distrobox-enter";
+    }
+
+    private static bool SameDirectory(string a, string b) =>
+        string.Equals(Path.TrimEndingDirectorySeparator(a), Path.TrimEndingDirectorySeparator(b),
+            OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+
+    private const int MaxLinkDepth = 16;
+
+    /// <summary>
+    /// <paramref name="path"/> with the symbolic links in it followed, as the system reports a process's directory
+    /// (<c>cd</c> through a link leaves the link's name in the shell's own idea of it). The path as given when it
+    /// can't be read.
+    /// </summary>
+    internal static string Physical(string path) => Physical(path, 0);
+
+    private static string Physical(string path, int depth)
+    {
+        try
+        {
+            string full = Path.GetFullPath(path);
+            string done = Path.GetPathRoot(full) ?? "";
+            foreach (string part in full[done.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string next = Path.Combine(done, part);
+                done = depth < MaxLinkDepth && Directory.ResolveLinkTarget(next, returnFinalTarget: true) is { } target ? Physical(target.FullName, depth + 1) : next;
+            }
+            return done;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return path;
+        }
+    }
 }

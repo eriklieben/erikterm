@@ -35,6 +35,20 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     /// <summary>The exited program's status (Linux: 0–255, 128 + signal), or null when it isn't known. Set before <see cref="Exited"/>.</summary>
     public int? ExitCode => Volatile.Read(ref _exitCode) is var c && c != int.MinValue ? c : null;
 
+    /// <summary>
+    /// The key the pane's shell was started with (ShellIntegration.MarkKeyVariable), which the terminal trusts its
+    /// reports by; null when the pane runs a program that was given none. Kept for the upgrade restart: the shell
+    /// goes on using it.
+    /// </summary>
+    public string? MarkKey { get; private set; }
+
+    /// <summary>The key of the shell that is starting in the pane; with the terminal locked, or before its reader starts.</summary>
+    public void TrustMarkKey(string? key)
+    {
+        MarkKey = key;
+        Term.TrustShellKey(key);
+    }
+
     /// <summary>The program and directory the pane was started with: Restart Pane runs them again.</summary>
     public string[] LaunchArgv { get; set; } = [];
     public string? LaunchCwd { get; set; }
@@ -61,6 +75,12 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     public ErikTerm.App.Ui.InfoBar? ExitBar;
     /// <summary>The pane whose program opened this one through `erikterm cli` (split-pane, spawn): it may use it without asking (WindowFeatures/WindowPaneAccess.cs).</summary>
     public int? OpenedBy;
+    /// <summary>
+    /// Set when erikterm itself started its review in this pane (WindowFeatures/WindowLaunches.cs): that process may
+    /// send comments to an agent without the question remote_control = "ask" puts (<see cref="IsOwnReview"/>). Gone
+    /// once another program runs here (<see cref="Respawn"/>).
+    /// </summary>
+    public ErikTerm.App.WindowFeatures.ReviewLaunch? OwnReview { get; private set; }
     public object? ExitBarOwner;
     /// <summary>OSC 9;4 progress as last drawn (Windowing/WindowProgress.cs), and the finished commands already looked at (WindowFeatures/WindowRecent.cs).</summary>
     public ProgressReport Progress;
@@ -69,6 +89,9 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     public ErikTerm.App.Notifications.OutputAlertMatcher? Alerts { get; set; }
     /// <summary>An action = "tab" alert fired here and you haven't looked yet: its color (a tab color), shown as a dot on the tab. Main thread.</summary>
     public string? AlertMark;
+    /// <summary>The bells already acted on for attention (bell_attention), and whether one rang here while you weren't looking at its tab: a bell on the tab. Main thread.</summary>
+    public int AttentionBellCount;
+    public bool BellMark;
     /// <summary>The OSC 7 report last looked at (remembered directories: WindowFeatures/WindowRecent.cs).</summary>
     public string? SeenCwdUri;
     /// <summary>Made through the tmux emulation (split-window / new-window), so respawn-pane and kill-pane may target it.</summary>
@@ -171,6 +194,7 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
         Term = term;
         Pty = pty;
         SeenBellCount = term.BellCount;
+        AttentionBellCount = term.BellCount;
         Scroll = new SmoothScroll(term);
         SeenReflowCount = term.ReflowCount;
     }
@@ -335,13 +359,15 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     /// <summary>
     /// <paramref name="pty"/>'s program becomes the pane's; the old one is hung up. <paramref name="banner"/> is written
     /// after the reset and before the new program's first output (Switch Pane To's separator line).
+    /// <paramref name="markKey"/> is the key the new program was given, if it is a shell (the old one's no longer counts).
     /// </summary>
-    public void Respawn(Pty.Pty pty, Lock gate, Action wake, bool keepOutput = false, string? banner = null)
+    public void Respawn(Pty.Pty pty, Lock gate, Action wake, bool keepOutput = false, string? banner = null, string? markKey = null)
     {
         var old = Pty;
         lock (gate)
         {
             Pty = pty;
+            TrustMarkKey(markKey);
             Term.Response = data => pty.WriteReply(data);
             if (keepOutput) Term.ResetForNewProgram();
             else Term.Feed("\ec"u8);
@@ -352,8 +378,25 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
         Volatile.Write(ref _exitCode, int.MinValue);
         Exited = false;
         Held = false;
+        OwnReview = null; // whatever runs here now is not the review erikterm started
         StartReader(gate, wake);
     }
+
+    /// <summary>
+    /// Hook from WindowLaunches.SpawnToolTab, right after the pane was made for erikterm's own review: remembers the
+    /// process it runs as and when that was.
+    /// </summary>
+    public void MarkOwnReview() => OwnReview = new ErikTerm.App.WindowFeatures.ReviewLaunch(Pty.ProcessId, System.Diagnostics.Stopwatch.GetTimestamp());
+
+    /// <summary>
+    /// Whether a connection the system says process <paramref name="pid"/> made, accepted at <paramref name="connectedAt"/>,
+    /// comes from the review erikterm started in this pane (see <see cref="ErikTerm.App.WindowFeatures.PaneAccessRules.IsOwnReview"/>).
+    /// The exit status is asked of the pty itself: until erikterm has collected it the process id can't have gone to
+    /// another process, however long ago the program ended.
+    /// </summary>
+    public bool IsOwnReview(int pid, long connectedAt) =>
+        OwnReview is { } launch && Pty.IsStartedProgram(pid) // first, so only a pane erikterm started a review in asks its pty anything more
+        && ErikTerm.App.WindowFeatures.PaneAccessRules.IsOwnReview(launch, Pty.ProcessId, running: !Exited && !Pty.TryGetExitCode(out _), pid, connectedAt, peerIsItsTool: pid != launch.ProcessId);
 
     /// <summary>
     /// The upgrade restart couldn't go ahead after the pane's pty was handed over (Upgrade/UpgradeRestart.cs): the pane
@@ -389,12 +432,45 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     /// the report names another host: a shell over ssh reports the remote directory. In a container, the host
     /// directory its report maps to (Containers/PaneContainer.cs).
     /// </summary>
-    public string? WorkingDirectory
+    public string? WorkingDirectory => Container is { } c ? c.HostDirectory(Term.WorkingDirectoryUri, Directory.Exists) : BelievedDirectory;
+
+    /// <summary>
+    /// The local directory in the latest OSC 7 report, when the report can be believed: it carried the key of the pane's
+    /// own shell, or it names the directory the shell or the program in front really is in (PaneCwd.Believable). Any
+    /// output can send a report, so one that fits neither is dropped, and the real directories are used instead.
+    /// </summary>
+    public string? BelievedDirectory
     {
         get
         {
-            if (Container is { } c) return c.HostDirectory(Term.WorkingDirectoryUri, Directory.Exists);
-            return PaneCwd.FromOsc7(Term.WorkingDirectoryUri) is { } path && Directory.Exists(path) ? path : null;
+            string? uri = Term.WorkingDirectoryUri;
+            if (PaneCwd.FromOsc7(uri) is not { } path || !Directory.Exists(path)) return null;
+            if (Term.IsShellDirectory(uri)) return path;
+            long now = Environment.TickCount64;
+            var seen = _believed;
+            if (seen is null || !ReferenceEquals(seen.Uri, uri) || now - seen.At >= BelievedForMs)
+                _believed = seen = new BelievedReport(uri!, CanBelieve(path), now);
+            return seen.Believed ? path : null;
+        }
+    }
+
+    /// <summary>The last report without a key that was checked against the real directories (/proc lookups: not on every call).</summary>
+    private sealed record BelievedReport(string Uri, bool Believed, long At);
+    private BelievedReport? _believed;
+    private const int BelievedForMs = 1000;
+
+    private bool CanBelieve(string reported)
+    {
+        try
+        {
+            int shell = Pty.ProcessId, front = Pty.ForegroundProcessGroup();
+            bool other = front > 0 && front != shell;
+            return PaneCwd.Believable(reported, ProcessInfo.WorkingDirectory(shell), other ? ProcessInfo.WorkingDirectory(front) : null,
+                other ? Pty.ForegroundProcessName : null);
+        }
+        catch (ObjectDisposedException)
+        {
+            return false; // the pane is closing
         }
     }
 

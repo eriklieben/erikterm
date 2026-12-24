@@ -143,12 +143,18 @@ made by the Release workflow ([`actions/attest-build-provenance`](https://github
 workflow and the commit:
 
 ```bash
-gh attestation verify erikterm-linux-x64.tar.gz --repo eriklieben/erikterm
-gh attestation verify erikterm-linux-x64.tar.gz --repo eriklieben/erikterm --predicate-type https://spdx.dev/Document/v2.3
+signer=(--repo eriklieben/erikterm --signer-workflow eriklieben/erikterm/.github/workflows/release.yml --source-ref refs/heads/main)
+gh attestation verify erikterm-linux-x64.tar.gz "${signer[@]}"
+gh attestation verify erikterm-linux-x64.tar.gz "${signer[@]}" --predicate-type https://spdx.dev/Document/v2.3
 # the attested SBOM itself, e.g. its package names:
-gh attestation verify erikterm-win-x64.zip --repo eriklieben/erikterm --predicate-type https://spdx.dev/Document/v2.3 \
+gh attestation verify erikterm-win-x64.zip "${signer[@]}" --predicate-type https://spdx.dev/Document/v2.3 \
   --format json --jq '.[0].verificationResult.statement.predicate.packages[].name'
 ```
+
+`--repo` alone accepts an attestation made by any workflow of the repository, on any branch. `--signer-workflow` and
+`--source-ref` narrow that to the Release workflow run on `main`, the only way a release is made; `packages.yml`
+checks the files it publishes the same way. `SHA256SUMS` comes from the same release page as the files, so it catches
+a broken download but not a replaced one: the attestation does, because it is signed and kept outside the release.
 
 The attestations are listed under **Actions → Attestations**. Artifact attestations need a public repository: on a
 private fork these steps are skipped, and `SHA256SUMS` and the SBOMs are there either way.
@@ -157,7 +163,7 @@ The provenance is also attached to the release as `erikterm-<tag>.intoto.jsonl` 
 checked without asking GitHub for it:
 
 ```bash
-gh attestation verify erikterm-linux-x64.tar.gz --repo eriklieben/erikterm --bundle "erikterm-$tag.intoto.jsonl"
+gh attestation verify erikterm-linux-x64.tar.gz "${signer[@]}" --bundle "erikterm-$tag.intoto.jsonl"
 ```
 
 ## Packages
@@ -221,8 +227,10 @@ The Release workflow's last job, `winget` (a Windows runner), submits the instal
 `erikterm`, so `winget install erikterm` finds it too), with Microsoft's
 [wingetcreate](https://github.com/microsoft/winget-create) (`wingetcreate.exe` of a pinned release, checked against
 its SHA-256). Every submission is a pull request on [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)
-from your fork of it (wingetcreate creates the fork if it doesn't exist); winget-pkgs' bots validate it, install it in
-a sandbox and merge it, and the first one is also reviewed by a moderator, which can take a few days.
+from a fork of it: the fork of the account whose token is in `WINGET_TOKEN` (wingetcreate creates the fork if it
+doesn't exist), which should be an account made for this and not your own ([Setting it up](#setting-it-up-once));
+winget-pkgs' bots validate it, install it in a sandbox and merge it, and the first one is also reviewed by a
+moderator, which can take a few days.
 
 - **While the package isn't in winget-pkgs yet** (the first release): the job fills the manifests in
   [`packaging/winget/`](../packaging/winget) for the release (`fill.ps1`: version, installer URL and SHA-256, release
@@ -232,7 +240,9 @@ a sandbox and merge it, and the first one is also reviewed by a moderator, which
   `wingetcreate update ErikLieben.Terminal --version <version> --urls <setup.exe URL>|x64 --submit`, which takes
   the latest manifest there and changes the version, URL, SHA-256, release date and release notes URL.
 - **While the first pull request is still open:** a release submits nothing, with a notice linking the open pull
-  request, so the moderators don't get duplicates. Once it is merged, the next release updates the package. If you change [`packaging/winget/`](../packaging/winget) after that (a description, tags), submit
+  request, so the moderators don't get duplicates. It is looked up by its author: the account in the repository
+  variable `WINGET_ACCOUNT`, or the repository's owner without that variable. Once it is merged, the next release
+  updates the package. If you change [`packaging/winget/`](../packaging/winget) after that (a description, tags), submit
   it by hand (below), because `update` doesn't read these files.
 - **Skipped, with a notice:** when the repository variable `WINGET_SUBMIT` is `false` (**Settings → Secrets and
   variables → Actions → Variables**; delete it or set it to `true` to submit again), without the secret `WINGET_TOKEN`, for a prerelease version (with a `-` suffix), when
@@ -243,16 +253,40 @@ a sandbox and merge it, and the first one is also reviewed by a moderator, which
 
 ### Setting it up (once)
 
-1. **The token.** wingetcreate needs a **classic** personal access token: it doesn't support fine-grained tokens
-   ([winget-create#595](https://github.com/microsoft/winget-create/issues/595)). On GitHub: **Settings →
-   Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic)**, note
-   `erikterm winget`, an expiration (put a reminder in your calendar: the job then fails with a warning until the
-   secret is replaced), scope **`public_repo`** only. (`delete_repo` is optional and not needed: it only lets
-   wingetcreate delete a fork it just created when the submission fails.)
-2. **The secret.** In this repository: **Settings → Environments → `release` → Environment secrets → Add secret**,
+wingetcreate needs a **classic** personal access token: it doesn't support fine-grained tokens
+([winget-create#595](https://github.com/microsoft/winget-create/issues/595)). A classic token can't be limited to one
+repository: its scope `public_repo` lets it write to every public repository its account can write to. Made on your
+own account, that one secret could push to erikterm and all your other public repositories, when all it has to do is
+open a pull request from a fork. So the token belongs to an account that owns nothing but that fork:
+
+1. **A separate account.** Create a GitHub account used for nothing else (a machine account, which GitHub's terms
+   allow next to your own), for example `<you>-winget`, with two-factor authentication. Don't add it to an
+   organization or as a collaborator anywhere: what it can write to is what the token can write to.
+2. **The fork.** Signed in as that account, fork [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)
+   (or leave it to wingetcreate, which creates the fork on the first submission).
+3. **The token.** Still as that account: **Settings → Developer settings → Personal access tokens → Tokens (classic)
+   → Generate new token (classic)**, note `erikterm winget`, scope **`public_repo`** only, and an **expiration** of
+   at most 90 days, never "No expiration". Put a reminder in your calendar: after that date the job fails with a
+   warning until the secret holds a new token. (`delete_repo` is optional and not needed: it only lets wingetcreate
+   delete a fork it just created when the submission fails.)
+4. **The secret.** In this repository: **Settings → Environments → `release` → Environment secrets → Add secret**,
    name `WINGET_TOKEN`, the token as value. The job runs in the `release` environment, so the token is only available
    to runs on `main`. It is given to wingetcreate through `WINGET_CREATE_GITHUB_TOKEN`, never on the command line.
-3. **Nothing else.** The next release (1.0.0 included) submits the new package by itself.
+5. **The variable.** **Settings → Secrets and variables → Actions → Variables → New repository variable**, name
+   `WINGET_ACCOUNT`, value the login of that account. The job uses it to find a new-package pull request that is
+   still open; without it, it looks for one by the repository's owner and would submit a duplicate.
+6. **The license agreement.** When Microsoft's bot asks in a comment on the account's first pull request to accept
+   the Contributor License Agreement, answer it signed in as that account, once.
+7. **A required reviewer.** **Settings → Environments → `release` → Required reviewers**: tick it, add yourself and
+   leave *Prevent self-review* unticked (you start the releases you approve). No job then gets the environment's
+   secrets (this token, the release App's key, the pacman signing key) before you click *Review deployments →
+   Approve* in the run. It asks once per job that uses the environment, so three times in a release: before
+   *semantic-release*, *packages* and *winget*. A run that isn't approved within 30 days fails.
+
+The next release (1.0.0 included) then submits the new package by itself.
+
+A token made on your own account earlier: delete it there (**Settings → Developer settings → Personal access tokens →
+Tokens (classic)**) once the secret holds the new one.
 
 ### By hand
 
@@ -269,7 +303,8 @@ winget validate --manifest "$env:TEMP\winget\$v"
 wingetcreate submit --prtitle "New package: ErikLieben.Terminal version $v" "$env:TEMP\winget\$v"
 ```
 
-(the release date is the GitHub release's). Without `--token`, wingetcreate signs you in through the browser. Once
+(the release date is the GitHub release's). Without `--token`, wingetcreate signs you in through the browser: sign in
+as the winget account, so the pull request comes from its fork. Once
 the package is in winget-pkgs, a new version without the templates is
 `wingetcreate update ErikLieben.Terminal --version $v --urls "https://github.com/eriklieben/erikterm/releases/download/v$v/erikterm-win-x64-setup.exe|x64" --submit`.
 

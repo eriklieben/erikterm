@@ -41,12 +41,22 @@ internal static class SshCommand
     /// csh); the entry's source arrives on stdin. Compiles it into ~/.terminfo, or for root into the system's terminfo
     /// directory (some ncurses builds, Arch's among them, ignore root's ~/.terminfo), and reports it installed only when
     /// <c>infocmp</c> then finds it. Prints one marker line.
+    /// <para>
+    /// The source goes to a file from <c>mktemp</c>. A host without it gets a folder of its own instead, made by
+    /// <c>mkdir</c> for the user alone: mkdir fails when the name is already there, so the script never writes to a
+    /// name in the shared temp directory that someone else could have made first (a link to another file). When that
+    /// fails too, nothing is compiled.
+    /// </para>
     /// </summary>
     public const string RemoteScript =
         "if command -v tic >/dev/null 2>&1; then " +
-        "t=$(mktemp 2>/dev/null || echo /tmp/erikterm-terminfo.$$); cat > \"$t\"; " +
+        "d=; t=$(mktemp 2>/dev/null) || { t=; d=${TMPDIR:-/tmp}/erikterm-terminfo.$$; " +
+        "if (umask 077 && mkdir \"$d\") 2>/dev/null; then t=$d/entry; else d=; fi; }; " +
+        "if [ -n \"$t\" ]; then cat > \"$t\"; " +
         "if [ \"$(id -u 2>/dev/null)\" = 0 ]; then tic -x \"$t\" >/dev/null 2>&1; " +
         "else mkdir -p ~/.terminfo && tic -x -o ~/.terminfo \"$t\" >/dev/null 2>&1; fi; rm -f \"$t\"; " +
+        "[ -z \"$d\" ] || rmdir \"$d\" 2>/dev/null; " +
+        "else cat >/dev/null; fi; " +
         "if infocmp -x xterm-erikterm >/dev/null 2>&1; then echo " + MarkerInstalled + "; else echo ERIKTERM_TERMINFO_FAILED; fi; " +
         "else cat >/dev/null; " +
         "if infocmp -x xterm-erikterm >/dev/null 2>&1; then echo " + MarkerInstalled + "; else echo " + MarkerNoTic + "; fi; fi";
@@ -309,10 +319,7 @@ internal static class SshCommand
             Install, argv => Integrations.ToolRunner.Run(argv, null, 5000) is { Ok: true } r ? r.Stdout : null);
         if (plan.Note is { } note) Console.Error.WriteLine(note);
 
-        var env = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables())
-            if (e.Key is string k && e.Value is string v) env[k] = v;
-        if (plan.Term is { } term) env["TERM"] = term;
+        var env = SshEnvironment(Environment.GetEnvironmentVariables(), plan.Term);
 
         if (!OperatingSystem.IsWindows())
         {
@@ -321,6 +328,21 @@ internal static class SshCommand
             return 127;
         }
         return RunChild(plan);
+    }
+
+    /// <summary>
+    /// ssh's environment: this process's (<paramref name="current"/>) with the plan's TERM, and without the pane's shell
+    /// key. That key is for this machine's shell only: ssh sends no variable unless told to (SendEnv), and the
+    /// integration scripts take the key out of the environment, but from here it never gets as far as ssh.
+    /// </summary>
+    internal static Dictionary<string, string> SshEnvironment(System.Collections.IDictionary current, string? term)
+    {
+        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (System.Collections.DictionaryEntry e in current)
+            if (e.Key is string k && e.Value is string v) env[k] = v;
+        if (term is not null) env["TERM"] = term;
+        env.Remove(Integrations.ShellIntegration.MarkKeyVariable);
+        return env;
     }
 
     /// <summary>Windows has no exec: runs ssh as a child and hands back its exit code.</summary>
@@ -342,6 +364,7 @@ internal static class SshCommand
         var psi = new ProcessStartInfo(program) { UseShellExecute = false };
         for (int i = 1; i < plan.Argv.Count; i++) psi.ArgumentList.Add(plan.Argv[i]);
         if (plan.Term is { } t) psi.Environment["TERM"] = t;
+        psi.Environment.Remove(Integrations.ShellIntegration.MarkKeyVariable); // as SshEnvironment: the key stays on this machine
         return psi;
     }
 }

@@ -1,3 +1,5 @@
+using ErikTerm.App.Integrations;
+
 namespace ErikTerm.App.Prompt;
 
 /// <summary>
@@ -34,8 +36,7 @@ internal sealed record GitHead(string Root, string GitDir, string CommonDir, str
     /// <summary>The directory a <c>.git</c> file names (<c>gitdir: ../.git/worktrees/x</c>, relative to the file's folder).</summary>
     internal static string? GitDirFromFile(string file, string folder)
     {
-        string text = File.ReadAllText(file).Trim();
-        if (!text.StartsWith("gitdir:", StringComparison.Ordinal)) return null;
+        if (SmallFile.ReadText(file)?.Trim() is not { } text || !text.StartsWith("gitdir:", StringComparison.Ordinal)) return null;
         string path = text["gitdir:".Length..].Trim();
         return path.Length == 0 ? null : Path.GetFullPath(path, folder);
     }
@@ -43,11 +44,11 @@ internal sealed record GitHead(string Root, string GitDir, string CommonDir, str
     private static GitHead? Read(string root, string gitDir)
     {
         string headFile = Path.Combine(gitDir, HeadFile);
-        if (!File.Exists(headFile)) return null;
+        // These files are whatever the folder holds: only regular, small ones are read (SmallFile).
+        if (!File.Exists(headFile) || SmallFile.ReadText(headFile) is not { } text) return null;
         string common = gitDir;
         string commonFile = Path.Combine(gitDir, "commondir");
-        if (File.Exists(commonFile) && File.ReadAllText(commonFile).Trim() is { Length: > 0 } c) common = Path.GetFullPath(c, gitDir);
-        string text = File.ReadAllText(headFile);
+        if (File.Exists(commonFile) && SmallFile.ReadText(commonFile)?.Trim() is { Length: > 0 } c) common = Path.GetFullPath(c, gitDir);
         (string branch, bool detached, string? refName) = ParseHead(text);
         long stamp = StampOf(gitDir, common, refName);
         return new GitHead(root, gitDir, common, branch, detached, stamp, detached ? text.Trim() : null);
