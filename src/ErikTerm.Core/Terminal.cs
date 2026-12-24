@@ -177,6 +177,39 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
 
     private KittyKeyboardStack KeyboardStack => _input.Keyboard(_altActive);
     public string Title { get; private set; } = "erikterm";
+
+    /// <summary>
+    /// The title a program gave itself (OSC 0 / 2), for a tab that shows it (tab_title = "title"); null while there is
+    /// none: never set, set to nothing, or set by a command that has ended since (OSC 133;D or a new prompt). So the
+    /// title of an ssh session goes when ssh does, while one the shell sets at its prompt stays. <see cref="Title"/>
+    /// keeps what was set, as before.
+    /// </summary>
+    public string? ProgramTitle
+    {
+        get
+        {
+            if (!_titleSet || Title.Length == 0) return null;
+            return _titleCommand == 0 || (_shell.CommandRunning && _shell.CommandsStarted == _titleCommand) ? Title : null;
+        }
+    }
+
+    private bool _titleSet;      // a program set Title; false for the built-in "erikterm"
+    private long _titleCommand;  // which command (CommandsStarted) set it, 0 for one set outside a command
+
+    private void SetProgramTitle(string title)
+    {
+        Title = title;
+        _titleSet = true;
+        _titleCommand = _shell.CommandRunning ? _shell.CommandsStarted : 0;
+    }
+
+    private void ResetTitle()
+    {
+        Title = "erikterm";
+        _titleSet = false;
+        _titleStack.Clear();
+    }
+
     public string? WorkingDirectoryUri { get; private set; }
     public int ScrollbackCount => _scrollback.Count;
 
@@ -1172,7 +1205,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         {
             case 0:
             case 2:
-                Title = Encoding.UTF8.GetString(arg);
+                SetProgramTitle(Encoding.UTF8.GetString(arg));
                 break;
             case 7:
                 WorkingDirectoryUri = Encoding.UTF8.GetString(arg);
@@ -1715,8 +1748,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         _input.Reset();
         CursorShape = DefaultCursorShape;
         _cursorBlink = null;
-        Title = "erikterm";
-        _titleStack.Clear();
+        ResetTitle();
         _colors.Reset(); // OSC 4 / 10 / 11 / 12 colors, DECSET 2031
         InBandResize = false;
         _linkId = 0;
@@ -1744,8 +1776,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         _input.Reset();
         CursorShape = DefaultCursorShape;
         _cursorBlink = null;
-        Title = "erikterm";
-        _titleStack.Clear();
+        ResetTitle();
         _colors.Reset();
         InBandResize = false;
         _linkId = 0;
@@ -1999,7 +2030,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
                 break;
             case 22: break; // icon title only: erikterm has none
             case 23 when which is 0 or 2:
-                if (_titleStack.TryPop(out var title)) Title = title;
+                if (_titleStack.TryPop(out var title)) SetProgramTitle(title);
                 break;
             case 23: break;
             // CSI 21 t (report title) stays unanswered on purpose: see the class summary.

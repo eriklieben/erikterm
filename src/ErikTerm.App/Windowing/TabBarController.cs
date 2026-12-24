@@ -341,7 +341,9 @@ internal sealed class TabBarController(
     {
         var pane = ReferenceEquals(tab, tabs.Active) ? window.Focused : tab.Focused;
         string label = window.AgentTabLabel(pane, pane.Label ?? ""); // agent name instead of "claude" (Agents/WindowAgents.cs)
-        if (pane.Container is { } container && label == (pane.Label ?? "")) label = window.ContainerTitle(container, pane); // WindowFeatures/WindowContainers.cs
+        bool agent = pane.Agent.Definition is not null || label != (pane.Label ?? "");
+        if (!agent && TabTitles.FromProgram(window.Settings.TabTitle, pane.Term.ProgramTitle) is { } title) label = title; // tab_title = "title"
+        else if (pane.Container is { } container && label == (pane.Label ?? "")) label = window.ContainerTitle(container, pane); // WindowFeatures/WindowContainers.cs
         else if (TabTitles.IsShell(label)) label = TabTitles.Auto(label, pane.Term.Title, pane.WorkingDirectory, HomeDirectory); // only shells: WorkingDirectory checks the disk
         bool automated = false;
         foreach (var leaf in tab.Layout.LeafList) automated |= leaf.Agent.AutomatedBy is not null;

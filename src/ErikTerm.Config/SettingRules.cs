@@ -318,6 +318,7 @@ internal static class SettingRules
         ("hide_tab_bar_if_only_one_tab", Flag((s, v) => s with { HideTabBarIfOnlyOneTab = v })),
         ("remote_control", Choice("expected \"ask\", \"full\" or \"off\"", (s, v) => s with { RemoteControl = v }, "ask", "full", "off")),
         ("remote_control_agents", Flag((s, v) => s with { RemoteControlAgents = v })),
+        ("tab_title", Named<TabTitleMode>("expected \"program\" or \"title\"", (s, v) => s with { TabTitle = v })),
         ("ctrl_tab_order", Choice("expected \"recent\" or \"position\"", (s, v) => s with { CtrlTabOrder = v }, "recent", "position")),
         ("tab_switcher_double_ctrl", Flag((s, v) => s with { TabSwitcherDoubleCtrl = v })),
         ("enable_osc52", ReadLegacyOsc52),

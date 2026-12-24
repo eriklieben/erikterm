@@ -94,6 +94,16 @@ enable_tab_bar = true
 hide_tab_bar_if_only_one_tab = true
 ```
 
+A tab you didn't name shows the program in front, and a shell's folder. With `tab_title = "title"` it shows the title
+that program set itself (`OSC 0` / `OSC 2`) when it set one: the host and folder a remote shell reports, the file open
+in Neovim (`:set title`). The title a command set goes when that command ends (with
+[shell integration](shell-integration.md)), so a tab doesn't keep the name of an ssh session that is over; a title
+your shell sets at its prompt stays. A name you gave the tab always wins, and an agent pane keeps its agent's name.
+
+```toml
+tab_title = "program"              # "title": the title the program set, when it set one
+```
+
 ### Tab switcher
 
 Hold `Ctrl` and press `Tab` for a list of the window's tabs, most recently used first. Press `Tab` again to move down,

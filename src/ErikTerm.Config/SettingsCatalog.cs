@@ -180,6 +180,8 @@ public static class SettingsCatalog
         Toggle(Tabs, "enable_tab_bar", "Tab bar", true, "Shows the tab bar."),
         Toggle(Tabs, "hide_tab_bar_if_only_one_tab", "Hide the tab bar with one tab", true,
             "While a window has a single tab, the tab bar stays out of the way."),
+        Choice(Tabs, "tab_title", "Tab titles", "program", ["program", "title"],
+            "program: a tab is named after the program in front, and a shell after its folder. title: after the title that program set itself, when it set one, such as the host of an ssh session or the file open in Neovim (:set title). A name you gave a tab and an agent's name always win."),
         Choice(Tabs, "ctrl_tab_order", "Ctrl+Tab order", "recent", ["recent", "position"],
             "recent: a list of the tabs, most recently used first; hold Ctrl and let go to switch. position: the next tab in the bar."),
         Toggle(Tabs, "tab_switcher_double_ctrl", "Double-tap Ctrl for the tab list", true,

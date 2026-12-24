@@ -97,6 +97,7 @@ visual_bell = true
 animation_duration_ms = 160          # 0 turns UI animations off
 enable_tab_bar = true
 hide_tab_bar_if_only_one_tab = true  # with one tab nothing changes
+tab_title = "program"                # what a tab you didn't name shows: "program" (the program in front; a shell: its folder) or "title" (the title that program set, e.g. an ssh host)
 ctrl_tab_order = "recent"            # Ctrl+Tab: "recent" (the list, most recently used first, hold and release) or "position" (next tab in the bar)
 tab_switcher_double_ctrl = true      # tap Ctrl twice on its own: the tab list, which stays up (again closes it)
 command_palette_font_size = 12

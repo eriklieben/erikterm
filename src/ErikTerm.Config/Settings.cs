@@ -17,6 +17,15 @@ public enum TmuxAgentPanes
     Split,
 }
 
+/// <summary>tab_title: what a tab that wasn't named shows.</summary>
+public enum TabTitleMode
+{
+    /// <summary>The program in front, or a shell's folder.</summary>
+    Program,
+    /// <summary>The title the program set itself (OSC 0 / 2) when it set one, else as <see cref="Program"/>.</summary>
+    Title,
+}
+
 /// <summary>agent_waiting_glow: where a pane whose agent waits for you glows red.</summary>
 public enum AgentWaitingGlow
 {
@@ -257,6 +266,8 @@ public sealed record Settings
     public bool ScreensaverShowsClock { get; init; }
     public bool EnableTabBar { get; init; } = true;
     public bool HideTabBarIfOnlyOneTab { get; init; } = true;
+    /// <summary>tab_title: "program" names a tab after the program in front (a shell: its folder), "title" after the title that program set, when it set one.</summary>
+    public TabTitleMode TabTitle { get; init; } = TabTitleMode.Program;
     /// <summary>ctrl_tab_order: what Ctrl+Tab cycles through ("recent" through the list, "position" by the bar's order with no list).</summary>
     public string CtrlTabOrder { get; init; } = "recent";
     /// <summary>tab_switcher_double_ctrl: tapping Ctrl twice on its own opens the tab list.</summary>

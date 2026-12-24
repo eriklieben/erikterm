@@ -189,7 +189,7 @@ public sealed partial class Terminal
         _cursorBlink = s.CursorBlink;
         if (s.KeyboardMain is { } km) _input.Keyboard(alt: false).Load(km);
         if (s.KeyboardAlt is { } ka) _input.Keyboard(alt: true).Load(ka);
-        if (s.Title is { } title) Title = title;
+        if (s.Title is { } title && title != Title) SetProgramTitle(title); // not the built-in title: a program set it
         WorkingDirectoryUri = s.WorkingDirectoryUri;
         if (s.UserVars is { } vars) _userVars.Load(vars);
         if (s.ProgramStatus is { Count: > 0 } status) _signals.Load(status.Where(r => r is not null));
