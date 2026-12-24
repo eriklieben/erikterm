@@ -95,6 +95,7 @@ public class PasteConfirmTests
     // ---- In a window --------------------------------------------------------------------------------
 
     [Test]
+    [RunOn(OS.Linux | OS.MacOs), NotInParallel(Isolation.Processes)] // a pane with a real shell
     public async Task Several_lines_into_a_pane_without_bracketed_paste_wait_for_the_answer()
     {
         // Arrange
@@ -112,6 +113,7 @@ public class PasteConfirmTests
     }
 
     [Test]
+    [RunOn(OS.Linux | OS.MacOs), NotInParallel(Isolation.Processes)] // a pane with a real shell
     public async Task Paste_sends_the_text_and_closes_the_question()
     {
         // Arrange
@@ -128,6 +130,7 @@ public class PasteConfirmTests
     }
 
     [Test]
+    [RunOn(OS.Linux | OS.MacOs), NotInParallel(Isolation.Processes)] // a pane with a real shell
     [Arguments(true)]
     [Arguments(false)]
     public async Task Cancel_and_the_close_button_send_nothing(bool closeButton)
@@ -147,6 +150,7 @@ public class PasteConfirmTests
     }
 
     [Test]
+    [RunOn(OS.Linux | OS.MacOs), NotInParallel(Isolation.Processes)] // a pane with a real shell
     [Arguments(BracketedOn, "echo one\necho two", true)]                // the program takes a paste as a paste
     [Arguments(null, "echo one\n", true)]                               // one line
     [Arguments(null, "echo one", true)]
@@ -166,6 +170,7 @@ public class PasteConfirmTests
     }
 
     [Test]
+    [RunOn(OS.Linux | OS.MacOs), NotInParallel(Isolation.Processes)] // a pane with a real shell
     public async Task A_program_that_switched_bracketed_paste_off_again_is_asked_about()
     {
         // Arrange: what a shell's prompt turned on, the output of a program turned off.
@@ -181,6 +186,7 @@ public class PasteConfirmTests
     }
 
     [Test]
+    [RunOn(OS.Linux | OS.MacOs), NotInParallel(Isolation.Processes)] // a pane with a real shell
     public async Task One_broadcast_pane_without_bracketed_paste_is_reason_to_ask()
     {
         // Arrange: the focused pane takes bracketed pastes, the pane that gets a copy doesn't.
@@ -198,6 +204,7 @@ public class PasteConfirmTests
     }
 
     [Test]
+    [RunOn(OS.Linux | OS.MacOs), NotInParallel(Isolation.Processes)] // a pane with a real shell
     public async Task A_second_paste_into_the_same_pane_replaces_the_question()
     {
         // Arrange
@@ -215,6 +222,7 @@ public class PasteConfirmTests
     }
 
     [Test]
+    [RunOn(OS.Linux | OS.MacOs), NotInParallel(Isolation.Processes)] // a pane with a real shell
     public async Task The_question_goes_away_with_its_pane()
     {
         // Arrange
