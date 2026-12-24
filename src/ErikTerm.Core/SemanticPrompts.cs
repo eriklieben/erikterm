@@ -201,15 +201,40 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
     // How long the latest commands ran, by their prompt's row: a row keeps its identity through scrolling and reflow (a
     // re-wrapped line's first row is its old first row), so this needs no line bookkeeping, and rows stay as small as
     // they are. A row recycled for another line has its exit code cleared, which tells a stale entry apart.
-    private readonly (Row? Row, int ExitCode, long DurationMs)[] _durations = new (Row?, int, long)[DurationLogSize];
+    private readonly (Row? Row, int ExitCode, long DurationMs, DateTime EndedUtc)[] _durations = new (Row?, int, long, DateTime)[DurationLogSize];
     private int _durationNext;
     private const int DurationLogSize = 64;
 
+    /// <summary>The time of day, for when a command ended (tests replace it).</summary>
+    public Func<DateTime> WallClock { get; set; } = static () => DateTime.UtcNow;
+
     private void RememberDuration(Row prompt, int exitCode, long durationMs)
     {
-        _durations[_durationNext] = (prompt, exitCode, durationMs);
+        _durations[_durationNext] = (prompt, exitCode, durationMs, WallClock());
         _durationNext = (_durationNext + 1) % DurationLogSize;
     }
+
+    /// <summary>
+    /// When the command entered at the prompt on <paramref name="line"/> ended (UTC), or null when that isn't known: the
+    /// same commands as <see cref="CommandDurationMs"/> knows.
+    /// </summary>
+    public DateTime? CommandEndedUtc(long line)
+    {
+        if (lines.GetLine(line) is not { } row || (row.Marks & SemanticMarks.Prompt) == 0 || row.ExitCode == Row.NoExitCode) return null;
+        for (int k = 1; k <= DurationLogSize; k++)
+        {
+            var (r, code, _, ended) = _durations[(_durationNext - k + DurationLogSize) % DurationLogSize];
+            if (r is null) break;
+            if (ReferenceEquals(r, row)) return code == row.ExitCode ? ended : null;
+        }
+        return null;
+    }
+
+    /// <summary>When the running command started, on <see cref="CommandClock"/>; -1 when none runs.</summary>
+    public long CommandStartedAt => _commandRunning ? _commandStartedAt : -1;
+
+    /// <summary>The absolute line where the running command's output began (the row after the one it was entered on); -1 when none runs.</summary>
+    public long CommandOutputLine => _commandRunning ? _commandOutputLine : -1;
 
     /// <summary>
     /// How long the command entered at the prompt on <paramref name="line"/> ran, in milliseconds, or -1 when that isn't
@@ -220,7 +245,7 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
         if (lines.GetLine(line) is not { } row || (row.Marks & SemanticMarks.Prompt) == 0 || row.ExitCode == Row.NoExitCode) return -1;
         for (int k = 1; k <= DurationLogSize; k++)
         {
-            var (r, code, ms) = _durations[(_durationNext - k + DurationLogSize) % DurationLogSize];
+            var (r, code, ms, _) = _durations[(_durationNext - k + DurationLogSize) % DurationLogSize];
             if (r is null) break;
             if (ReferenceEquals(r, row)) return code == row.ExitCode ? ms : -1;
         }

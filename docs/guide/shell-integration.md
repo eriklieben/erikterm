@@ -22,6 +22,8 @@ With it you can:
 - use *Select Command Output* / *Copy Command Output* (palette, context menu) on the command under the cursor or the
   last one that printed something
 - be [notified](notifications.md) when a command that ran longer than `notify_command_duration` finishes out of sight
+- click in the command you are typing to put the cursor there (see below)
+- see how long a running command has been running, and when a finished one ended (see below)
 - run recent commands again and go to recent directories from the palette (see below)
 - see which command you're reading while scrolled back through its output (see below)
 
@@ -64,6 +66,24 @@ that's still running says so.
 
 ```toml
 sticky_command_header = true   # false: never show it
+```
+
+### The command line and the running command
+
+**A click moves the cursor.** While you type a command at a prompt, a plain click on it puts the shell's cursor on the
+character you clicked: erikterm knows where the prompt ends and sends the arrow keys the distance takes. A click past
+the end goes to the end. It works across the rows of a command that wraps, not while a program takes the mouse, and
+the click that gives a pane the focus only does that. Dragging still selects.
+
+**How long it has been running.** A command that has run for two seconds shows a clock and its time (`0:42`) at the
+right end of the row it was entered on, counting up; when that row has scrolled out of view, at the right end of the
+pane's last row. It is drawn over the text grid, never into it, and only where the row is empty. Hovering the margin
+beside a finished command says when it ended and how long it took (`dotnet test · 12 lines · exit 1 · 14:02 · took
+48.2s`), for the last 64 commands of a pane.
+
+```toml
+click_moves_cursor = true   # false: a click on the command line is an ordinary click
+command_timer = true        # false: no running time
 ```
 
 Folding a command's output away isn't offered: erikterm's scrolling, selection, search, links and images all count

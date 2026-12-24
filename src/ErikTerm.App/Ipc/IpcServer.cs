@@ -81,7 +81,7 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
                 continue;
             }
             var (rest, answered) = ReadFirst(client);
-            if (answered is { RawFollowUp: null })
+            if (answered is { RawFollowUp: null, RawUpdates: null })
             {
                 client.Dispose(); // answered in full
                 continue;
@@ -134,7 +134,7 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
             {
                 client.Send(Encoding.UTF8.GetBytes(raw));
                 if (response.RawFollowUp is { IsCompletedSuccessfully: true, Result: null }) response.RawFollowUp = null; // nothing to redraw
-                if (response.RawFollowUp is null) client.Shutdown(SocketShutdown.Send);
+                if (response.RawFollowUp is null && response.RawUpdates is null) client.Shutdown(SocketShutdown.Send);
                 return ([], response);
             }
             client.Send(Encoding.UTF8.GetBytes(IpcJson.Encode(response) + "\n"));
@@ -154,7 +154,7 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
         {
             if (answered is not null)
             {
-                await FinishRawAsync(client, stream, reader, answered.RawFollowUp, token).ConfigureAwait(false);
+                await FinishRawAsync(client, stream, reader, answered, token).ConfigureAwait(false);
                 return;
             }
             while (!token.IsCancellationRequested)
@@ -174,7 +174,7 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
                 if (response.RawOutput is { } raw) // a shell's prompt: the text alone (and its redraw), then the connection ends
                 {
                     await stream.WriteAsync(Encoding.UTF8.GetBytes(raw), token).ConfigureAwait(false);
-                    await FinishRawAsync(client, stream, reader, response.RawFollowUp, token).ConfigureAwait(false);
+                    await FinishRawAsync(client, stream, reader, response, token).ConfigureAwait(false);
                     return;
                 }
                 byte[] bytes = Encoding.UTF8.GetBytes(IpcJson.Encode(response) + "\n");
@@ -187,14 +187,38 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
         }
     }
 
-    /// <summary>After a raw answer: its follow-up (a redraw) unless the shell hung up first, then the end of the connection.</summary>
-    private static async Task FinishRawAsync(Socket client, NetworkStream stream, LineReader reader, Task<string?>? followUp, CancellationToken token)
+    /// <summary>
+    /// After a raw answer: its follow-up (a redraw) and then its updates as they come, until the shell hangs up (it closes
+    /// its end when it moves on: the next prompt, a command, or exit); then the end of the connection.
+    /// </summary>
+    private static async Task FinishRawAsync(Socket client, NetworkStream stream, LineReader reader, IpcResponse response, CancellationToken token)
     {
-        // The shell closes its end when it moves on (the next prompt, or exit): then the redraw is dropped.
-        if (followUp is not null && await Task.WhenAny(followUp, ReadLine(reader, token)).ConfigureAwait(false) == followUp
-            && followUp is { IsCompletedSuccessfully: true, Result: { } more })
-            await stream.WriteAsync(Encoding.UTF8.GetBytes(more), token).ConfigureAwait(false);
-        client.Shutdown(SocketShutdown.Send);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        try
+        {
+            var left = ReadLine(reader, stop.Token); // ends when the shell closes its end
+            string? more = null;
+            if (response.RawFollowUp is { } followUp)
+            {
+                if (await Task.WhenAny(followUp, left).ConfigureAwait(false) != followUp) return;
+                more = followUp.IsCompletedSuccessfully ? followUp.Result : null;
+                if (more is not null) await stream.WriteAsync(Encoding.UTF8.GetBytes(more), token).ConfigureAwait(false);
+            }
+            if (response.RawUpdates is not { } updates) return;
+            await using var texts = updates(more, stop.Token).GetAsyncEnumerator(stop.Token);
+            while (true)
+            {
+                var next = texts.MoveNextAsync().AsTask();
+                if (await Task.WhenAny(next, left).ConfigureAwait(false) != next || !await next.ConfigureAwait(false)) return;
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(texts.Current), token).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync().ConfigureAwait(false);
+            try { client.Shutdown(SocketShutdown.Send); }
+            catch (Exception ex) when (ex is SocketException or ObjectDisposedException) { /* the shell is gone already */ }
+        }
     }
 
     /// <summary>

@@ -386,6 +386,234 @@ public partial class PromptLayoutTests
     }
 
     [Test]
+    public async Task The_prompt_rows_are_known_while_it_is_typed_at_and_not_while_a_command_runs()
+    {
+        // Arrange: output, then a prompt of two rows with the cursor on its second
+        var t = Feed(new Terminal(20, 10), "out\r\n" + A + "bar\r\n> ");
+
+        // Act
+        var typing = t.PromptRows;
+        var running = Feed(t, "ls\r\n" + C).PromptRows;
+
+        // Assert
+        await Assert.That(typing).IsEqualTo((1, 2));
+        await Assert.That(running).IsNull();
+    }
+
+    [Test]
+    [Arguments(0, 1, 44f)]    // a prompt on the first rows: the pill goes below it (2 rows of 20, and the gap of 4)
+    [Arguments(5, 6, 8f)]     // a prompt further down: the corner is free
+    [Arguments(0, 9, 8f)]     // no room below the prompt: the corner
+    [Arguments(-1, -1, 8f)]   // no prompt on screen
+    public async Task The_git_pill_stays_clear_of_the_prompt_being_typed_at(int first, int last, float expected)
+    {
+        // Arrange: a pane of ten rows of 20 pixels; the pill is 30 high and usually 8 below the top
+        var pane = new ErikTerm.Ui.RectF(0, 0, 800, 200);
+        (int, int)? prompt = first < 0 ? null : (first, last);
+
+        // Act
+        float top = ErikTerm.App.WindowFeatures.WindowIntegrations.PillTop(pane, 8, 30, 4, prompt, 20);
+
+        // Assert
+        await Assert.That(top).IsEqualTo(expected);
+    }
+
+    // ---- Pointing at the bar and clicking it -------------------------------------------------------------------------
+
+    [Test]
+    public async Task An_action_survives_its_link_and_a_link_with_another_key_is_no_action()
+    {
+        // Arrange
+        var action = PromptAction.Type("git log --oneline HEAD..origin/main", "3 on main & more: types git log");
+
+        // Act
+        string uri = PromptActions.Uri("k3y", action);
+        var back = PromptActions.Parse(uri, "k3y");
+        var forged = PromptActions.Parse(uri, "other");
+        var plain = PromptActions.Parse("https://example.com/?do=type&arg=rm", "k3y");
+        var unknownVerb = PromptActions.Parse(PromptActions.Scheme + "k3y?do=run&arg=x&tip=y", "k3y");
+
+        // Assert
+        await Assert.That(uri).StartsWith("erikterm-prompt:k3y?do=type&arg=git%20log").And.DoesNotContain(" ");
+        await Assert.That(back).IsEqualTo(action);
+        await Assert.That(forged).IsNull();
+        await Assert.That(plain).IsNull();
+        await Assert.That(unknownVerb).IsNull();
+        await Assert.That(PromptActions.Key.Length).IsEqualTo(24);
+    }
+
+    [Test]
+    public async Task The_prompts_parts_are_links_only_with_a_key_for_a_shell_in_erikterm()
+    {
+        // Arrange
+        using var tmp = new PromptTempDir();
+        var settings = new PromptSettings { Names = ["path"] };
+        var withKey = new PromptBuilder(new FixedGit(null), _ => null) { ActionKey = "k3y" };
+        var withoutKey = new PromptBuilder(new FixedGit(null), _ => null);
+
+        // Act
+        string inside = Left(withKey.Prompt(Input(tmp.Path, 80, erikterm: true), settings));
+        string elsewhere = Left(withKey.Prompt(Input(tmp.Path, 80), settings));
+        string off = Left(withKey.Prompt(Input(tmp.Path, 80, erikterm: true), settings with { Actions = false }));
+        string noKey = Left(withoutKey.Prompt(Input(tmp.Path, 80, erikterm: true), settings));
+
+        // Assert: the last folder copies the path; nothing is a link without the key, outside erikterm or when turned off
+        await Assert.That(inside).Contains("\e]8;;erikterm-prompt:k3y?do=copy&arg=").And.Contains("\e]8;;\e\\");
+        await Assert.That(elsewhere).DoesNotContain("\e]8;");
+        await Assert.That(off).DoesNotContain("\e]8;");
+        await Assert.That(noKey).DoesNotContain("\e]8;");
+        await Assert.That(Visible(inside)).IsEqualTo(Visible(noKey));
+    }
+
+    [Test]
+    public async Task A_folder_of_the_path_goes_there_and_the_last_one_copies_the_path()
+    {
+        // Arrange
+        // Act
+        var runs = PromptBuilder.PathRuns("~/src/shop/app", 1, "/home/u/src/shop/app", "/home/u");
+        var cut = PromptBuilder.PathRuns("~/…/shop/app", 1, "/home/u/src/shop/app", "/home/u");
+        PromptAction? Of(List<SegmentRun> list, string text) => list.Single(r => r.Text == text).Action;
+
+        // Assert: each folder goes to itself; with folders left out only the home folder and the ones after the gap are known
+        await Assert.That(string.Concat(runs.Select(r => r.Text))).IsEqualTo("~/src/shop/app");
+        await Assert.That(Of(runs, "~")).IsEqualTo(PromptAction.Cd("/home/u", "cd ~"));
+        await Assert.That(Of(runs, "src")).IsEqualTo(PromptAction.Cd("/home/u/src", "cd ~/src"));
+        await Assert.That(Of(runs, "shop")).IsEqualTo(PromptAction.Cd("/home/u/src/shop", "cd ~/src/shop"));
+        await Assert.That(Of(runs, "app")).IsEqualTo(PromptAction.Copy("/home/u/src/shop/app", "Copy the path"));
+        await Assert.That(Of(cut, "~")).IsEqualTo(PromptAction.Cd("/home/u", "cd ~"));
+        await Assert.That(Of(cut, "shop")).IsEqualTo(PromptAction.Cd("/home/u/src/shop", "cd ~/…/shop"));
+        await Assert.That(cut.Where(r => r.Text.Contains('…')).All(r => r.Action is null)).IsTrue();
+    }
+
+    [Test]
+    public async Task The_git_blocks_parts_type_their_command()
+    {
+        // Arrange
+        using var tmp = new PromptTempDir();
+        tmp.File(Path.Combine(".git", "HEAD"), "ref: refs/heads/main\n");
+        var head = GitHead.Find(tmp.Path)!;
+        var status = new GitStatusInfo { Upstream = "origin/main", Ahead = 2, Behind = 1, Working = new GitCounts { Modified = 3 } };
+        var builder = new PromptBuilder(new FixedGit(null), _ => null);
+
+        // Act
+        var segment = builder.GitSegment(new GitPromptInfo("main", false, status, 0, 0), GitFacts.Read(head), head, new GitSegmentOptions(), nerd: false);
+        string? Typed(string text) => segment.Runs.Single(r => r.Text == text).Action is { Verb: "type" } a ? a.Arg : null;
+
+        // Assert
+        await Assert.That(string.Concat(segment.Runs.Select(r => r.Text))).IsEqualTo("main ↑2 ↓1 ●3");
+        await Assert.That(Typed("main")).IsEqualTo("git switch ");
+        await Assert.That(Typed("↑2")).IsEqualTo("git push");
+        await Assert.That(Typed("↓1")).IsEqualTo("git pull");
+        await Assert.That(Typed("●3")).IsEqualTo("git status");
+    }
+
+    [Test]
+    public async Task Nothing_is_typed_yet_only_at_an_empty_prompt()
+    {
+        // Arrange
+        var empty = Feed(new Terminal(40, 6), A + "bar\r\n> " + B);
+        var typed = Feed(new Terminal(40, 6), A + "bar\r\n> " + B + "git");
+        var running = Feed(new Terminal(40, 6), A + "> " + B + "ls\r\n" + C);
+
+        // Act
+        // Assert
+        await Assert.That(PromptClick.NothingTyped(empty)).IsTrue();
+        await Assert.That(PromptClick.NothingTyped(typed)).IsFalse();
+        await Assert.That(PromptClick.NothingTyped(running)).IsFalse();
+    }
+
+    // ---- The running command's time, and when a command ended --------------------------------------------------------
+
+    [Test]
+    public async Task A_running_command_says_when_it_started_and_which_row_it_was_entered_on()
+    {
+        // Arrange: a prompt on the second row, a command entered there
+        var t = Feed(new Terminal(40, 6), "out\r\n" + A + "> " + B);
+        long before = t.CommandStartedAt;
+
+        // Act
+        long at = Environment.TickCount64;
+        Feed(t, "sleep 5\r\n" + C);
+        long started = t.CommandStartedAt, row = t.RunningCommandRow;
+        Feed(t, D);
+
+        // Assert
+        await Assert.That(before).IsEqualTo(-1);
+        await Assert.That(started).IsGreaterThanOrEqualTo(at);
+        await Assert.That(row).IsEqualTo(t.ScreenTopLine + 1);
+        await Assert.That((t.CommandStartedAt, t.RunningCommandRow)).IsEqualTo((-1L, -1L));
+    }
+
+    [Test]
+    public async Task The_hover_text_of_a_finished_command_says_when_it_ended_and_how_long_it_ran()
+    {
+        // Arrange
+        var t = Feed(new Terminal(40, 6), A + "> " + B + "make\r\n" + C + "built\r\n" + "\e]133;D;2\e\\" + A + "> ");
+        var block = t.CommandAt(t.ScreenTopLine + 1)!.Value;
+
+        // Act
+        string text = ErikTerm.App.WindowFeatures.WindowPrompts.DescribeBlock(t, block);
+        var ended = t.CommandEndedUtc(block.PromptLine);
+
+        // Assert: the command, its output, its exit status, then the time it ended and how long it took
+        await Assert.That(ended).IsNotNull();
+        await Assert.That(text).StartsWith("make · 1 line · exit 2 · " + ended!.Value.ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) + " · took 0.");
+        await Assert.That(t.UsedColumns(t.ScreenTopLine)).IsEqualTo(6);
+    }
+
+    // ---- A click in the command line ---------------------------------------------------------------------------------
+
+    private const string B = "\e]133;B\e\\";
+
+    [Test]
+    [Arguments(6, 1, "\e[D\e[D\e[D\e[D\e[D\e[D")]   // on the "c" of commit: six to the left from the end
+    [Arguments(30, 1, "")]                                   // past the text: the end, where the cursor is
+    [Arguments(0, 1, "\e[D\e[D\e[D\e[D\e[D\e[D\e[D\e[D\e[D\e[D")] // on the marker: the start of the command
+    [Arguments(3, 0, null)]                                  // the row above (the bar): an ordinary click
+    public async Task A_click_in_the_command_being_typed_gives_the_arrow_keys_to_get_there(int col, int row, string? expected)
+    {
+        // Arrange: a bar, then "> " and the command "git commit" with the cursor at its end
+        var t = Feed(new Terminal(40, 6), A + "bar\r\n> " + B + "git commit");
+
+        // Act
+        string? keys = PromptClick.Keys(t, col, row);
+
+        // Assert
+        await Assert.That(keys).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task A_click_follows_a_command_that_wraps_and_counts_a_wide_character_once()
+    {
+        // Arrange: ten columns; "> " and "echo 日本 abcdef" wrap onto a second row, the cursor at the end
+        var t = Feed(new Terminal(10, 6), A + "> " + B + "echo 日本 abcdef");
+
+        // Act: the "e" of echo is 14 characters back (the two wide ones count once each)
+        string? first = PromptClick.Keys(t, 2, 0);
+        Feed(t, "\e[?1h"); // the shell asked for application cursor keys
+        string? application = PromptClick.Keys(t, 2, 0);
+
+        // Assert
+        await Assert.That(first).IsEqualTo(string.Concat(Enumerable.Repeat("\e[D", 14)));
+        await Assert.That(application).IsEqualTo(string.Concat(Enumerable.Repeat("\eOD", 14)));
+    }
+
+    [Test]
+    public async Task A_click_is_left_alone_while_a_command_runs_or_a_program_takes_the_mouse()
+    {
+        // Arrange
+        var running = Feed(new Terminal(40, 6), A + "> " + B + "sleep 5\r\n" + C);
+        var mouse = Feed(new Terminal(40, 6), A + "> " + B + "git\e[?1000h");
+        var noMark = Feed(new Terminal(40, 6), A + "> git");
+
+        // Act
+        // Assert
+        await Assert.That(PromptClick.Keys(running, 3, 0)).IsNull();
+        await Assert.That(PromptClick.Keys(mouse, 3, 0)).IsNull();
+        await Assert.That(PromptClick.Keys(noMark, 3, 0)).IsNull();
+    }
+
+    [Test]
     public async Task Without_prompt_marks_the_gap_is_always_an_empty_line()
     {
         // Arrange

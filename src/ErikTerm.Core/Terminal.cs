@@ -375,6 +375,21 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     /// </summary>
     public long CommandDurationMs(long line) => _altActive ? -1 : _shell.CommandDurationMs(line);
 
+    /// <summary>When the command entered at the prompt on <paramref name="line"/> ended (UTC); null when unknown, as for its duration.</summary>
+    public DateTime? CommandEndedUtc(long line) => _altActive ? null : _shell.CommandEndedUtc(line);
+
+    /// <summary>
+    /// When the running command started, in <see cref="Environment.TickCount64"/> milliseconds; -1 when none runs or it
+    /// took the alternate screen (an editor, a pager).
+    /// </summary>
+    public long CommandStartedAt => _altActive ? -1 : _shell.CommandStartedAt;
+
+    /// <summary>The absolute line the running command was entered on (the row above its output); -1 when none runs.</summary>
+    public long RunningCommandRow => _altActive || _shell.CommandOutputLine < 0 ? -1 : _shell.CommandOutputLine - 1;
+
+    /// <summary>Columns of <paramref name="line"/> up to the last cell that shows something; 0 for a row that is gone.</summary>
+    public int UsedColumns(long line) => GetLine(line) is { } row ? RowContent.ContentWidth(row) : 0;
+
     /// <summary>The command line entered at the prompt on <paramref name="line"/> (sent by the shell, else typed after it), or "".</summary>
     public string PromptCommandText(long line) => _altActive ? "" : _shell.PromptCommandText(line);
 
@@ -420,6 +435,20 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         _lines[_y].Marks |= SemanticMarks.Prompt;
         _lines[_y].Touch();
         _shell.PromptLine = ScreenTopLine + _y;
+    }
+
+    /// <summary>
+    /// The screen rows of the prompt being typed at, from its first row to the cursor's; null when there is none on the
+    /// screen (a command runs, the alternate screen, no prompt marks, or the prompt began above the screen).
+    /// </summary>
+    public (int First, int Last)? PromptRows
+    {
+        get
+        {
+            if (_altActive || _shell.CommandRunning || !_shell.HasPromptMarks) return null;
+            long first = _shell.PromptLine - ScreenTopLine;
+            return first >= 0 && first <= _y ? ((int)first, _y) : null;
+        }
     }
 
     /// <summary>OSC 133 ; A|B|C|D [; params]; ignored on the alternate screen.</summary>

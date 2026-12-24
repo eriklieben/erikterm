@@ -19,6 +19,9 @@ internal readonly record struct SegmentRun(string Text, int Color = SegmentRun.S
     /// (the repository's folder and the last folder of the path).
     /// </summary>
     public bool Strong { get; init; }
+
+    /// <summary>What pointing at the run says and a click on it does, inside erikterm (<see cref="PromptActions"/>).</summary>
+    public PromptAction? Action { get; init; }
 }
 
 /// <summary>
@@ -148,7 +151,8 @@ internal static class PromptRender
             if (row.Count > 1)
             {
                 row.RemoveAt(row.Count - 1);
-                rows.Add(row = [s]);
+                row = [s];
+                rows.Add(row);
             }
             int over = Measure(row, look) - width;
             if (over > 0) Shorten(s, over);
@@ -159,8 +163,7 @@ internal static class PromptRender
     /// <summary>Takes at least <paramref name="over"/> columns off a block that is too wide by itself.</summary>
     private static void Shorten(Segment s, int over)
     {
-        int text = 0;
-        foreach (var run in s.Runs) if (run.Bar is null) text += Columns(run.Text);
+        int text = s.Runs.Where(r => r.Bar is null).Sum(r => Columns(r.Text));
         int room = Math.Max(4, text - over);
         if (s.Narrow is { } narrow)
         {
@@ -385,7 +388,8 @@ internal static class PromptRender
                 case RunMode.Text when run.Strong && !own: line.Style(AnsiLine.Default, bg, bold: true); break;
                 default: line.Style(color, bg, bold: run.Strong); break;
             }
-            line.Text(run.Text);
+            if (run.Action is { } action && line.ActionKey is { } key) line.Link(PromptActions.Uri(key, action)).Text(run.Text).Link(null);
+            else line.Text(run.Text);
         }
     }
 

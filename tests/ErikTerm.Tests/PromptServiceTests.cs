@@ -234,6 +234,93 @@ public class PromptServiceTests
     }
 
     [Test]
+    public async Task A_prompt_on_screen_is_sent_again_when_its_repository_changes()
+    {
+        // Arrange: git's answer can change under the prompt
+        using var tmp = new PromptTempDir();
+        string repo = Repo(tmp);
+        int untracked = 0;
+        var git = new CachedGitSource(waitMs: 500, run: (h, _) => Changed(h, Volatile.Read(ref untracked)));
+        var settings = Plain("git");
+        var service = new PromptService(() => settings, git) { FollowTickMs = 20, FollowSlowestMs = 40 };
+        using var stop = new CancellationTokenSource(10_000);
+
+        // Act: the prompt as first shown, then a file appears while it is on screen
+        var response = service.Prompt(Raw(repo));
+        string? redrawn = await response.RawFollowUp!;
+        await using var updates = response.RawUpdates!(redrawn, stop.Token).GetAsyncEnumerator();
+        Volatile.Write(ref untracked, 5);
+        bool came = await updates.MoveNextAsync();
+        string update = updates.Current;
+        await stop.CancelAsync(); // the shell moved on
+        bool more = await updates.MoveNextAsync();
+
+        // Assert
+        await Assert.That(response.RawOutput).DoesNotContain("?5");
+        await Assert.That(came).IsTrue();
+        await Assert.That(update).EndsWith(Rs).And.Contains("?5");
+        await Assert.That(more).IsFalse();
+    }
+
+    [Test]
+    public async Task There_is_nothing_to_follow_outside_a_repository_or_with_live_off()
+    {
+        // Arrange
+        using var tmp = new PromptTempDir();
+        string repo = Repo(tmp);
+        var git = new CachedGitSource(waitMs: 500, run: (h, _) => Changed(h, 0));
+        var on = Plain("git");
+        var off = new Settings { Prompt = on.Prompt with { Live = false } };
+
+        // Act
+        var outside = new PromptService(() => on, git).Prompt(Raw(tmp.Path));
+        var turnedOff = new PromptService(() => off, git).Prompt(Raw(repo));
+        var inside = new PromptService(() => on, git).Prompt(Raw(repo));
+
+        // Assert
+        await Assert.That(outside.RawUpdates is null).IsTrue();
+        await Assert.That(turnedOff.RawUpdates is null).IsTrue();
+        await Assert.That(inside.RawUpdates is null).IsFalse();
+    }
+
+    [Test]
+    [ExcludeOn(TUnit.Core.Enums.OS.Windows)]
+    public async Task Updates_are_sent_as_they_come_until_the_shell_hangs_up()
+    {
+        // Arrange: a redraw, then two updates, then nothing more until the client leaves
+        using var tmp = new PromptTempDir();
+        string socket = Path.Combine(tmp.Path, "s", "q.sock");
+        var handedOver = new TaskCompletionSource<string?>();
+        var stopped = new TaskCompletionSource();
+        async IAsyncEnumerable<string> Updates(string? redrawn, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken stop)
+        {
+            handedOver.TrySetResult(redrawn);
+            yield return "one" + Rs;
+            yield return "two" + Rs;
+            try { await Task.Delay(Timeout.Infinite, stop); }
+            catch (OperationCanceledException) { stopped.TrySetResult(); }
+        }
+        using var server = new IpcServer(socket, _ => Task.FromResult(IpcResponse.Success()),
+            _ => new IpcResponse { Ok = true, RawOutput = "first" + Rs, RawFollowUp = Task.FromResult<string?>("again" + Rs), RawUpdates = Updates });
+        server.Start();
+        using var client = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        await client.ConnectAsync(new UnixDomainSocketEndPoint(socket));
+        await client.SendAsync(Encoding.UTF8.GetBytes("{\"command\":\"prompt\"}\n"));
+        var buffer = new byte[64];
+        var got = new StringBuilder();
+
+        // Act: read the four texts, then move on
+        using var timeout = new CancellationTokenSource(10_000);
+        while (got.ToString().Split(Rs).Length < 5) got.Append(Encoding.UTF8.GetString(buffer, 0, await client.ReceiveAsync(buffer, timeout.Token)));
+        client.Shutdown(SocketShutdown.Send);
+        await stopped.Task.WaitAsync(timeout.Token);
+
+        // Assert: in order, the updates were handed the redraw's text, and the stream was stopped when the client left
+        await Assert.That(got.ToString()).IsEqualTo("first" + Rs + "again" + Rs + "one" + Rs + "two" + Rs);
+        await Assert.That(await handedOver.Task).IsEqualTo("again" + Rs);
+    }
+
+    [Test]
     [ExcludeOn(TUnit.Core.Enums.OS.Windows)]
     public async Task A_redraw_is_dropped_when_the_shell_hangs_up_first()
     {

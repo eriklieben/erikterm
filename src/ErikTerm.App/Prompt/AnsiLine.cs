@@ -117,6 +117,19 @@ internal sealed class AnsiLine(PromptShell shell, StringBuilder? sb = null)
         return this;
     }
 
+    /// <summary>
+    /// The key the prompt's actions are signed with (<see cref="PromptActions"/>), or null: runs with an action are then
+    /// plain text. Set only for a prompt this erikterm draws for one of its own panes.
+    /// </summary>
+    public string? ActionKey { get; set; }
+
+    /// <summary>Starts a hyperlink (OSC 8) to <paramref name="uri"/>, or ends the one going with null. No columns.</summary>
+    public AnsiLine Link(string? uri)
+    {
+        Escape("\e]8;;" + (uri ?? "") + "\e\\");
+        return this;
+    }
+
     /// <summary>An escape sequence that takes no columns (a title, say), wrapped for the shell.</summary>
     public AnsiLine Raw(string sequence)
     {

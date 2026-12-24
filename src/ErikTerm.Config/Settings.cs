@@ -421,6 +421,18 @@ public sealed record Settings
     /// </summary>
     public bool StickyCommandHeader { get; init; } = true;
 
+    /// <summary>
+    /// A click in the command being typed at a prompt puts the shell's cursor there (the terminal sends the arrow keys
+    /// the distance takes). Needs shell integration.
+    /// </summary>
+    public bool ClickMovesCursor { get; init; } = true;
+
+    /// <summary>
+    /// A command that has run for two seconds shows how long it has been running, at the end of the row it was entered
+    /// on. Needs shell integration.
+    /// </summary>
+    public bool CommandTimer { get; init; } = true;
+
     /// <summary>Named pieces of text for the palette ("Snippet: name") and SendSnippet(name).</summary>
     public IReadOnlyList<Snippet> Snippets { get; init; } = [];
 

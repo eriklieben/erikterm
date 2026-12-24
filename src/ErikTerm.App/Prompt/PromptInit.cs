@@ -584,6 +584,13 @@ internal static class PromptInit
                 if (-not $again) { [Console]::Write("`n") }
                 $left = $left.Substring(1)
             }
+            # erikterm's own empty line (only after a command that printed something) goes out before the prompt too:
+            # PSReadLine would count it into the width of a one-line prompt.
+            $gap = "$([char]27)]7502;gap$([char]27)\"
+            if ($left.Contains($gap)) {
+                if (-not $again) { [Console]::Write($gap) }
+                $left = $left.Replace($gap, '')
+            }
             # PSReadLine redraws a prompt of more than one line only when told how many more it has.
             $extra = $left.Split("`n").Length - 1
             if ($global:__ErikTermPromptReadLine -and $extra -ne $global:__ErikTermPromptExtra) {

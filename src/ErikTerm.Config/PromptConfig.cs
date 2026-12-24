@@ -127,6 +127,16 @@ public sealed record PromptSettings
     public bool BlankLineAfterOutput { get; init; } = true;
     /// <summary>What coloured blocks are filled with.</summary>
     public BlockFill Fill { get; init; } = BlockFill.Soft;
+    /// <summary>
+    /// The prompt on screen follows its repository: it is drawn again when a commit, another pane or an agent changes
+    /// what it shows (zsh, PowerShell 7).
+    /// </summary>
+    public bool Live { get; init; } = true;
+    /// <summary>
+    /// Inside erikterm, the prompt's parts say what they are when pointed at and act on a click: a folder of the path
+    /// goes there, the branch types <c>git switch</c>, ⟳ types the restore or install.
+    /// </summary>
+    public bool Actions { get; init; } = true;
     /// <summary>A connector before the two lines (╭─ and ╰─), tying the segments to the input line.</summary>
     public bool Frame { get; init; }
     /// <summary>Repeated between the left and the right side of the first line ("" for spaces), e.g. "·" or "─".</summary>
@@ -184,7 +194,7 @@ public static class PromptConfig
 
     private static readonly string[] StatuslineFields = ["preset", "segments", "segment", "glyphs", "caps"];
     private static readonly string[] PromptFields = [.. StatuslineFields, "duration_min", "newline", "blank_line",
-        "transient", "marker", "marker_color", "marker_error_color", "lead", "lead_color", "title", "fill", "frame", "filler"];
+        "transient", "marker", "marker_color", "marker_error_color", "lead", "lead_color", "title", "fill", "frame", "filler", "live", "actions"];
     private static readonly string[] CommonOptions = ["style", "color", "align"];
     private static readonly string[] PathOptions = ["path_style", "max_folder_length", "icon", "icon_color", SegmentNames.Context];
     private static readonly string[] DotnetOptions = ["show_restore", "show_target"];
@@ -219,6 +229,8 @@ public static class PromptConfig
                 "blank_line" => BlankLine(v, where, s, warn),
                 "fill" => Set(Enum<BlockFill>(v, where, "\"soft\" or \"solid\"", warn), s, x => s with { Fill = x }),
                 "frame" => Set(Flag(v, where, warn), s, x => s with { Frame = x }),
+                "live" => Set(Flag(v, where, warn), s, x => s with { Live = x }),
+                "actions" => Set(Flag(v, where, warn), s, x => s with { Actions = x }),
                 "filler" => SetText(Text(v, where, 1, warn), s, x => s with { Filler = x }),
                 "transient" => Set(Flag(v, where, warn), s, x => s with { Transient = x }),
                 "marker" => SetText(Text(v, where, 8, warn), s, x => s with { Marker = x }),

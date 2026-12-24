@@ -89,6 +89,12 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
 
     private readonly IGitSource _git = git;
 
+    /// <summary>
+    /// The key this erikterm's windows honour, or null: with it (and a shell whose terminal is erikterm) the prompt's
+    /// parts carry what they say and do when pointed at and clicked (<see cref="PromptActions"/>).
+    /// </summary>
+    public string? ActionKey { get; init; }
+
     // ---- The prompt ----------------------------------------------------------------------------------------------
 
     /// <summary>
@@ -104,7 +110,8 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
         var left = all.Where(x => x.Align == SegmentAlign.Left).ToList();
         var right = all.Where(x => x.Align == SegmentAlign.Right).ToList();
         var look = new PromptLook(s.Preset, s.Caps, s.NerdGlyphs, Soft: s.Fill == BlockFill.Soft && input.Facts.Erikterm);
-        var line = new AnsiLine(input.Shell);
+        string? key = s.Actions && input.Facts.Erikterm ? ActionKey : null;
+        var line = new AnsiLine(input.Shell) { ActionKey = key };
         bool gap = s.BlankLine && !input.First;
         if (gap && !(s.BlankLineAfterOutput && input.Facts.Erikterm)) line.NewLine();
         if (s.Title.Length > 0 && input.Cwd.Length > 0) line.Raw("\e]2;" + Title(s.Title, input.Cwd) + "\e\\");
@@ -146,15 +153,22 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
         var rows = PromptRender.Rows(left, look, width);
         for (int i = 0; i < rows.Count; i++)
         {
-            if (s.Frame) line.Style(PromptRender.Gray).Text(i == 0 ? FrameTop : FrameRow).Reset();
-            if (i == 0 && s.Lead.Length > 0) line.Style(s.LeadColor).Text(s.Lead).Reset().Text(" ");
-            else if (s.Lead.Length > 0) line.Spaces(PromptRender.Columns(s.Lead) + 1);
+            RowStart(line, s, first: i == 0);
             PromptRender.Segments(line, rows[i], look);
             if (i == 0) PlaceRight(line, right, input.Width, s.Filler);
             line.NewLine();
         }
         if (s.Frame) line.Style(PromptRender.Gray).Text(FrameBottom).Reset();
         return "";
+    }
+
+    /// <summary>What a row of segments begins with: the frame's connector, and the lead on the first row (its width in spaces after it).</summary>
+    private static void RowStart(AnsiLine line, PromptSettings s, bool first)
+    {
+        if (s.Frame) line.Style(PromptRender.Gray).Text(first ? FrameTop : FrameRow).Reset();
+        if (s.Lead.Length == 0) return;
+        if (first) line.Style(s.LeadColor).Text(s.Lead).Reset().Text(" ");
+        else line.Spaces(PromptRender.Columns(s.Lead) + 1);
     }
 
     /// <summary>
@@ -166,7 +180,7 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
         if (right.Count == 0) return;
         if (width <= 0)
         {
-            var all = new AnsiLine(line.Shell);
+            var all = new AnsiLine(line.Shell) { ActionKey = line.ActionKey };
             PromptRender.Joined(all, right, PromptRender.Dot);
             if (line.Width > 0) line.Reset().Text("  ");
             line.Append(all.Reset());
@@ -175,7 +189,7 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
         int room = width - 1 - line.Width - 2;
         var shown = FitRight(right, room);
         if (shown.Count == 0) return;
-        var r = new AnsiLine(line.Shell);
+        var r = new AnsiLine(line.Shell) { ActionKey = line.ActionKey };
         PromptRender.Joined(r, shown, PromptRender.Dot);
         r.Reset();
         int pad = width - 1 - line.Width - r.Width;
@@ -228,7 +242,7 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
     {
         if (s.Lead.Length > 0) line.Style(s.LeadColor).Text(s.Lead).Reset().Text(" ");
         PromptRender.Segments(line, left, look);
-        var r = new AnsiLine(input.Shell);
+        var r = new AnsiLine(input.Shell) { ActionKey = line.ActionKey };
         PromptRender.Joined(r, right, PromptRender.Dot);
         r.Reset();
         string separate = "";
@@ -255,9 +269,11 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
 
     private Segment? PromptSegment(string name, SegmentSpec spec, PromptInput input, Folder folder, PromptSettings s) => name switch
     {
-        "exit" when input.Exit != 0 => Kept(90, Segment.Of(name, PromptRender.Red, true, Word(s.NerdGlyphs, "✘ ", "exit ") + input.Exit.ToString(CultureInfo.InvariantCulture))),
+        "exit" when input.Exit != 0 => Acting(PromptAction.Say($"The last command ended with exit status {input.Exit}"),
+            Kept(90, Segment.Of(name, PromptRender.Red, true, Word(s.NerdGlyphs, "✘ ", "exit ") + input.Exit.ToString(CultureInfo.InvariantCulture)))),
         "duration" when input.DurationMs is { } ms && ms >= s.DurationMinMs && ms >= 0 =>
-            Kept(80, Segment.Of(name, PromptRender.White, true, Word(s.NerdGlyphs, "\uF43A ", "took "), Duration(ms))),
+            Acting(PromptAction.Say($"The last command took {Duration(ms)} and ended at {input.Now:HH:mm:ss}"),
+                Kept(80, Segment.Of(name, PromptRender.White, true, Word(s.NerdGlyphs, "\uF43A ", "took "), Duration(ms)))),
         "exit" or "duration" => null,
         "time" => Kept(10, Segment.Of(name, PromptRender.Gray, true, input.Now.ToString("HH:mm", CultureInfo.InvariantCulture))),
         "elevated" => Elevated(input.Facts, s.NerdGlyphs),
@@ -270,6 +286,14 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
     private static Segment Kept(int keep, Segment segment)
     {
         segment.Keep = keep;
+        return segment;
+    }
+
+    /// <summary><paramref name="segment"/> with <paramref name="action"/> on every run that has none of its own.</summary>
+    private static Segment Acting(PromptAction action, Segment segment)
+    {
+        for (int i = 0; i < segment.Runs.Count; i++)
+            if (segment.Runs[i].Action is null) segment.Runs[i] = segment.Runs[i] with { Action = action };
         return segment;
     }
 
@@ -297,8 +321,13 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
             "diff" => Diff(f.Git),
             "dotnet" => Dotnet(f, spec, nerd),
             "node" => Node(f, spec, nerd),
-            "az" => AzureProfile.Subscription(env) is { } sub ? Kept(20, Segment.Of(name, PromptRender.Blue, false, Word(nerd, "\U000F0805 ", "az "), Clip(sub, 20))) : null,
-            "angular" => AngularVersion.Resolve(f.Cwd, f.Head?.Root) is { } ng ? Kept(30, Segment.Of(name, PromptRender.Red, false, Word(nerd, "\uE753 ", "ng "), ng)) : null,
+            "az" => AzureProfile.Subscription(env) is { } sub
+                ? Acting(PromptAction.Type("az account set --subscription ", $"Azure subscription {sub}: types az account set"),
+                    Kept(20, Segment.Of(name, PromptRender.Blue, false, Word(nerd, "\U000F0805 ", "az "), Clip(sub, 20))))
+                : null,
+            "angular" => AngularVersion.Resolve(f.Cwd, f.Head?.Root) is { } ng
+                ? Acting(PromptAction.Say($"Angular {ng}, from node_modules"), Kept(30, Segment.Of(name, PromptRender.Red, false, Word(nerd, "\uE753 ", "ng "), ng)))
+                : null,
             "agents" => Agents(f, nerd),
             "aspire" => Aspire(f, nerd),
             _ => null,
@@ -320,11 +349,15 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
         var icons = segment.Runs.ToList();
         int below = DepthBelow(f.Head?.Root, f.Cwd);
         string shown = PathText(spec, f.Cwd, width);
-        segment.Runs.AddRange(PathRuns(shown, below));
+        string? home = Home();
+        segment.Runs.AddRange(PathRuns(shown, below, f.Cwd, home));
         // Wider than the terminal by itself: folders after the first are left out, the last one stays.
-        segment.Narrow = room => [.. icons, .. PathRuns(PromptPaths.Shorten(shown, Math.Max(4, room - icons.Sum(x => PromptRender.Columns(x.Text)))), below)];
+        segment.Narrow = room =>
+            [.. icons, .. PathRuns(PromptPaths.Shorten(shown, Math.Max(4, room - icons.Sum(x => PromptRender.Columns(x.Text)))), below, f.Cwd, home)];
         return segment;
     }
+
+    private static readonly char[] Separators = ['/', '\\'];
 
     /// <summary>How many folders <paramref name="cwd"/> is below <paramref name="root"/> (0: it is the root); -1 when it isn't under it.</summary>
     internal static int DepthBelow(string? root, string cwd)
@@ -334,37 +367,67 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
         if (PromptPaths.SamePath(r, c)) return 0;
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         if (c.Length <= r.Length || !c.StartsWith(r, comparison) || c[r.Length] is not ('/' or '\\')) return -1;
-        return c[(r.Length + 1)..].Split('/', '\\').Length;
+        return c[(r.Length + 1)..].Split(Separators).Length;
     }
 
     /// <summary>
     /// The path as runs: the last folder and the repository's folder (<paramref name="below"/> folders up from the last;
-    /// -1 outside a repository) stand out, the folders around them stay dim. A folder left out ("…", "..") never stands out.
+    /// -1 outside a repository) stand out, the folders around them stay dim. A folder left out ("…", "..") never stands
+    /// out. With <paramref name="cwd"/> (the folder the path shows) every folder is a run of its own that goes there
+    /// on a click, and the last one copies the path; the home folder is <paramref name="home"/>.
     /// </summary>
-    internal static List<SegmentRun> PathRuns(string shown, int below)
+    internal static List<SegmentRun> PathRuns(string shown, int below, string? cwd = null, string? home = null)
     {
         char sep = shown.Contains('\\') && !shown.Contains('/') ? '\\' : '/';
         var parts = shown.Split(sep);
-        int last = parts.Length - 1;
-        while (last > 0 && parts[last].Length == 0) last--; // "/" and a trailing separator
-        int root = below >= 0 ? last - below : -1;
+        int last = Math.Max(0, Array.FindLastIndex(parts, part => part.Length > 0)); // "/" and a trailing separator end in an empty part
+        var where = new PathPlace(last, below >= 0 ? last - below : -1, sep, cwd, home);
         var runs = new List<SegmentRun>(4);
         var dim = new System.Text.StringBuilder(shown.Length);
         for (int i = 0; i < parts.Length; i++)
         {
             if (i > 0) dim.Append(sep);
-            bool strong = (i == last || i == root) && parts[i] is not ("" or "…" or "..");
-            if (!strong)
-            {
-                dim.Append(parts[i]);
-                continue;
-            }
-            if (dim.Length > 0) runs.Add(new SegmentRun(dim.ToString()));
-            dim.Clear();
-            runs.Add(new SegmentRun(parts[i]) { Strong = true });
+            var folder = FolderRun(parts, i, where);
+            if (folder is { Strong: false, Action: null }) dim.Append(parts[i]); // nothing of its own: part of the dim text around it
+            else FlushDim(runs, dim).Add(folder);
         }
-        if (dim.Length > 0) runs.Add(new SegmentRun(dim.ToString()));
+        return FlushDim(runs, dim);
+    }
+
+    /// <summary>Where the shown path's folders are: the last one's index, the repository's (-1: none), the separator, and the real folder and home.</summary>
+    private readonly record struct PathPlace(int Last, int Root, char Separator, string? Cwd, string? Home);
+
+    /// <summary>Folder <paramref name="i"/> as a run: strong when it is the last or the repository's, with what a click on it does.</summary>
+    private static SegmentRun FolderRun(string[] parts, int i, PathPlace at) => new(parts[i])
+    {
+        Strong = (i == at.Last || i == at.Root) && parts[i] is not ("" or "…" or ".."),
+        Action = at.Cwd is null ? null : FolderAction(parts, i, at.Last, at.Separator, at.Cwd, at.Home),
+    };
+
+    /// <summary>The dim text gathered so far as a run of its own, if there is any.</summary>
+    private static List<SegmentRun> FlushDim(List<SegmentRun> runs, System.Text.StringBuilder dim)
+    {
+        if (dim.Length == 0) return runs;
+        runs.Add(new SegmentRun(dim.ToString()));
+        dim.Clear();
         return runs;
+    }
+
+    /// <summary>
+    /// What folder <paramref name="i"/> of the shown path does: the last copies the path, one before it goes there (as many
+    /// folders up from <paramref name="cwd"/> as there are after it). Nothing for a folder that was left out, nor for one
+    /// before folders that were left out, since how many is unknown; except the home folder, which is known.
+    /// </summary>
+    private static PromptAction? FolderAction(string[] parts, int i, int last, char sep, string cwd, string? home)
+    {
+        if (i > last || parts[i] is "" or "…" or "..") return null;
+        if (i == last) return PromptAction.Copy(cwd, "Copy the path");
+        string shown = string.Join(sep, parts[..(i + 1)]);
+        if (Array.IndexOf(parts, "…", i + 1) > i)
+            return i == 0 && parts[0] == "~" && home is { Length: > 0 } ? PromptAction.Cd(home, "cd ~") : null;
+        string? folder = cwd.TrimEnd('/', '\\');
+        for (int up = last - i; up > 0 && folder is not null; up--) folder = Path.GetDirectoryName(folder);
+        return string.IsNullOrEmpty(folder) ? null : PromptAction.Cd(folder, "cd " + shown);
     }
 
     /// <summary>The folder, home as ~, in the segment's path style.</summary>
@@ -433,18 +496,22 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
             if (spec.ShowTarget && DotnetProject.Target(project, root, SdkMajor(sdk.Version)) is { } target) text += " → " + target;
             restore = spec.ShowRestore && DotnetProject.NeedsRestore(project, root);
         }
-        return Versioned("dotnet", PromptRender.Magenta, false, lead, text, restore, nerd);
+        var segment = Versioned("dotnet", PromptRender.Magenta, false, lead, text, restore ? "dotnet restore" : null, nerd);
+        return Acting(PromptAction.Say($".NET SDK {sdk.Version}, the one dotnet uses in this folder"), segment);
     }
 
     /// <summary>
-    /// A version segment, with ⟳ when its packages need a restore or an install. Then its short form is the icon and ⟳:
-    /// what there is to do stays on a crowded right side when the version itself has to go.
+    /// A version segment, with ⟳ when its packages need a restore or an install (<paramref name="refresh"/>: the command
+    /// that does it, which a click on the ⟳ types). Then its short form is the icon and ⟳: what there is to do stays on
+    /// a crowded right side when the version itself has to go.
     /// </summary>
-    private static Segment Versioned(string name, int color, bool surface, string lead, string text, bool refresh, bool nerd)
+    private static Segment Versioned(string name, int color, bool surface, string lead, string text, string? refresh, bool nerd)
     {
-        string mark = nerd ? RefreshNerd : RefreshPlain;
-        var segment = Kept(40, Segment.Of(name, color, surface, lead, refresh ? text + mark : text));
-        if (refresh) segment.Short = [new SegmentRun(lead.TrimEnd()) { Lead = true }, new SegmentRun(mark)];
+        var segment = Kept(40, Segment.Of(name, color, surface, lead, text));
+        if (refresh is null) return segment;
+        var mark = new SegmentRun(nerd ? RefreshNerd : RefreshPlain) { Action = PromptAction.Type(refresh, $"The packages are out of date: types {refresh}") };
+        segment.Runs.Add(mark);
+        segment.Short = [new SegmentRun(lead.TrimEnd()) { Lead = true }, mark];
         return segment;
     }
 
@@ -462,8 +529,9 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
         if ((f.Markers & ProjectMarkers.Kinds.Node) == 0 || NodeVersion.Resolve(f.Cwd, f.PathVar, env) is not { } node) return null;
         string lead = nerd ? "\U000F0399 " : "node ";
         string text = node.Wanted ? Clip(node.Version, 16) + " wanted" : node.Version;
-        bool install = spec.ShowInstall && NodeInstall.Needed(f.Cwd, f.Head?.Root);
-        return node.Wanted ? Versioned("node", PromptRender.Gray, true, lead, text, install, nerd) : Versioned("node", PromptRender.Green, false, lead, text, install, nerd);
+        string? install = spec.ShowInstall && NodeInstall.Needed(f.Cwd, f.Head?.Root) ? NodeInstall.Command(f.Cwd, f.Head?.Root) : null;
+        var segment = node.Wanted ? Versioned("node", PromptRender.Gray, true, lead, text, install, nerd) : Versioned("node", PromptRender.Green, false, lead, text, install, nerd);
+        return Acting(PromptAction.Say(node.Wanted ? $"Node.js {node.Version} is asked for here; there is no node on PATH" : $"Node.js {node.Version}, the node on PATH here"), segment);
     }
 
     /// <summary>"󱚩 2 · 3h ago": coding agent sessions started in the repository's root (outside one: the folder).</summary>
