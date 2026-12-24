@@ -53,9 +53,10 @@ public class CommandNotifyTests
     [Test]
     public async Task FinishedCommandKeepsTheCommandLineTheShellSent()
     {
-        // Arrange
+        // Arrange: the pane's own shell, which sends its key with the mark.
         var (t, _) = New();
-        Feed(t, "\e]133;A\e\\$ \e]133;B\e\\make\r\n\e]133;C;cmdline_url=make%20all\e\\");
+        t.TrustShellKey("k1");
+        Feed(t, "\e]133;A\e\\$ \e]133;B\e\\make\r\n\e]133;C;key=k1;cmdline_url=make%20all\e\\");
 
         // Act
         Feed(t, "\e]133;D;0\e\\");

@@ -155,6 +155,8 @@ internal interface IWindowHost : IWindowSurface, IWindowPanes<Pane>, ITabSync, I
     /// <summary>The environment for a program started again in <paramref name="pane"/>: its own ids, its profile's variables.</summary>
     Dictionary<string, string> PaneEnvironment(Pane pane, string? cwd);
     string[] WithShellIntegration(string[] argv, Dictionary<string, string> env);
+    /// <summary>Puts a new key for a pane's shell in its environment and returns it (Pane.TrustMarkKey).</summary>
+    string AddMarkKey(Dictionary<string, string> env);
     void Wake();
 
     // Tabs becoming the live state

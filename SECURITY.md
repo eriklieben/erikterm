@@ -36,6 +36,11 @@ erikterm runs the programs you start, as your user. The text it shows comes from
 - **Pasting.** Escape sequences and control characters other than Tab and Enter are removed from every paste, drag
   and drop, quick select and `erikterm cli send-text`, so pasted text can't press keys.
   [Pasting](docs/guide/shell-integration.md#pasting).
+- **Command lines and directories (OSC 133, OSC 7).** Shell integration reports which command ran and where the
+  shell is, and anything printed can send the same sequences. erikterm keeps a command line (Recent Commands, a saved
+  layout) only when the report carries the key it gave the pane's own shell, and uses a reported directory only with
+  that key or when it is where the pane really is. *Run again* never runs a line that wasn't shown in full.
+  [Your shell's key](docs/guide/shell-integration.md#your-shells-key).
 - **Kitty images from files.** Images sent as a file path, temp file or shared memory are off by default, or anything
   printed could make erikterm read your local files. When on, only regular, non-empty files are read.
   [Supported protocols](docs/guide/images.md#supported-protocols).

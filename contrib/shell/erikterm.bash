@@ -16,6 +16,11 @@
 # /bin/bash is 3.2) has no PS0: there the C mark comes from bash-preexec's preexec_functions when it is loaded, else
 # from a DEBUG trap — only when no other DEBUG trap is set — that sends it once, for the first command after a prompt.
 #
+# The key: erikterm starts the pane's shell with a random key in $ERIKTERM_MARK_KEY. It is sent back with the C mark
+# and the directory, so erikterm knows they come from this shell and not from something a program printed (a file,
+# a remote host). The key is kept in a shell variable and taken out of the environment: the programs started here,
+# a nested shell or ssh included, don't get it. Without a key the marks are sent without one.
+#
 # $? and PIPESTATUS: after our first hook, a pipeline of the same length re-creates both, so hooks after it
 # (a prompt that shows the last status or pipestatus) see the command's values.
 
@@ -24,6 +29,10 @@
 [[ -n $__erikterm_integration ]] && return 0
 __erikterm_integration=1
 __erikterm_hist=-1
+if [[ -n ${ERIKTERM_MARK_KEY+X} ]]; then
+  __erikterm_key=$ERIKTERM_MARK_KEY
+  unset ERIKTERM_MARK_KEY
+fi
 __erikterm_ps=(0)
 
 # Percent-encodes $1 (bytewise, UTF-8) into REPLY.
@@ -43,7 +52,7 @@ __erikterm_urlencode() {
 __erikterm_osc7() {
   local REPLY
   __erikterm_urlencode "$PWD"
-  printf '\e]7;file://%s%s\e\\' "${HOSTNAME}" "${REPLY}"
+  printf '\e]7;file://%s%s%s\e\\' "${HOSTNAME}" "${REPLY}" "${__erikterm_key:+;key=$__erikterm_key}"
 }
 
 # The marks as they appear in PS1 (\[ \] so bash doesn't count them in the prompt's width).
@@ -98,17 +107,19 @@ __erikterm_prompt_last() {
   return $ret
 }
 
-# Expanded in PS0 (in a subshell, after the command line went into history): output starts here.
+# Expanded in PS0 (in a subshell, after the command line went into history): output starts here. The mark carries
+# the key; a prompt theme that marks the command itself does so without it, so with a key this mark is sent as well,
+# and erikterm takes the two for one.
 __erikterm_ps0() {
-  __erikterm_prompt_marks_by_framework && return 0
-  local h REPLY
+  [[ -z ${__erikterm_key-} ]] && __erikterm_prompt_marks_by_framework && return 0
+  local h REPLY k=${__erikterm_key:+;key=$__erikterm_key}
   h=$(HISTTIMEFORMAT='' builtin history 1)
   if [[ $h =~ ^[[:space:]]*([0-9]+)\*?[[:space:]]+ ]] && (( BASH_REMATCH[1] != __erikterm_hist )); then
     h=${h#"${BASH_REMATCH[0]}"}
     __erikterm_urlencode "${h:0:2048}"
-    printf '\e]133;C;cmdline_url=%s\e\\' "$REPLY"
+    printf '\e]133;C%s;cmdline_url=%s\e\\' "$k" "$REPLY"
   else
-    printf '\e]133;C\e\\'
+    printf '\e]133;C%s\e\\' "$k"
   fi
 }
 

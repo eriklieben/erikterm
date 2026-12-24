@@ -19,6 +19,16 @@ internal static class ShellIntegration
     internal const string OrigXdgDataDirsVariable = "ERIKTERM_ORIG_XDG_DATA_DIRS";
     internal const string UnexportHistfileVariable = "ERIKTERM_BASH_UNEXPORT_HISTFILE";
 
+    /// <summary>
+    /// The variable a pane's own shell finds its key in (Core's ShellKey): the integration scripts send it back with the
+    /// command line and the directory they report, keep it in a shell variable and take it out of the environment, so
+    /// the programs the shell starts, a nested shell or an ssh session included, don't get it.
+    /// </summary>
+    internal const string MarkKeyVariable = "ERIKTERM_MARK_KEY";
+
+    /// <summary>A new key for one pane's shell: 128 random bits as hex, safe in any shell's variable and in an escape sequence.</summary>
+    internal static string NewMarkKey() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+
     internal enum ShellKind { None, Zsh, Bash, Fish, PowerShell }
 
     /// <summary>The embedded files: resource name and path under the integration directory.</summary>

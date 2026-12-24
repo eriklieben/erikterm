@@ -27,8 +27,9 @@ internal sealed partial class RecentJsonContext : JsonSerializerContext;
 /// deduplicated, most recent first, capped, and kept across restarts in <c>$XDG_STATE_HOME/erikterm/history.json</c>
 /// (Windows <c>%LOCALAPPDATA%\erikterm</c>; mode 0600, written atomically, merged with what other erikterm processes
 /// wrote). Commands the shell itself keeps out of its history — typed with a leading space (HISTCONTROL=ignorespace) —
-/// are never recorded, nor are multi-line or overlong ones or any with control characters. remember_commands = false
-/// turns all of it off. Main thread only.
+/// are never recorded, nor are multi-line or overlong ones or any with control characters or with characters that
+/// change how a line reads without showing (Core's CommandLineText.IsHidden). remember_commands = false turns all of
+/// it off. Main thread only.
 /// </summary>
 internal sealed class RecentHistory
 {
@@ -57,11 +58,14 @@ internal sealed class RecentHistory
         return Path.Combine(state, "erikterm", FileName);
     }
 
-    /// <summary>Whether a command may be kept: one line, no control characters, not blank, no leading space, not too long.</summary>
+    /// <summary>
+    /// Whether a command may be kept: one line, no control characters, none that reorder or hide text (it is offered to
+    /// run again, so it has to read the way it runs), not blank, no leading space, not too long.
+    /// </summary>
     public static bool Acceptable(string command) =>
         command.Length is > 0 and <= MaxCommandLength
         && !char.IsWhiteSpace(command[0])
-        && !command.Any(Security.PasteSanitizer.IsControl)
+        && !command.Any(c => Security.PasteSanitizer.IsControl(c) || Core.CommandLineText.IsHidden(c))
         && command.AsSpan().Trim().Length > 0;
 
     /// <summary>Records a finished command (moving it to the front if it is known). False when it wasn't kept.</summary>
