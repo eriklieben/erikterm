@@ -111,7 +111,7 @@ internal static class PromptInit
         __erikterm_prompt_close() {
           [[ -n $__erikterm_prompt_fd ]] || return 0
           zle -F $__erikterm_prompt_fd 2>/dev/null
-          exec {__erikterm_prompt_fd}>&- 2>/dev/null
+          { exec {__erikterm_prompt_fd}>&- } 2>/dev/null   # braces: a redirect on exec itself would stay for the whole shell
           __erikterm_prompt_fd='' __erikterm_prompt_rest=''
         }
 
