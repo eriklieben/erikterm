@@ -170,7 +170,9 @@ public class WindowLinksTests
         var links = New(window);
         try
         {
-            // Act: the pointer over the middle of "link" in the top row.
+            // Act: the pointer over the middle of "link" in the top row, with Ctrl down as the debug script sets
+            // it, so the hint needs no keyboard state from SDL (a test machine may have no SDL).
+            links.RunScriptStep("ctrl", "1", now: 0);
             links.Hover(eligible: true, 15, 10, now: 0);
             var hovered = window.Focused.Links;
 
