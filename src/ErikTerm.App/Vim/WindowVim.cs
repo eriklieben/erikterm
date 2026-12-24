@@ -625,10 +625,10 @@ internal sealed class WindowVim<TPane>(IVimWindow<TPane> window, IVimProcess pro
     private void OpenReadOnly(string path, int line)
     {
         string? editor = window.PreferredEditor();
-        if (EditorCommands.IsNvim(editor) && window.RunningNvim() is { } target && ToolRunner.Find("nvim") is { } nvim)
+        if (EditorCommands.IsNvim(editor) && window.RunningNvim() is { } target && ToolRunner.Find("nvim") is { } nvim
+            && EditorCommands.ReadOnlyRemoteSendKeys(path, line) is { } keys) // modelines off: the text is a program's
         {
             var (pane, server) = target;
-            string keys = EditorCommands.RemoteSendKeys(path, line, 1) + ":<C-U>setlocal readonly nomodifiable<CR>";
             string[] argv = [nvim, "--server", server, "--remote-send", keys];
             window.RunInBackground(() => ToolRunner.Run(argv, null, 3000) is { Ok: true } ? "ok" : "failed", r =>
             {
@@ -642,10 +642,9 @@ internal sealed class WindowVim<TPane>(IVimWindow<TPane> window, IVimProcess pro
 
     private void OpenReadOnlyInSplit(string? editor, string path, int line)
     {
-        var argv = EditorCommands.EditorArgv(editor ?? "nvim", path, line, 1).ToList();
-        if (Path.GetFileName(argv[0]) is "nvim" or "vim" or "vi" or "view") argv.Insert(1, "-R");
+        string[] argv = EditorCommands.ReadOnlyArgv(editor ?? "nvim", path, line); // -R, and modelines off: the text is a program's
         if (ToolRunner.Find(argv[0]) is null && !File.Exists(argv[0])) { window.Toast(ToastKind.Error, "Editor not found", argv[0]); return; }
-        window.SplitRun(argv.ToArray());
+        window.SplitRun(argv);
     }
 
     // ==== Ex commands ==========================================================================
@@ -956,9 +955,9 @@ internal static class VimCompletionLists
     public static readonly string[] SettingKeys =
     [
         "font_size", "line_height", "font", "color_scheme", "window_background_opacity", "text_background_opacity",
-        "default_cursor_style", "cursor_blink_rate", "cursor_blink_style", "cursor_thickness", "cursor_height", "cursor_animation", "smooth_scrolling", "window_padding", "window_controls", "chrome_reveal", "window_blur",
-        "scrollback_lines", "inactive_pane_hsb", "visual_bell", "animation_duration_ms", "enable_tab_bar",
-        "hide_tab_bar_if_only_one_tab", "ctrl_tab_order", "tab_switcher_double_ctrl", "bold_brightens_ansi_colors", "harfbuzz_features", "git_status", "github_status",
+        "default_cursor_style", "cursor_blink_rate", "cursor_blink_style", "cursor_thickness", "cursor_height", "cursor_animation", "smooth_scrolling", "window_padding", "window_padding_color", "window_controls", "chrome_reveal", "window_blur",
+        "scrollback_lines", "inactive_pane_hsb", "visual_bell", "bell_attention", "animation_duration_ms", "enable_tab_bar",
+        "hide_tab_bar_if_only_one_tab", "tab_title", "ctrl_tab_order", "tab_switcher_double_ctrl", "bold_brightens_ansi_colors", "harfbuzz_features", "git_status", "github_status",
         "editor_open", "agent_status", "agent_notifications", "notification_bar_scope", "tmux_emulation", "command_palette_font_size",
         "minimum_contrast", "exit_behavior", "shell_integration", "notify_command_duration", "remember_commands", "sticky_command_header", "snippets", "git_worktree_dir", "git_worktree_setup", "worktree_open_in", "git_conflict_check",
     ];

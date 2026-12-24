@@ -34,8 +34,17 @@ erikterm runs the programs you start, as your user. The text it shows comes from
 - **Clipboard (OSC 52).** A program can ask to set the clipboard; erikterm asks you first by default. Programs can
   never read it. [Clipboard from programs](docs/guide/shell-integration.md#clipboard-from-programs).
 - **Pasting.** Escape sequences and control characters other than Tab and Enter are removed from every paste, drag
-  and drop, quick select and `erikterm cli send-text`, so pasted text can't press keys.
-  [Pasting](docs/guide/shell-integration.md#pasting).
+  and drop, quick select and `erikterm cli send-text`, so pasted text can't press keys. Several lines from the
+  clipboard into a program that doesn't use bracketed paste, where each line would run as it arrives, are pasted only
+  after you confirm. [Pasting](docs/guide/shell-integration.md#pasting).
+- **Links.** Anything can print a link. A link never starts a program, the hover hint always shows the host it leads
+  to, a file name with a control character is never typed into your editor, and on Windows a path on a network
+  server is never looked at. [Link security](docs/guide/shell-integration.md#link-security).
+- **Command lines and directories (OSC 133, OSC 7).** Shell integration reports which command ran and where the
+  shell is, and anything printed can send the same sequences. erikterm keeps a command line (Recent Commands, a saved
+  layout) only when the report carries the key it gave the pane's own shell, and uses a reported directory only with
+  that key or when it is where the pane really is. *Run again* never runs a line that wasn't shown in full.
+  [Your shell's key](docs/guide/shell-integration.md#your-shells-key).
 - **Kitty images from files.** Images sent as a file path, temp file or shared memory are off by default, or anything
   printed could make erikterm read your local files. When on, only regular, non-empty files are read.
   [Supported protocols](docs/guide/images.md#supported-protocols).
@@ -55,7 +64,9 @@ erikterm runs the programs you start, as your user. The text it shows comes from
 - **Theme catalogue.** Downloaded with a shallow HTTPS clone with hooks, redirects and symlinks off, size caps, and a
   check of every file. [How things work inside](docs/development/README.md#how-things-work-inside).
 - **Limits.** Decoded images are capped at 320 MB per terminal and 50 megapixels per image, and input waiting for a
-  program that stops reading at 16 MB, so output can't exhaust memory.
+  program that stops reading at 16 MB, so output can't exhaust memory. Output held for a synchronized update is
+  released at 8 MB and parsed once, and an image placement of any height scrolls no more than what is on screen and
+  in the scrollback, so a few bytes of output can't keep a pane busy.
 
 ## Privacy
 
@@ -64,6 +75,12 @@ the saved session stay on your machine. It only uses the network through program
 needs them: `gh` for the GitHub status of your branch (`github_status = false` turns it off), `git` when you download
 color schemes, fetch in the review screen or push a worktree, `ssh` for `erikterm ssh`, and docker or podman for
 `erikterm devcontainer`. [FAQ](docs/faq.md#does-erikterm-collect-telemetry) has the details.
+
+## Checking a download
+
+Every file of a release is built by this repository's release workflow and has a signed attestation that says so.
+[Check a download](README.md#check-a-download) has the command; the pacman package is signed, and Scoop and winget
+check a hash.
 
 ## What is not a vulnerability
 
@@ -77,7 +94,7 @@ color schemes, fetch in the review screen or push a worktree, `ssh` for `erikter
   `%LOCALAPPDATA%\erikterm`, which your programs that don't run as administrator can write to as well, so they can
   ask an elevated erikterm to start a program. Don't run erikterm elevated; start the elevated shell inside it
   instead.
-- **Settings you turn on.** `osc52 = "allow"`, `paste_sanitize = false` and `allow_kitty_file_transmission = true`
-  switch a protection off on purpose.
+- **Settings you turn on.** `osc52 = "allow"`, `paste_sanitize = false`, `paste_confirm_multiline = false` and
+  `allow_kitty_file_transmission = true` switch a protection off on purpose.
 
 Found a way around one of the protections above? Please report it as described above.

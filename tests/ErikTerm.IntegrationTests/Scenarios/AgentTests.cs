@@ -125,7 +125,9 @@ public class AgentTests
     [Test]
     public async Task Recent_commands_from_shell_marks_run_again_from_the_palette()
     {
-        // Arrange: a command with OSC 133 marks (cmdline_url), finished; then the palette's Run again entry.
+        // Arrange: a command with OSC 133 marks (cmdline_url), finished; then the palette's Run again entry. The marks
+        // carry the key erikterm gave the pane's shell, as an integration script sends it: without it the command line
+        // could be anything a program printed, and is not remembered.
         await using var run = AppRun.Start(new Scenario
         {
             Script = """
@@ -142,7 +144,7 @@ public class AgentTests
         });
         string script = run.WriteScript("marks.sh", """
             printf '\033]7;file://localhost%s\033\\' "PWD_HERE"
-            printf '\033]133;A\033\\$ \033]133;B\033\\echo recent-$((20+3))\r\n\033]133;C;cmdline_url=echo%%20recent-%%24((20%%2B3))\033\\'
+            printf '\033]133;A\033\\$ \033]133;B\033\\echo recent-$((20+3))\r\n\033]133;C;key=%s;cmdline_url=echo%%20recent-%%24((20%%2B3))\033\\' "$ERIKTERM_MARK_KEY"
             echo recent-$((20+3))
             printf '\033]133;D;0\033\\'
             """.Replace("PWD_HERE", Platform.ShellPwd));

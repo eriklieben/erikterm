@@ -4,3 +4,9 @@ packages:
   - "."
 allowBuilds:
   simple-git-hooks: false
+# Supply chain: no package version younger than 3 days (the value is in minutes), the same wait as Dependabot's
+# cooldown (.github/dependabot.yml): a compromised release is usually pulled by then. pnpm also holds the lockfile to
+# it: `pnpm install --frozen-lockfile` fails while a locked version is younger. That shows on the pull request that
+# brings the version in (CI's release scripts job), not later in a release, since a version only gets older. A
+# security update that can't wait three days: name the package under minimumReleaseAgeExclude in that pull request.
+minimumReleaseAge: 4320

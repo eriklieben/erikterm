@@ -173,7 +173,8 @@ internal sealed class WindowEditor(
 
     private void OpenInRunningNvim(string nvim, Pane pane, string server, string? editor, string path, int line, int col)
     {
-        string[] argv = EditorCommands.RemoteSendArgv(nvim, server, path, line, col);
+        // A name that can't be typed into Neovim as keys (EditorCommands.RemoteSendKeys): an editor of its own, by argv.
+        if (EditorCommands.RemoteSendArgv(nvim, server, path, line, col) is not { } argv) { OpenInSplit(editor, path, line, col); return; }
         jobs.Run(() => ToolRunner.Run(argv, null, 3000) is { Ok: true } ? "ok" : "failed", r =>
         {
             if (r == "ok" && window.FindPane(pane.Id) is { } still)

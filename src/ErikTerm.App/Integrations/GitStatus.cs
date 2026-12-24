@@ -16,6 +16,11 @@ internal sealed record GitStatus
     public int Modified { get; init; }
     public int Untracked { get; init; }
     public int Conflicts { get; init; }
+    /// <summary>
+    /// Why there are no counts: git status wasn't run here, because it would have run a program the repository's
+    /// configuration names (<see cref="GitTrust"/>); the branch comes from the HEAD file. Null for a real status.
+    /// </summary>
+    public string? Limited { get; init; }
 
     public bool Clean => Staged == 0 && Modified == 0 && Untracked == 0 && Conflicts == 0;
     public int Changes => Staged + Modified + Untracked + Conflicts;
@@ -106,7 +111,8 @@ internal static class GitStatusParser
         rest = rest.TrimEnd('/');
         if (rest.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) rest = rest[..^4];
         var parts = rest.Split('/');
-        if (parts.Length != 2 || !IsSlugPart(parts[0]) || !IsSlugPart(parts[1])) return null;
+        // The slug becomes an argument of gh: an owner starting with '-' (GitHub has none) would read as an option.
+        if (parts.Length != 2 || !IsSlugPart(parts[0]) || !IsSlugPart(parts[1]) || parts[0][0] == '-') return null;
         return parts[0] + "/" + parts[1];
 
         static bool IsSlugPart(string s) => s.Length is > 0 and <= 100 && s.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.') && s != "." && s != "..";

@@ -161,13 +161,16 @@ jobs:
           sha256sum -c --ignore-missing SHA256SUMS
 
       - name: Verify the attestations
-        # Artifact attestations exist once the repository is public (release.yml).
+        # Artifact attestations exist once the repository is public (release.yml). Not just any attestation of this
+        # repository: it must be signed by the Release workflow, run on main (--repo alone also accepts one made by
+        # another workflow or on another branch).
         if: ${{ !github.event.repository.private }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           for f in erikterm-linux-x64.tar.gz erikterm-win-x64.zip erikterm-win-x64-setup.exe; do
-            gh attestation verify "dist/$f" --repo "$ERIKTERM_REPO"
+            gh attestation verify "dist/$f" --repo "$ERIKTERM_REPO" \
+              --signer-workflow "$ERIKTERM_REPO/.github/workflows/release.yml" --source-ref refs/heads/main
           done
 
       - name: Release erikterm-v${{ inputs.version }} on eriklieben/packages

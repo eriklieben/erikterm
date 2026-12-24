@@ -317,6 +317,7 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
         warn = false;
         if (st is null) return "…";
         if (st.TimedOut) return "slow";
+        if (st.Limited is not null) return "no status"; // git wasn't run there (GitTrust); the detail of the Finish and Clean Up dialogs says why
         var sb = new System.Text.StringBuilder();
         if (st.Ahead > 0) sb.Append('↑').Append(st.Ahead).Append(' ');
         if (st.Behind > 0) sb.Append('↓').Append(st.Behind).Append(' ');

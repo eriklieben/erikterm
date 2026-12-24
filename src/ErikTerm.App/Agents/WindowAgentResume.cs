@@ -74,7 +74,7 @@ internal sealed class WindowAgentResume<TPane>(IAgentResumeWindow<TPane> window,
         return a.SavedAgent;
     }
 
-    /// <summary>Hook from SpawnRestoredPane, for a pane that came back as a plain shell.</summary>
+    /// <summary>Hook from WindowSession.SpawnSavedPane, for a pane that came back as a plain shell.</summary>
     public void Consider(TPane pane, SessionPane saved)
     {
         if (saved.Agent is not { } agent || AgentResume.Command(agent.Id, agent.SessionId) is null) return;

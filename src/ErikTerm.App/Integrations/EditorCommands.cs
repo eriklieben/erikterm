@@ -7,8 +7,9 @@ internal enum EditorOpenMode { Nvim, Split, System, None }
 
 /// <summary>
 /// Command lines for opening a file at a line: in a running Neovim (<c>nvim --server S --remote-send KEYS</c>, the path
-/// escaped for the Ex command line and for key notation) or in a new pane (<c>nvim +call\ cursor(l,c) path</c>,
-/// <c>$VISUAL +line path</c>). Everything is an argv list; nothing goes through a shell.
+/// escaped for the Ex command line and for key notation, and refused when it holds a control character) or in a new
+/// pane (<c>nvim +call\ cursor(l,c) path</c>, <c>$VISUAL +line path</c>). Everything is an argv list; nothing goes
+/// through a shell.
 /// </summary>
 internal static class EditorCommands
 {
@@ -40,18 +41,53 @@ internal static class EditorCommands
     /// <summary>
     /// Keys that leave any mode, open the file (switching to its window when it is already shown; <c>:drop</c> splits
     /// instead of failing when the current buffer has unsaved changes) and put the cursor on line/col.
+    /// <para>
+    /// Null for a path with a control character (C0, DEL, C1). The path is typed, and Neovim takes each of those as
+    /// the key it is: an ESC leaves the command line, and what follows it in the name would be typed as commands. No
+    /// escaping makes a typed ESC part of a file name, so such a file goes to an editor of its own, by argv
+    /// (<see cref="EditorArgv"/>), where the name is one argument whatever it holds.
+    /// </para>
     /// </summary>
-    public static string RemoteSendKeys(string path, int line, int col)
+    public static string? RemoteSendKeys(string path, int line, int col)
     {
+        if (path.Any(char.IsControl)) return null;
         var sb = new StringBuilder();
         sb.Append(@"<C-\><C-N>:<C-U>drop ").Append(KeyNotationEscape(FnameEscape(path))).Append("<CR>");
         if (line > 0) sb.Append(":<C-U>call cursor(").Append(line).Append(',').Append(Math.Max(1, col)).Append(") | execute 'normal! zvzz' | echo ''<CR>");
         return sb.ToString();
     }
 
-    /// <summary>argv for <c>nvim --server SOCKET --remote-send KEYS</c>.</summary>
-    public static string[] RemoteSendArgv(string nvim, string server, string path, int line, int col) =>
-        [nvim, "--server", server, "--remote-send", RemoteSendKeys(path, line, col)];
+    /// <summary>argv for <c>nvim --server SOCKET --remote-send KEYS</c>; null when the path can't be typed (<see cref="RemoteSendKeys"/>).</summary>
+    public static string[]? RemoteSendArgv(string nvim, string server, string path, int line, int col) =>
+        RemoteSendKeys(path, line, col) is { } keys ? [nvim, "--server", server, "--remote-send", keys] : null;
+
+    /// <summary>
+    /// <see cref="RemoteSendKeys"/> for text a program printed (a command's output, a pane's history), opened to read:
+    /// the buffer is read-only, and modelines are off while it loads. A modeline is a line near the top or bottom of
+    /// a file that sets editor options, and here the program that printed the text would be the one writing it. The
+    /// user's own setting is put back afterwards, also when the file couldn't be opened.
+    /// </summary>
+    public static string? ReadOnlyRemoteSendKeys(string path, int line)
+    {
+        if (RemoteSendKeys(path, line, 1) is not { } open) return null;
+        return @"<C-\><C-N>:<C-U>let g:erikterm_modeline = &g:modeline | setglobal nomodeline<CR>" + open
+            + ":<C-U>setlocal readonly nomodifiable | let &g:modeline = g:erikterm_modeline | unlet g:erikterm_modeline<CR>";
+    }
+
+    /// <summary>
+    /// argv to open text a program printed, to read, in a new pane: <see cref="EditorArgv"/> with <c>-R</c> for the
+    /// vi family, and for Vim and Neovim modelines off before the file loads (<see cref="ReadOnlyRemoteSendKeys"/>).
+    /// <c>vi</c> and <c>view</c> get no <c>--cmd</c>: on some systems they are an editor that doesn't know the option
+    /// and wouldn't start.
+    /// </summary>
+    public static string[] ReadOnlyArgv(string? editor, string path, int line)
+    {
+        var argv = EditorArgv(editor, path, line, 1).ToList();
+        string name = Path.GetFileName(argv[0]);
+        if (name is "nvim" or "vim") argv.InsertRange(1, ["-R", "--cmd", "set nomodeline"]);
+        else if (name is "vi" or "view") argv.Insert(1, "-R");
+        return argv.ToArray();
+    }
 
     /// <summary>A Neovim server address we're willing to talk to: an absolute socket path (not a TCP address).</summary>
     public static bool IsValidServer(string? server) =>

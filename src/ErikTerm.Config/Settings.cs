@@ -17,6 +17,24 @@ public enum TmuxAgentPanes
     Split,
 }
 
+/// <summary>window_padding_color: what fills the room around a pane's cells (the window padding and the pixels no whole cell fits in).</summary>
+public enum WindowPaddingColor
+{
+    /// <summary>The terminal's background.</summary>
+    Background,
+    /// <summary>The background of the cells next to it, row by row and column by column: a program's own background reaches the window's edge.</summary>
+    Extend,
+}
+
+/// <summary>tab_title: what a tab that wasn't named shows.</summary>
+public enum TabTitleMode
+{
+    /// <summary>The program in front, or a shell's folder.</summary>
+    Program,
+    /// <summary>The title the program set itself (OSC 0 / 2) when it set one, else as <see cref="Program"/>.</summary>
+    Title,
+}
+
 /// <summary>agent_waiting_glow: where a pane whose agent waits for you glows red.</summary>
 public enum AgentWaitingGlow
 {
@@ -196,6 +214,8 @@ public sealed record Settings
     /// <summary>Windows only; needs window_background_opacity below 1 to be visible at all.</summary>
     public WindowBlurMode WindowBlur { get; init; } = WindowBlurMode.Auto;
     public Padding WindowPadding { get; init; } = Padding.All(6);
+    /// <summary>window_padding_color: "background", or "extend" for the color of the program next to the padding (ghostty's window-padding-color).</summary>
+    public WindowPaddingColor WindowPaddingColor { get; init; } = WindowPaddingColor.Background;
     public int InitialCols { get; init; } = 120;
     public int InitialRows { get; init; } = 32;
 
@@ -232,6 +252,11 @@ public sealed record Settings
     public double PaneSelectFontSize { get; init; } = 36;
     public bool VisualBell { get; init; } = true;
     /// <summary>
+    /// bell_attention: a bell (BEL) in a tab that isn't showing puts a bell on that tab until you open it, and a bell in
+    /// a window without focus makes the window ask for attention. Agents' bells are theirs (agent_urgency).
+    /// </summary>
+    public bool BellAttention { get; init; } = true;
+    /// <summary>
     /// Text is drawn with at least this contrast ratio (WCAG: 1 = off, 4.5 = AA, 7 = AAA) against its cell's background,
     /// moving its color toward white or black as far as needed (kitty / ghostty's minimum_contrast). Null when the config
     /// doesn't set it: the color scheme's own default applies (<see cref="ColorScheme.MinimumContrast"/>, 4.5 for the
@@ -257,6 +282,8 @@ public sealed record Settings
     public bool ScreensaverShowsClock { get; init; }
     public bool EnableTabBar { get; init; } = true;
     public bool HideTabBarIfOnlyOneTab { get; init; } = true;
+    /// <summary>tab_title: "program" names a tab after the program in front (a shell: its folder), "title" after the title that program set, when it set one.</summary>
+    public TabTitleMode TabTitle { get; init; } = TabTitleMode.Program;
     /// <summary>ctrl_tab_order: what Ctrl+Tab cycles through ("recent" through the list, "position" by the bar's order with no list).</summary>
     public string CtrlTabOrder { get; init; } = "recent";
     /// <summary>tab_switcher_double_ctrl: tapping Ctrl twice on its own opens the tab list.</summary>
@@ -285,6 +312,11 @@ public sealed record Settings
     public bool RemoteControlAgents { get; init; }
     /// <summary>Outside a bracketed paste, strip ESC sequences and control characters (but TAB and Enter) from pasted text. Inside one they always go.</summary>
     public bool PasteSanitize { get; init; } = true;
+    /// <summary>
+    /// paste_confirm_multiline: ask before pasting several lines from the clipboard or the primary selection into a
+    /// program that hasn't turned on bracketed paste, where every line break is Enter and each line runs as it arrives.
+    /// </summary>
+    public bool PasteConfirmMultiline { get; init; } = true;
     /// <summary>
     /// Let programs send kitty graphics by naming a file, temporary file or shared memory object (t=f / t=t / t=s)
     /// for the terminal to read. Off: anything printed to the terminal could make it read your files. Inline image
@@ -343,6 +375,12 @@ public sealed record Settings
     // --- Developer-tool integrations (erikterm's own) ---
     /// <summary>Branch, ahead/behind and change counts per pane (git status in the background) on tabs and panes.</summary>
     public bool GitStatus { get; init; } = true;
+    /// <summary>
+    /// git_trusted_folders: folders (and everything below them, ~ expanded) where erikterm's own git may run the programs
+    /// a repository's configuration names: a content filter other than git-lfs and git-crypt, a merge driver, a
+    /// submodule's configuration (<see cref="TrustedFolders"/>). Elsewhere such a repository shows its branch only.
+    /// </summary>
+    public IReadOnlyList<string> GitTrustedFolders { get; init; } = [];
     /// <summary>The branch's pull request and CI checks via the GitHub CLI (gh), when it is installed and logged in.</summary>
     public bool GithubStatus { get; init; } = true;
     /// <summary>An Azure DevOps branch's pull request, pipelines and policies in the corner box, via az (azure-devops extension) when logged in.</summary>
@@ -405,6 +443,13 @@ public sealed record Settings
     public double RecordingIdleLimit { get; init; } = 2.0;
     /// <summary>Recordings also keep what is typed ("i" events). Off: input holds passwords.</summary>
     public bool RecordingInput { get; init; }
+    /// <summary>
+    /// selection_word_characters: the punctuation a double-click takes as part of a word, next to letters, digits and
+    /// every character outside ASCII (<see cref="WordCharacters.Default"/>: what paths, URLs and options are made of).
+    /// </summary>
+    public string SelectionWordCharacters { get; init; } = WordCharacters.Default;
+    /// <summary>mouse_hide_while_typing: typing hides the mouse pointer over erikterm's windows until the mouse is used again.</summary>
+    public bool MouseHideWhileTyping { get; init; }
     /// <summary>Dropping files on a pane pastes their shell-quoted paths.</summary>
     public bool DropFiles { get; init; } = true;
 
@@ -509,4 +554,6 @@ public sealed record LoadOptions
     public IReadOnlyList<string> SchemeDirectories { get; init; } = [];
     /// <summary>Already-loaded custom schemes, for <see cref="SettingsLoader.Parse"/>.</summary>
     public IReadOnlyList<ColorScheme> Schemes { get; init; } = [];
+    /// <summary>A file that does not exist is a problem to report: its path was given (<see cref="SettingsLoader.IsChosenPath"/>).</summary>
+    public bool ReportMissingFile { get; init; }
 }

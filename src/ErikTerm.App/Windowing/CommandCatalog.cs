@@ -51,6 +51,8 @@ internal sealed class CommandCatalog(
         Add("Pane", !zoomed ? "Zoom Pane" : "Unzoom Pane", !zoomed ? Icons.ZoomIn : Icons.ZoomOut, "TogglePaneZoomState", multi);
         Add("Pane", "Select Pane…", Icons.Layout, "PaneSelect", multi);
         Add("Pane", "Close Pane", Icons.Close, "CloseCurrentPane");
+        string? closed = window.Reopen.Next; // Windowing/WindowReopen.cs
+        Add("Pane", closed is null ? "Reopen Closed Pane" : $"Reopen Closed Pane  ({closed})", Icons.Add, "ReopenClosedPane", () => closed is not null);
         Add("Pane", "Focus Left", Icons.ArrowLeft, "ActivatePaneDirection(Left)", multi);
         Add("Pane", "Focus Right", Icons.ArrowRight, "ActivatePaneDirection(Right)", multi);
         Add("Pane", "Focus Up", Icons.ArrowUp, "ActivatePaneDirection(Up)", multi);

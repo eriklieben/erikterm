@@ -146,13 +146,21 @@ scoop install eriklieben/erikterm
 
 Or download `erikterm-win-x64-setup.exe` from the [latest release](https://github.com/eriklieben/erikterm/releases/latest).
 It installs into your user profile and needs no administrator rights. It isn't code-signed yet, so Windows may warn
-before it runs.
+before it runs. Check it first ([how](#check-a-download)):
+
+```powershell
+gh attestation verify erikterm-win-x64-setup.exe --repo eriklieben/erikterm --signer-workflow eriklieben/erikterm/.github/workflows/release.yml --source-ref refs/heads/main
+```
 
 ### Other Linux distributions
 
 Install SDL3, FreeType and HarfBuzz with your package manager, then unpack `erikterm-linux-x64.tar.gz` from the
 [latest release](https://github.com/eriklieben/erikterm/releases/latest). Its `share/` folder has the desktop entry,
-icons, shell integration and terminfo entry.
+icons, shell integration and terminfo entry. Check the download first ([how](#check-a-download)):
+
+```sh
+gh attestation verify erikterm-linux-x64.tar.gz --repo eriklieben/erikterm --signer-workflow eriklieben/erikterm/.github/workflows/release.yml --source-ref refs/heads/main
+```
 
 ### macOS
 
@@ -160,7 +168,30 @@ Install the libraries with `brew install sdl3 freetype harfbuzz`, then unpack `e
 silicon) or `erikterm-osx-x64.tar.gz` (Intel) from the
 [latest release](https://github.com/eriklieben/erikterm/releases/latest), or [build from source](#build-from-source).
 The binary isn't notarized yet: run `xattr -dr com.apple.quarantine erikterm` in its folder once. Apple silicon is
-built and tested in CI; Intel is built and smoke-tested.
+built and tested in CI; Intel is built and smoke-tested. Check the download before you remove the quarantine flag
+([how](#check-a-download)):
+
+```sh
+gh attestation verify erikterm-osx-arm64.tar.gz --repo eriklieben/erikterm --signer-workflow eriklieben/erikterm/.github/workflows/release.yml --source-ref refs/heads/main
+```
+
+### Check a download
+
+Every file of a release has a signed attestation that this repository's release workflow built it from `main`.
+`gh attestation verify` ([GitHub CLI](https://cli.github.com)) checks it, and fails for a file that was changed or
+built somewhere else. Without `gh`, compare the file with `SHA256SUMS` from the same release. That finds a broken
+download, but not a release that was replaced as a whole:
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS         # macOS: shasum -a 256 -c --ignore-missing SHA256SUMS
+```
+
+```powershell
+Select-String -Path SHA256SUMS -Pattern (Get-FileHash erikterm-win-x64-setup.exe).Hash   # prints the file's line when it matches
+```
+
+The packages above need none of this: pacman checks a signature, Scoop a hash.
+[Verifying a download](docs/releasing.md#verifying-a-download) has the SBOMs and the check without GitHub.
 
 ## Build from source
 

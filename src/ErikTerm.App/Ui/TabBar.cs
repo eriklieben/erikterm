@@ -39,6 +39,7 @@ internal sealed class TabBar
         public bool Container;           // a pane's shell runs in a container (WindowFeatures/WindowContainers.cs): the badge before the title
         public string? Icon;             // the focused pane's profile's icon (Profiles/ShellProfile.cs), before the title
         public uint? AlertColor;         // an output alert not looked at yet: the corner dot's color
+        public bool Bell;                // a bell rang in it out of sight (bell_attention): a bell in the corner
     }
 
     private readonly List<Item> _items = [];
@@ -170,6 +171,8 @@ internal sealed class TabBar
         public string? Icon { get; init; }
         /// <summary>An output alert (action = "tab") in one of its panes, not looked at yet: a dot in this color, on the active tab too.</summary>
         public uint? AlertColor { get; init; }
+        /// <summary>A pane of it rang the bell while you couldn't see it: a bell in the corner until you open the tab.</summary>
+        public bool Bell { get; init; }
     }
 
     /// <summary>Declares the next tab in order.</summary>
@@ -209,6 +212,7 @@ internal sealed class TabBar
         it.Automated = tab.Automated;
         it.Icon = tab.Icon;
         it.AlertColor = tab.AlertColor;
+        it.Bell = tab.Bell;
     }
 
     public void EndSync(long now)
@@ -536,7 +540,7 @@ internal sealed class TabBar
     /// <summary>Git branch / changes / PR checks, right-aligned before the × or activity dot. Returns where the title now has to end.</summary>
     private static float DrawTabBadge(DrawList dl, Theme th, Item it, Integrations.RepoBadgeModel badge, float textRight, in TabPaint p)
     {
-        float dot = it.Agent == AgentState.None && (it.AlertColor is not null || (it.Activity && !it.Active)) && p.Hover <= 0.01f ? th.S(14) : 0; // the agent dot has its room in textRight
+        float dot = it.Agent == AgentState.None && (it.AlertColor is not null || it.Bell || (it.Activity && !it.Active)) && p.Hover <= 0.01f ? th.S(14) : 0; // the agent dot has its room in textRight
         float room = textRight - dot - p.X;
         var ink = new RepoBadge.BadgeInk(p.Baseline, p.Px * 0.92f, p.Alpha * (th.BadgeAlpha + (1 - th.BadgeAlpha) * MathF.Max(p.Lit, p.Hover)), p.Now);
         float used = RepoBadge.DrawCompact(dl, th, badge, textRight - dot, MathF.Max(room * 0.45f, room - dl.Measure(it.Title, p.Px) - th.S(12)), in ink);
@@ -567,6 +571,13 @@ internal sealed class TabBar
             // An output alert (action = "tab"): the activity dot, a little larger, in the rule's color.
             float d = MathF.Round(th.S(8));
             dl.RoundRect(new RectF(r.Right - th.S(12) - d / 2, r.Y + (r.H - d) / 2, d, d), d / 2, alert, p.Alpha);
+        }
+        else if (it.Bell)
+        {
+            // A bell rang here out of sight (bell_attention): a bell where the activity dot goes.
+            float size = p.Px * 0.9f;
+            var g = dl.Atlas.Get(Icons.Bell, FontStyle.Regular, size);
+            dl.Glyph(Icons.Bell, r.Right - th.S(12) - g.Advance / 2, p.Baseline, size, th.Warning, p.Alpha);
         }
         else if (it.Activity && !it.Active)
         {

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using ErikTerm.App.Integrations;
 
 namespace ErikTerm.App.Prompt;
 
@@ -82,9 +83,7 @@ internal static partial class DotnetProject
     {
         DateTime stamp = PromptPaths.WriteTime(file);
         if (s_frameworks.TryGetValue(file, out var known) && known.Stamp == stamp) return known.Frameworks;
-        string[] found;
-        try { found = ParseFrameworks(File.ReadAllText(file)); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { found = []; }
+        string[] found = SmallFile.ReadText(file) is { } text ? ParseFrameworks(text) : [];
         if (s_frameworks.Count > 512) s_frameworks.Clear();
         s_frameworks[file] = (stamp, found);
         return found;
@@ -137,10 +136,13 @@ internal static class NodeInstall
         bool any = false;
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllBytes(package), new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
-            any = doc.RootElement.ValueKind == JsonValueKind.Object && (NonEmpty(doc.RootElement, "dependencies") || NonEmpty(doc.RootElement, "devDependencies"));
+            if (SmallFile.ReadBytes(package) is { } json)
+            {
+                using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+                any = doc.RootElement.ValueKind == JsonValueKind.Object && (NonEmpty(doc.RootElement, "dependencies") || NonEmpty(doc.RootElement, "devDependencies"));
+            }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { /* unreadable: no signal */ }
+        catch (JsonException) { /* not JSON: no signal */ }
         if (s_dependencies.Count > 512) s_dependencies.Clear();
         s_dependencies[package] = (stamp, any);
         return any;

@@ -88,6 +88,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     private readonly InputModes _input = new();
     private readonly ColorReports _colors;
     private readonly Hyperlinks _hyperlinks;
+    private readonly ShellKey _shellKey = new();
     private readonly SemanticPrompts _shell;
     private readonly ProgramSignals _signals;
     private readonly UserVariables _userVars = new();
@@ -113,7 +114,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         _resizer = new ScreenResizer(_scrollback, _cellPool, _images);
         _colors = new ColorReports(Palette, _replies);
         _hyperlinks = new Hyperlinks(this);
-        _shell = new SemanticPrompts(this);
+        _shell = new SemanticPrompts(this, _shellKey);
         _signals = new ProgramSignals(_replies);
         _placements = new PlacementTracker(_images);
         _kitty = new KittyGraphics(_images, this, _replies);
@@ -177,7 +178,75 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
 
     private KittyKeyboardStack KeyboardStack => _input.Keyboard(_altActive);
     public string Title { get; private set; } = "erikterm";
+
+    /// <summary>
+    /// The title a program gave itself (OSC 0 / 2), for a tab that shows it (tab_title = "title"); null while there is
+    /// none: never set, set to nothing, or set by a command that has ended since (OSC 133;D or a new prompt). So the
+    /// title of an ssh session goes when ssh does, while one the shell sets at its prompt stays. <see cref="Title"/>
+    /// keeps what was set, as before.
+    /// </summary>
+    public string? ProgramTitle
+    {
+        get
+        {
+            if (!_titleSet || Title.Length == 0) return null;
+            return _titleCommand == 0 || (_shell.CommandRunning && _shell.CommandsStarted == _titleCommand) ? Title : null;
+        }
+    }
+
+    private bool _titleSet;      // a program set Title; false for the built-in "erikterm"
+    private long _titleCommand;  // which command (CommandsStarted) set it, 0 for one set outside a command
+
+    private void SetProgramTitle(string title)
+    {
+        Title = title;
+        _titleSet = true;
+        _titleCommand = _shell.CommandRunning ? _shell.CommandsStarted : 0;
+    }
+
+    private void ResetTitle()
+    {
+        Title = "erikterm";
+        _titleSet = false;
+        _titleStack.Clear();
+    }
+
     public string? WorkingDirectoryUri { get; private set; }
+
+    /// <summary>
+    /// The latest directory report (OSC 7) carried the key of the pane's own shell (<see cref="TrustShellKey"/>). One
+    /// without it may come from any output, a remote host's or a file's: whoever uses the directory checks it first.
+    /// </summary>
+    public bool WorkingDirectoryFromShell => IsShellDirectory(WorkingDirectoryUri);
+
+    /// <summary>
+    /// Whether <paramref name="uri"/>, a value read from <see cref="WorkingDirectoryUri"/>, is a report that carried the
+    /// shell's key. It goes by the string itself, not by a flag next to it, so a reader without the lock can never
+    /// pair one report's directory with another report's key.
+    /// </summary>
+    public bool IsShellDirectory(string? uri) => uri is not null && ReferenceEquals(uri, _shellDirectoryUri);
+
+    private string? _shellDirectoryUri; // the WorkingDirectoryUri instance that came with the key, if the latest did
+
+    /// <summary>OSC 7 ; file://host/path [; key=…]: the directory, and whether the pane's own shell says so.</summary>
+    private void Osc7(ReadOnlySpan<byte> arg)
+    {
+        bool fromShell = _shellKey.TakeFromEnd(ref arg);
+        SetWorkingDirectory(Encoding.UTF8.GetString(arg), fromShell);
+    }
+
+    private void SetWorkingDirectory(string? uri, bool fromShell)
+    {
+        _shellDirectoryUri = fromShell ? uri : null;
+        WorkingDirectoryUri = uri;
+    }
+
+    /// <summary>
+    /// The key the pane's own shell was started with, or null for none (then no report is trusted). Its integration
+    /// script sends it with the command line (OSC 133;C) and the directory (OSC 7); see <see cref="ShellKey"/>. Call
+    /// under the lock that guards feeding.
+    /// </summary>
+    public void TrustShellKey(string? key) => _shellKey.Set(key);
     public int ScrollbackCount => _scrollback.Count;
 
     /// <summary>Scrollback storage arrays that had to be allocated rather than recycled (tests, diagnostics).</summary>
@@ -332,7 +401,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     /// <summary>A command started (OSC 133;C) and hasn't finished (D) or been replaced by a new prompt (A).</summary>
     public bool CommandRunning => _shell.CommandRunning && !_altActive;
 
-    /// <summary>The running command's line as the shell reported it (OSC 133;C cmdline), or null (see <see cref="SemanticPrompts.RunningCommandLine"/>).</summary>
+    /// <summary>The running command's line as the pane's own shell reported it (OSC 133;C cmdline with its key), or null (see <see cref="SemanticPrompts.RunningCommandLine"/>).</summary>
     public string? RunningCommandLine => _shell.RunningCommandLine;
 
     /// <summary>Commands started so far (OSC 133;C): lets callers tell command output from a prompt redraw.</summary>
@@ -467,6 +536,12 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
 
     /// <summary>Column range of the "word" under a position (for double-click selection).</summary>
     public (int Start, int End) WordAt(long line, int col) => ScreenText.WordAt(GetLine(line), col);
+
+    /// <summary>The "word" under a position, followed across soft wraps: a wrapped URL is one word (for double-click selection).</summary>
+    public (long StartLine, int StartCol, long EndLine, int EndCol) WordSpan(long line, int col) => ScreenText.WordSpan(this, line, col);
+
+    /// <summary>The first and last row of the soft-wrapped line that <paramref name="line"/> is a row of (for triple-click selection).</summary>
+    public (long First, long Last) WrappedLine(long line) => ScreenText.WrappedLine(this, line);
 
     /// <summary>Row as currently displayed, accounting for <see cref="ViewOffset"/>. May be wider or narrower than <see cref="Columns"/>.</summary>
     public Row GetVisibleRow(int y)
@@ -1172,11 +1247,9 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         {
             case 0:
             case 2:
-                Title = Encoding.UTF8.GetString(arg);
+                SetProgramTitle(Encoding.UTF8.GetString(arg));
                 break;
-            case 7:
-                WorkingDirectoryUri = Encoding.UTF8.GetString(arg);
-                break;
+            case 7: Osc7(arg); break;
             // Colors (ColorReports).
             case 4: Dirty |= _colors.Osc4(arg, _parser.OscEndedWithBel); break;
             case 104: _colors.Osc104(arg); Dirty = true; break;
@@ -1252,6 +1325,72 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     {
         if (_y == _bottom) ScrollUpRegion(_top, _bottom, 1, allowScrollback: _top == 0);
         else if (_y < _rows - 1) _y++;
+    }
+
+    /// <summary>
+    /// How many line feeds in a row can change what the screen and the scrollback hold: after two screens and a whole
+    /// scrollback of them every row that was there has left, and every row still kept is a blank one.
+    /// </summary>
+    internal int LineFeedsThatShow => 2 * _rows + _scrollback.Capacity;
+
+    /// <summary>
+    /// The scrollback as <see cref="LineFeeds"/> last left it: full, every row blank in <see cref="BlankHistory.Bg"/>.
+    /// Still true of all but the rows pushed since, for as long as nothing else changed the scrollback
+    /// (<see cref="Scrollback.Epoch"/>).
+    /// </summary>
+    private readonly record struct BlankHistory(bool Known, int Epoch, long Pushed, uint Bg);
+
+    private BlankHistory _blankHistory;
+
+    /// <summary>
+    /// <paramref name="count"/> line feeds, for a count a program chose (the rows of an image placement). Up to
+    /// <see cref="LineFeedsThatShow"/> they are simply fed. More than that leaves nothing of what was there: the
+    /// region and the scrollback end up blank, and only the line numbers say how far it scrolled. That state is made
+    /// directly, so the work follows what the program printed since the last time and not the count: a few bytes
+    /// asking for tens of thousands of rows, again and again, would otherwise keep the lock the window draws with
+    /// for seconds. The result is the same as feeding every line.
+    /// </summary>
+    private void LineFeeds(int count)
+    {
+        // Lines are kept, and numbered, only where they scroll into the scrollback: the cursor in a region that starts
+        // at the top of the main screen. Anywhere else two screens of line feeds bring the cursor to the last line and
+        // scroll the region blank, and more of them change nothing.
+        bool intoHistory = !_altActive && _top == 0 && _y <= _bottom && _scrollback.Capacity > 0;
+        int shown = intoHistory ? LineFeedsThatShow : 2 * _rows;
+        if (count <= shown || !intoHistory)
+        {
+            for (int i = Math.Min(count, shown); i > 0; i--) Index();
+            return;
+        }
+        long scrolls = count - (_bottom - _y); // the cursor first moves down to the last line of the region
+        _y = _bottom;
+        scrolls -= FlushHistory();
+        for (int y = _top; y <= _bottom; y++) _lines[y].Clear(_bg);
+        if (_images.HasPlacements) _placements.ScrollUp(_altActive, ScreenTopLine, _rows, _top, _bottom, (int)scrolls, toScrollback: true);
+        _scrollback.DropBlankRows(scrolls);
+        if (ViewOffset > 0) ViewOffset = _scrollback.Count;
+        Volatile.Write(ref _linesScrolled, _linesScrolled + _bottom - _top + 1);
+        _blankHistory = new BlankHistory(true, _scrollback.Epoch, _scrollback.Pushed, _bg);
+    }
+
+    /// <summary>
+    /// Leaves the scrollback full of rows that are blank in the current background, as scrolling the region out and a
+    /// scrollback's worth of blank rows after it would. Returns how many scrolls it really did: when the scrollback is
+    /// known to be blank but for the rows pushed since (<see cref="_blankHistory"/>), none, and only those rows are
+    /// cleared; else all of them, once.
+    /// </summary>
+    private int FlushHistory()
+    {
+        var known = _blankHistory;
+        long stale = _scrollback.Pushed - known.Pushed;
+        if (known.Known && known.Epoch == _scrollback.Epoch && known.Bg == _bg && stale < _scrollback.Capacity)
+        {
+            _scrollback.BlankNewest((int)stale, _bg, _cols);
+            return 0;
+        }
+        int scrolls = _bottom - _top + 1 + _scrollback.Capacity;
+        for (int i = 0; i < scrolls; i++) ScrollUpRegion(_top, _bottom, 1, allowScrollback: true);
+        return scrolls;
     }
 
     private void ReverseIndex()
@@ -1715,8 +1854,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         _input.Reset();
         CursorShape = DefaultCursorShape;
         _cursorBlink = null;
-        Title = "erikterm";
-        _titleStack.Clear();
+        ResetTitle();
         _colors.Reset(); // OSC 4 / 10 / 11 / 12 colors, DECSET 2031
         InBandResize = false;
         _linkId = 0;
@@ -1744,8 +1882,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         _input.Reset();
         CursorShape = DefaultCursorShape;
         _cursorBlink = null;
-        Title = "erikterm";
-        _titleStack.Clear();
+        ResetTitle();
         _colors.Reset();
         InBandResize = false;
         _linkId = 0;
@@ -1867,7 +2004,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     void IImageGrid.MoveCursorPastPlacement(KittyPlacement p)
     {
         int startX = _x;
-        for (int r = 1; r < p.Rows; r++) Index();
+        LineFeeds(p.Rows - 1);
         long right = (long)startX + p.Columns; // never wraps around to a negative column
         if (right >= _cols) { _x = _cols - 1; _pendingWrap = _autoWrap; }
         else _x = (int)right;
@@ -1999,7 +2136,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
                 break;
             case 22: break; // icon title only: erikterm has none
             case 23 when which is 0 or 2:
-                if (_titleStack.TryPop(out var title)) Title = title;
+                if (_titleStack.TryPop(out var title)) SetProgramTitle(title);
                 break;
             case 23: break;
             // CSI 21 t (report title) stays unanswered on purpose: see the class summary.

@@ -71,7 +71,7 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
     {
         // A handoff keeps every running pane: the limit is for files that would spawn shells.
         var root = SessionLayout.Sanitize(s.Layout, _handoff ? HandoffMaxPanes : SessionLayout.MaxPanesPerTab);
-        tab.Layout = SessionLayout.Spawn(root, bounds, window.Gap, (_, saved, rect) => SpawnRestoredPane(saved, rect), spawned);
+        tab.Layout = SessionLayout.Spawn(root, bounds, window.Gap, (_, saved, rect) => SpawnSavedPane(saved, rect, Replay(saved.Scrollback)), spawned);
         var panes = tab.Layout.LeafList;
         tab.Focused = panes[Math.Clamp(s.Focused, 0, panes.Count - 1)];
         tab.Zoomed = s.Zoomed is int z && z >= 0 && z < panes.Count && panes.Count > 1 ? panes[z] : null;
@@ -116,14 +116,17 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
 
     private static string Plural(int n, string word) => $"{n} {word}{(n == 1 ? "" : "s")}";
 
-    private Pane SpawnRestoredPane(SessionPane saved, RectI rect)
+    /// <summary>
+    /// A pane from its saved form: its profile, folder, container or restore_programs program, with
+    /// <paramref name="replay"/> printing its old text first. Session restore and Reopen Closed Pane both come here.
+    /// </summary>
+    public Pane SpawnSavedPane(SessionPane saved, RectI rect, Action<Terminal>? replay)
     {
         var settings = window.Settings;
         var profile = saved.Profile is { Length: > 0 } name ? ProfileCatalog.Shared.Find(settings, name) : null; // gone from the config: the default
         if (saved.Live is { } live && window.AdoptPane(live, rect) is { } adopted) // the running pane itself (Upgrade/)
             return Adopted(adopted, saved, profile);
         string? cwd = saved.Cwd is { Length: > 0 } c && Directory.Exists(c) ? c : settings.DefaultCwd;
-        var replay = ScrollbackReplay(saved.Scrollback, settings.RestoreScrollbackLines);
         // A restored program is the pane's process (its saved argv, then the shell), never typed in (Session/RestoreLaunch.cs).
         string[] shell = profile?.Argv ?? ProfileCatalog.Shared.DefaultShell(settings);
         // A shell in a container opens there again (WindowFeatures/WindowContainers.cs); else a restored program, else the shell.
@@ -158,11 +161,15 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
         return adopted;
     }
 
-    /// <summary>Feeds a new pane the last <paramref name="keep"/> lines of its saved scrollback; null when there's none to keep.</summary>
-    private static Action<Terminal>? ScrollbackReplay(List<string>? scrollback, int keep)
+    /// <summary>A restored session's replay: the last restore_scrollback_lines lines of the saved scrollback.</summary>
+    private Action<Terminal>? Replay(List<string>? scrollback) =>
+        ScrollbackReplay(scrollback, window.Settings.RestoreScrollbackLines, SessionScrollback.Separator);
+
+    /// <summary>Feeds a new pane the last <paramref name="keep"/> lines of its saved scrollback, then <paramref name="separator"/>; null when there's none to keep.</summary>
+    public static Action<Terminal>? ScrollbackReplay(List<string>? scrollback, int keep, string separator)
     {
         if (keep <= 0 || scrollback is not { Count: > 0 } lines) return null;
-        return t => t.Feed(SessionScrollback.Replay(lines.Skip(Math.Max(0, lines.Count - keep)).ToList()));
+        return t => t.Feed(SessionScrollback.Replay(lines.Skip(Math.Max(0, lines.Count - keep)).ToList(), separator));
     }
 
     // ---- Running ---------------------------------------------------------------------------------
@@ -229,10 +236,38 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
                 Color = tab.Color,
                 Focused = Math.Max(0, SessionLayout.LeafIndex(tab.Layout, tab.Focused, IsTeammate)),
                 Zoomed = zoomed >= 0 ? zoomed : null,
-                Layout = SessionLayout.Capture(tab.Layout, p => CapturePane(p, includeScrollback), IsTeammate),
+                Layout = SessionLayout.Capture(tab.Layout, p => CapturePane(p, includeScrollback ? window.Settings.RestoreScrollbackLines : 0), IsTeammate),
             });
         }
         return captured;
+    }
+
+    /// <summary>
+    /// A tab that is about to close, for Reopen Closed Tab (Windowing/WindowReopen.cs): as session.json would keep it,
+    /// with up to <paramref name="scrollbackLines"/> lines of each pane's text.
+    /// </summary>
+    public SessionTab CaptureTab(Tab tab, int scrollbackLines)
+    {
+        var layout = ReferenceEquals(tab, tabs.Active) ? window.Layout : tab.Layout;
+        var focused = ReferenceEquals(tab, tabs.Active) ? window.Focused : tab.Focused;
+        return new SessionTab
+        {
+            Title = tab.SessionTitle,
+            Color = tab.Color,
+            Focused = Math.Max(0, SessionLayout.LeafIndex(layout, focused, IsTeammate)),
+            Layout = SessionLayout.Capture(layout, p => CapturePane(p, scrollbackLines), IsTeammate),
+        };
+    }
+
+    /// <summary>The tab's panes again, each from its saved form with its old text (Reopen Closed Tab).</summary>
+    public void SpawnTabPanes(Tab tab, SessionTab saved, RectI bounds, int scrollbackLines, List<Pane> spawned)
+    {
+        var root = SessionLayout.Sanitize(saved.Layout);
+        tab.Layout = SessionLayout.Spawn(root, bounds, window.Gap,
+            (_, pane, rect) => SpawnSavedPane(pane, rect, ScrollbackReplay(pane.Scrollback, scrollbackLines, SessionScrollback.ReopenedSeparator)), spawned);
+        var panes = tab.Layout.LeafList;
+        tab.Focused = panes[Math.Clamp(saved.Focused, 0, panes.Count - 1)];
+        foreach (var p in panes) if (p != tab.Focused) p.Focus.Snap(0);
     }
 
     private static bool IsTeammate(Pane p) => p.Teammate is not null;
@@ -282,6 +317,7 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
             TmuxTitle = pane.TmuxTitle,
             ExitCode = pane.Exited ? pane.ExitCode : null,
             LaunchedAgent = pane.LaunchedAgent?.ToList(),
+            MarkKey = pane.MarkKey,
             Teammate = pane.Teammate is { } t ? new HandoffTeammate
             {
                 LeadId = t.LeadId, Name = t.Name, Team = t.Team, AgentId = t.AgentId, Color = t.Color, Parked = t.Parked, Confirmed = t.Confirmed,
@@ -291,7 +327,8 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
         return saved;
     }
 
-    private SessionPane CapturePane(Pane pane, bool includeScrollback)
+    /// <summary>A pane as session.json keeps it, with at most <paramref name="scrollbackLines"/> lines of its text (0: none).</summary>
+    public SessionPane CapturePane(Pane pane, int scrollbackLines)
     {
         var settings = window.Settings;
         var saved = new SessionPane { Cwd = pane.SessionDirectory, Profile = pane.Profile?.Name };
@@ -299,9 +336,9 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
         if (saved.Container is null && pane.Pty.ForegroundProcessName is { } fg && !RestorePrograms.IsShell(fg) && !IsProfileProgram(pane, fg))
             saved.Program = RestorePrograms.Capture(fg, pane.Pty.ForegroundArguments(), settings.RestorePrograms, pane.LaunchedAgent); // Worktrees/WindowWorktrees.cs
         saved.Agent = window.CaptureAgentResume(pane); // Agents/WindowAgentResume.cs
-        if (includeScrollback && settings.RestoreScrollbackLines > 0)
+        if (scrollbackLines > 0)
         {
-            lock (gate) saved.Scrollback = pane.Term.ExportStyledLines(settings.RestoreScrollbackLines);
+            lock (gate) saved.Scrollback = pane.Term.ExportStyledLines(scrollbackLines);
             if (saved.Scrollback.Count == 0) saved.Scrollback = null;
         }
         return saved;

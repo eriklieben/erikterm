@@ -67,7 +67,7 @@ internal static class Program
         AppDomain.CurrentDomain.UnhandledException += (_, e) => CrashLog.Write("unhandled exception", e.ExceptionObject as Exception);
         try
         {
-            int code = new App(Path.GetFullPath(SettingsLoader.DefaultPath(configFile)), command, overrides).Run();
+            int code = new App(Path.GetFullPath(SettingsLoader.DefaultPath(configFile)), command, overrides, SettingsLoader.IsChosenPath(configFile)).Run();
             Upgrade.UpgradeRestart.AbandonIncoming(); // Run stopped before it took a handover in (no display): nothing left behind
             // Restart erikterm (Keep Shells): the windows are closed, the panes handed over; become the new binary.
             return Upgrade.UpgradeRestart.Pending is not null ? Upgrade.UpgradeRestart.ExecPending(args) : code;

@@ -51,6 +51,7 @@ internal sealed class ActionDispatcher(
             case "SplitHorizontal": window.Split(SplitAxis.Horizontal); break;
             case "SplitVertical": window.Split(SplitAxis.Vertical); break;
             case "CloseCurrentPane": closeConfirm.RequestClosePane(window.Focused); break; // Windowing/CloseConfirmFlow.cs
+            case "ReopenClosedPane": window.Reopen.Reopen(); break; // the pane or tab closed last (Windowing/WindowReopen.cs)
             case "TogglePaneZoomState": panes.ToggleZoom(); break;
             case "PaneSelect": panes.OpenPaneSelect(now); break;
             case "ActivatePaneDirection": panes.ActivateDirection(PaneActions.ParseDirection(firstArg), key, mod); break;
