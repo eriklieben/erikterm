@@ -493,6 +493,35 @@ public partial class PromptLayoutTests
     }
 
     [Test]
+    [Arguments("type", "git status\nrm -rf x")]
+    [Arguments("type", "git status\r")]
+    [Arguments("copy", "/tmp/a\u001b]52;c;eA==\u0007")]
+    [Arguments("cd", "/tmp/a\u007f")]
+    public async Task A_link_whose_text_holds_a_line_break_or_a_control_character_is_no_action(string verb, string arg)
+    {
+        // Arrange: signed with the right key, as a program that got hold of the key could print it
+        string uri = PromptActions.Uri("k3y", new PromptAction(verb, arg, "tip"));
+
+        // Act
+        var action = PromptActions.Parse(uri, "k3y");
+
+        // Assert: a line break typed at the prompt runs the line
+        await Assert.That(action).IsNull();
+    }
+
+    [Test]
+    public async Task The_prompts_own_links_are_told_apart_by_their_scheme()
+    {
+        // Arrange
+        string own = PromptActions.Uri("k3y", PromptAction.Type("git status", "tip"));
+
+        // Act
+        // Assert: quick select and the link menu leave these out, whatever key they carry
+        await Assert.That(PromptActions.IsPromptLink(own)).IsTrue();
+        await Assert.That(PromptActions.IsPromptLink("https://example.com/erikterm-prompt:")).IsFalse();
+    }
+
+    [Test]
     [Arguments("/home/u/src", "/home/u")]
     [Arguments("/home", "/")]
     [Arguments("/", null)]

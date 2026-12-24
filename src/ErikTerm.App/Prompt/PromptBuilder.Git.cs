@@ -62,13 +62,20 @@ internal sealed partial class PromptBuilder
         _ => "The pull request's checks are running",
     };
 
+    /// <summary>
+    /// What a click on the drift from the default branch does: types the git log that lists it. Only for a name that can
+    /// stand in a command line as it is (<see cref="PromptActions.IsPlainRef"/>); any other name gets the tip alone.
+    /// </summary>
+    private static PromptAction BehindAction(string main, int behind) => PromptActions.IsPlainRef(main)
+        ? PromptAction.Type($"git log --oneline HEAD..origin/{main}", $"{behind} on {main} that this branch lacks: types git log")
+        : PromptAction.Say($"{behind} on {main} that this branch lacks");
+
     /// <summary>What follows the branch's own state: the drift from the default branch, the stash, the merged hint and the worktrees.</summary>
     private static void Surroundings(List<SegmentRun> runs, GitPromptInfo g, GitFacts facts, GitSegmentOptions o, bool nerd)
     {
         var st = g.Status;
         if (o.ShowDrift && g is { DefaultBranch: { } main, BehindDefault: > 0 })
-            Part(runs, "· " + main + " −" + g.BehindDefault.ToString(CultureInfo.InvariantCulture),
-                PromptAction.Type($"git log --oneline HEAD..origin/{main}", $"{g.BehindDefault} on {main} that this branch lacks: types git log"));
+            Part(runs, "· " + main + " −" + g.BehindDefault.ToString(CultureInfo.InvariantCulture), BehindAction(main, g.BehindDefault));
         if (st is not null && o.ShowStash && st.Stash is > 0)
             Part(runs, Word(nerd, "  ", " stash ").TrimStart() + st.Stash.Value.ToString(CultureInfo.InvariantCulture), PromptAction.Type("git stash list", "Stashes: types git stash list"));
         if (o.ShowCleanup && facts.IsWorktree && Merged(g))

@@ -29,9 +29,13 @@ internal readonly record struct PromptAction(string Verb, string Arg, string Tip
 /// <summary>
 /// The prompt's parts as links only this erikterm honours. The prompt wraps a part in an OSC 8 hyperlink with the
 /// scheme <see cref="Scheme"/> and this process's <see cref="Key"/>; the window shows the link's tip on hover and does
-/// what it says on a plain click (WindowLinks). The key is random per process and never leaves it except in the prompt
-/// it draws for its own panes, so text a program prints (a file shown with cat, a remote host's output) can't make a
-/// link that types or changes folders: without the key it is an ordinary link to a scheme nothing opens.
+/// what it says on a plain click (WindowLinks). The key is random per process and only leaves it in the prompts it
+/// draws, so text that comes from elsewhere (a file shown with cat, a remote host's output) can't make a link that
+/// types or changes folders: without the key it is an ordinary link to a scheme nothing opens. A program of the same
+/// user on this machine can ask the control socket for a prompt and read the key from it; such a program can already
+/// type into panes through that socket, so the key is no boundary against it. What a link may do is limited all the
+/// same: nothing with a control character (<see cref="Parse"/>), "cd" only to a folder that exists and only at an empty
+/// prompt, and the links are left out where an address is shown or copied (<see cref="IsPromptLink"/>).
 /// </summary>
 internal static class PromptActions
 {
@@ -65,6 +69,23 @@ internal static class PromptActions
                 case "tip": tip = value; break;
             }
         }
-        return verb is "cd" or "type" or "copy" or "tip" ? new PromptAction(verb, arg, tip) : null;
+        if (verb is not ("cd" or "type" or "copy" or "tip")) return null;
+        // Nothing a click types or copies may hold a line break or another control character: a line break runs what was
+        // typed, at once in a shell without bracketed paste.
+        return arg.AsSpan().ContainsAnyInRange('\0', '\u001f') || arg.Contains('\u007f') ? null : new PromptAction(verb, arg, tip);
     }
+
+    /// <summary>
+    /// A link of erikterm's prompt, whoever made it. Such a link carries the key, so it is left out wherever a link's
+    /// address is shown or copied (quick select, the link menu): from the clipboard it could reach a program that then
+    /// prints links of its own.
+    /// </summary>
+    public static bool IsPromptLink(string uri) => uri.StartsWith(Scheme, StringComparison.Ordinal);
+
+    /// <summary>
+    /// A branch or ref name that can stand in a command line as it is: letters, digits and <c>. _ / -</c>, not starting
+    /// with a dash. git allows far more in a ref name (<c>; $ { } | ^</c>), and the name comes from the repository.
+    /// </summary>
+    public static bool IsPlainRef(string name) =>
+        name.Length > 0 && name[0] != '-' && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '/' or '-');
 }

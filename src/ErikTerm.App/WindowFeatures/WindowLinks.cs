@@ -526,7 +526,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
                 if (t.GetLine(top + y) is not { Links: { Count: > 0 } spans }) continue;
                 foreach (var span in spans)
                 {
-                    if (t.GetHyperlink(span.Id) is not { } link) continue;
+                    if (t.GetHyperlink(span.Id) is not { } link || Prompt.PromptActions.IsPromptLink(link.Uri)) continue; // not the prompt's own
                     var seg = new LineSegment(top + y, span.Start, span.End - 1);
                     items.RemoveAll(i => i.Segments.Any(s => s.Line == seg.Line && s.StartCol <= seg.EndCol && seg.StartCol <= s.EndCol));
                     var segments = new List<LineSegment> { seg };
@@ -600,7 +600,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         if (pane is null) return;
         var link = LinkUnder(pane, x, y);
         if (link?.Smart is { } smart) editor.AddMenuItems(items, pane, smart); // Open in Neovim, Show Commit, … (WindowEditor)
-        else if (link?.Uri is { } uri)
+        else if (link?.Uri is { } uri && !Prompt.PromptActions.IsPromptLink(uri)) // the prompt's own parts aren't links to open or copy
         {
             var route = LinkRoute.Of(uri);
             bool opens = route.Kind is LinkRouteKind.System or LinkRouteKind.LocalFile;
