@@ -243,9 +243,10 @@ internal sealed class CommandPalette
             _results.Add(new Result(cmd, 0, positions));
             return;
         }
-        // Match against "Category: Title" so "pane split" works, but highlight within the title.
-        if (!Fuzzy.Match(_query, cmd.SearchText, out int score, positions)) return;
+        // Match against "Category: Title" so "pane split" works, but highlight within the title. The title is what the
+        // command is called: a match that starts there outranks one in the category ("Split Right" over "Split Right: bash").
         int offset = cmd.Category.Length > 0 ? cmd.Category.Length + 2 : 0;
+        if (!Fuzzy.Match(_query, cmd.SearchText, out int score, positions, offset)) return;
         positions.RemoveAll(p => p < offset);
         for (int i = 0; i < positions.Count; i++) positions[i] -= offset;
         _results.Add(new Result(cmd, score, positions));

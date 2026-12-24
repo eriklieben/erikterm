@@ -386,6 +386,41 @@ public class CommandPaletteTests
     }
 
     [Test]
+    public async Task ACommandCalledWhatWasTypedComesBeforeEntriesThatHaveItAsTheirCategory()
+    {
+        // Arrange: a shell profile's entries are "Split Right › bash"; the plain action is "Pane › Split Right".
+        var h = new Harness();
+        h.Open(
+        [
+            Cmd("split-right:bash", category: "Split Right", title: "bash", detail: "/bin/bash"),
+            Cmd("split-right:zsh", category: "Split Right", title: "zsh", detail: "/usr/bin/zsh"),
+            Cmd("split-right", title: "Split Right"),
+        ]);
+
+        // Act: Enter on the first result, which used to open a pane with bash.
+        h.Type("split");
+        string? first = h.Run();
+
+        // Assert
+        await Assert.That(first).IsEqualTo("split-right");
+    }
+
+    [Test]
+    public async Task ACommandFoundByItsCategoryStillComesBeforeOneThatOnlyHasTheLetters()
+    {
+        // Arrange
+        var h = new Harness();
+        h.Open([Cmd("scroll", category: "View", title: "Scroll Up a Page Now Even"), Cmd("close", category: "Pane", title: "Close")]);
+
+        // Act
+        h.Type("pane");
+        string? first = h.Run();
+
+        // Assert
+        await Assert.That(first).IsEqualTo("close");
+    }
+
+    [Test]
     public async Task ADisabledCommandDoesNotRunAndTheListStays()
     {
         // Arrange
