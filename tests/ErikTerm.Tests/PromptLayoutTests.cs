@@ -493,6 +493,25 @@ public partial class PromptLayoutTests
     }
 
     [Test]
+    [Arguments("/home/u/src", "/home/u")]
+    [Arguments("/home", "/")]
+    [Arguments("/", null)]
+    [Arguments(@"C:\Users\u", @"C:\Users")]
+    [Arguments(@"C:\Users", @"C:\")]
+    [Arguments(@"C:\", null)]
+    [Arguments("/c/Users/u", "/c/Users")]
+    [Arguments("src", null)]
+    public async Task The_folder_above_keeps_the_separators_the_shell_wrote(string folder, string? expected)
+    {
+        // Arrange
+        // Act
+        string? above = PromptBuilder.ParentFolder(folder);
+
+        // Assert: the same on every platform, so a path with / stays one on Windows
+        await Assert.That(above).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task A_folder_of_the_path_goes_there_and_the_last_one_copies_the_path()
     {
         // Arrange

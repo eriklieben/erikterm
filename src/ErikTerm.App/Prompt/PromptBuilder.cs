@@ -442,8 +442,21 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
         if (Array.IndexOf(parts, "…", i + 1) > i)
             return i == 0 && parts[0] == "~" && home is { Length: > 0 } ? PromptAction.Cd(home, "cd ~") : null;
         string? folder = cwd.TrimEnd('/', '\\');
-        for (int up = last - i; up > 0 && folder is not null; up--) folder = Path.GetDirectoryName(folder);
+        for (int up = last - i; up > 0 && folder is not null; up--) folder = ParentFolder(folder);
         return string.IsNullOrEmpty(folder) ? null : PromptAction.Cd(folder, "cd " + shown);
+    }
+
+    /// <summary>
+    /// The folder above <paramref name="folder"/>, written as the shell wrote it: its own separators stay (Path.GetDirectoryName
+    /// turns / into \ on Windows, which a shell there that speaks /c/Users can't go to). Null above a root.
+    /// </summary>
+    internal static string? ParentFolder(string folder)
+    {
+        int cut = folder.LastIndexOfAny(['/', '\\']);
+        if (cut < 0) return null;
+        bool drive = cut == 2 && folder[1] == ':'; // C:\Users is below C:\, which keeps its separator
+        if (cut == 0 || drive) return folder.Length > cut + 1 ? folder[..(cut + 1)] : null;
+        return folder[..cut];
     }
 
     /// <summary>The folder, home as ~, in the segment's path style.</summary>
