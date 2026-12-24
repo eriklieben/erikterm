@@ -328,6 +328,8 @@ public static class SettingsCatalog
         Choice(Files, "editor_open", "Ctrl+click on path:line", "nvim", ["nvim", "split", "system", "none"],
             "nvim: a Neovim already running in the tab, else a split. split: your editor in a split. system: the app your system opens the file with."),
         Toggle(Files, "drop_files", "Drop files on a pane", true, "Pastes their paths, quoted for the shell."),
+        Text(Files, "selection_word_characters", "Word characters", ErikTerm.Core.WordCharacters.Default,
+            "The punctuation a double-click takes as part of a word, next to letters and digits. Leave out : to select error from error: or add , to take a list in one go. Characters outside ASCII always count."),
         Text(Files, "recording_folder", "Recordings folder", null,
             "Where Start Recording Pane saves its .cast files; ~ is your home folder.")
             with { DefaultLabel = "Videos/erikterm, else ~/erikterm-recordings" },

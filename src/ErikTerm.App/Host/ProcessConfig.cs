@@ -92,6 +92,7 @@ internal sealed class ProcessConfig : IDisposable
         _customSchemes = result.CustomSchemes;
         Keys = result.Settings.EffectiveKeys().ToDictionary(b => b.Chord, b => b.Action);
         _configured = result.Settings;
+        ErikTerm.Core.WordCharacters.Punctuation = _configured.SelectionWordCharacters; // what a double-click takes as a word, in every pane
         return _overlay?.Apply(_configured) ?? _configured; // e.g. the system's reduce motion, contrast, text size on top
     }
 

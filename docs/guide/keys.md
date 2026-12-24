@@ -140,8 +140,17 @@ paused, moving when the length is unknown. It goes away at the next shell prompt
 ## Mouse and scrollbar
 
 Drag to select; double-click selects a word, triple-click a line, and selecting copies to the primary selection.
+`Shift+click` extends the selection to where you click (and you can drag on from there). `Alt+drag` (the left Alt) selects a block:
+the same columns on every line, as vim mode's `Ctrl-v` does.
 Drag a divider to resize. The wheel scrolls the pane under the pointer (`smooth_scrolling = false` scrolls whole
 lines). When a program uses the mouse (vim, htop, tmux), hold `Shift` to select anyway.
+
+A word is letters, digits, any character outside ASCII and the punctuation in `selection_word_characters`: the
+default takes a path, a URL or an option in one double-click.
+
+```toml
+selection_word_characters = "_-./~:@#%+=?&"   # without ":" a double-click on "error:" takes "error"; add "," for lists
+```
 
 The scrollbar appears while you scroll or when the pointer is near a pane's right edge. Its ticks mark prompts,
 failed commands (red), vim-mode marks and search matches; click one to go there.

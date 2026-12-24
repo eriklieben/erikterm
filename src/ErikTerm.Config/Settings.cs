@@ -421,6 +421,11 @@ public sealed record Settings
     public double RecordingIdleLimit { get; init; } = 2.0;
     /// <summary>Recordings also keep what is typed ("i" events). Off: input holds passwords.</summary>
     public bool RecordingInput { get; init; }
+    /// <summary>
+    /// selection_word_characters: the punctuation a double-click takes as part of a word, next to letters, digits and
+    /// every character outside ASCII (<see cref="WordCharacters.Default"/>: what paths, URLs and options are made of).
+    /// </summary>
+    public string SelectionWordCharacters { get; init; } = WordCharacters.Default;
     /// <summary>Dropping files on a pane pastes their shell-quoted paths.</summary>
     public bool DropFiles { get; init; } = true;
 

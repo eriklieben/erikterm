@@ -185,6 +185,7 @@ internal sealed unsafe class TermWindow
     private LayoutTree<Pane>.Node? _hoverDivider, _dragDivider;
     private Tween _dividerGlow = new(0);
     private Pane? _selecting;
+    private ushort _scriptMods; // the keys a debug script holds for its mouse steps (mods:shift)
     private Pane? _mouseReportPane;
     private int _buttonsDown;
 
@@ -238,6 +239,7 @@ internal sealed unsafe class TermWindow
             case "boxmore": // a click on the focused pane's box's "+2 more" / "show fewer" (Agents/WindowAgents.cs)
                 if (_focused.Agent.ModelMoreRect is { W: > 0 } more) _agents.BoxClick(_focused, more.X + more.W / 2, more.Y + more.H / 2);
                 break;
+            case "mods": _scriptMods = MouseSelection.ScriptMods(arg); break; // Shift / Alt held for the mouse steps that follow (Panes/MouseSelection.cs)
             case "infobar": // presses the shown bar's N-th button
                 if (int.TryParse(arg, out int button) && _infoBar.Current is { } bar && button < bar.Buttons.Length) bar.Buttons[button].Run();
                 break;
@@ -1582,16 +1584,19 @@ internal sealed unsafe class TermWindow
 
     private void StartSelection(Pane pane, byte clicks, float x, float y)
     {
+        ushort mod = (ushort)(Sdl.GetModState() | _scriptMods);
         lock (_lock)
         {
             var (col, row, boundary) = CellAt(pane, x, y);
             long line = pane.Term.ViewTopLine + row;
-            var mode = clicks switch
+            if (MouseSelection.Extends(pane.Selection, clicks, (mod & Sdl.KMOD_SHIFT) != 0)) // Shift+click (Panes/MouseSelection.cs)
             {
-                >= 3 => SelectionMode.Line,
-                2 => SelectionMode.Word,
-                _ => SelectionMode.Cell,
-            };
+                MouseSelection.Extend(pane.Selection!, line, col, boundary);
+                _selecting = pane;
+                _redraw = true;
+                return;
+            }
+            var mode = MouseSelection.ModeFor(clicks, alt: (mod & Sdl.KMOD_LALT) != 0); // Alt+drag: a block
             int c = mode == SelectionMode.Cell ? boundary : col;
             foreach (var other in _layout.LeafList) other.Selection = null;
             pane.Selection = new Selection { AnchorLine = line, AnchorCol = c, HeadLine = line, HeadCol = c, Mode = mode, Dragging = true };
@@ -1641,7 +1646,7 @@ internal sealed unsafe class TermWindow
             if (pane.Selection is { } sel)
             {
                 sel.Dragging = false;
-                if (sel.Range(pane.Term) is null) pane.Selection = null;
+                if (sel.Range(pane.Term) is null || MouseSelection.IsBlockClick(sel)) pane.Selection = null;
                 else text = sel.Text(pane.Term);
             }
         }
