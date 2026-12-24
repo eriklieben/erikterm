@@ -195,6 +195,8 @@ internal interface IWindowHost : IWindowSurface, IWindowPanes<Pane>, ITabSync, I
     string[] ShortcutFor(ActionSpec action);
     string? ShortcutText(string action);
     void OpenConfigFile();
+    /// <summary>Opens a file in the editor at a line: a running Neovim when files open there (editor_open), else a new split.</summary>
+    void OpenFileAtLine(string path, int line);
     void ReloadConfiguration();
     /// <summary>Restart erikterm (Keep Shells): into the installed binary, every pane handed over (Upgrade/).</summary>
     void RestartKeepShells();

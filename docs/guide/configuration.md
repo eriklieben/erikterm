@@ -35,8 +35,9 @@ split = "#b7bdf8"
 
 If a setting is unknown or has a bad value, erikterm reports it with its line number (and a "did you mean" for near
 misses) and skips it; the rest of the file still applies. A font that isn't installed is reported too. The first
-problem shows as a toast, and *Show Config Problems* in the palette lists them all. If you save a file with a syntax
-error, every window keeps its current settings.
+problem shows as a toast, and *Show Config Problems* in the palette lists them all, each with its line number;
+`Enter` on one opens the file at that line. If you save a file with a syntax error, every window keeps its current
+settings.
 
 ## Overriding settings for one run
 

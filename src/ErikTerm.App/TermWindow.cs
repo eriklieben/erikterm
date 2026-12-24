@@ -2120,6 +2120,7 @@ internal sealed unsafe class TermWindow
     string[] IWindowHost.ShortcutFor(ActionSpec action) => _commands.ShortcutFor(action);
     string? IWindowHost.ShortcutText(string action) => _commands.ShortcutText(action);
     void IWindowHost.OpenConfigFile() => _commands.OpenConfigFile();
+    void IWindowHost.OpenFileAtLine(string path, int line) => _editor.OpenFile(path, line, 1, forceSplit: _editor.Mode != EditorOpenMode.Nvim);
     void IWindowHost.ReloadConfiguration() => _app.OnConfigChanged();
     void IWindowHost.RestartKeepShells() => _app.RequestUpgradeRestart(this);
     void IWindowHost.CloseOverlaysAfterError(long now) => CloseOverlaysAfterError(now);
