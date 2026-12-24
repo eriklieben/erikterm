@@ -78,10 +78,16 @@ internal sealed class ReviewCommentHost(
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
 
     private readonly string _directory = stateDirectory ?? DefaultDirectory();
-    private readonly Func<string, IpcRequest, IpcResponse> _send = transport ?? ((socket, request) => IpcClient.Send(socket, request, Timeout));
+    private readonly Func<string, IpcRequest, IpcResponse> _send = transport ?? ((socket, request) => IpcClient.Send(socket, request, TimeoutFor(request)));
     private readonly Func<List<string>> _sockets = sockets ?? DefaultSockets;
     private readonly Func<string, string?> _topLevel = topLevel ?? GitTool.TopLevel;
     private readonly Func<string, string, GitHubReviewLoad> _github = github ?? GitHubReviewComments.Load;
+
+    /// <summary>
+    /// How long a request may take: sending comments waits while erikterm asks the user (remote_control = "ask": a review
+    /// started by hand in a pane, or an agent in another erikterm), everything else gets a short answer or none.
+    /// </summary>
+    internal static TimeSpan TimeoutFor(IpcRequest request) => ErikTerm.App.Cli.CliMain.AskTimeout(request) ?? Timeout;
 
     private static string DefaultDirectory()
     {

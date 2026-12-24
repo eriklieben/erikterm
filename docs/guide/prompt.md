@@ -400,7 +400,8 @@ user that answers prompts only, with the same caching as erikterm itself.
 - It starts by itself: the first prompt that finds none draws the prompt the slow way (`erikterm prompt print`) and
   starts the service for the prompts after it.
 - Its socket is `prompt-<id>.sock` in erikterm's runtime folder (`$XDG_RUNTIME_DIR/erikterm` on Linux, a folder only
-  you can open). On Linux and macOS it answers only processes of the same user.
+  you can open). On Linux and macOS it answers only processes of the same user, and zsh and `erikterm prompt print`
+  only ask a socket that is your own.
 - It follows changes to `[prompt]` in the config file, and leaves after 30 minutes without a prompt.
 - After an update it answers once more and leaves; the next prompt starts the new version.
 - zsh and PowerShell 7 ask it over its socket; bash and fish run `erikterm prompt print`, which asks it.

@@ -49,9 +49,16 @@ erikterm runs the programs you start, as your user. The text it shows comes from
   printed could make erikterm read your local files. When on, only regular, non-empty files are read.
   [Supported protocols](docs/guide/images.md#supported-protocols).
 - **Control socket.** `erikterm cli` and the tmux emulation talk to a socket that is mode 0600, in a 0700 directory
-  that must be owned by you and must not be a symlink. Anything that reaches it can type into and read every pane.
-  [erikterm cli](docs/guide/scripting.md#erikterm-cli),
+  that must be owned by you and must not be a symlink. Anything that reaches it can start programs as you, close
+  panes and list them. Reading a pane, typing into one and sending text to a coding agent ask you first, unless the
+  request comes from that pane itself, a pane it opened or its agent team (`remote_control = "ask"`, the default;
+  `"full"` never asks). So keep the socket out of sandboxes and containers that shouldn't be able to start programs
+  outside them. [Who may read and type into a pane](docs/guide/scripting.md#who-may-read-and-type-into-a-pane),
   [Control socket](docs/development/README.md#how-things-work-inside).
+- **Files erikterm writes.** The session, command history, crash logs, review comments, recordings and the exports
+  vim mode opens in an editor are created for your user alone (mode 0600 on Linux and macOS; on Windows they get
+  their folder's permissions, like any file there). Temporary working copies go into a folder of their own that only
+  you can open.
 - **Notifications.** Text from programs is escaped and length-capped, and desktop notifications are rate-limited.
   [How things work inside](docs/development/README.md#how-things-work-inside).
 - **Theme catalogue.** Downloaded with a shallow HTTPS clone with hooks, redirects and symlinks off, size caps, and a
@@ -78,7 +85,15 @@ check a hash.
 ## What is not a vulnerability
 
 - **Code you run.** A program you start in erikterm can do what your user can do, including driving erikterm through
-  its control socket. A program in one pane can control the others.
+  its control socket. A program in one pane can start programs in new panes and close the others; with
+  `remote_control = "ask"` it has to ask before it reads or types into them. That question is a check on programs
+  that behave, not a wall: a program running as you can change your settings, too.
+- **A program inside a sandbox that was given the control socket.** It can start programs outside the sandbox. Don't
+  share the socket's folder with it.
+- **erikterm run as administrator on Windows.** The control socket and the tmux emulation's folder are in
+  `%LOCALAPPDATA%\erikterm`, which your programs that don't run as administrator can write to as well, so they can
+  ask an elevated erikterm to start a program. Don't run erikterm elevated; start the elevated shell inside it
+  instead.
 - **Settings you turn on.** `osc52 = "allow"`, `paste_sanitize = false`, `paste_confirm_multiline = false` and
   `allow_kitty_file_transmission = true` switch a protection off on purpose.
 

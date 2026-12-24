@@ -13,6 +13,23 @@ public static class RecordingFiles
     public static string DefaultFolder(string home, string? videos, Func<string, bool> directoryExists) =>
         videos is { Length: > 0 } v && directoryExists(v) ? Path.Combine(v, "erikterm") : Path.Combine(home, "erikterm-recordings");
 
+    /// <summary>
+    /// Makes the recordings folder when it isn't there: for the user alone (0700 on Unix; on Windows it gets its
+    /// parent's permissions). Folders above it are made the usual way, and a folder that exists keeps the permissions
+    /// it has: it may be one the user shares on purpose.
+    /// </summary>
+    public static void CreateFolder(string folder)
+    {
+        if (Directory.Exists(folder)) return;
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(folder);
+            return;
+        }
+        if (Path.GetDirectoryName(Path.GetFullPath(folder)) is { Length: > 0 } parent) Directory.CreateDirectory(parent);
+        Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+
     /// <summary>XDG_VIDEOS_DIR from the text of ~/.config/user-dirs.dirs (<c>XDG_VIDEOS_DIR="$HOME/Videos"</c>); null when it isn't set.</summary>
     public static string? VideosFolderFromUserDirs(string text, string home)
     {

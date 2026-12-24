@@ -386,6 +386,28 @@ internal static unsafe class WindowsProcesses
     /// <summary>PROCESSINFOCLASS ProcessConsoleHostProcess (phnt's ntpsapi.h).</summary>
     private const int ProcessConsoleHostProcess = 49;
 
+    /// <summary>
+    /// Process <paramref name="pid"/> as the system describes it now (not from a snapshot): the process that started
+    /// it, its creation time (FILETIME) and its executable. Null when it is gone or not ours to ask.
+    /// </summary>
+    public static ProcessOrigin? Origin(int pid)
+    {
+        if (pid <= 0) return null;
+        nint h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, (uint)pid);
+        if (h == 0) return null;
+        try
+        {
+            PROCESS_BASIC_INFORMATION pbi;
+            uint returned;
+            if (Ntdll.NtQueryInformationProcess(h, WindowsPeb.ProcessBasicInformation, &pbi, (uint)sizeof(PROCESS_BASIC_INFORMATION), &returned) < 0)
+                return null;
+            long created, exited, kernel, user;
+            if (GetProcessTimes(h, &created, &exited, &kernel, &user) == 0) return null;
+            return new ProcessOrigin((int)pbi.InheritedFromUniqueProcessId, created, ImagePath(h));
+        }
+        finally { CloseHandle(h); }
+    }
+
     /// <summary>The executable's full path (QueryFullProcessImageNameW), or null.</summary>
     public static string? ImagePath(int pid)
     {

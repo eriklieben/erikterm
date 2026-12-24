@@ -89,10 +89,16 @@ public sealed class CastRecorder : IDisposable
         writer.Start();
     }
 
-    /// <summary>Creates <paramref name="path"/> (never over an existing file) and starts recording to it.</summary>
+    /// <summary>
+    /// Creates <paramref name="path"/> (never over an existing file) and starts recording to it. The file is readable by
+    /// the user alone (0600 on Unix; on Windows it gets its folder's permissions): a recording holds everything the
+    /// pane printed, and what was typed when input is recorded.
+    /// </summary>
     public static CastRecorder Create(string path, CastHeader header, CastRecorderOptions? options = null)
     {
-        var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 64 * 1024);
+        var how = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.Read, BufferSize = 64 * 1024 };
+        if (!OperatingSystem.IsWindows()) how.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        var stream = new FileStream(path, how);
         try
         {
             return new CastRecorder(stream, header, options, path);

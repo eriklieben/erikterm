@@ -44,6 +44,9 @@ internal sealed class WindowLaunches(IFeatureWindow window, IPaneLauncher launch
             return null;
         }
         pane.CloseOnExit = true;
+        // The review opened from here is the one that may send comments to an agent without asking; one a program
+        // or the user starts (a command line, `erikterm cli spawn`) never comes this way.
+        if (PaneAccessRules.StartsOwnReview(argv, Environment.ProcessPath)) pane.MarkOwnReview();
         tab.Layout = new LayoutTree<Pane>(pane);
         tab.Focused = pane;
         launcher.SwitchTo(from, tab, +1);

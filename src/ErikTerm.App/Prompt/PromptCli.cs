@@ -111,17 +111,23 @@ internal static class PromptCli
     /// </summary>
     public static string Print(PromptQuery query, bool local, string? configFile, Func<string, string?> env, string? serve = null)
     {
-        if (!local && (Ask(env(IpcPaths.SocketVariable), query) ?? Ask(serve, query)) is { } answer) return answer;
+        if (!local && (Ask(env(IpcPaths.SocketVariable), query) ?? Ask(serve, query, ownOnly: true)) is { } answer) return answer;
         if (serve is { Length: > 0 }) PromptServer.StartInBackground(serve, configFile);
         Integrations.GitTrust.Folders = Integrations.GitTrust.FromConfigFile(ConfigPath(configFile, env)); // git_trusted_folders of the same file as [prompt]
         var builder = new PromptBuilder(new LocalGitSource(LocalGitTimeoutMs), env);
         return builder.Prompt(PromptInput.From(query, DateTime.Now), LoadPrompt(configFile, env));
     }
 
-    /// <summary>The prompt from the socket at <paramref name="socket"/>, or null (none there, no answer in time).</summary>
-    private static string? Ask(string? socket, PromptQuery query)
+    /// <summary>
+    /// The prompt from the socket at <paramref name="socket"/>, or null (none there, no answer in time).
+    /// <paramref name="ownOnly"/>: only from a socket that is ours (the prompt service's: without XDG_RUNTIME_DIR its
+    /// folder is in the shared temp directory, where another user could have made the folder and a socket first; what
+    /// answers there would get this shell's folder and PATH and write its prompt).
+    /// </summary>
+    internal static string? Ask(string? socket, PromptQuery query, bool ownOnly = false)
     {
         if (socket is not { Length: > 0 } || !File.Exists(socket)) return null;
+        if (ownOnly && !IpcPaths.IsSocketOfOurs(socket)) return null;
         try
         {
             var response = IpcClient.Send(socket, new IpcRequest { Command = "prompt", ShellPrompt = query }, SocketTimeout);

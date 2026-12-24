@@ -7,6 +7,20 @@ namespace ErikTerm.Pty;
 /// <paramref name="ConsoleHost"/>: the pid of the console host (conhost.exe / OpenConsole.exe) the process is attached
 /// to, 0 when unknown or not asked (see <see cref="WindowsProcessTree"/>, step 2).
 /// </summary>
+/// <summary>Where a process comes from: the process that started it, when it was created (FILETIME), its executable's path.</summary>
+internal readonly record struct ProcessOrigin(int Parent, long Created, string? Image)
+{
+    /// <summary>
+    /// Whether this is the program a pane's cmd.exe runs for one of erikterm's own tools (WindowsCommandLine.Launch):
+    /// started by the pane's process <paramref name="root"/>, not before that process existed
+    /// (<paramref name="rootCreated"/>; an older process can carry the id as its parent from an earlier owner), and
+    /// running erikterm's own executable (<paramref name="self"/>, as the same query names this process).
+    /// </summary>
+    public bool IsToolOf(int root, long rootCreated, string? self) =>
+        root > 0 && Parent == root && rootCreated > 0 && Created >= rootCreated
+        && Image is { Length: > 0 } && self is { Length: > 0 } && string.Equals(Image, self, StringComparison.OrdinalIgnoreCase);
+}
+
 internal readonly record struct ProcessEntry(int Pid, int ParentPid, string ExeName, long CreationTime, bool Windowed = false, int ConsoleHost = 0);
 
 /// <summary>

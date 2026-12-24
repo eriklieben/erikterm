@@ -66,6 +66,12 @@ internal sealed class ProcessPanes(WindowSet<TermWindow, Tab> windows)
         return null;
     }
 
+    /// <summary>
+    /// Whether the connection process <paramref name="pid"/> made (accepted at <paramref name="connectedAt"/>) is from a
+    /// review this erikterm started itself in one of its panes (Panes/Pane.cs IsOwnReview).
+    /// </summary>
+    public bool IsOwnReview(int pid, long connectedAt) => pid > 0 && Find(p => p.IsOwnReview(pid, connectedAt)) is not null;
+
     private Pane? Find(Func<Pane, bool> match)
     {
         for (int i = 0; i < windows.Count; i++)
