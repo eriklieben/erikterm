@@ -1134,6 +1134,7 @@ internal sealed unsafe class TermWindow
     internal bool Handle(ref Sdl.Event ev)
     {
         if (ScreensaverInput(ref ev)) return true; // the input that ends the screensaver goes no further (Windowing/WindowScreensaver.cs)
+        if (PointerInputOf(ev.Type) is var pointer and not PointerInput.Other) _app.PointerInput(pointer); // mouse_hide_while_typing (Ui/TypingPointer.cs)
         if (ev.Type is not (Sdl.EVENT_TEXT_INPUT or Sdl.EVENT_MOUSE_MOTION))
             _keyInput.FlushPendingKey(); // input stays in order behind a key held for its text (Windowing/KeyInputRouter.cs)
         long now = Now;
@@ -1212,6 +1213,15 @@ internal sealed unsafe class TermWindow
         _redraw = true;
         return true;
     }
+
+    /// <summary>What an event means to the pointer that hides while you type: text hides it, the mouse or a window left behind shows it.</summary>
+    private static PointerInput PointerInputOf(uint type) => type switch
+    {
+        Sdl.EVENT_TEXT_INPUT => PointerInput.Typed,
+        Sdl.EVENT_MOUSE_MOTION or Sdl.EVENT_MOUSE_BUTTON_DOWN or Sdl.EVENT_MOUSE_BUTTON_UP or Sdl.EVENT_MOUSE_WHEEL
+            or Sdl.EVENT_WINDOW_MOUSE_LEAVE or Sdl.EVENT_WINDOW_FOCUS_LOST => PointerInput.Mouse,
+        _ => PointerInput.Other,
+    };
 
     private void OnWindowFocusChanged(bool focused)
     {

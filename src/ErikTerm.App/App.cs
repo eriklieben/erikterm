@@ -746,6 +746,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     internal nint CursorNs => _cursors.Ns;
     internal nint CursorPointer => _cursors.Pointer;
     internal void SetCursor(nint cursor) => _cursors.Set(cursor);
+    internal void PointerInput(PointerInput input) => _cursors.OnInput(input, Settings.MouseHideWhileTyping); // mouse_hide_while_typing
 
     // Moving tabs between windows (Host/TabTearOff.cs)
     /// <summary>The compositor places windows and doesn't tell their positions (no global pointer between windows).</summary>

@@ -437,6 +437,8 @@ public sealed record Settings
     /// every character outside ASCII (<see cref="WordCharacters.Default"/>: what paths, URLs and options are made of).
     /// </summary>
     public string SelectionWordCharacters { get; init; } = WordCharacters.Default;
+    /// <summary>mouse_hide_while_typing: typing hides the mouse pointer over erikterm's windows until the mouse is used again.</summary>
+    public bool MouseHideWhileTyping { get; init; }
     /// <summary>Dropping files on a pane pastes their shell-quoted paths.</summary>
     public bool DropFiles { get; init; } = true;
 

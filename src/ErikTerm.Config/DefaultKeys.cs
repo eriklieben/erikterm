@@ -22,6 +22,7 @@ public static class DefaultKeys
         ("SHIFT+pagedown", "ScrollByPage(1)"),
         ("SHIFT+home", "ScrollToTop"),
         ("SHIFT+end", "ScrollToBottom"),
+        ("CTRL+SHIFT+k", "ClearScrollback"), // Konsole's and Windows Terminal's key; Cmd+K on macOS
         ("CTRL+SHIFT+ALT+%", "SplitHorizontal"),
         ("CTRL+SHIFT+ALT+\"", "SplitVertical"),
         ("CTRL+SHIFT+\\", "SplitHorizontal"),

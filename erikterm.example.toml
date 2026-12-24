@@ -172,6 +172,7 @@ git_conflict_check = true                         # a warning on a tab when merg
 # (per repository, as a table: [git_worktree_setup] then  my-app = "pnpm install"  and  "*" = "make deps"  for any other)
 editor_open = "nvim"                 # Ctrl+click on path:line → "nvim" (a running Neovim in the tab, else a split), "split", "system", "none"
 drop_files = true                    # dropping files on a pane pastes their shell-quoted paths
+mouse_hide_while_typing = false      # true: typing hides the mouse pointer until you move the mouse
 selection_word_characters = "_-./~:@#%+=?&"   # punctuation a double-click takes as part of a word, next to letters and digits
 remember_commands = true             # recent commands (OSC 133) and directories (OSC 7) in the palette, kept in the state directory;
                                      # a command typed with a leading space never is. false: nothing recorded, shown or written

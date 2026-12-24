@@ -379,6 +379,7 @@ internal static class SettingRules
             chars => chars.All(c => c is > ' ' and < '\x7f' && !char.IsAsciiLetterOrDigit(c)),
             _ => "expected ASCII punctuation such as \"_-./~\" (letters, digits and characters outside ASCII always count; spaces never do)",
             (s, v) => s with { SelectionWordCharacters = v })),
+        ("mouse_hide_while_typing", Flag((s, v) => s with { MouseHideWhileTyping = v })),
         ("drop_files", Flag((s, v) => s with { DropFiles = v })),
         ("recording_folder", Text((s, v) => s with { RecordingFolder = v.Trim().Length == 0 ? null : SettingsLoader.ExpandHome(v.Trim()) })),
         ("recording_idle_limit", Number(0, 3600, (s, v) => s with { RecordingIdleLimit = v })),

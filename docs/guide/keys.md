@@ -27,6 +27,7 @@ Split a window into panes and tabs, and reach every action from the keyboard. If
 | `Ctrl+Shift+Space` | Quick select: labels URLs, paths, hashes, IPs, UUIDs and numbers on screen. Type a label to copy, `Shift`+label to copy and paste, `Ctrl`+label to open the URL, file or commit. |
 | `Shift+↑` / `Shift+↓` | Previous / next shell prompt (needs [shell integration](shell-integration.md); while a command runs, the key goes to the program) |
 | `Shift+PgUp` / `PgDn` / `Home` / `End` | Scroll back |
+| `Ctrl+Shift+K` | Clear the scrollback (what is on screen stays) |
 | `Ctrl+Shift+F` | Search the scrollback: `Enter`/`↑` older, `Shift+Enter`/`↓` newer, `Alt+C` case, `Alt+R` regex, `Esc` closes |
 | `Ctrl+Shift+S` | Search all panes of every tab and window; `Enter` goes to a match |
 | `Ctrl+Shift+X` | [Vim mode](vim-mode.md) |
@@ -146,10 +147,12 @@ Drag a divider to resize. The wheel scrolls the pane under the pointer (`smooth_
 lines). When a program uses the mouse (vim, htop, tmux), hold `Shift` to select anyway.
 
 A word is letters, digits, any character outside ASCII and the punctuation in `selection_word_characters`: the
-default takes a path, a URL or an option in one double-click.
+default takes a path, a URL or an option in one double-click. With `mouse_hide_while_typing = true` the pointer goes
+away when you type, so it doesn't sit on the text you are reading, and comes back when you move the mouse.
 
 ```toml
 selection_word_characters = "_-./~:@#%+=?&"   # without ":" a double-click on "error:" takes "error"; add "," for lists
+mouse_hide_while_typing = false
 ```
 
 The scrollbar appears while you scroll or when the pointer is near a pane's right edge. Its ticks mark prompts,
