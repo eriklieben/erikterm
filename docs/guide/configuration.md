@@ -14,7 +14,8 @@ they were. It also runs on its own: `erikterm settings`.
 
 ## The config file
 
-Use `--config-file PATH` or `$ERIKTERM_CONFIG_FILE` to read another file. A small example:
+Use `--config-file PATH` or `$ERIKTERM_CONFIG_FILE` to read another file. If that file does not exist, erikterm says so
+(on stderr and in a toast) and starts with the built-in settings. A small example:
 
 ```toml
 color_scheme = "Catppuccin Macchiato"

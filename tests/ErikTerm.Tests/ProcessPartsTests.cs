@@ -400,4 +400,38 @@ public class ProcessConfigTests
         await Assert.That(problems[0]).Contains("font_sise");
         await Assert.That(problems[1]).IsEqualTo("font 'Nope' not found");
     }
+
+    [Test]
+    public async Task AConfigFileThatWasNamedButIsNotThereIsToldLikeAnyProblem()
+    {
+        // Arrange: --config-file with a typo in the path.
+        var owner = new Owner();
+        var config = new ProcessConfig(ConfigPath, [], owner, schemeDirectories: [Path.Combine(_dir, "colors")], pathChosen: true);
+
+        // Act: the start, then a reload, which toasts what the start's Watch() toasts.
+        config.LoadInitial();
+        var problems = config.Problems();
+        config.OnConfigChanged();
+        await ReloadAfterQuiet(config);
+
+        // Assert: said, and erikterm still starts, with the built-in settings.
+        await Assert.That(problems).IsEquivalentTo([$"{ConfigPath}: file not found: using the built-in settings"]);
+        await Assert.That(config.Settings.FontSize).IsEqualTo(new Settings().FontSize);
+        await Assert.That(owner.Toasts).Contains((ToastKind.Error, "Config problem erikterm.toml"));
+    }
+
+    [Test]
+    public async Task NoConfigFileAtTheUsualPlaceIsNotAProblem()
+    {
+        // Arrange: nobody named the path, so no file only means no config yet.
+        var owner = new Owner();
+        var config = new ProcessConfig(ConfigPath, [], owner, schemeDirectories: [Path.Combine(_dir, "colors")]);
+
+        // Act
+        config.LoadInitial();
+        var problems = config.Problems();
+
+        // Assert
+        await Assert.That(problems).IsEmpty();
+    }
 }
