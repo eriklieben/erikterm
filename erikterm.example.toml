@@ -195,6 +195,7 @@ skip_close_confirmation_for_processes_named = ["bash", "sh", "zsh", "fish", "tmu
 # --- Keys --------------------------------------------------------------------
 # Chords: CTRL, SHIFT, ALT, SUPER joined with + (or |). Actions use wezterm's names:
 #   ActivateCommandPalette, ShowContextMenu, SplitHorizontal, SplitVertical, CloseCurrentPane,
+#   ReopenClosedPane (the pane or tab you closed last, with its folder and text),
 #   TogglePaneZoomState, PaneSelect, ActivatePaneDirection(Left|Right|Up|Down),
 #   AdjustPaneSize(Left|Right|Up|Down[, cells]), CopyTo(Clipboard|PrimarySelection),
 #   PasteFrom(Clipboard|PrimarySelection), ReloadConfiguration, Increase/Decrease/ResetFontSize,

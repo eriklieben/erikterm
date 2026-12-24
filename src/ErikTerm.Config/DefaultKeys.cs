@@ -105,6 +105,7 @@ public static class DefaultKeys
         ("SUPER+t", "SpawnTab"),
         ("SUPER+n", "SpawnWindow"),
         ("SUPER+w", "CloseCurrentPane"),
+        ("SUPER+SHIFT+t", "ReopenClosedPane"), // the browsers' "reopen closed tab"; Ctrl+Shift+T is New Tab elsewhere
         ("SUPER+f", "Search"),
         ("SUPER+SHIFT+f", "SearchAllPanes"),
         ("SUPER+r", "ReloadConfiguration"),

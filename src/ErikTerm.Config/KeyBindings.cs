@@ -129,6 +129,7 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["SplitHorizontal"] = null,
         ["SplitVertical"] = null,
         ["CloseCurrentPane"] = null,
+        ["ReopenClosedPane"] = null, // the pane or tab closed last, with its folder, profile and text (App/Windowing/WindowReopen.cs)
         ["TogglePaneZoomState"] = null,
         ["PaneSelect"] = null,
         ["ActivatePaneDirection"] = ["Left", "Right", "Up", "Down"],

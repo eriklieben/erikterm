@@ -136,6 +136,7 @@ internal sealed unsafe class TermWindow
     // Feature classes. What they may ask of this window is at the end of this file.
     private readonly WindowNotifications _notifications;
     private readonly WindowOutputAlerts _outputAlerts;
+    private readonly WindowReopen _reopen; // Reopen Closed Pane (Windowing/WindowReopen.cs)
     private readonly WindowWorktrees<Pane> _worktrees;
     private readonly WindowAgents<Pane> _agents;
     private readonly WindowStatusLines _statusLines; // Set Up Agent Status Lines… and the offer (Agents/WindowStatusLines.cs)
@@ -277,6 +278,7 @@ internal sealed unsafe class TermWindow
             _windowSearch, _closeConfirm, _exitHold, _menu, _paneSelect);
         _tearOff = new TabTearOff(this, _lock, _tabs, _tabBar, _tabCtl, _tabColors, _keyInput, _windowSearch, _closeConfirm, _menu, _paneSelect);
         _session = new WindowSession(this, _lock, _tabs, _floating, _backgroundTabs);
+        _reopen = new WindowReopen(this, _tabs, _tabCtl, _session);
         _themes = new WindowThemes(this, _menu, _palette, _toasts);
         _errors = new WindowErrors(this);
         _aboutPanel = new AboutPanel(this, _about, _menu, _palette, _paneSelect);
@@ -2072,6 +2074,20 @@ internal sealed unsafe class TermWindow
     Pane? IWindowHost.PaneAt(float x, float y) => PaneAt(x, y);
     void IWindowHost.ForgetPane(Pane pane) => ForgetPane(pane);
     void IWindowHost.TakePaneOut(Pane pane) => TakePaneOut(pane);
+    void IWindowHost.RememberClosed(Pane pane) => _reopen.RememberPane(pane);
+    void IWindowHost.RememberClosed(Tab tab) => _reopen.RememberTab(tab);
+    WindowReopen IWindowHost.Reopen => _reopen;
+
+    void IWindowHost.PutPaneBack(Pane pane, LayoutTree<Pane>.Slot? slot)
+    {
+        if (_zoomed is not null) SetZoom(null);
+        if (slot is not { } place || !_layout.PutBack(place, pane)) _layout.Split(_focused, pane, slot?.Axis ?? SplitAxis.Horizontal);
+        pane.Appear.Snap(0);
+        pane.Appear.Set(1, Now, Anim * 1.5f);
+        pane.Focus.Snap(0);
+        Focus(pane);
+        ApplyLayout(animate: true);
+    }
     Theme IWindowHost.PaneOverlayTheme(Pane? pane, long now) => PaneOverlayTheme(pane, now);
     string[] IWindowHost.WithShellIntegration(string[] argv, Dictionary<string, string> env) => WithShellIntegration(argv, env);
     void IWindowHost.Wake() => Wake();

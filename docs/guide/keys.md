@@ -70,6 +70,15 @@ skip_close_confirmation_for_processes_named = ["bash", "sh", "zsh", "fish", "tmu
 
 Closing a tab's last pane closes the tab, a window's last tab closes the window, and the last window quits erikterm.
 
+**Reopen Closed Pane** (palette, `ReopenClosedPane`; `Cmd+Shift+T` on macOS) brings back the pane or tab you closed
+last, and the one before that when you run it again: a pane goes back into its split at the size it had, a tab to its
+place in the bar. It comes back the way a [restored session](sessions.md#what-is-restored) does: the same profile and
+folder (or container, or `restore_programs` program), and up to 10,000 lines of the text it showed, above a fresh
+prompt. The program that ran in it is gone; for a coding agent, *Resume* offers its session. A window remembers its
+last 10 closes for as long as it is open. Only what you closed yourself counts (*Close Pane*, *Close Tab*, a tab's ×):
+not a pane whose program exited, a teammate or one of erikterm's own splits (*Git: Diff*, …). There is no default key
+outside macOS, where `Ctrl+Shift+T` is *New Tab*; bind one with `"CTRL+SHIFT+ALT+t" = "ReopenClosedPane"`.
+
 ## When a program exits
 
 | `exit_behavior` | |
