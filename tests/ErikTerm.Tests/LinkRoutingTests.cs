@@ -68,6 +68,88 @@ public class LinkRoutingTests
     }
 
     [Test]
+    [Arguments("file:///home/me/notes.txt%1b:=os.exit(1)")]   // ESC
+    [Arguments("file:///home/me/a%07b")]                      // BEL
+    [Arguments("file:///home/me/a%09b")]                      // TAB
+    [Arguments("file:///home/me/a%0Ab")]
+    [Arguments("file:///home/me/a%0Db")]
+    [Arguments("file:///home/me/a%00b")]
+    [Arguments("file:///home/me/a%7Fb")]                      // DEL
+    [Arguments("file:///home/me/a%C2%9Bb")]                   // C1 CSI (U+009B)
+    [Arguments("file:///home/me/a\u001bb")]                   // not percent-encoded
+    [Arguments("file://my\u001bbox/home/me/a")]                // in the host
+    public async Task A_file_url_with_a_control_character_is_not_a_file_link(string uri)
+    {
+        // Arrange / Act
+        var url = FileUrl.Parse(uri, LocalOnly, windows: false);
+        var route = LinkRoute.Of(uri, LocalOnly, windows: false);
+
+        // Assert
+        await Assert.That(url).IsNull();
+        await Assert.That(route.Kind).IsEqualTo(LinkRouteKind.Refused);
+    }
+
+    [Test]
+    [Arguments("file:////files.example/share/a.txt")]
+    [Arguments("file://///files.example/share/a.txt")]
+    [Arguments("file://localhost//files.example/share/a.txt")]
+    [Arguments("file://mybox//files.example/share/a.txt")]
+    [Arguments("file:///%5C%5Cfiles.example/share/a.txt")]     // \\files.example
+    [Arguments("file:///%2F%2Ffiles.example/share/a.txt")]
+    [Arguments("file:///%5C%5C%3F%5CC:%5Csrc%5Ca.txt")]        // \\?\C:\src\a.txt
+    [Arguments("file:////./pipe/x")]
+    [Arguments("file://///?/C:/src/a.txt")]
+    [Arguments("file:///%5C%3F%3F%5CC:%5Ca.txt")]              // \??\C:\a.txt
+    public async Task On_windows_a_file_url_for_a_network_or_device_path_is_refused(string uri)
+    {
+        // Arrange / Act
+        var url = FileUrl.Parse(uri, LocalOnly, windows: true);
+        var route = LinkRoute.Of(uri, LocalOnly, windows: true);
+        string? refusal = LinkOpener.Refusal(uri, LocalOnly, windows: true, _ => false);
+
+        // Assert: not a file link at all, so it is neither looked at on hover nor handed to the opener.
+        await Assert.That(url).IsNull();
+        await Assert.That(route.Kind).IsEqualTo(LinkRouteKind.Refused);
+        await Assert.That(refusal).IsEqualTo("Not a file link erikterm opens");
+    }
+
+    [Test]
+    [Arguments("file:////srv/data/a.txt", "//srv/data/a.txt")]
+    [Arguments("file://localhost//srv/data/a.txt", "//srv/data/a.txt")]
+    public async Task Elsewhere_two_leading_slashes_stay_a_local_path(string uri, string expected)
+    {
+        // Arrange / Act
+        var url = FileUrl.Parse(uri, LocalOnly, windows: false);
+
+        // Assert
+        await Assert.That(url?.Path).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments(@"\\server\share\x", true, true)]
+    [Arguments("//server/share/x", true, true)]
+    [Arguments(@"\/server/share", true, true)]
+    [Arguments(@"\\?\C:\x", true, true)]
+    [Arguments(@"\\.\COM1", true, true)]
+    [Arguments(@"\??\C:\x", true, true)]
+    [Arguments(@"C:\src\x", true, false)]
+    [Arguments("C:/src/x", true, false)]
+    [Arguments(@"\src\x", true, false)]
+    [Arguments("/src/x", true, false)]
+    [Arguments(@"src\x", true, false)]
+    [Arguments("", true, false)]
+    [Arguments("//server/share/x", false, false)]
+    [Arguments(@"\\server\share\x", false, false)]
+    public async Task Network_and_device_paths_are_recognized_on_windows_only(string path, bool windows, bool expected)
+    {
+        // Act
+        bool network = NetworkPaths.IsNetworkOrDevice(path, windows);
+
+        // Assert
+        await Assert.That(network).IsEqualTo(expected);
+    }
+
+    [Test]
     [Arguments("file://server/share/a.txt", "server")]
     [Arguments("file://evil.example.com/etc/passwd", "evil.example.com")]
     public async Task File_urls_on_another_computer_are_not_local(string uri, string host)

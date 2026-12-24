@@ -250,7 +250,8 @@ internal static class PromptInit
               __erikterm_prompt_wtpwd=$PWD
               __erikterm_prompt_wtdir=$(wslpath -w "$PWD" 2>/dev/null)
             fi
-            [[ -n $__erikterm_prompt_wtdir ]] && printf '\e]9;9;%s\e\\' "$__erikterm_prompt_wtdir"
+            # Not for a folder whose name holds a control character: it would end the sequence early.
+            [[ -n $__erikterm_prompt_wtdir && $PWD$__erikterm_prompt_wtdir != *[[:cntrl:]]* ]] && printf '\e]9;9;%s\e\\' "$__erikterm_prompt_wtdir"
           fi
         """;
 
@@ -381,7 +382,8 @@ internal static class PromptInit
             set -g __erikterm_prompt_transient "$parts[3]"
             printf '%s' $parts[1]
             # Windows Terminal (WSL): its own directory sequence, for a new tab in the same folder.
-            if set -q WT_SESSION; and command -q wslpath
+            # Not for a folder whose name holds a control character: it would end the sequence early.
+            if set -q WT_SESSION; and command -q wslpath; and not string match -qr '[[:cntrl:]]' -- "$PWD"
                 printf '\e]9;9;%s\e\\' (wslpath -w "$PWD" 2>/dev/null)
             end
         end
@@ -554,7 +556,8 @@ internal static class PromptInit
                 [Microsoft.PowerShell.PSConsoleReadLine]::GetOptions().ExtraPromptLineCount = $extra
             }
             # Windows Terminal: its own directory sequence, for a new tab in the same folder.
-            if ($env:WT_SESSION) { $left = "$([char]27)]9;9;`"$cwd`"$([char]27)\" + $left }
+            # Not for a folder whose name holds a control character: it would end the sequence early.
+            if ($env:WT_SESSION -and $cwd -notmatch '\p{Cc}') { $left = "$([char]27)]9;9;`"$cwd`"$([char]27)\" + $left }
             $left
         }
 

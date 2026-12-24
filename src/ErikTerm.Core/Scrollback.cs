@@ -111,6 +111,7 @@ public sealed class Scrollback
     public Row? Push(Row row)
     {
         if (_ring.Length == 0) { Dropped++; return row; }
+        Pushed++;
         if (Count < _ring.Length)
         {
             int slot = (_start + Count) % _ring.Length;
@@ -129,10 +130,40 @@ public sealed class Scrollback
         return evicted;
     }
 
+    /// <summary>Rows ever appended by <see cref="Push"/>. With <see cref="Epoch"/>, tells which rows are newer than a moment the caller remembers.</summary>
+    internal long Pushed { get; private set; }
+
+    /// <summary>Bumped by every change to the rows other than <see cref="Push"/>: a row taken back, a reflow, a new capacity, a clear.</summary>
+    internal int Epoch { get; private set; }
+
+    /// <summary>
+    /// Counts <paramref name="count"/> more rows as pushed and dropped again without moving any: what pushing that
+    /// many blank rows does to a full scrollback that holds only blank rows (<see cref="Terminal"/>'s line feeds past
+    /// an image placement taller than everything kept). The rows stay as they are; the line numbers move on.
+    /// </summary>
+    internal void DropBlankRows(long count) => Dropped += count;
+
+    /// <summary>
+    /// Makes the newest <paramref name="count"/> rows blank in <paramref name="bg"/> and <paramref name="columns"/>
+    /// wide, as rows that scrolled off a blank screen are. They count as not compacted yet, like rows just pushed.
+    /// </summary>
+    internal void BlankNewest(int count, uint bg, int columns)
+    {
+        count = Math.Min(count, Count);
+        for (int i = Count - count; i < Count; i++)
+        {
+            Row row = Peek(i);
+            if (row.IsPacked || row.Cells.Length != columns) row.SetCells(new Cell[columns], columns); // packed or trimmed meanwhile
+            row.Clear(bg);
+        }
+        SetUncompacted(Math.Max(_uncompacted, count));
+    }
+
     /// <summary>Removes and returns the newest row (used when the screen grows taller).</summary>
     public Row? PopNewest()
     {
         if (Count == 0) return null;
+        Epoch++;
         Count--;
         SetUncompacted(_uncompacted - 1);
         int i = (_start + Count) % _ring.Length;
@@ -166,6 +197,7 @@ public sealed class Scrollback
     /// </summary>
     public void Reset(List<Row> rows, int count)
     {
+        Epoch++;
         Array.Clear(_ring);
         _start = 0;
         _spareRows = 0;
@@ -188,6 +220,7 @@ public sealed class Scrollback
     {
         capacity = Math.Max(0, capacity);
         if (capacity == _ring.Length) return;
+        Epoch++;
         int keep = Math.Min(Count, capacity);
         var ring = new Row[capacity];
         for (int i = 0; i < keep; i++) ring[i] = Peek(Count - keep + i);
@@ -201,6 +234,7 @@ public sealed class Scrollback
 
     public void Clear()
     {
+        Epoch++;
         Dropped += Count;
         Array.Clear(_ring);
         _start = 0;
@@ -216,6 +250,7 @@ public sealed class Scrollback
     /// </summary>
     public void ClearKeepingPinnedRows()
     {
+        Epoch++;
         Dropped += Count;
         for (int i = 0; i < Count; i++)
         {

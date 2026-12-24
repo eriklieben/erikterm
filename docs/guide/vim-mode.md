@@ -31,7 +31,7 @@ Vim mode is per pane, and output keeps arriving without moving your cursor. Clic
 | `/` `?` · `n N` · `*` `#` | search forward / backward as you type (vim regex, smartcase) · next / previous · the word under the cursor |
 | `Ctrl+Shift+F` | the `/` search prompt |
 | `gx` · `gf` | open the URL under the cursor · open `file:line` in Neovim |
-| `go` · `gO` | open the command's output · the whole scrollback in Neovim, read-only |
+| `go` · `gO` | open the command's output · the whole scrollback in Neovim, read-only (modelines in that text are not obeyed) |
 | `;` (when not repeating `f`/`t`) · `gh` | hints on links, paths and hashes: a label moves there, an upper-case label copies, `Ctrl`+label opens |
 | `m{a-z}` · `'{a-z}` `` `{a-z} `` · `''` | set a mark · jump to its line / exact spot · back from the last jump |
 | `Ctrl-w h j k l` · `w W` | focus a pane · next / previous pane |

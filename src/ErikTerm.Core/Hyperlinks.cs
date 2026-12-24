@@ -20,6 +20,14 @@ internal sealed class Hyperlinks(ILinkedRows rows)
 {
     private const int MaxLinkTable = 4096;
     private const int MaxUriBytes = 8192;
+
+    /// <summary>
+    /// Longest <c>id=</c> kept. An id only says which stretches of text are one link (a link broken over lines by a
+    /// program that draws its own borders), and the ones programs make are short. The table keeps each id for as long
+    /// as its link is on a row, so a longer one is left out: the link then counts as one without an id, and joins the
+    /// other cells with the same URI.
+    /// </summary>
+    internal const int MaxIdBytes = 256;
     private readonly Dictionary<int, Hyperlink> _byId = [];
     private readonly Dictionary<(string? Key, string Uri), int> _ids = [];
     private int _nextId = 1;
@@ -42,7 +50,7 @@ internal sealed class Hyperlinks(ILinkedRows rows)
         foreach (var range in parameters.Split((byte)':'))
         {
             var p = parameters[range];
-            if (p.StartsWith("id="u8) && p.Length > 3) key = Encoding.UTF8.GetString(p[3..]);
+            if (p.StartsWith("id="u8) && p.Length > 3) key = p.Length - 3 <= MaxIdBytes ? Encoding.UTF8.GetString(p[3..]) : null;
         }
         string text = Encoding.UTF8.GetString(uri);
         if (_ids.TryGetValue((key, text), out int id)) return id;

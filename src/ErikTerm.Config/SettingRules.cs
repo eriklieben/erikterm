@@ -336,6 +336,7 @@ internal static class SettingRules
         ("enable_osc52", ReadLegacyOsc52),
         ("osc52", ReadOsc52),
         ("paste_sanitize", Flag((s, v) => s with { PasteSanitize = v })),
+        ("paste_confirm_multiline", Flag((s, v) => s with { PasteConfirmMultiline = v })),
         ("allow_kitty_file_transmission", Flag((s, v) => s with { AllowKittyFileTransmission = v })),
         ("tmux_emulation", Flag((s, v) => s with { TmuxEmulation = v })),
         ("tmux_agent_panes", Named<TmuxAgentPanes>("expected \"pills\" or \"split\"", (s, v) => s with { TmuxAgentPanes = v })),

@@ -237,6 +237,8 @@ public static class SettingsCatalog
             "For programs such as tmux, or Neovim over ssh. ask: a bar in the pane asks you first."),
         Toggle(Safety, "paste_sanitize", "Clean up pastes", true,
             "Strips escape sequences and control characters from pastes into programs that don't use bracketed paste. Inside bracketed paste they're always stripped."),
+        Toggle(Safety, "paste_confirm_multiline", "Ask before pasting several lines", true,
+            "Asks before a paste of more than one line goes to a program that doesn't use bracketed paste: there every line break is Enter, so each line runs as it arrives."),
         Toggle(Safety, "allow_kitty_file_transmission", "Images from files", false,
             "Lets programs send kitty images as a file path, temp file or shared memory, which makes erikterm read a local file. Images sent inline always work."),
 

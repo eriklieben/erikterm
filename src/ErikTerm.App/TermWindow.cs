@@ -159,6 +159,7 @@ internal sealed unsafe class TermWindow
     private readonly WindowLinks _links;
     private readonly WindowDrop _drop;
     private readonly WindowOsc52 _osc52;
+    private readonly WindowPasteConfirm _pasteConfirm; // several lines without bracketed paste: ask (WindowFeatures/WindowPasteConfirm.cs)
     private readonly WindowPaneAccess _paneAccess; // remote_control = "ask" (WindowFeatures/WindowPaneAccess.cs)
     private readonly WindowRecent _recent;
     private readonly WindowSnippets _snippets;
@@ -322,6 +323,7 @@ internal sealed unsafe class TermWindow
         _links = new WindowLinks(this, this, _quickSelect, _editor, new WindowPrompts(this, this, _lock), _lock);
         _drop = new WindowDrop(this, this, this);
         _osc52 = new WindowOsc52(this, _infoBar, app.ClipboardWrites);
+        _pasteConfirm = new WindowPasteConfirm(this, this, _infoBar, _lock);
         _recent = new WindowRecent(this, this, this, _lock);
         _snippets = new WindowSnippets(this, this, _recent, _lock);
         _layouts = new WindowLayouts(this, this, () => _app.ConfigPath, path => _editor.OpenFile(path, 1, 1), _lock);
@@ -1548,7 +1550,7 @@ internal sealed unsafe class TermWindow
                 StartSelection(pane, clicks, x, y);
                 break;
             case Sdl.BUTTON_MIDDLE:
-                PasteText(pane, Sdl.GetPrimarySelectionText(), broadcast: true);
+                PasteClipboard(pane, Sdl.GetPrimarySelectionText());
                 break;
             case Sdl.BUTTON_RIGHT:
                 _commands.OpenContextMenu(x, y, now);
@@ -1763,6 +1765,14 @@ internal sealed unsafe class TermWindow
         var targets = _broadcast.Targets();
         for (int i = 0; i < targets.Count; i++) PasteText(targets[i], text);
     }
+
+    /// <summary>
+    /// A paste of the clipboard or the primary selection, which anything can have filled: several lines into a pane
+    /// without bracketed paste are asked about first (WindowFeatures/WindowPasteConfirm.cs), then it is
+    /// <see cref="PasteText"/> with broadcast. Texts erikterm makes itself go to <see cref="PasteText"/> directly.
+    /// </summary>
+    private void PasteClipboard(Pane pane, string text) =>
+        _pasteConfirm.Paste(pane, text, ReferenceEquals(pane, _focused) ? _broadcast.Targets() : []);
 
     // ==== UI helpers ===========================================================================
 
@@ -2138,6 +2148,7 @@ internal sealed unsafe class TermWindow
     void IWindowHost.SendInput(Pane pane, string text) => SendInput(pane, text);
     void IWindowHost.WriteInput(Pane pane, ReadOnlySpan<byte> data) => WriteInput(pane, data);
     void IWindowHost.PasteText(Pane pane, string text, bool broadcast) => PasteText(pane, text, broadcast);
+    void IWindowHost.PasteClipboard(Pane pane, string text) => PasteClipboard(pane, text);
     void IWindowHost.PassThrough(uint key, ushort mod) => PassThrough(key, mod);
     void IWindowHost.Copy(bool toClipboard, bool toPrimary) => Copy(toClipboard, toPrimary);
     bool IWindowHost.WantsMouse(Pane pane) => WantsMouse(pane, _shiftHeld);
@@ -2647,6 +2658,7 @@ internal sealed unsafe class TermWindow
     private void TickShell(long now)
     {
         _osc52.Tick(now, _settings.Osc52, _layout.LeafList);
+        _pasteConfirm.Tick(now); // a paste question whose pane closed
         _paneAccess.Tick(now); // remote_control's questions: expiry, callers that left
         _links.Tick(now, _layout);
     }

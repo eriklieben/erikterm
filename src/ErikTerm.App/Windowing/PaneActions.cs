@@ -38,7 +38,7 @@ internal sealed class PaneActions(IWindowHost window, Lock gate, PaneSelect pane
     }
 
     public void PasteFrom(string source) =>
-        window.PasteText(window.Focused, source == "PrimarySelection" ? Sdl.GetPrimarySelectionText() : Sdl.GetClipboardText(), broadcast: true);
+        window.PasteClipboard(window.Focused, source == "PrimarySelection" ? Sdl.GetPrimarySelectionText() : Sdl.GetClipboardText());
 
     public void ScrollByPage(string firstArg, long now)
     {

@@ -19,7 +19,8 @@ The escape sequences and protocols erikterm supports, for checking whether a pro
 - Alternate screen, scroll regions, DEC line drawing, insert and delete lines and characters
 - Bracketed paste, focus events, SGR mouse, synchronized output (2026)
 - The kitty keyboard protocol, all flags
-- Hyperlinks (OSC 8) and [shell integration](shell-integration.md) prompt marks (OSC 133)
+- Hyperlinks (OSC 8; an `id=` longer than 256 bytes is ignored) and [shell integration](shell-integration.md) prompt
+  marks (OSC 133)
 - Clipboard (OSC 52), current directory (OSC 7), titles and the title stack
 - A `key=` parameter on OSC 133;C and after an OSC 7 directory: erikterm's own, by which a pane's shell proves that a
   command line or a directory is its own ([Your shell's key](shell-integration.md#your-shells-key)). Marks without

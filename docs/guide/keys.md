@@ -22,7 +22,7 @@ Split a window into panes and tabs, and reach every action from the keyboard. If
 | `Ctrl+Shift+B` | Notification history of every window, grouped by window, tab and pane; `W` / `T` narrow it to this window or tab, `V` switches to the detail view |
 | `Ctrl+Shift+Alt+I` | Broadcast input to all panes of the tab, and back |
 | `Ctrl+Shift+Alt+R` | [Record the pane](recording.md) to a `.cast` file, and stop |
-| `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / paste |
+| `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / paste ([asks first](shell-integration.md#pasting) for several lines into a program without bracketed paste) |
 | `Shift+Insert`, middle click | Paste the primary selection |
 | `Ctrl+Shift+Space` | Quick select: labels URLs, paths, hashes, IPs, UUIDs and numbers on screen. Type a label to copy, `Shift`+label to copy and paste, `Ctrl`+label to open the URL, file or commit. |
 | `Shift+↑` / `Shift+↓` | Previous / next shell prompt (needs [shell integration](shell-integration.md); while a command runs, the key goes to the program) |

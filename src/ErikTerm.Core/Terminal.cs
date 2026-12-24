@@ -1294,6 +1294,72 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         else if (_y < _rows - 1) _y++;
     }
 
+    /// <summary>
+    /// How many line feeds in a row can change what the screen and the scrollback hold: after two screens and a whole
+    /// scrollback of them every row that was there has left, and every row still kept is a blank one.
+    /// </summary>
+    internal int LineFeedsThatShow => 2 * _rows + _scrollback.Capacity;
+
+    /// <summary>
+    /// The scrollback as <see cref="LineFeeds"/> last left it: full, every row blank in <see cref="BlankHistory.Bg"/>.
+    /// Still true of all but the rows pushed since, for as long as nothing else changed the scrollback
+    /// (<see cref="Scrollback.Epoch"/>).
+    /// </summary>
+    private readonly record struct BlankHistory(bool Known, int Epoch, long Pushed, uint Bg);
+
+    private BlankHistory _blankHistory;
+
+    /// <summary>
+    /// <paramref name="count"/> line feeds, for a count a program chose (the rows of an image placement). Up to
+    /// <see cref="LineFeedsThatShow"/> they are simply fed. More than that leaves nothing of what was there: the
+    /// region and the scrollback end up blank, and only the line numbers say how far it scrolled. That state is made
+    /// directly, so the work follows what the program printed since the last time and not the count: a few bytes
+    /// asking for tens of thousands of rows, again and again, would otherwise keep the lock the window draws with
+    /// for seconds. The result is the same as feeding every line.
+    /// </summary>
+    private void LineFeeds(int count)
+    {
+        // Lines are kept, and numbered, only where they scroll into the scrollback: the cursor in a region that starts
+        // at the top of the main screen. Anywhere else two screens of line feeds bring the cursor to the last line and
+        // scroll the region blank, and more of them change nothing.
+        bool intoHistory = !_altActive && _top == 0 && _y <= _bottom && _scrollback.Capacity > 0;
+        int shown = intoHistory ? LineFeedsThatShow : 2 * _rows;
+        if (count <= shown || !intoHistory)
+        {
+            for (int i = Math.Min(count, shown); i > 0; i--) Index();
+            return;
+        }
+        long scrolls = count - (_bottom - _y); // the cursor first moves down to the last line of the region
+        _y = _bottom;
+        scrolls -= FlushHistory();
+        for (int y = _top; y <= _bottom; y++) _lines[y].Clear(_bg);
+        if (_images.HasPlacements) _placements.ScrollUp(_altActive, ScreenTopLine, _rows, _top, _bottom, (int)scrolls, toScrollback: true);
+        _scrollback.DropBlankRows(scrolls);
+        if (ViewOffset > 0) ViewOffset = _scrollback.Count;
+        Volatile.Write(ref _linesScrolled, _linesScrolled + _bottom - _top + 1);
+        _blankHistory = new BlankHistory(true, _scrollback.Epoch, _scrollback.Pushed, _bg);
+    }
+
+    /// <summary>
+    /// Leaves the scrollback full of rows that are blank in the current background, as scrolling the region out and a
+    /// scrollback's worth of blank rows after it would. Returns how many scrolls it really did: when the scrollback is
+    /// known to be blank but for the rows pushed since (<see cref="_blankHistory"/>), none, and only those rows are
+    /// cleared; else all of them, once.
+    /// </summary>
+    private int FlushHistory()
+    {
+        var known = _blankHistory;
+        long stale = _scrollback.Pushed - known.Pushed;
+        if (known.Known && known.Epoch == _scrollback.Epoch && known.Bg == _bg && stale < _scrollback.Capacity)
+        {
+            _scrollback.BlankNewest((int)stale, _bg, _cols);
+            return 0;
+        }
+        int scrolls = _bottom - _top + 1 + _scrollback.Capacity;
+        for (int i = 0; i < scrolls; i++) ScrollUpRegion(_top, _bottom, 1, allowScrollback: true);
+        return scrolls;
+    }
+
     private void ReverseIndex()
     {
         _pendingWrap = false;
@@ -1907,7 +1973,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     void IImageGrid.MoveCursorPastPlacement(KittyPlacement p)
     {
         int startX = _x;
-        for (int r = 1; r < p.Rows; r++) Index();
+        LineFeeds(p.Rows - 1);
         long right = (long)startX + p.Columns; // never wraps around to a negative column
         if (right >= _cols) { _x = _cols - 1; _pendingWrap = _autoWrap; }
         else _x = (int)right;
