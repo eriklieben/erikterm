@@ -27,7 +27,7 @@ Split a window into panes and tabs, and reach every action from the keyboard. If
 | `Ctrl+Shift+Space` | Quick select: labels URLs, paths, hashes, IPs, UUIDs and numbers on screen. Type a label to copy, `Shift`+label to copy and paste, `Ctrl`+label to open the URL, file or commit. |
 | `Shift+↑` / `Shift+↓` | Previous / next shell prompt (needs [shell integration](shell-integration.md); while a command runs, the key goes to the program) |
 | `Shift+PgUp` / `PgDn` / `Home` / `End` | Scroll back |
-| `Ctrl+Shift+F` | Search the scrollback: `Enter`/`↑` older, `Shift+Enter`/`↓` newer, `Alt+C` case, `Alt+R` regex, `Esc` closes |
+| `Ctrl+Shift+F` | Search the scrollback: `Enter`/`↑` older, `Shift+Enter`/`↓` newer, `Alt+C` case, `Alt+R` regex, `Ctrl+U` empties the field, `Esc` closes. Opened again, the bar still holds the last search, selected: `Enter` repeats it, typing replaces it, `→` or `End` keeps it to add to |
 | `Ctrl+Shift+S` | Search all panes of every tab and window; `Enter` goes to a match |
 | `Ctrl+Shift+X` | [Vim mode](vim-mode.md) |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Font size, per window |
