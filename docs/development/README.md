@@ -285,6 +285,18 @@ runs commitlint on every commit (skip it once with `git commit --no-verify`; don
 `SKIP_INSTALL_SIMPLE_GIT_HOOKS=1 pnpm install`). The hook goes into the repository's shared hooks folder, so it also
 checks commits made in its worktrees. By hand: `echo "feat(tabs): reopen a closed tab" | pnpm exec commitlint`.
 
+**A new worktree** has the hook but not the tooling it runs (the hook looks for commitlint in the folder you commit
+in), so a commit there fails until you install it:
+
+```sh
+pnpm install --frozen-lockfile --ignore-scripts
+```
+
+That installs exactly what `pnpm-lock.yaml` names, checked against its checksums, and runs no install script. Don't
+use `npm install` for it: the repository has no npm lockfile, so npm would pick every package afresh from the
+registry, and the hook runs that code on each commit, next to your signing key. `pnpm-workspace.yaml` also keeps out
+versions younger than three days (`minimumReleaseAge`), for the lockfile as well as for new installs.
+
 **Cutting a release.** Nothing is released by a push alone. After pushing straight to `main`: **Actions → Release →
 Run workflow** with *Dry run* unticked (ticked, it only shows the next version and its notes). For a pull request: the
 label `cut-release` (or `security`) on it releases once CI on `main` passed. Details and versions:

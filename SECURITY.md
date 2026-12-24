@@ -63,6 +63,12 @@ needs them: `gh` for the GitHub status of your branch (`github_status = false` t
 color schemes, fetch in the review screen or push a worktree, `ssh` for `erikterm ssh`, and docker or podman for
 `erikterm devcontainer`. [FAQ](docs/faq.md#does-erikterm-collect-telemetry) has the details.
 
+## Checking a download
+
+Every file of a release is built by this repository's release workflow and has a signed attestation that says so.
+[Check a download](README.md#check-a-download) has the command; the pacman package is signed, and Scoop and winget
+check a hash.
+
 ## What is not a vulnerability
 
 - **Code you run.** A program you start in erikterm can do what your user can do, including driving erikterm through
