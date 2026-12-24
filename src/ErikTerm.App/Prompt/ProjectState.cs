@@ -128,6 +128,15 @@ internal static class NodeInstall
         return Inputs.Any(f => PromptPaths.WriteTime(Path.Combine(dir, f)) > installed);
     }
 
+    /// <summary>The install command of the project's package manager, by its lock file: pnpm, yarn, else npm.</summary>
+    public static string Command(string cwd, string? repoRoot)
+    {
+        if (PromptPaths.Nearest(cwd, repoRoot, "package.json") is not { } package) return "npm install";
+        string dir = Path.GetDirectoryName(package)!;
+        if (File.Exists(Path.Combine(dir, "pnpm-lock.yaml"))) return "pnpm install";
+        return File.Exists(Path.Combine(dir, "yarn.lock")) ? "yarn install" : "npm install";
+    }
+
     /// <summary>package.json has a dependencies or devDependencies entry (kept until the file changes).</summary>
     internal static bool HasDependencies(string package)
     {

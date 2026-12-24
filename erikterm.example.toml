@@ -145,6 +145,8 @@ notification_bar_timeout_ms = 10000  # hide non-urgent items from the bar after 
 notifications_view = "grouped"       # the Notifications panel: "grouped" rows, or "detail" (list + map of the window); V switches
 shell_integration = "auto"           # "auto": the zsh, bash, fish or PowerShell erikterm starts itself reports commands and its directory (OSC 133 / OSC 7) with no dotfile edits; "off": never
 sticky_command_header = true         # scrolled back through a command's output: the command, ✓/✗ and how long it ran stay at the pane's top
+command_timer = true                 # a command that has run for two seconds shows how long, at the end of its row
+click_moves_cursor = true            # a click in the command you are typing at a prompt puts the cursor there
 notify_command_duration = 10         # seconds: a shell command (OSC 133) that ran this long and finishes out of sight
                                      # is announced ("✓ make finished in 1m 12s"); 0 = off
 
@@ -230,12 +232,17 @@ skip_close_confirmation_for_processes_named = ["bash", "sh", "zsh", "fish", "tmu
 # glyphs = "nerd"                      # "nerd" (Nerd Font separators and icons) or "plain" (any font)
 # duration_min = "500ms"               # the duration only for commands that ran at least this long
 # newline = true                       # the input on a line of its own (false: one line; compact's default)
-# blank_line = true                    # an empty line before each prompt
+# blank_line = "after_output"          # an empty line before a prompt: inside erikterm only after a command that
+#                                      # printed something (elsewhere always); true: always, false: never
 # transient = true                     # after Enter the prompt shrinks to the marker (zsh, fish 4.1+, PowerShell)
+# fill = "soft"                        # coloured blocks inside erikterm: a tint of the colour; "solid": the colour
+# live = true                          # the prompt on screen follows its repository (zsh, PowerShell 7)
+# actions = true                       # inside erikterm: point at a part for what it is, click it to act
+# frame = false                        # a connector before both lines (╭─ ╰─); filler = "·": dots up to the right side
 # marker = "❯"                         # dim, marker_error_color after a failed command
 # lead = ""                            # before the segments, in lead_color
 # title = "terminal in {folder}"       # the window title ({folder}, {path}); "" leaves it alone
-# [prompt.segment.git]                 # per segment: style ("block", "plain", "pill"), align ("left", "right"), color
+# [prompt.segment.git]                 # per segment: style ("block", "plain", "quiet", "pill"), align ("left", "right"), color
 # show_stash = false                   # git: show_status, show_working, show_staging, show_untracked, show_stash,
 #                                      # show_worktree, show_worktree_count, show_upstream_icon (off), show_state,
 #                                      # show_ci, show_drift, show_cleanup, branch_max_length

@@ -179,6 +179,14 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
     /// <summary>The hint pill for the hovered link; true when Ctrl has armed it.</summary>
     private bool ShowLinkHint(Pane pane, PaneLinks links, string target, int row, long now)
     {
+        // A part of erikterm's own prompt: what it is, and what a click on it does (no Ctrl needed: PromptActionAt).
+        if (Prompt.PromptActions.Parse(target, Prompt.PromptActions.Key) is { } action)
+        {
+            links.Armed = action.Clickable;
+            _linkHint.Show(pane, new LinkHint.Message(action.Clickable ? ShellIcons.Zap : ShellIcons.Output, action.Tip, action.Hint), action.Clickable,
+                row >= pane.Term.Rows - 2, window.Theme, now);
+            return action.Clickable;
+        }
         bool tracking = pane.Term.MouseTracking != MouseTracking.None;
         bool armed = CtrlHeld && (!tracking || ShiftHeld);
         links.Armed = armed;
@@ -342,6 +350,46 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         return true;
     }
 
+    /// <summary>
+    /// A plain click on a part of erikterm's own prompt (Prompt/PromptActions.cs): a folder of the path goes there, the
+    /// last one copies the path, and the rest types its command at the prompt without running it, so a click never does
+    /// more than you can read first. False for any other cell: the click is then an ordinary one.
+    /// </summary>
+    public bool TryPromptAction(Pane pane, float x, float y)
+    {
+        if (CtrlHeld || ShiftHeld || LinkUnder(pane, x, y) is not { Smart: null } link) return false;
+        if (Prompt.PromptActions.Parse(link.Uri, Prompt.PromptActions.Key) is not { Clickable: true } action) return false;
+        switch (action.Verb)
+        {
+            case "copy":
+                Sdl.SetClipboardText(action.Arg);
+                window.Toast(ToastKind.Success, "Copied the path", action.Arg);
+                break;
+            case "cd":
+                bool empty;
+                lock (gate) empty = PromptClick.NothingTyped(pane.Term);
+                if (!empty)
+                {
+                    // The command would be typed behind what is there and run with it.
+                    window.Toast(ToastKind.Info, "Not while a command is being typed", "Clear the line first, then click the folder");
+                    break;
+                }
+                string? shell = pane.Pty.ForegroundProcessName ?? (pane.LaunchArgv.Length > 0 ? pane.LaunchArgv[0] : null);
+                if (!Directory.Exists(action.Arg) || ShellCd.Command(action.Arg, ShellCd.Detect(shell)) is not { } line)
+                {
+                    window.Toast(ToastKind.Error, "Can't go to that folder", action.Arg);
+                    break;
+                }
+                input.PasteText(pane, line);
+                input.SendInput(pane, "\r");
+                break;
+            default:
+                input.PasteText(pane, action.Arg);
+                break;
+        }
+        return true;
+    }
+
     /// <summary>Opens a hyperlink clicked in <paramref name="pane"/>, wherever <see cref="LinkRoute"/> sends it.</summary>
     public void OpenLink(Pane pane, string uri)
     {
@@ -403,7 +451,12 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
     private bool SetGutterHover(Pane pane, long line, long now)
     {
         CommandBlock? block;
-        lock (gate) block = WindowPrompts.BlockContaining(pane.Term, line);
+        string described = "";
+        lock (gate)
+        {
+            block = WindowPrompts.BlockContaining(pane.Term, line);
+            if (block is { } found) described = WindowPrompts.DescribeBlock(pane.Term, found);
+        }
         var links = pane.Links;
         if (block is not { } b) { ClearGutterHover(now); return false; }
         float anim = window.Anim;
@@ -416,7 +469,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         links.GutterFade.Set(1, now, anim);
         bool failed = b.ExitCode is not (Row.NoExitCode or 0);
         var th = window.Theme;
-        _linkHint.Show(pane, new LinkHint.Message(failed ? ShellIcons.Error : ShellIcons.Output, WindowPrompts.DescribeBlock(b), "Click to select output", failed ? th.Danger : null), true, line - pane.Term.ViewTopLine >= pane.Term.Rows - 2, th, now);
+        _linkHint.Show(pane, new LinkHint.Message(failed ? ShellIcons.Error : ShellIcons.Output, described, "Click to select output", failed ? th.Danger : null), true, line - pane.Term.ViewTopLine >= pane.Term.Rows - 2, th, now);
         return true;
     }
 
@@ -482,7 +535,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
                 if (t.GetLine(top + y) is not { Links: { Count: > 0 } spans }) continue;
                 foreach (var span in spans)
                 {
-                    if (t.GetHyperlink(span.Id) is not { } link) continue;
+                    if (t.GetHyperlink(span.Id) is not { } link || Prompt.PromptActions.IsPromptLink(link.Uri)) continue; // not the prompt's own
                     var seg = new LineSegment(top + y, span.Start, span.End - 1);
                     items.RemoveAll(i => i.Segments.Any(s => s.Line == seg.Line && s.StartCol <= seg.EndCol && seg.StartCol <= s.EndCol));
                     var segments = new List<LineSegment> { seg };
@@ -556,7 +609,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         if (pane is null) return;
         var link = LinkUnder(pane, x, y);
         if (link?.Smart is { } smart) editor.AddMenuItems(items, pane, smart); // Open in Neovim, Show Commit, … (WindowEditor)
-        else if (link?.Uri is { } uri)
+        else if (link?.Uri is { } uri && !Prompt.PromptActions.IsPromptLink(uri)) // the prompt's own parts aren't links to open or copy
         {
             var route = LinkRoute.Of(uri);
             bool opens = route.Kind is LinkRouteKind.System or LinkRouteKind.LocalFile;

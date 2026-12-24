@@ -46,13 +46,17 @@ internal sealed class PromptService
     /// <summary>Draws from the cache as it is, without starting a git run: the redraw.</summary>
     private readonly PromptBuilder _again;
 
-    public PromptService(Func<Settings> settings, CachedGitSource? git = null, IPromptCiSource? ci = null)
+    /// <param name="actionKey">
+    /// The running instance: the key its windows honour (<see cref="PromptActions.Key"/>), so the prompt's parts can be
+    /// pointed at and clicked. Null in the prompt service outside erikterm, whose prompts no erikterm window acts on.
+    /// </param>
+    public PromptService(Func<Settings> settings, CachedGitSource? git = null, IPromptCiSource? ci = null, string? actionKey = null)
     {
         _settings = settings;
         _git = git ?? new CachedGitSource(GitWaitMs);
         ci ??= PromptCiBoard.Shared;
-        _builder = new PromptBuilder(_git, Environment.GetEnvironmentVariable, ci);
-        _again = new PromptBuilder(_git.Peek, Environment.GetEnvironmentVariable, ci);
+        _builder = new PromptBuilder(_git, Environment.GetEnvironmentVariable, ci) { ActionKey = actionKey };
+        _again = new PromptBuilder(_git.Peek, Environment.GetEnvironmentVariable, ci) { ActionKey = actionKey };
     }
 
     public IpcResponse Prompt(IpcRequest r)
@@ -65,10 +69,10 @@ internal sealed class PromptService
         string key = Key(query, settings);
         long stamp = GitHead.Find(input.Cwd)?.Stamp ?? 0;
         if (Reusable(key, settings, stamp) is { } shown)
-            return new IpcResponse { Ok = true, RawOutput = shown.Text + AnswerEnd, RawFollowUp = CheckAsync(input, settings, key, shown) };
+            return new IpcResponse { Ok = true, RawOutput = shown.Text + AnswerEnd, RawFollowUp = CheckAsync(input, settings, key, shown), RawUpdates = Follow(input, settings, key, shown.Text) };
         string text = _builder.Prompt(input, settings);
         Remember(key, new Shown(text, stamp, settings, Environment.TickCount64));
-        return new IpcResponse { Ok = true, RawOutput = text + AnswerEnd, RawFollowUp = RedrawAsync(input, settings, key, text) };
+        return new IpcResponse { Ok = true, RawOutput = text + AnswerEnd, RawFollowUp = RedrawAsync(input, settings, key, text), RawUpdates = Follow(input, settings, key, text) };
     }
 
     /// <summary>What the answer depends on besides the folder's files: the request (a duration too short to show as none).</summary>
@@ -76,7 +80,7 @@ internal sealed class PromptService
     {
         long ms = q.DurationMs is { } d && d >= s.DurationMinMs ? d : -1;
         var f = q.Facts ?? new PromptFacts();
-        return string.Join('\u001f', q.Shell, q.Cwd, q.Path, q.Width, q.Exit ?? 0, ms, q.First, f.Elevated, f.Ssh, f.Container, f.Codespaces, f.User, f.Host, f.Os);
+        return string.Join('\u001f', q.Shell, q.Cwd, q.Path, q.Width, q.Exit ?? 0, ms, q.First, f.Elevated, f.Ssh, f.Container, f.Codespaces, f.User, f.Host, f.Os, f.Erikterm);
     }
 
     /// <summary>The answer sent before for <paramref name="key"/>, when it may be sent again (see the class).</summary>
@@ -122,6 +126,82 @@ internal sealed class PromptService
         if (again == shown) return null;
         if (_shown.TryGetValue(key, out var was)) Remember(key, was with { Text = again, At = Environment.TickCount64 });
         return again + AnswerEnd;
+    }
+
+    /// <summary>How often a prompt on screen looks whether git's own files moved (a commit, checkout, add, fetch or stash).</summary>
+    internal int FollowTickMs { get; init; } = 2000;
+
+    /// <summary>
+    /// How long at most between two runs of git for a prompt on screen. It starts at <see cref="FollowTickMs"/> and doubles
+    /// while nothing changes, so a quiet repository costs a git run every half minute.
+    /// </summary>
+    internal int FollowSlowestMs { get; init; } = 30_000;
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _followedAt = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// While the shell shows the prompt: the prompt again whenever the repository changed under it (another pane or an
+    /// agent committed, a file was edited), so the bar isn't out of date until the next Enter. Null when the settings turn
+    /// it off or the folder isn't in a repository: nothing else on the prompt changes by itself.
+    /// </summary>
+    private Func<string?, CancellationToken, IAsyncEnumerable<string>>? Follow(PromptInput input, PromptSettings settings, string key, string shown)
+    {
+        if (!settings.Live || GitHead.Find(input.Cwd) is null) return null;
+        return (redrawn, stop) => FollowAsync(input, settings, key, redrawn is null ? shown : redrawn.TrimEnd(AnswerEnd), stop);
+    }
+
+    private async IAsyncEnumerable<string> FollowAsync(PromptInput input, PromptSettings settings, string key, string shown,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken stop)
+    {
+        long stamp = GitHead.Find(input.Cwd)?.Stamp ?? 0;
+        int every = FollowTickMs, since = 0;
+        while (!stop.IsCancellationRequested)
+        {
+            if (!await Sleep(FollowTickMs, stop).ConfigureAwait(false)) yield break;
+            since += FollowTickMs;
+            if (GitHead.Find(input.Cwd) is not { } head) yield break; // no longer a repository
+            if (head.Stamp == stamp && since < every) continue;
+            (stamp, since) = (head.Stamp, 0);
+            string? again = await LookAgainAsync(input, settings, head, stop).ConfigureAwait(false);
+            if (again is null || again == shown)
+            {
+                every = Math.Min(every * 2, FollowSlowestMs);
+                continue;
+            }
+            (shown, every) = (again, FollowTickMs);
+            if (_shown.TryGetValue(key, out var was)) Remember(key, was with { Text = again, At = Environment.TickCount64 });
+            yield return again + AnswerEnd;
+        }
+    }
+
+    private static async Task<bool> Sleep(int ms, CancellationToken stop)
+    {
+        try
+        {
+            await Task.Delay(ms, stop).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException) { return false; }
+    }
+
+    /// <summary>
+    /// The prompt drawn from a fresh look at the repository, or null when git doesn't answer in time. Prompts in other
+    /// panes follow the same repository: git runs for one of them, the others draw from what it said.
+    /// </summary>
+    private async Task<string?> LookAgainAsync(PromptInput input, PromptSettings settings, GitHead head, CancellationToken stop)
+    {
+        long now = Environment.TickCount64;
+        if (!_followedAt.TryGetValue(head.Root, out long at) || now - at >= FollowTickMs / 2)
+        {
+            _followedAt[head.Root] = now;
+            _git.Get(head);
+        }
+        if (_git.Pending(head.Root) is { } run)
+        {
+            try { await run.WaitAsync(RedrawWait, stop).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is TimeoutException or OperationCanceledException) { return null; }
+        }
+        return _again.Prompt(input, settings);
     }
 
     /// <summary>The status line for a report-usage request that asks for one (it carries a <see cref="PromptQuery"/>).</summary>

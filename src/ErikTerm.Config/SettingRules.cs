@@ -401,6 +401,8 @@ internal static class SettingRules
         ("recording_input", Flag((s, v) => s with { RecordingInput = v })),
         ("remember_commands", Flag((s, v) => s with { RememberCommands = v })),
         ("sticky_command_header", Flag((s, v) => s with { StickyCommandHeader = v })),
+        ("click_moves_cursor", Flag((s, v) => s with { ClickMovesCursor = v })),
+        ("command_timer", Flag((s, v) => s with { CommandTimer = v })),
         ("snippets", ReadSnippets),
         ("restore_session", Flag((s, v) => s with { RestoreSession = v })),
         ("update_restart", Named<UpdateRestartMode>("expected \"ask\" or \"never\"", (s, v) => s with { UpdateRestart = v })),

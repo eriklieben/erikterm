@@ -71,8 +71,9 @@ internal sealed class ScreenResizer(Scrollback scrollback, CellArrayPool cellPoo
             if (row.Width != cols) row.SetCells(row.Cells, cols); // a trimmed row whose stored part happens to fit exactly
             return;
         }
-        row.Touch();
         var old = row.Cells;
+        if (old.Length <= cols) row.TouchKeepingSplit(); // only wider storage: a bar's split still describes the row
+        else row.Touch();
         var cells = new Cell[cols];
         int n = Math.Min(cols, old.Length);
         Array.Copy(old, cells, n);
@@ -109,6 +110,7 @@ internal sealed class ScreenResizer(Scrollback scrollback, CellArrayPool cellPoo
         public int InputAt; // line offset of the input mark, or -1
         public int ExitCode;
         public int CursorOffset;
+        public int FillAt, RightAt; // line offsets of a prompt bar's filler and right-hand part (Row.Split), or -1
     }
 
     /// <summary>
@@ -119,6 +121,8 @@ internal sealed class ScreenResizer(Scrollback scrollback, CellArrayPool cellPoo
     /// OSC 8 link spans move (and split) with their cells, OSC 133 prompt/output/end marks and the prompt's exit code go
     /// to the line's first row, and the input mark goes to the row holding <see cref="Row.CommandColumn"/>. Wide
     /// characters never straddle rows: one that would is moved to the next row leaving a blank, which joining drops again.
+    /// A prompt bar that says where its right-hand part starts (<see cref="Row.HasSplit"/>) keeps that part at the right
+    /// edge: its filler grows or shrinks (<see cref="PlaceRightPart"/>).
     /// </summary>
     public Row[] ReflowMain(Row[] main, int oldCols, int cols, int rows, ref long promptLine, ref ResizeCursor cursor)
     {
@@ -145,9 +149,10 @@ internal sealed class ScreenResizer(Scrollback scrollback, CellArrayPool cellPoo
         for (int i = 0; i < src.Count;)
         {
             int j = i;
-            while (j < src.Count - 1 && src[j].Wrapped) j++;
+            while (j < src.Count - 1 && ContinuesOnNextRow(src[j])) j++;
             Row first = src[i];
-            if (i == j && i != pass.CursorSource && i != pass.PromptSource && !_images.HasInlineImages && FitsOnOneRow(first, cols))
+            if (i == j && i != pass.CursorSource && i != pass.PromptSource && !_images.HasInlineImages && !first.HasSplit
+                && FitsOnOneRow(first, cols))
             {
                 // Most lines: nothing to join and no cursor or mark to carry, so ReflowLine's bookkeeping is skipped.
                 first.Wrapped = false;
@@ -173,7 +178,21 @@ internal sealed class ScreenResizer(Scrollback scrollback, CellArrayPool cellPoo
         return screen;
     }
 
-    private static bool FitsOnOneRow(Row row, int cols) => row.Cells.Length <= cols || RowContent.ContentLength(row) <= cols;
+    /// <summary>
+    /// Whether the line goes on in the next row. Not after a prompt row that ends in blanks: a line editor that draws a
+    /// shorter prompt over a longer one by printing spaces past the last column (PSReadLine, for a prompt that shrinks
+    /// after Enter) leaves the row marked as wrapped, and a narrower terminal would then show those spaces as empty rows
+    /// and push the command's output to the right. A command line that really wraps fills its row to the end.
+    /// </summary>
+    private static bool ContinuesOnNextRow(Row row)
+    {
+        const int padding = 4; // fewer blanks than this can be the typed command itself
+        if (!row.Wrapped) return false;
+        if (row.HasSplit) return true; // a prompt bar whose right-hand side is on the next row: those blanks are its own
+        return (row.Marks & (SemanticMarks.Prompt | SemanticMarks.Input)) == 0 || row.Width - RowContent.ReflowLength(row) < padding;
+    }
+
+    private static bool FitsOnOneRow(Row row, int cols) => row.Cells.Length <= cols || RowContent.ReflowLength(row) <= cols;
 
     /// <summary>Lists the scrollback and the used part of the screen in <paramref name="src"/>; returns the cursor row's index in it.</summary>
     private int CollectReflowRows(List<Row> src, Row[] main, int cols, int cy)
@@ -223,7 +242,7 @@ internal sealed class ScreenResizer(Scrollback scrollback, CellArrayPool cellPoo
             KeepImageRows(ref pass, i, j);
             return;
         }
-        if (i == j && FitsOnOneRow(first, pass.Cols))
+        if (i == j && !first.HasSplit && FitsOnOneRow(first, pass.Cols))
         {
             // Fits on one row: keep it untouched (the screen part is resized to exactly cols below).
             first.Wrapped = false;
@@ -233,8 +252,9 @@ internal sealed class ScreenResizer(Scrollback scrollback, CellArrayPool cellPoo
         }
         else
         {
-            var line = new JoinedLine { InputAt = -1, ExitCode = Row.NoExitCode };
+            var line = new JoinedLine { InputAt = -1, ExitCode = Row.NoExitCode, FillAt = -1, RightAt = -1 };
             JoinRows(in pass, i, j, ref line);
+            if (line.RightAt >= 0) PlaceRightPart(pass.Cols, ref line);
             SplitLine(pass.Cols, i, j, ref line);
             cursorOffset = line.CursorOffset;
         }
@@ -272,11 +292,12 @@ internal sealed class ScreenResizer(Scrollback scrollback, CellArrayPool cellPoo
         for (int k = i; k <= j; k++)
         {
             Row r = src[k];
-            int take = k < j ? r.Width : RowContent.ContentLength(r);
+            int take = k < j ? r.Width : RowContent.ReflowLength(r);
             if (k < j && take > 0 && RowContent.IsWidePadding(r, src[k + 1])) take--;
             if (k == pass.CursorSource) line.CursorOffset = line.Length + pass.CursorCol;
             if (r.Links is { Count: > 0 } spans) AppendLinks(spans, take, line.Length);
             if (r.Marks != SemanticMarks.None) MergeMarks(r, ref line);
+            if (line.RightAt < 0 && r.HasSplit) (line.FillAt, line.RightAt) = (line.Length + r.Split.Fill, line.Length + r.Split.Right);
             r.ResetMetadata();
             EnsureReflowCapacity(line.Length + take);
             JoinCells(r, take, line.Length);
@@ -335,6 +356,82 @@ internal sealed class ScreenResizer(Scrollback scrollback, CellArrayPool cellPoo
     {
         for (int x = 0; x < take; x++)
             if ((r.Cells[x].Flags & CellAttributes.Cluster) != 0) _reflowClusters[offset + x] = r.GetClusterString(x);
+    }
+
+    /// <summary>
+    /// A prompt bar at a new width: its right-hand part ends one column before the right edge again, as the prompt drew
+    /// it, by making the filler longer or shorter. Too narrow for both sides on one row: the right-hand part goes to the
+    /// right edge of a row of its own. Too narrow for that as well: the smallest filler, and the line wraps like any
+    /// other. Nothing is lost either way, so a wider terminal brings the one row back.
+    /// </summary>
+    private void PlaceRightPart(int cols, ref JoinedLine line)
+    {
+        int fill = line.FillAt, right = line.RightAt, tail = line.Length - right;
+        if (fill < 0 || fill >= right || tail <= 0 || !IsFiller(fill, right))
+        {
+            line.FillAt = line.RightAt = -1; // not what the prompt printed any more
+            return;
+        }
+        int least = _reflowCells[fill].Rune is 0 or ' ' ? 2 : 1; // two blanks between the sides; one of a drawn filler
+        int width;
+        if (fill + least + tail <= cols - 1) width = cols - 1 - fill - tail;
+        else if (fill < cols && tail <= cols - 1) width = cols - fill + (cols - 1 - tail);
+        else width = least;
+        if (width != right - fill) ResizeFiller(ref line, width);
+    }
+
+    /// <summary>Makes the filler of the joined line <paramref name="width"/> cells long; what follows it moves along with its metadata.</summary>
+    private void ResizeFiller(ref JoinedLine line, int width)
+    {
+        int fill = line.FillAt, right = line.RightAt, tail = line.Length - right, delta = width - (right - fill);
+        EnsureReflowCapacity(line.Length + Math.Max(0, delta));
+        Array.Copy(_reflowCells, right, _reflowCells, right + delta, tail);
+        _reflowCells.AsSpan(fill, width).Fill(_reflowCells[fill]);
+        if (line.AnyClusters)
+        {
+            Array.Copy(_reflowClusters, right, _reflowClusters, right + delta, tail);
+            Array.Clear(_reflowClusters, fill, width);
+            if (delta < 0) Array.Clear(_reflowClusters, line.Length + delta, -delta);
+        }
+        if (line.AnyUnderline)
+        {
+            Array.Copy(_reflowUnderline, right, _reflowUnderline, right + delta, tail);
+            Array.Clear(_reflowUnderline, fill, width);
+        }
+        ShiftLinks(fill, right, delta);
+        if (line.InputAt >= right) line.InputAt += delta;
+        if (line.CursorOffset >= right) line.CursorOffset += delta;
+        else line.CursorOffset = Math.Min(line.CursorOffset, fill + width);
+        line.Length += delta;
+        line.RightAt = right + delta;
+    }
+
+    /// <summary>Whether cells [from, to) of the joined line are one plain cell repeated: the filler of a prompt bar.</summary>
+    private bool IsFiller(int from, int to)
+    {
+        const CellAttributes special = CellAttributes.WideLead | CellAttributes.WideTrail | CellAttributes.Image | CellAttributes.Cluster;
+        Cell first = _reflowCells[from];
+        if ((first.Flags & special) != 0) return false;
+        for (int x = from + 1; x < to; x++)
+        {
+            ref readonly Cell c = ref _reflowCells[x];
+            if (c.Rune != first.Rune || c.Fg != first.Fg || c.Bg != first.Bg || c.Flags != first.Flags) return false;
+        }
+        return true;
+    }
+
+    /// <summary>Moves the link spans after a filler that changed length by <paramref name="delta"/>; a span never covers the filler.</summary>
+    private void ShiftLinks(int fill, int right, int delta)
+    {
+        var links = _reflowLinks;
+        for (int k = links.Count - 1; k >= 0; k--)
+        {
+            var span = links[k];
+            int start = span.Start >= right ? span.Start + delta : Math.Min(span.Start, fill);
+            int end = span.End > right ? span.End + delta : Math.Min(span.End, fill);
+            if (end <= start) links.RemoveAt(k);
+            else links[k] = new LinkSpan(start, end, span.Id);
+        }
     }
 
     /// <summary>Splits a joined line back into rows of <paramref name="cols"/>, reusing rows [i, j] in order.</summary>
@@ -405,6 +502,7 @@ internal sealed class ScreenResizer(Scrollback scrollback, CellArrayPool cellPoo
             int s0 = Math.Max(span.Start, pos), s1 = Math.Min(span.End, pos + take);
             if (s1 > s0) nr.SetLink(s0 - pos, s1 - s0, span.Id);
         }
+        if (pos == 0 && line.RightAt >= 0) nr.SetSplit(line.FillAt, line.RightAt); // last: it holds for the row as it now is
     }
 
     /// <summary>Maps a cursor at logical offset <paramref name="co"/> within the line just split (see <see cref="_reflowStarts"/>).</summary>

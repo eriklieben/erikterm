@@ -15,8 +15,17 @@ public enum PromptPreset { Powerline, Chevrons, Pills, Plain, Compact, Full }
 /// </summary>
 public enum PromptCaps { Round, Sharp, None }
 
-/// <summary>How one segment is drawn: in the row of <c>block</c>s, as <c>plain</c> coloured text after them, or as a <c>pill</c> of its own after them.</summary>
-public enum SegmentStyle { Block, Plain, Pill }
+/// <summary>
+/// How one segment is drawn: in the row of <c>block</c>s, as <c>plain</c> coloured text after them, <c>quiet</c> (its icon
+/// in its colour, its text dim), or as a <c>pill</c> of its own after them.
+/// </summary>
+public enum SegmentStyle { Block, Plain, Pill, Quiet }
+
+/// <summary>
+/// What a coloured block is filled with: <c>soft</c> (a quarter of its colour over the background, its text in the full
+/// colour; inside erikterm, which mixes the colour itself) or <c>solid</c> (the colour, its text in the background's).
+/// </summary>
+public enum BlockFill { Soft, Solid }
 
 /// <summary>Where a prompt segment goes: the left part, or right-aligned on the first line.</summary>
 public enum SegmentAlign { Left, Right }
@@ -111,6 +120,27 @@ public sealed record PromptSettings
     public bool? Newline { get; init; }
     /// <summary>An empty line before each prompt (not the first).</summary>
     public bool BlankLine { get; init; } = true;
+    /// <summary>
+    /// With <see cref="BlankLine"/>, inside erikterm: the empty line only after a command that printed something, so
+    /// commands without output (cd, export) stack up without gaps.
+    /// </summary>
+    public bool BlankLineAfterOutput { get; init; } = true;
+    /// <summary>What coloured blocks are filled with.</summary>
+    public BlockFill Fill { get; init; } = BlockFill.Soft;
+    /// <summary>
+    /// The prompt on screen follows its repository: it is drawn again when a commit, another pane or an agent changes
+    /// what it shows (zsh, PowerShell 7).
+    /// </summary>
+    public bool Live { get; init; } = true;
+    /// <summary>
+    /// Inside erikterm, the prompt's parts say what they are when pointed at and act on a click: a folder of the path
+    /// goes there, the branch types <c>git switch</c>, ⟳ types the restore or install.
+    /// </summary>
+    public bool Actions { get; init; } = true;
+    /// <summary>A connector before the two lines (╭─ and ╰─), tying the segments to the input line.</summary>
+    public bool Frame { get; init; }
+    /// <summary>Repeated between the left and the right side of the first line ("" for spaces), e.g. "·" or "─".</summary>
+    public string Filler { get; init; } = "";
     /// <summary>After Enter, the prompt shrinks to the marker (zsh, fish 4.1+, PowerShell).</summary>
     public bool Transient { get; init; } = true;
     /// <summary>Where the command is typed (null: ❯, or > with plain glyphs).</summary>
@@ -164,7 +194,7 @@ public static class PromptConfig
 
     private static readonly string[] StatuslineFields = ["preset", "segments", "segment", "glyphs", "caps"];
     private static readonly string[] PromptFields = [.. StatuslineFields, "duration_min", "newline", "blank_line",
-        "transient", "marker", "marker_color", "marker_error_color", "lead", "lead_color", "title"];
+        "transient", "marker", "marker_color", "marker_error_color", "lead", "lead_color", "title", "fill", "frame", "filler", "live", "actions"];
     private static readonly string[] CommonOptions = ["style", "color", "align"];
     private static readonly string[] PathOptions = ["path_style", "max_folder_length", "icon", "icon_color", SegmentNames.Context];
     private static readonly string[] DotnetOptions = ["show_restore", "show_target"];
@@ -196,7 +226,12 @@ public static class PromptConfig
                 "caps" => Set(Enum<PromptCaps>(v, where, CapsChoices, warn), s, x => s with { Caps = x }),
                 "duration_min" => Set(DurationMs(v, where, warn), s, x => s with { DurationMinMs = x }),
                 "newline" => Set(Flag(v, where, warn), s, x => s with { Newline = x }),
-                "blank_line" => Set(Flag(v, where, warn), s, x => s with { BlankLine = x }),
+                "blank_line" => BlankLine(v, where, s, warn),
+                "fill" => Set(Enum<BlockFill>(v, where, "\"soft\" or \"solid\"", warn), s, x => s with { Fill = x }),
+                "frame" => Set(Flag(v, where, warn), s, x => s with { Frame = x }),
+                "live" => Set(Flag(v, where, warn), s, x => s with { Live = x }),
+                "actions" => Set(Flag(v, where, warn), s, x => s with { Actions = x }),
+                "filler" => SetText(Text(v, where, 1, warn), s, x => s with { Filler = x }),
                 "transient" => Set(Flag(v, where, warn), s, x => s with { Transient = x }),
                 "marker" => SetText(Text(v, where, 8, warn), s, x => s with { Marker = x }),
                 "lead" => SetText(Text(v, where, 8, warn), s, x => s with { Lead = x }),
@@ -253,6 +288,15 @@ public static class PromptConfig
             case "segment": options = v; return true;
             default: return false;
         }
+    }
+
+    /// <summary>true (always), false (never) or "after_output" (inside erikterm: only after a command that printed something).</summary>
+    private static PromptSettings BlankLine(object? v, string where, PromptSettings s, Action<string> warn)
+    {
+        if (v is bool always) return s with { BlankLine = always, BlankLineAfterOutput = false };
+        if (v is string text && text.Trim().Equals("after_output", StringComparison.OrdinalIgnoreCase)) return s with { BlankLine = true, BlankLineAfterOutput = true };
+        warn($"{where}: expected true, false or \"after_output\"");
+        return s;
     }
 
     private static T Unknown<T>(T s, string where, string key, string[] known, Action<string> warn)
@@ -372,7 +416,7 @@ public static class PromptConfig
             }
             spec = key switch
             {
-                "style" => Set(Enum<SegmentStyle>(v, at, "\"block\", \"plain\" or \"pill\"", warn), spec, x => spec with { Style = x }),
+                "style" => Set(Enum<SegmentStyle>(v, at, "\"block\", \"plain\", \"quiet\" or \"pill\"", warn), spec, x => spec with { Style = x }),
                 "align" => Set(Enum<SegmentAlign>(v, at, "\"left\" or \"right\"", warn), spec, x => spec with { Align = x }),
                 "color" => Set(Color(v, at, warn), spec, x => spec with { Color = x }),
                 "path_style" => Set(Enum<PathStyle>(v, at, "\"short\", \"full\", \"folder\" or \"fit\"", warn), spec, x => spec with { PathStyle = x }),

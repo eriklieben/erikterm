@@ -444,6 +444,21 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     /// </summary>
     public long CommandDurationMs(long line) => _altActive ? -1 : _shell.CommandDurationMs(line);
 
+    /// <summary>When the command entered at the prompt on <paramref name="line"/> ended (UTC); null when unknown, as for its duration.</summary>
+    public DateTime? CommandEndedUtc(long line) => _altActive ? null : _shell.CommandEndedUtc(line);
+
+    /// <summary>
+    /// When the running command started, in <see cref="Environment.TickCount64"/> milliseconds; -1 when none runs or it
+    /// took the alternate screen (an editor, a pager).
+    /// </summary>
+    public long CommandStartedAt => _altActive ? -1 : _shell.CommandStartedAt;
+
+    /// <summary>The absolute line the running command was entered on (the row above its output); -1 when none runs.</summary>
+    public long RunningCommandRow => _altActive || _shell.CommandOutputLine < 0 ? -1 : _shell.CommandOutputLine - 1;
+
+    /// <summary>Columns of <paramref name="line"/> up to the last cell that shows something; 0 for a row that is gone.</summary>
+    public int UsedColumns(long line) => GetLine(line) is { } row ? RowContent.ContentWidth(row) : 0;
+
     /// <summary>The command line entered at the prompt on <paramref name="line"/> (sent by the shell, else typed after it), or "".</summary>
     public string PromptCommandText(long line) => _altActive ? "" : _shell.PromptCommandText(line);
 
@@ -466,6 +481,66 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     /// command — so "the command at the cursor" means the last one that ran.
     /// </summary>
     public CommandBlock? CommandAt(long line) => _altActive ? null : _shell.CommandAt(line, ScreenTopLine + _y);
+
+    /// <summary>
+    /// OSC 7502 ; gap, from erikterm's shell prompt at the start of its first row: an empty line before the prompt, but
+    /// only when the command before it printed something, and once however often the shell draws the prompt again
+    /// (<see cref="SemanticPrompts.TakeGap"/>). Commands without output then follow each other without gaps. The prompt
+    /// mark set just before moves down with the prompt. Nothing on the screen's first row: there is nothing above it to
+    /// stand apart from (after <c>clear</c>).
+    /// </summary>
+    private void Osc7502(ReadOnlySpan<byte> arg)
+    {
+        if (_altActive) return;
+        if (arg.StartsWith("right;"u8))
+        {
+            MarkBarSplit(arg["right;".Length..]);
+            return;
+        }
+        if (!arg.SequenceEqual("gap"u8) || !_shell.TakeGap() || _y == 0) return;
+        var row = _lines[_y];
+        bool prompt = _shell.PromptLine == ScreenTopLine + _y && (row.Marks & SemanticMarks.Prompt) != 0;
+        if (prompt)
+        {
+            row.Marks &= ~SemanticMarks.Prompt;
+            row.Touch();
+        }
+        Index();
+        if (!prompt) return;
+        _lines[_y].Marks |= SemanticMarks.Prompt;
+        _lines[_y].Touch();
+        _shell.PromptLine = ScreenTopLine + _y;
+    }
+
+    /// <summary>
+    /// OSC 7502 ; right ; FILL ; RIGHT, from erikterm's shell prompt at the end of its bar: on this row the columns from
+    /// FILL up to RIGHT hold the filler between the bar's two sides, and what starts at RIGHT belongs at the right edge.
+    /// A resize then moves that part instead of wrapping the row (<see cref="Row.HasSplit"/>); a shell can't draw a
+    /// prompt again that has scrolled up, and only zsh draws the current one again.
+    /// </summary>
+    private void MarkBarSplit(ReadOnlySpan<byte> arg)
+    {
+        int sep = arg.IndexOf((byte)';');
+        if (sep < 0 || !System.Buffers.Text.Utf8Parser.TryParse(arg[..sep], out int fill, out int used) || used != sep) return;
+        var rest = arg[(sep + 1)..];
+        if (!System.Buffers.Text.Utf8Parser.TryParse(rest, out int right, out used) || used != rest.Length) return;
+        if (fill < 0 || right <= fill || right >= _cols) return;
+        _lines[_y].SetSplit(fill, right);
+    }
+
+    /// <summary>
+    /// The screen rows of the prompt being typed at, from its first row to the cursor's; null when there is none on the
+    /// screen (a command runs, the alternate screen, no prompt marks, or the prompt began above the screen).
+    /// </summary>
+    public (int First, int Last)? PromptRows
+    {
+        get
+        {
+            if (_altActive || _shell.CommandRunning || !_shell.HasPromptMarks) return null;
+            long first = _shell.PromptLine - ScreenTopLine;
+            return first >= 0 && first <= _y ? ((int)first, _y) : null;
+        }
+    }
 
     /// <summary>OSC 133 ; A|B|C|D [; params]; ignored on the alternate screen.</summary>
     private void Osc133(ReadOnlySpan<byte> arg)
@@ -586,6 +661,23 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     // ---- Resize -------------------------------------------------------------------------------
 
     /// <summary>
+    /// Before a reflow: the prompt on the main screen is erased, from its first row to the end of the screen, when its
+    /// shell draws it again after a resize (<see cref="SemanticPrompts.PromptRedraws"/>) and no command runs. The rows
+    /// stay where they are, blank, so the cursor keeps its distance to the prompt's first row. That distance is what the
+    /// shell goes by when it moves up to draw the prompt again: a prompt re-wrapped to a narrower width takes more rows
+    /// than the shell knows of, and it would leave the top ones behind, above the new prompt. True when it erased.
+    /// </summary>
+    private bool ErasePromptBeforeReflow(int cursorY)
+    {
+        if (_altActive || !_shell.PromptRedraws || _shell.CommandRunning) return false;
+        long first = _shell.PromptLine - ScreenTopLine;
+        if (first < 0 || first > cursorY) return false; // it began above the screen, or the cursor isn't in it
+        for (int y = (int)first; y < _main.Length; y++) _main[y].Clear(0);
+        _main[first].Marks |= SemanticMarks.Prompt; // the shell marks it again as it draws; until then it is still the prompt
+        return true;
+    }
+
+    /// <summary>
     /// Resizes the grid. When the column count changes, soft-wrapped lines of the main screen and scrollback are
     /// re-wrapped to the new width (reflow) and the main cursor stays on the same character; the alternate screen
     /// is only truncated/extended. Reflow renumbers absolute lines (<see cref="FirstLine"/> etc. stay coherent, but
@@ -607,6 +699,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         var imageAnchors = _placements.Capture(_scrollback, _main, _alt);
         if (cols != _cols)
         {
+            if (ErasePromptBeforeReflow(mainY)) (mainX, mainPending) = (Math.Min(mainX, cols - 1), false);
             var cursor = new ResizeCursor { X = mainX, Y = mainY, Pending = mainPending, AutoWrap = _autoWrap };
             long promptLine = _shell.PromptLine;
             _main = _resizer.ReflowMain(_main, _cols, cols, rows, ref promptLine, ref cursor);
@@ -1270,6 +1363,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
             case 99: _signals.Osc99(arg); break;
             case 777: _signals.Osc777(arg); break;
             case 7501: _signals.Osc7501(arg); break;
+            case 7502: Osc7502(arg); break;
             default: Unhandled?.Osc(data); break;
         }
     }
@@ -1696,7 +1790,13 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         while (last + 1 < p.Count && p.IsSub(last + 1)) last++;
         int values = last - first;
         i = last;
-        if (kind == 5 && values >= 1) { color = TermColor.Indexed(p[first + 1]); return true; }
+        if (kind == 5 && values >= 1)
+        {
+            // 38:5:N:P and 48:5:N:P, erikterm's own: palette colour N at P percent over the background (TermColor.Tint).
+            bool tint = values >= 2 && p[first + 2] is > 0 and < 100;
+            color = tint ? TermColor.Tint(p[first + 1], p[first + 2]) : TermColor.Indexed(p[first + 1]);
+            return true;
+        }
         if (kind != 2 || values < 3) return false;
         int o = values >= 4 ? first + 2 : first + 1; // optional color-space id
         color = TermColor.Rgb(p[o], p[o + 1], p[o + 2]);

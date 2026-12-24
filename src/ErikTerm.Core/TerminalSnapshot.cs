@@ -84,7 +84,7 @@ public sealed class SnapshotSavedCursor
     public bool UseG1 { get; set; }
 }
 
-/// <summary>A row's OSC 133 marks (Row.Marks, CommandColumn, ExitCode, CommandLine).</summary>
+/// <summary>A row's OSC 133 marks (Row.Marks, CommandColumn, ExitCode, CommandLine) and its prompt bar's split.</summary>
 public sealed class SnapshotRowMarks
 {
     public int Row { get; set; }
@@ -92,6 +92,9 @@ public sealed class SnapshotRowMarks
     public int Column { get; set; } = -1;
     public int? ExitCode { get; set; }
     public string? CommandLine { get; set; }
+    /// <summary>A prompt bar's split (Row.Split): where its filler and its right-hand part start.</summary>
+    public int? Fill { get; set; }
+    public int? Right { get; set; }
 }
 
 /// <summary>

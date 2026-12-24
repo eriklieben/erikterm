@@ -31,6 +31,8 @@ internal sealed class PaneRenderer
     public bool SmoothScrolling = true;
     /// <summary>sticky_command_header: pin the command whose output is at the top while scrolled back (StickyHeaderRenderer.cs).</summary>
     public bool StickyCommandHeader = true;
+    /// <summary>command_timer: how long the running command has run, at the end of its row (CommandTimerRenderer).</summary>
+    public bool CommandTimer = true;
 
     /// <summary>When a kitty animation drawn in the last frame changes frame next (long.MaxValue: none).</summary>
     public long NextAnimationAt => _images.NextAnimationAt;
@@ -105,6 +107,7 @@ internal sealed class PaneRenderer
         if (pane.Vim is not null) VimCursorRenderer.Draw(in frame, theme, focused && windowFocused);
 
         StickyHeaderRenderer.Draw(dl, pane, rect, theme, appear, StickyCommandHeader); // the scrolled-off command (StickyHeaderRenderer.cs)
+        CommandTimerRenderer.Draw(dl, pane, rect, theme, appear, now, CommandTimer); // the running command's time (CommandTimerRenderer.cs)
         ScrollbarRenderer.Draw(dl, pane, rect, theme, now, Search);
 
         float bell = pane.Bell.Value(now);

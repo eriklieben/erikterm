@@ -292,6 +292,13 @@ internal sealed class IpcResponse
     /// <summary>Not sent as JSON: after <see cref="RawOutput"/>, text to send once this finishes (null: none), then the connection ends.</summary>
     [JsonIgnore]
     public Task<string?>? RawFollowUp { get; set; }
+    /// <summary>
+    /// Not sent as JSON: after <see cref="RawOutput"/> and <see cref="RawFollowUp"/> (whose text it is handed, or null),
+    /// more texts to send as they come, for as long as the client keeps the connection: a shell's prompt that follows
+    /// its repository while it is shown. The token is cancelled when the client hangs up.
+    /// </summary>
+    [JsonIgnore]
+    public Func<string?, CancellationToken, IAsyncEnumerable<string>>? RawUpdates { get; set; }
     /// <summary>Not sent: the real reply comes later, so the main thread isn't held up. The server cancels it when the client hangs up.</summary>
     [JsonIgnore]
     public TaskCompletionSource<IpcResponse>? Later { get; set; }

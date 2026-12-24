@@ -113,6 +113,7 @@ internal sealed unsafe class TermWindow
     private readonly WindowSearch _windowSearch;
     private readonly WindowBroadcast _broadcast;
     private readonly Recording.WindowRecording _recording;
+    private readonly WindowCommandTimer _commandTimer;
     private readonly KeyInputRouter _keyInput;
     private readonly ImeComposer _ime = new();
     private readonly WindowProgress _progress;
@@ -274,6 +275,7 @@ internal sealed unsafe class TermWindow
         _stickyHeaders = new WindowStickyHeaders(this, _lock);
         _broadcast = new WindowBroadcast(this, _lock, _tabs, _menu, _paneSelect);
         _recording = new Recording.WindowRecording(this, _lock, _toasts);
+        _commandTimer = new WindowCommandTimer(VisiblePanes, RequestRedraw, () => _settings.CommandTimer);
         _keyInput = new KeyInputRouter(this, _lock, _broadcast);
         _progress = new WindowProgress(this, _lock, _tabs, _tabColors);
         _screensaver = new WindowScreensaver(this, app.ScreensaverClock); // one idle time for all windows
@@ -835,6 +837,7 @@ internal sealed unsafe class TermWindow
         _vim.Tick(); // vim mode: evicted lines, incremental search (Vim/WindowVim.cs)
         _broadcast.Tick(); // Windowing/WindowBroadcast.cs
         _recording.Tick(now); // the REC pills' clocks, recorded programs that exited (Recording/WindowRecording.cs)
+        _commandTimer.Tick(now); // the running commands' times (Panes/WindowCommandTimer.cs)
         _worktrees.Tick(now); // Worktrees/WindowWorktrees.cs
         _paneSearch.Tick(); // results of the search across panes (Search/WindowPaneSearch.cs)
         _themes.Tick(now); // Windowing/WindowThemes.cs
@@ -1554,10 +1557,15 @@ internal sealed unsafe class TermWindow
 
         var pane = PaneAt(x, y);
         if (pane is null) return;
+        // A plain single click in the pane that has the focus already may move the shell's cursor (ClickCommandLine); the
+        // click that gives a pane the focus only does that.
+        _plainClick = button == Sdl.BUTTON_LEFT && clicks == 1 && ReferenceEquals(pane, _focused)
+            && (Sdl.GetModState() & (Sdl.KMOD_SHIFT | Sdl.KMOD_CTRL | Sdl.KMOD_LALT)) == 0;
         Focus(pane);
         var mb = button switch { Sdl.BUTTON_LEFT => MouseButton.Left, Sdl.BUTTON_MIDDLE => MouseButton.Middle, _ => MouseButton.Right };
 
         if (button == Sdl.BUTTON_LEFT && _links.TryOpenLinkAt(pane, x, y)) return; // Ctrl+click (WindowFeatures/WindowLinks.cs)
+        if (button == Sdl.BUTTON_LEFT && clicks == 1 && _links.TryPromptAction(pane, x, y)) return; // a part of erikterm's prompt
         if (button == Sdl.BUTTON_LEFT && _vim.MouseDown(pane, clicks, x, y)) return; // moves vim's cursor (Vim/WindowVim.cs)
         if (WantsMouse(pane, _shiftHeld))
         {
@@ -1679,7 +1687,30 @@ internal sealed unsafe class TermWindow
             return;
         }
 
-        if (button == Sdl.BUTTON_LEFT && _selecting is { } pane) FinishSelection(pane);
+        if (button == Sdl.BUTTON_LEFT && _selecting is { } pane)
+        {
+            FinishSelection(pane);
+            if (_plainClick) ClickCommandLine(pane, x, y);
+        }
+    }
+
+    private bool _plainClick; // the left button went down once, without modifiers, in the focused pane
+
+    /// <summary>
+    /// A click (nothing was selected by dragging) in the command being typed at the prompt: the cursor goes to the cell
+    /// clicked (click_moves_cursor; Core/PromptClick.cs).
+    /// </summary>
+    private void ClickCommandLine(Pane pane, float x, float y)
+    {
+        if (!_settings.ClickMovesCursor) return;
+        string? keys;
+        lock (_lock)
+        {
+            if (pane.Selection is not null) return;
+            var (col, row, _) = CellAt(pane, x, y);
+            keys = PromptClick.Keys(pane.Term, col, row);
+        }
+        if (keys is { Length: > 0 }) WriteInput(pane, Encoding.ASCII.GetBytes(keys));
     }
 
     private void ReportMouseRelease(Pane pane, byte button, float x, float y)
@@ -2017,6 +2048,7 @@ internal sealed unsafe class TermWindow
     internal int FloodFrameWakeMs(long now) => _frames.WakeMs(now);
     internal int ProgressWakeMs(long now) => _progress.WakeMs(now);
     internal int RecordingWakeMs(long now) => _recording.WakeMs(now);
+    internal int CommandTimerWakeMs(long now) => _commandTimer.WakeMs(now);
     internal int ScreensaverWakeMs(long now) => _screensaver.WakeMs(now);
     internal int TeammateWakeMs(long now) => _teammates.WakeMs(now);
     internal void FlushPendingKeyIfDue(long now) => _keyInput.FlushPendingKeyIfDue(now);

@@ -67,6 +67,11 @@ internal sealed class SemanticPrompts(ITerminalLines lines, ShellKey key)
     /// <summary>Absolute line of the latest prompt (OSC 133;A), or -1; reflow moves it with its row.</summary>
     public long PromptLine { get; set; } = -1;
 
+    /// <summary>
+    /// The latest prompt said its shell draws it again after a resize (OSC 133;A;redraw=1, kitty's parameter; zsh does).
+    /// </summary>
+    public bool PromptRedraws { get; private set; }
+
     /// <summary>Commands started so far (OSC 133;C): lets callers tell command output from a prompt redraw.</summary>
     public long CommandsStarted { get; private set; }
 
@@ -112,13 +117,14 @@ internal sealed class SemanticPrompts(ITerminalLines lines, ShellKey key)
     /// </summary>
     public bool Mark(ReadOnlySpan<byte> arg, Row row, long line, int x)
     {
-        row.Touch(); // marks are drawn in the gutter
+        row.TouchKeepingSplit(); // marks are drawn in the gutter
         switch ((char)arg[0])
         {
             case 'A':
             case 'N': // "new command" (iTerm2/kitty): a prompt start that also ends any previous command
                 row.Marks |= SemanticMarks.Prompt;
                 PromptLine = line;
+                PromptRedraws = arg.IndexOf(";redraw=1"u8) >= 0;
                 _commandRunning = false;
                 return true;
             case 'P': // prompt continuation (secondary prompts): not a navigation target
@@ -133,10 +139,24 @@ internal sealed class SemanticPrompts(ITerminalLines lines, ShellKey key)
                 break;
             case 'D':
                 row.Marks |= SemanticMarks.End;
-                if (_commandRunning) OnCommandEnd(arg); // not running: e.g. an empty command line, nothing ran
+                if (_commandRunning) OnCommandEnd(arg, line, x); // not running: e.g. an empty command line, nothing ran
                 break;
         }
         return false;
+    }
+
+    private bool _gapDue; // the command that just finished printed something, and no prompt has taken its empty line yet
+
+    /// <summary>
+    /// Whether the prompt's empty line (OSC 7502;gap) is due, and takes it: after a command that printed something, once.
+    /// Without prompt marks the terminal can't tell, so it always is.
+    /// </summary>
+    public bool TakeGap()
+    {
+        if (!HasPromptMarks) return true;
+        bool due = _gapDue;
+        _gapDue = false;
+        return due;
     }
 
     /// <summary>A new program starts (Restart Pane): no command of the old one is running, and its shell may not send command lines.</summary>
@@ -175,15 +195,16 @@ internal sealed class SemanticPrompts(ITerminalLines lines, ShellKey key)
             promptRow.CommandLine = cmd;
     }
 
-    private void OnCommandEnd(ReadOnlySpan<byte> arg)
+    private void OnCommandEnd(ReadOnlySpan<byte> arg, long line, int x)
     {
         _commandRunning = false;
+        _gapDue = line != _commandOutputLine || x > 0; // the cursor is no longer where the output began: it printed something
         int code = ExitCodeParam(arg);
         LastExitCode = code;
         if (lines.GetLine(PromptLine) is { } prompt && (prompt.Marks & SemanticMarks.Prompt) != 0)
         {
             prompt.ExitCode = code;
-            prompt.Touch();
+            prompt.TouchKeepingSplit();
         }
         long duration = Math.Max(0, CommandClock() - _commandStartedAt);
         LastFinishedCommand = new FinishedCommand(_runningCommandLine, code, duration,
@@ -197,15 +218,40 @@ internal sealed class SemanticPrompts(ITerminalLines lines, ShellKey key)
     // How long the latest commands ran, by their prompt's row: a row keeps its identity through scrolling and reflow (a
     // re-wrapped line's first row is its old first row), so this needs no line bookkeeping, and rows stay as small as
     // they are. A row recycled for another line has its exit code cleared, which tells a stale entry apart.
-    private readonly (Row? Row, int ExitCode, long DurationMs)[] _durations = new (Row?, int, long)[DurationLogSize];
+    private readonly (Row? Row, int ExitCode, long DurationMs, DateTime EndedUtc)[] _durations = new (Row?, int, long, DateTime)[DurationLogSize];
     private int _durationNext;
     private const int DurationLogSize = 64;
 
+    /// <summary>The time of day, for when a command ended (tests replace it).</summary>
+    public Func<DateTime> WallClock { get; set; } = static () => DateTime.UtcNow;
+
     private void RememberDuration(Row prompt, int exitCode, long durationMs)
     {
-        _durations[_durationNext] = (prompt, exitCode, durationMs);
+        _durations[_durationNext] = (prompt, exitCode, durationMs, WallClock());
         _durationNext = (_durationNext + 1) % DurationLogSize;
     }
+
+    /// <summary>
+    /// When the command entered at the prompt on <paramref name="line"/> ended (UTC), or null when that isn't known: the
+    /// same commands as <see cref="CommandDurationMs"/> knows.
+    /// </summary>
+    public DateTime? CommandEndedUtc(long line)
+    {
+        if (lines.GetLine(line) is not { } row || (row.Marks & SemanticMarks.Prompt) == 0 || row.ExitCode == Row.NoExitCode) return null;
+        for (int k = 1; k <= DurationLogSize; k++)
+        {
+            var (r, code, _, ended) = _durations[(_durationNext - k + DurationLogSize) % DurationLogSize];
+            if (r is null) break;
+            if (ReferenceEquals(r, row)) return code == row.ExitCode ? ended : null;
+        }
+        return null;
+    }
+
+    /// <summary>When the running command started, on <see cref="CommandClock"/>; -1 when none runs.</summary>
+    public long CommandStartedAt => _commandRunning ? _commandStartedAt : -1;
+
+    /// <summary>The absolute line where the running command's output began (the row after the one it was entered on); -1 when none runs.</summary>
+    public long CommandOutputLine => _commandRunning ? _commandOutputLine : -1;
 
     /// <summary>
     /// How long the command entered at the prompt on <paramref name="line"/> ran, in milliseconds, or -1 when that isn't
@@ -216,7 +262,7 @@ internal sealed class SemanticPrompts(ITerminalLines lines, ShellKey key)
         if (lines.GetLine(line) is not { } row || (row.Marks & SemanticMarks.Prompt) == 0 || row.ExitCode == Row.NoExitCode) return -1;
         for (int k = 1; k <= DurationLogSize; k++)
         {
-            var (r, code, ms) = _durations[(_durationNext - k + DurationLogSize) % DurationLogSize];
+            var (r, code, ms, _) = _durations[(_durationNext - k + DurationLogSize) % DurationLogSize];
             if (r is null) break;
             if (ReferenceEquals(r, row)) return code == row.ExitCode ? ms : -1;
         }

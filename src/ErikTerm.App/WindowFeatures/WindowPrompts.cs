@@ -30,6 +30,18 @@ internal sealed class WindowPrompts(IFeatureWindow window, IPaneInput input, Loc
         return $"{cmd} · {lines}{status}";
     }
 
+    /// <summary>
+    /// <see cref="DescribeBlock(CommandBlock)"/> and, for the latest commands (the terminal keeps the times of a few),
+    /// when it ended and how long it ran: "dotnet test · 12 lines · exit 1 · 14:02 · took 48.2s". Once the prompt has
+    /// shrunk to its marker this is the only place that still says so.
+    /// </summary>
+    public static string DescribeBlock(Terminal t, CommandBlock b)
+    {
+        string text = DescribeBlock(b);
+        if (t.CommandEndedUtc(b.PromptLine) is not { } ended || StickyCommand.Duration(t.CommandDurationMs(b.PromptLine)) is not { } took) return text;
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{text} · {ended.ToLocalTime():HH:mm} · took {took}");
+    }
+
     public void ScrollToPrompt(int dir, uint key, ushort mod, long now)
     {
         var pane = window.Focused;

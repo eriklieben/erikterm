@@ -163,6 +163,7 @@ public sealed class Palette
             if (bold && BoldIsBright && i < 8) i += 8;
             return _colors[i];
         }
+        if (TermColor.IsTint(color)) return Tinted(color);
         return color & 0xFFFFFF;
     }
 
@@ -170,7 +171,22 @@ public sealed class Palette
     {
         if (TermColor.IsDefault(color)) return Background;
         if (TermColor.IsIndexed(color)) return _colors[TermColor.Index(color)];
+        if (TermColor.IsTint(color)) return Tinted(color);
         return color & 0xFFFFFF;
+    }
+
+    /// <summary>A tint (<see cref="TermColor.Tint"/>): its palette colour over the background, at its percentage.</summary>
+    private uint Tinted(uint color)
+    {
+        uint over = _colors[TermColor.Index(color)], under = Background;
+        int percent = TermColor.TintPercent(color);
+        return Channel(16) | Channel(8) | Channel(0);
+
+        uint Channel(int shift)
+        {
+            long a = (over >> shift) & 0xFF, b = (under >> shift) & 0xFF;
+            return (uint)((a * percent + b * (100 - percent) + 50) / 100) << shift;
+        }
     }
 
     /// <summary>

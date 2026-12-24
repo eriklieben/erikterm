@@ -8,8 +8,11 @@ namespace ErikTerm.IntegrationTests.Scenarios;
 /// <summary>erikterm prompt: drawn by the running instance over its socket, and a zsh pane with the prompt in each preset.</summary>
 public class PromptTests
 {
-    /// <summary>The text as shown: without colour codes and bash's \001 \002 markers.</summary>
-    private static string Visible(string text) => System.Text.RegularExpressions.Regex.Replace(text, "\u0001|\u0002|\e\\[[0-9;]*m", "");
+    /// <summary>
+    /// The text as shown: without colour codes, bash's \001 \002 markers, and what erikterm's prompt adds for a shell
+    /// inside erikterm (links on its parts, the empty-line mark), which the tests' own terminal may be.
+    /// </summary>
+    private static string Visible(string text) => System.Text.RegularExpressions.Regex.Replace(text, "\u0001|\u0002|\e\\[[0-9;:]*m|\e\\][^\e]*\e\\\\", "");
 
     /// <summary>Runs erikterm (the prompt command) with the run's private environment and ERIKTERM_SOCKET pointing at it.</summary>
     private static async Task<string> PromptAsync(AppRun run, params string[] args)
@@ -87,7 +90,7 @@ public class PromptTests
         run.Release("go");
 
         // Assert: the instance's preset (plain, no powerline glyphs), and its git cache filled in the branch and changes
-        await Assert.That(Visible(cli)).Contains("~/project · main ~1 · +1 -0").And.DoesNotContain("\uE0B0");
+        await Assert.That(Visible(cli)).Contains("~/project · main ●1 · +1 -0").And.DoesNotContain("\uE0B0");
         await Assert.That(cli).Contains("\u0001\e["); // bash's escape markers
         await Assert.That(raw).Contains("%{\e[").And.Contains("exit 2").And.Contains("\u001f");
         // Drawn here instead (--local), the prompt reads the default settings of the run's own config folder: powerline.
@@ -149,7 +152,7 @@ public class PromptTests
         env["XDG_RUNTIME_DIR"] = runtime;
         env["XDG_CACHE_HOME"] = Path.Combine(dir, "cache");
         env["XDG_CONFIG_HOME"] = Path.Combine(dir, "config");
-        File.WriteAllText(Path.Combine(dir, "erikterm.toml"), "[prompt]\npreset = \"plain\"\nsegments = [\"path\", \"git\"]\nglyphs = \"plain\"\n");
+        File.WriteAllText(Path.Combine(dir, "erikterm.toml"), "[prompt]\npreset = \"plain\"\nsegments = [\"path\", \"git\"]\nglyphs = \"plain\"\nlive = false\n"); // live: the connection would stay open for more
         int pid = 0;
         try
         {

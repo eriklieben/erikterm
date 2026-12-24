@@ -86,13 +86,15 @@ public struct Cell
 }
 
 /// <summary>
-/// Packed color: 0 = default, 0x01_0000ii = palette index, 0x02_rrggbb = true color.
+/// Packed color: 0 = default, 0x01_0000ii = palette index, 0x02_rrggbb = true color, 0x03_00ppii = palette index ii at
+/// pp percent over the background (a tint: erikterm's own, for the soft blocks of its shell prompt).
 /// </summary>
 public static class TermColor
 {
     public const uint Default = 0;
     private const uint IndexedTag = 0x0100_0000;
     private const uint RgbTag = 0x0200_0000;
+    private const uint TintTag = 0x0300_0000;
 
     public static uint Indexed(int index) => IndexedTag | (uint)(index & 0xFF);
 
@@ -103,4 +105,13 @@ public static class TermColor
     public static bool IsIndexed(uint c) => (c & 0xFF00_0000) == IndexedTag;
     public static bool IsRgb(uint c) => (c & 0xFF00_0000) == RgbTag;
     public static int Index(uint c) => (int)(c & 0xFF);
+
+    /// <summary>
+    /// Palette colour <paramref name="index"/> at <paramref name="percent"/> (1–99) over the terminal's background. It is
+    /// mixed when it is drawn, so it follows the colour scheme like any palette colour.
+    /// </summary>
+    public static uint Tint(int index, int percent) => TintTag | (uint)(Math.Clamp(percent, 1, 99) << 8) | (uint)(index & 0xFF);
+
+    public static bool IsTint(uint c) => (c & 0xFF00_0000) == TintTag;
+    public static int TintPercent(uint c) => (int)((c >> 8) & 0xFF);
 }
