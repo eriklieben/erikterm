@@ -509,4 +509,6 @@ public sealed record LoadOptions
     public IReadOnlyList<string> SchemeDirectories { get; init; } = [];
     /// <summary>Already-loaded custom schemes, for <see cref="SettingsLoader.Parse"/>.</summary>
     public IReadOnlyList<ColorScheme> Schemes { get; init; } = [];
+    /// <summary>A file that does not exist is a problem to report: its path was given (<see cref="SettingsLoader.IsChosenPath"/>).</summary>
+    public bool ReportMissingFile { get; init; }
 }

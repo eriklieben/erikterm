@@ -504,6 +504,12 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     /// <summary>Column range of the "word" under a position (for double-click selection).</summary>
     public (int Start, int End) WordAt(long line, int col) => ScreenText.WordAt(GetLine(line), col);
 
+    /// <summary>The "word" under a position, followed across soft wraps: a wrapped URL is one word (for double-click selection).</summary>
+    public (long StartLine, int StartCol, long EndLine, int EndCol) WordSpan(long line, int col) => ScreenText.WordSpan(this, line, col);
+
+    /// <summary>The first and last row of the soft-wrapped line that <paramref name="line"/> is a row of (for triple-click selection).</summary>
+    public (long First, long Last) WrappedLine(long line) => ScreenText.WrappedLine(this, line);
+
     /// <summary>Row as currently displayed, accounting for <see cref="ViewOffset"/>. May be wider or narrower than <see cref="Columns"/>.</summary>
     public Row GetVisibleRow(int y)
     {

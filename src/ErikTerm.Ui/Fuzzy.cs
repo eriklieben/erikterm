@@ -4,6 +4,11 @@ namespace ErikTerm.Ui;
 /// fzf-style fuzzy matching: the pattern's characters must appear in order (case-insensitive).
 /// The best-scoring alignment is found with dynamic programming, favouring matches at word starts
 /// and consecutive runs, so "spr" ranks "Split Right" above "Scroll Page Right…"-like noise.
+/// <para>
+/// A text may start with a prefix that is searched but is not what the entry is called (the palette's "Pane: " before
+/// "Split Right"). The best place for a match to start is then after the prefix: "split" ranks "Pane: Split Right"
+/// above "Split Right: bash", an entry that only has those words as its category.
+/// </para>
 /// </summary>
 public static class Fuzzy
 {
@@ -15,7 +20,8 @@ public static class Fuzzy
     private const int Unreachable = int.MinValue / 4;
 
     /// <summary>Returns true when every pattern char matches; <paramref name="positions"/> gets the matched indices.</summary>
-    public static bool Match(string pattern, string text, out int score, List<int>? positions = null)
+    /// <param name="mainStart">Where the text proper starts, after a prefix such as a category; 0 when there is none.</param>
+    public static bool Match(string pattern, string text, out int score, List<int>? positions = null, int mainStart = 0)
     {
         score = 0;
         positions?.Clear();
@@ -28,7 +34,7 @@ public static class Fuzzy
         // dp[i, j]: best score with pattern[i] matched at text[j].
         var dp = new int[m, n];
         var from = new int[m, n]; // index of the previous match (for backtracking), -1 for i == 0
-        for (int i = 0; i < m; i++) FillRow(pattern, text, i, dp, from);
+        for (int i = 0; i < m; i++) FillRow(pattern, text, i, dp, from, mainStart);
 
         int bestJ = -1, best = Unreachable;
         for (int j = 0; j < n; j++)
@@ -52,7 +58,7 @@ public static class Fuzzy
         return i == pattern.Length;
     }
 
-    private static void FillRow(string pattern, string text, int i, int[,] dp, int[,] from)
+    private static void FillRow(string pattern, string text, int i, int[,] dp, int[,] from, int mainStart)
     {
         // Gap transition from an earlier match k (k <= j-2) costs GapPenalty*(j-1-k), so track
         // max(dp[i-1,k] + GapPenalty*k) as j advances and subtract GapPenalty*(j-1) at use.
@@ -68,14 +74,19 @@ public static class Fuzzy
             if (j < i || !Eq(pattern[i], text[j])) { dp[i, j] = Unreachable; continue; }
 
             int bonus = MatchScore + Bonus(text, j);
-            if (i == 0) ScoreFirstChar(dp, from, j, bonus);
+            if (i == 0) ScoreFirstChar(dp, from, j, bonus, mainStart);
             else ScoreAfterPrevious(dp, from, i, j, bonus, runBest, runIndex);
         }
     }
 
-    private static void ScoreFirstChar(int[,] dp, int[,] from, int j, int bonus)
+    /// <summary>
+    /// The first character scores best at the start of the text proper, and a little less for each character it comes
+    /// later. In a prefix before it, the distance counts from the prefix's own start, and its start gets no bonus.
+    /// </summary>
+    private static void ScoreFirstChar(int[,] dp, int[,] from, int j, int bonus, int mainStart)
     {
-        dp[0, j] = bonus - Math.Min(j, 15) + (j == 0 ? FirstCharBonus : 0);
+        int distance = j >= mainStart ? j - mainStart : j;
+        dp[0, j] = bonus - Math.Min(distance, 15) + (j == mainStart ? FirstCharBonus : 0);
         from[0, j] = -1;
     }
 
