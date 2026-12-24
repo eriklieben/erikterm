@@ -121,6 +121,7 @@ paused, moving when the length is unknown. It goes away at the next shell prompt
 ## Mouse and scrollbar
 
 Drag to select; double-click selects a word, triple-click a line, and selecting copies to the primary selection.
+A word or a line that wraps onto the next row is selected whole, so a double-click takes all of a long URL.
 Drag a divider to resize. The wheel scrolls the pane under the pointer (`smooth_scrolling = false` scrolls whole
 lines). When a program uses the mouse (vim, htop, tmux), hold `Shift` to select anyway.
 
