@@ -45,6 +45,8 @@ internal sealed class CommandPalette
     private long _caretResetAt;
     private float _animMs = 160;
     private Command? _previewed;
+    // The entries whose title is what they type or run (Command.TitleIsPayload) that the last frame showed in full.
+    private readonly HashSet<Command> _shownInFull = new(ReferenceEqualityComparer.Instance);
 
     // Last layout, for mouse hit-testing.
     private RectF _panel, _list;
@@ -69,7 +71,18 @@ internal sealed class CommandPalette
         _visible.Set(1, now, _animMs);
         _caretResetAt = now;
         _previewed = null;
+        _shownInFull.Clear();
         Refilter(now);
+    }
+
+    /// <summary>
+    /// The drawing's note for an entry whose title is what it types or runs: whether its row showed all of it. An entry
+    /// that wasn't drawn, or was drawn cut, is chosen with <see cref="RunModifiers.Cut"/>.
+    /// </summary>
+    internal void NoteShown(Command cmd, bool inFull)
+    {
+        if (inFull) _shownInFull.Add(cmd);
+        else _shownInFull.Remove(cmd);
     }
 
     public void Close(long now, bool revertPreview = true)
@@ -95,6 +108,7 @@ internal sealed class CommandPalette
         if (!cmd.Enabled) return;
         _recent[cmd.Id] = now;
         _previewed = null; // keep whatever was previewed
+        if (cmd.TitleIsPayload && !_shownInFull.Contains(cmd)) mods |= RunModifiers.Cut;
         Close(now, revertPreview: false);
         Execute?.Invoke(cmd, mods);
     }
@@ -382,11 +396,12 @@ internal sealed class CommandPalette
 
         int first = Math.Max(0, (int)MathF.Floor(scroll));
         int last = Math.Min(_results.Count - 1, (int)MathF.Ceiling(scroll + animatedListH / f.RowH));
+        _shownInFull.Clear();
         for (int i = first; i <= last; i++)
             DrawResultRow(dl, th, list, _results[i], list.Y + (i - scroll) * f.RowH, i == _selected, f);
     }
 
-    private static void DrawResultRow(DrawList dl, Theme th, RectF list, Result res, float top, bool selected, in PaletteFrame f)
+    private void DrawResultRow(DrawList dl, Theme th, RectF list, Result res, float top, bool selected, in PaletteFrame f)
     {
         var cmd = res.Command;
         float px = f.Px, pad = f.Pad;
@@ -402,10 +417,15 @@ internal sealed class CommandPalette
             cx += dl.Text(" › ", cx, rb, px * 0.92f, th.Muted, alpha * 0.7f);
         }
         float shortcutW = cmd.Shortcut.Length > 0 ? Widgets.KeycapsWidth(dl, th, cmd.Shortcut) + th.S(12) : 0;
-        string title = dl.Ellipsize(cmd.Title, px, list.Right - pad - shortcutW - cx);
+        float titleRoom = list.Right - pad - shortcutW - cx;
+        // A title that is typed or run keeps its end in view: what a command does last is not for the ellipsis to hide.
+        string title = cmd.TitleIsPayload ? dl.EllipsizeMiddle(cmd.Title, px, titleRoom) : dl.Ellipsize(cmd.Title, px, titleRoom);
+        bool whole = ReferenceEquals(title, cmd.Title);
+        if (cmd.TitleIsPayload) NoteShown(cmd, whole);
+        // Cut in the middle, the match positions no longer point at the right characters.
         float titleW = dl.Text(title, cx, rb, px, selected ? th.PanelFg : Colors.Mix(th.PanelFg, th.Muted, 0.25f), alpha,
-            new TextHighlight(FontStyle.Regular, res.Positions, th.Accent));
-        if (cmd.Detail is { Length: > 0 } detail && ReferenceEquals(title, cmd.Title))
+            new TextHighlight(FontStyle.Regular, whole || !cmd.TitleIsPayload ? res.Positions : [], th.Accent));
+        if (cmd.Detail is { Length: > 0 } detail && whole)
         {
             float dx = cx + titleW + px * 0.8f, room = list.Right - pad - shortcutW - dx;
             if (room > px * 3) dl.Text(dl.Ellipsize(detail, px * 0.85f, room), dx, rb, px * 0.85f, th.Muted, alpha * 0.85f);

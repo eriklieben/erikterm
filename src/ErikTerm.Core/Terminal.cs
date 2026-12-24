@@ -88,6 +88,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     private readonly InputModes _input = new();
     private readonly ColorReports _colors;
     private readonly Hyperlinks _hyperlinks;
+    private readonly ShellKey _shellKey = new();
     private readonly SemanticPrompts _shell;
     private readonly ProgramSignals _signals;
     private readonly UserVariables _userVars = new();
@@ -113,7 +114,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         _resizer = new ScreenResizer(_scrollback, _cellPool, _images);
         _colors = new ColorReports(Palette, _replies);
         _hyperlinks = new Hyperlinks(this);
-        _shell = new SemanticPrompts(this);
+        _shell = new SemanticPrompts(this, _shellKey);
         _signals = new ProgramSignals(_replies);
         _placements = new PlacementTracker(_images);
         _kitty = new KittyGraphics(_images, this, _replies);
@@ -178,6 +179,41 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     private KittyKeyboardStack KeyboardStack => _input.Keyboard(_altActive);
     public string Title { get; private set; } = "erikterm";
     public string? WorkingDirectoryUri { get; private set; }
+
+    /// <summary>
+    /// The latest directory report (OSC 7) carried the key of the pane's own shell (<see cref="TrustShellKey"/>). One
+    /// without it may come from any output, a remote host's or a file's: whoever uses the directory checks it first.
+    /// </summary>
+    public bool WorkingDirectoryFromShell => IsShellDirectory(WorkingDirectoryUri);
+
+    /// <summary>
+    /// Whether <paramref name="uri"/>, a value read from <see cref="WorkingDirectoryUri"/>, is a report that carried the
+    /// shell's key. It goes by the string itself, not by a flag next to it, so a reader without the lock can never
+    /// pair one report's directory with another report's key.
+    /// </summary>
+    public bool IsShellDirectory(string? uri) => uri is not null && ReferenceEquals(uri, _shellDirectoryUri);
+
+    private string? _shellDirectoryUri; // the WorkingDirectoryUri instance that came with the key, if the latest did
+
+    /// <summary>OSC 7 ; file://host/path [; key=…]: the directory, and whether the pane's own shell says so.</summary>
+    private void Osc7(ReadOnlySpan<byte> arg)
+    {
+        bool fromShell = _shellKey.TakeFromEnd(ref arg);
+        SetWorkingDirectory(Encoding.UTF8.GetString(arg), fromShell);
+    }
+
+    private void SetWorkingDirectory(string? uri, bool fromShell)
+    {
+        _shellDirectoryUri = fromShell ? uri : null;
+        WorkingDirectoryUri = uri;
+    }
+
+    /// <summary>
+    /// The key the pane's own shell was started with, or null for none (then no report is trusted). Its integration
+    /// script sends it with the command line (OSC 133;C) and the directory (OSC 7); see <see cref="ShellKey"/>. Call
+    /// under the lock that guards feeding.
+    /// </summary>
+    public void TrustShellKey(string? key) => _shellKey.Set(key);
     public int ScrollbackCount => _scrollback.Count;
 
     /// <summary>Scrollback storage arrays that had to be allocated rather than recycled (tests, diagnostics).</summary>
@@ -332,7 +368,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     /// <summary>A command started (OSC 133;C) and hasn't finished (D) or been replaced by a new prompt (A).</summary>
     public bool CommandRunning => _shell.CommandRunning && !_altActive;
 
-    /// <summary>The running command's line as the shell reported it (OSC 133;C cmdline), or null (see <see cref="SemanticPrompts.RunningCommandLine"/>).</summary>
+    /// <summary>The running command's line as the pane's own shell reported it (OSC 133;C cmdline with its key), or null (see <see cref="SemanticPrompts.RunningCommandLine"/>).</summary>
     public string? RunningCommandLine => _shell.RunningCommandLine;
 
     /// <summary>Commands started so far (OSC 133;C): lets callers tell command output from a prompt redraw.</summary>
@@ -1174,9 +1210,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
             case 2:
                 Title = Encoding.UTF8.GetString(arg);
                 break;
-            case 7:
-                WorkingDirectoryUri = Encoding.UTF8.GetString(arg);
-                break;
+            case 7: Osc7(arg); break;
             // Colors (ColorReports).
             case 4: Dirty |= _colors.Osc4(arg, _parser.OscEndedWithBel); break;
             case 104: _colors.Osc104(arg); Dirty = true; break;

@@ -605,4 +605,87 @@ public class CommandPaletteTests
         await Assert.That(during).IsTrue();
         await Assert.That(after).IsFalse();
     }
+
+    // ---- Entries whose title is what they type or run (recent commands) ---------------------------------------
+
+    private static Command Payload(string id) => new() { Id = id, Category = "Run again", Title = id, TitleIsPayload = true };
+
+    [Test]
+    public async Task AnEntryThatWasNotShownInFullIsChosenAsCut()
+    {
+        // Arrange: nothing drew its row, so nobody saw the whole line.
+        var h = new Harness();
+        h.Open([Payload("make deploy")]);
+
+        // Act
+        h.Run(Shift);
+
+        // Assert
+        await Assert.That(h.Ran.Single().Mods).IsEqualTo(RunModifiers.Shift | RunModifiers.Cut);
+    }
+
+    [Test]
+    public async Task AnEntryShownInFullIsChosenAsItIs()
+    {
+        // Arrange: the drawing notes that the row showed all of the line.
+        var h = new Harness();
+        var cmd = Payload("make deploy");
+        h.Open([cmd]);
+        h.Palette.NoteShown(cmd, inFull: true);
+
+        // Act
+        h.Run(Shift);
+
+        // Assert
+        await Assert.That(h.Ran.Single().Mods).IsEqualTo(RunModifiers.Shift);
+    }
+
+    [Test]
+    public async Task AnEntryDrawnCutIsChosenAsCut()
+    {
+        // Arrange: shown in full once, then the row no longer had room for it.
+        var h = new Harness();
+        var cmd = Payload("make deploy");
+        h.Open([cmd]);
+        h.Palette.NoteShown(cmd, inFull: true);
+        h.Palette.NoteShown(cmd, inFull: false);
+
+        // Act
+        h.Run(Shift);
+
+        // Assert
+        await Assert.That(h.Ran.Single().Mods).IsEqualTo(RunModifiers.Shift | RunModifiers.Cut);
+    }
+
+    [Test]
+    public async Task WhatAnEarlierListShowedDoesNotCountForTheNext()
+    {
+        // Arrange
+        var h = new Harness();
+        var cmd = Payload("make deploy");
+        h.Open([cmd]);
+        h.Palette.NoteShown(cmd, inFull: true);
+        h.Key(Sdl.K_ESCAPE);
+        h.Open([cmd]);
+
+        // Act
+        h.Run(Shift);
+
+        // Assert
+        await Assert.That(h.Ran.Single().Mods).IsEqualTo(RunModifiers.Shift | RunModifiers.Cut);
+    }
+
+    [Test]
+    public async Task AnOrdinaryEntryIsNeverCut()
+    {
+        // Arrange: a command's name is not what runs.
+        var h = new Harness();
+        h.Open(Abc());
+
+        // Act
+        h.Run(Shift);
+
+        // Assert
+        await Assert.That(h.Ran.Single().Mods).IsEqualTo(RunModifiers.Shift);
+    }
 }

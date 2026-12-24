@@ -10,7 +10,8 @@ erikterm saves when it exits and shortly after the layout changes. The next star
 and brings back every window's tabs (order, active tab, the names you gave them), splits, zoomed and focused pane,
 size, full screen and font zoom. Each pane gets a fresh shell in its directory (the one its shell reported, else the
 foreground program's, such as a shell started from it, else its shell's), or the program it was running if that
-program is in `restore_programs`. A pane opened with a [profile](profiles.md) gets that profile again (a WSL
+program is in `restore_programs`. A reported directory counts when it comes from the pane's own shell or is where the
+pane really is ([Your shell's key](shell-integration.md#your-shells-key)). A pane opened with a [profile](profiles.md) gets that profile again (a WSL
 distribution comes back as WSL).
 
 ```toml
@@ -56,7 +57,7 @@ whole handover fails, the session that was saved just before comes back instead.
 
 What comes along: the text, colors and links on the screen and in the scrollback, the cursor, the alternate screen of
 a full-screen program, the modes programs set (mouse reporting, bracketed paste, keyboard protocol, …), titles,
-shell integration marks and agent status. What doesn't: images, and colors a program changed with OSC 4/10/11. A
+shell integration marks, each shell's key and agent status. What doesn't: images, and colors a program changed with OSC 4/10/11. A
 full-screen program may redraw once.
 
 Linux and macOS only. On Windows the console sessions of the panes can't be handed to another process, so the offer

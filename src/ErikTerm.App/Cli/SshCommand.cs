@@ -309,10 +309,7 @@ internal static class SshCommand
             Install, argv => Integrations.ToolRunner.Run(argv, null, 5000) is { Ok: true } r ? r.Stdout : null);
         if (plan.Note is { } note) Console.Error.WriteLine(note);
 
-        var env = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables())
-            if (e.Key is string k && e.Value is string v) env[k] = v;
-        if (plan.Term is { } term) env["TERM"] = term;
+        var env = SshEnvironment(Environment.GetEnvironmentVariables(), plan.Term);
 
         if (!OperatingSystem.IsWindows())
         {
@@ -321,6 +318,21 @@ internal static class SshCommand
             return 127;
         }
         return RunChild(plan);
+    }
+
+    /// <summary>
+    /// ssh's environment: this process's (<paramref name="current"/>) with the plan's TERM, and without the pane's shell
+    /// key. That key is for this machine's shell only: ssh sends no variable unless told to (SendEnv), and the
+    /// integration scripts take the key out of the environment, but from here it never gets as far as ssh.
+    /// </summary>
+    internal static Dictionary<string, string> SshEnvironment(System.Collections.IDictionary current, string? term)
+    {
+        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (System.Collections.DictionaryEntry e in current)
+            if (e.Key is string k && e.Value is string v) env[k] = v;
+        if (term is not null) env["TERM"] = term;
+        env.Remove(Integrations.ShellIntegration.MarkKeyVariable);
+        return env;
     }
 
     /// <summary>Windows has no exec: runs ssh as a child and hands back its exit code.</summary>
@@ -342,6 +354,7 @@ internal static class SshCommand
         var psi = new ProcessStartInfo(program) { UseShellExecute = false };
         for (int i = 1; i < plan.Argv.Count; i++) psi.ArgumentList.Add(plan.Argv[i]);
         if (plan.Term is { } t) psi.Environment["TERM"] = t;
+        psi.Environment.Remove(Integrations.ShellIntegration.MarkKeyVariable); // as SshEnvironment: the key stays on this machine
         return psi;
     }
 }
