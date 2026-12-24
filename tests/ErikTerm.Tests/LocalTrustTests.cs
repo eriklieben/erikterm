@@ -47,6 +47,94 @@ public class ReviewTrustRulesTests
     }
 
     [Test]
+    [Arguments(100, 100, true, 200, 20L, true)]    // Windows: the pane's cmd.exe (100) runs the review (200)
+    [Arguments(100, 100, false, 200, 20L, false)]  // the pane's cmd.exe has ended
+    [Arguments(100, 300, true, 200, 20L, false)]   // another program runs in the pane now
+    [Arguments(100, 100, true, 200, 5L, false)]    // a connection from before the review started
+    [Arguments(100, 100, true, 0, 20L, false)]     // a caller the system couldn't name
+    public async Task TheProgramThePanesCmdRunsIsItsReviewToo(int started, int paneProcess, bool running, int peer, long connectedAt, bool expected)
+    {
+        // Arrange
+        var launch = new ReviewLaunch(started, StartedAt: 10);
+
+        // Act
+        bool own = PaneAccessRules.IsOwnReview(launch, paneProcess, running, peer, connectedAt, peerIsItsTool: true);
+
+        // Assert
+        await Assert.That(own).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments(100, 50L, @"C:\Apps\erikterm\erikterm.exe", true)]    // started by the pane's process, after it, erikterm itself
+    [Arguments(100, 50L, @"c:\apps\ERIKTERM\erikterm.exe", true)]    // Windows paths compare without case
+    [Arguments(100, 40L, @"C:\Apps\erikterm\erikterm.exe", true)]    // created in the same clock tick as the pane's process
+    [Arguments(101, 50L, @"C:\Apps\erikterm\erikterm.exe", false)]   // started by another process
+    [Arguments(100, 30L, @"C:\Apps\erikterm\erikterm.exe", false)]   // older than the pane's process: its parent id is an earlier owner's
+    [Arguments(100, 50L, @"C:\Temp\erikterm.exe", false)]              // another program of that name
+    [Arguments(100, 50L, null, false)]                                    // the system wouldn't say what it runs
+    public async Task OnWindowsTheToolIsWhatThePanesProcessStartedFromEriktermsOwnExecutable(int parent, long created, string? image, bool expected)
+    {
+        // Arrange: the pane's process is 100, created at 40
+        var origin = new ProcessOrigin(parent, created, image);
+
+        // Act
+        bool tool = origin.IsToolOf(root: 100, rootCreated: 40, self: @"C:\Apps\erikterm\erikterm.exe");
+
+        // Assert
+        await Assert.That(tool).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task WithoutThePanesProcessOrEriktermsOwnPathNothingIsItsTool()
+    {
+        // Arrange
+        var origin = new ProcessOrigin(Parent: 100, Created: 50, Image: "erikterm.exe");
+
+        // Act
+        bool noRoot = origin.IsToolOf(root: 0, rootCreated: 40, self: "erikterm.exe");
+        bool noCreationTime = origin.IsToolOf(root: 100, rootCreated: 0, self: "erikterm.exe");
+        bool noSelf = origin.IsToolOf(root: 100, rootCreated: 40, self: null);
+
+        // Assert
+        await Assert.That(noRoot).IsFalse();
+        await Assert.That(noCreationTime).IsFalse();
+        await Assert.That(noSelf).IsFalse();
+    }
+
+    [Test]
+    [RunOn(OS.Windows)]
+    public async Task OnWindowsTheSystemNamesWhoStartedAProcessWhenAndWhatItRuns()
+    {
+        // Arrange: a child of this process that stays for a moment
+        using var child = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c pause")
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, CreateNoWindow = true, UseShellExecute = false,
+        })!;
+        try
+        {
+            // Act
+#pragma warning disable CA1416 // Windows only, as the attribute says
+            var own = WindowsProcesses.Origin(Environment.ProcessId);
+            var started = WindowsProcesses.Origin(child.Id);
+            var none = WindowsProcesses.Origin(0);
+#pragma warning restore CA1416
+
+            // Assert
+            await Assert.That(own).IsNotNull();
+            await Assert.That(started).IsNotNull();
+            await Assert.That(started!.Value.Parent).IsEqualTo(Environment.ProcessId);
+            await Assert.That(started.Value.Created).IsGreaterThanOrEqualTo(own!.Value.Created);
+            await Assert.That(Path.GetFileName(started.Value.Image)).IsEqualTo("cmd.exe");
+            await Assert.That(started.Value.IsToolOf(Environment.ProcessId, own.Value.Created, started.Value.Image)).IsTrue();
+            await Assert.That(none).IsNull();
+        }
+        finally
+        {
+            child.Kill();
+        }
+    }
+
+    [Test]
     public async Task APaneThatErikTermDidNotStartAReviewInHasNone()
     {
         // Act

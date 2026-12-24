@@ -112,6 +112,9 @@ public class RemoteControlTests
     [Test]
     public async Task The_review_erikterm_opens_sends_its_comments_unasked_and_one_started_in_a_pane_is_asked_about()
     {
+        // On Windows the review erikterm opens runs under the pane's cmd.exe (a GUI-subsystem program needs cmd's
+        // console), so there this also covers that the program cmd started is taken for the review. The two pictures
+        // are for reading a failed run: what the review offered to send to, and the question on the bar.
         // Arrange: a stand-in agent in the worktree that keeps what is typed into it. The script opens the review with
         // Compare with main, comments on a line and sends; then it starts `erikterm review` by hand in the shell's pane
         // and does the same, which puts the question in the window's bar. It presses Allow only when told to.
@@ -137,6 +140,7 @@ public class RemoteControlTests
                 sleep:600
                 type:s
                 sleep:2500
+                shot:own-review-sends.bmp
                 key:enter
                 wait-file:first
                 type:q
@@ -154,6 +158,8 @@ public class RemoteControlTests
                 type:s
                 sleep:2500
                 key:enter
+                sleep:1500
+                shot:hand-started-review-asked.bmp
                 wait-file:allow
                 infobar:0
                 sleep:1000

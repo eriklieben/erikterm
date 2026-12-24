@@ -375,8 +375,8 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     /// another process, however long ago the program ended.
     /// </summary>
     public bool IsOwnReview(int pid, long connectedAt) =>
-        OwnReview is { } launch && pid == launch.ProcessId // first, so only the review's own pane asks its pty anything
-        && ErikTerm.App.WindowFeatures.PaneAccessRules.IsOwnReview(launch, Pty.ProcessId, running: !Exited && !Pty.TryGetExitCode(out _), pid, connectedAt);
+        OwnReview is { } launch && Pty.IsStartedProgram(pid) // first, so only a pane erikterm started a review in asks its pty anything more
+        && ErikTerm.App.WindowFeatures.PaneAccessRules.IsOwnReview(launch, Pty.ProcessId, running: !Exited && !Pty.TryGetExitCode(out _), pid, connectedAt, peerIsItsTool: pid != launch.ProcessId);
 
     /// <summary>
     /// The upgrade restart couldn't go ahead after the pane's pty was handed over (Upgrade/UpgradeRestart.cs): the pane

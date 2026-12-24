@@ -165,6 +165,13 @@ public sealed class Pty : IDisposable
     /// <summary>Linux: the master file descriptor (-1 once disposed). Windows: always -1.</summary>
     public int MasterFd => _backend.MasterFd;
     public int ProcessId => _backend.ProcessId;
+
+    /// <summary>
+    /// Whether process <paramref name="pid"/> is the program this pane was started for: the pane's own process, or on
+    /// Windows, for one of erikterm's own tools (which start through cmd.exe), the erikterm that cmd runs.
+    /// </summary>
+    public bool IsStartedProgram(int pid) =>
+        pid > 0 && (pid == ProcessId || (OperatingSystem.IsWindows() && _backend is WindowsPty windows && windows.RunsOwnTool(pid)));
     /// <summary>What every process in the pane shares: Unix, the shell's session; Windows, the console host. 0 if unknown.</summary>
     public int SessionId => _backend.SessionId;
     /// <summary>Linux: the slave device path, e.g. /dev/pts/3. Windows: null (ConPTY has no device node).</summary>

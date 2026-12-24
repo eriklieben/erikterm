@@ -45,11 +45,13 @@ internal static class PaneAccessRules
     /// the caller has to be the very process erikterm started for the review (<paramref name="launch"/>): the pane
     /// still runs it (<paramref name="paneProcess"/>, <paramref name="running"/>), the system names it as the
     /// connection's other end (<paramref name="peer"/>), and the connection was accepted after it started
-    /// (<paramref name="connectedAt"/>), so it isn't one an earlier process with the same id left open.
+    /// (<paramref name="connectedAt"/>), so it isn't one an earlier process with the same id left open. On Windows
+    /// the review runs under the pane's cmd.exe, so there the other end is the erikterm that cmd started
+    /// (<paramref name="peerIsItsTool"/>, Pty.IsStartedProgram).
     /// </summary>
-    public static bool IsOwnReview(ReviewLaunch? launch, int paneProcess, bool running, int peer, long connectedAt) =>
-        launch is { ProcessId: > 0 } started && running && peer == started.ProcessId && paneProcess == started.ProcessId
-        && connectedAt > started.StartedAt;
+    public static bool IsOwnReview(ReviewLaunch? launch, int paneProcess, bool running, int peer, long connectedAt, bool peerIsItsTool = false) =>
+        launch is { ProcessId: > 0 } started && running && peer > 0 && (peer == started.ProcessId || peerIsItsTool)
+        && paneProcess == started.ProcessId && connectedAt > started.StartedAt;
 
     /// <summary>
     /// Whether <paramref name="argv"/> starts erikterm's own review: <paramref name="self"/> (this executable) with
