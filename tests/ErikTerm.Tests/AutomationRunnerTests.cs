@@ -1360,6 +1360,124 @@ public class AutomationRunnerTests
         await Assert.That(h.Runner.Lines().Single().Schedule).IsEqualTo("on review requests");
     }
 
+    private static readonly long MondayAsDay = Monday0700.Date.Ticks / TimeSpan.TicksPerDay;
+
+    private static Harness Triggered(int limit, long countedDay, int counted)
+    {
+        var h = With(a => a with { Schedule = null, Trigger = AutomationTrigger.ReviewRequested, Prompt = "Review {item_url}", MaxTriggeredDay = limit });
+        h.Store.Save("deps", new AutomationRecord { Since = 1, Seen = ["o/r#1"], TriggeredDay = countedDay, TriggeredRuns = counted });
+        h.Host.Items = [new AutomationItem("o/r#2", "https://github.com/o/r/pull/2", "New", 2, "o/r")];
+        return h;
+    }
+
+    [Test]
+    public async Task A_trigger_stops_starting_runs_once_the_day_s_limit_is_reached()
+    {
+        // Arrange: two triggered runs today already, with a limit of two
+        using var h = Triggered(limit: 2, MondayAsDay, counted: 2);
+
+        // Act: a third item arrives
+        h.At(Monday0700);
+        h.Tick();
+
+        // Assert: it is skipped, said once and logged with the item, and not run later
+        await Assert.That(h.Host.Launches).IsEmpty();
+        await Assert.That(h.Record.Skipped!.Reason).IsEqualTo("triggered");
+        await Assert.That(h.Record.Skipped.Item).IsEqualTo("https://github.com/o/r/pull/2");
+        await Assert.That(h.Host.Notices.Single().Body).Contains("max_triggered_day");
+        await Assert.That(h.Record.Seen!).Contains("o/r#2");
+    }
+
+    [Test]
+    public async Task A_triggered_run_under_the_limit_starts_and_is_counted()
+    {
+        // Arrange: one run today, with a limit of two
+        using var h = Triggered(limit: 2, MondayAsDay, counted: 1);
+
+        // Act
+        h.At(Monday0700);
+        h.Tick();
+
+        // Assert
+        await Assert.That(h.Host.Launches.Count).IsEqualTo(1);
+        await Assert.That(h.Record.TriggeredRuns).IsEqualTo(2);
+        await Assert.That(h.Record.TriggeredDay).IsEqualTo(MondayAsDay);
+    }
+
+    [Test]
+    [Arguments(2, -1L)] // yesterday's runs don't count today
+    [Arguments(0, 0L)]  // 0: no limit
+    public async Task The_limit_is_per_day_and_zero_turns_it_off(int limit, long dayOffset)
+    {
+        // Arrange
+        using var h = Triggered(limit, MondayAsDay + dayOffset, counted: 50);
+
+        // Act
+        h.At(Monday0700);
+        h.Tick();
+
+        // Assert
+        await Assert.That(h.Host.Launches.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_scheduled_run_does_not_count_against_the_trigger_s_limit()
+    {
+        // Arrange
+        using var h = With(a => a with { MaxTriggeredDay = 1 });
+        h.At(Monday0700);
+
+        // Act
+        h.At(Monday0700.AddMinutes(30));
+
+        // Assert
+        await Assert.That(h.Host.Launches.Count).IsEqualTo(1);
+        await Assert.That(h.Record.TriggeredRuns).IsEqualTo(0);
+    }
+
+    /// <summary>A run with on_change = "draft-pr" that changed something, up to the pull request: its body.</summary>
+    private static string PullRequestBody(Harness h)
+    {
+        h.Host.Screen = "export TOKEN=secret-on-screen";
+        h.Host.Worktrees[7] = "/wt/deps";
+        h.Host.Quiet = false;
+        h.At(Monday0700);
+        h.At(Monday0700.AddMinutes(30));
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Done, null, "Bumped 3 packages");
+        h.Tick();
+        h.At(Monday0700.AddMinutes(30) + AutomationRunner.SettleTime + TimeSpan.FromSeconds(1));
+        h.Tick();
+        h.Tick();
+        return h.Host.PublishedRuns.Single().Body;
+    }
+
+    [Test]
+    public async Task The_draft_pull_request_leaves_out_what_the_agent_s_screen_showed()
+    {
+        // Arrange
+        using var h = With(a => a with { OnChange = AutomationOnChange.DraftPr, CleanUp = false });
+
+        // Act
+        string body = PullRequestBody(h);
+
+        // Assert
+        await Assert.That(body).Contains("### Prompt");
+        await Assert.That(body).DoesNotContain("secret-on-screen").And.DoesNotContain("What the agent showed last");
+    }
+
+    [Test]
+    public async Task With_on_change_output_the_pull_request_quotes_the_screen()
+    {
+        // Arrange
+        using var h = With(a => a with { OnChange = AutomationOnChange.DraftPr, CleanUp = false, OnChangeOutput = true });
+
+        // Act
+        string body = PullRequestBody(h);
+
+        // Assert
+        await Assert.That(body).Contains("### What the agent showed last").And.Contains("secret-on-screen");
+    }
+
     [Test]
     public async Task Automation_max_running_makes_a_due_run_wait_for_room()
     {

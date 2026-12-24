@@ -240,6 +240,8 @@ internal static class RepoBadge
         pen.Add(m.ModifiedText, th.Warning, ChangesDot);
         pen.Add(m.UntrackedText, th.Muted);
         pen.Add(m.ConflictText, th.Danger);
+        pen.First = true;
+        pen.Add(m.LimitedText, th.Muted); // why there are no counts: the pill is where one looks for them
         x = pen.X;
         if (m.PrText is not null || m.Checks != CheckState.None)
         {

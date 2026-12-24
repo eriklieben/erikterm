@@ -163,18 +163,23 @@ internal sealed partial class AzureDevOpsCi(CiRun run) : ICiProvider
     private const string Az = "az";
     private const string Repos = "repos";
 
+    /// <summary>
+    /// The organization (its URL always starts with https://dev.azure.com/, so no other host is asked). The values that
+    /// come from a remote URL or a branch (project, repository, branch) are passed as <c>--option=value</c> below, one
+    /// argument each, so az can't read one as an option.
+    /// </summary>
     internal static string[] Common(CiRemote r) => ["--org", r.OrgUrl, "--detect", "false", "--only-show-errors", "--output", "json"];
 
     /// <summary>The argv for the PR: <c>pr show</c> by number (it takes no project or repository), else the branch's open one.</summary>
     public static string[] PrArgv(in CiQuery q) => q.Pr > 0
         ? [Az, Repos, "pr", "show", "--id", q.Pr.ToString(CultureInfo.InvariantCulture), .. Common(q.Remote)]
-        : [Az, Repos, "pr", "list", "--source-branch", q.Branch, "--status", "active", "--top", "1",
-            "--project", q.Remote.Project, "--repository", q.Remote.Repo, .. Common(q.Remote)];
+        : [Az, Repos, "pr", "list", "--source-branch=" + q.Branch, "--status", "active", "--top", "1",
+            "--project=" + q.Remote.Project, "--repository=" + q.Remote.Repo, .. Common(q.Remote)];
 
     public static string[] PolicyArgv(CiRemote r, int pr) => [Az, Repos, "pr", "policy", "list", "--id", pr.ToString(CultureInfo.InvariantCulture), .. Common(r)];
 
     public static string[] RunsArgv(CiRemote r, string branchRef, int top) =>
-        ["az", "pipelines", "runs", "list", "--branch", branchRef, "--top", top.ToString(CultureInfo.InvariantCulture), "--project", r.Project, .. Common(r)];
+        ["az", "pipelines", "runs", "list", "--branch=" + branchRef, "--top", top.ToString(CultureInfo.InvariantCulture), "--project=" + r.Project, .. Common(r)];
 
     public static string[] TimelineArgv(CiRemote r, long buildId) =>
         ["az", "devops", "invoke", "--area", "build", "--resource", "timeline",
@@ -409,7 +414,7 @@ internal sealed partial class AzureDevOpsCi(CiRun run) : ICiProvider
     /// <summary>The PRs merged after ours into a batched run's commit, from the merge commits' subjects ("Merged PR 127: …").</summary>
     private List<int> OtherMerges(string root, string ours, string runCommit)
     {
-        var log = run(["git", "-C", root, "log", "--first-parent", "--format=%s", ours + ".." + runCommit], null, 5000);
+        var log = run(["git", "-C", root, "log", "--no-show-signature", "--first-parent", "--format=%s", ours + ".." + runCommit], null, 5000);
         return log.Ok ? MergedPrs(log.Stdout) : [];
     }
 

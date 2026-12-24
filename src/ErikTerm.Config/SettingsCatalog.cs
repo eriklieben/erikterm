@@ -291,6 +291,8 @@ public static class SettingsCatalog
 
         Toggle(Git, "git_status", "Git status on tabs", true,
             "Branch, commits ahead and behind, and changed files on tabs and panes, from git status in the background."),
+        List(Git, "git_trusted_folders", "Trusted folders", "",
+            "erikterm's own git never runs a program that a repository's configuration names. A repository with a content filter other than git-lfs or git-crypt therefore shows its branch only, without counts. List the folders that hold your own such repositories, like ~/src/work, to get the full status there; a folder covers everything below it. There erikterm's git also looks inside submodules again: elsewhere a submodule with uncommitted changes inside doesn't count as changed."),
         Toggle(Git, "github_status", "Pull request and checks", true,
             "The branch's pull request and CI checks, through gh when it's installed and logged in; also in the corner box of a pane whose branch has a PR."),
         Toggle(Git, "azure_devops_status", "Azure DevOps pull request and pipelines", true,

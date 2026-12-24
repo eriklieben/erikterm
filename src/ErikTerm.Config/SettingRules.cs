@@ -231,6 +231,19 @@ internal static class SettingRules
         return s with { InboxBotBranches = patterns };
     }
 
+    /// <summary>git_trusted_folders: absolute folders (~ expanded); one that isn't, or that is the root of everything, is reported and left out.</summary>
+    private static Settings ReadGitTrustedFolders(ParseContext c, string key, Settings s)
+    {
+        if (c.Reader.StringList(key) is not { } list) return s;
+        var folders = new List<string>();
+        foreach (string entry in list)
+        {
+            if (TrustedFolders.Normalize(entry) is { } folder) folders.Add(folder);
+            else c.Reader.Warn(key, $"\"{entry}\" isn't a folder below the root, given as an absolute path or starting with ~/ (left out)");
+        }
+        return s with { GitTrustedFolders = folders };
+    }
+
     private static bool IsRepoSlug(string text)
     {
         int slash = text.IndexOf('/');
@@ -342,6 +355,7 @@ internal static class SettingRules
         ("notify_command_duration", Number(0, 86_400, (s, v) => s with { NotifyCommandDuration = v })),
         ("alert", ReadAlerts),
         ("git_status", Flag((s, v) => s with { GitStatus = v })),
+        (TrustedFolders.Key, ReadGitTrustedFolders),
         ("github_status", Flag((s, v) => s with { GithubStatus = v })),
         ("azure_devops_status", Flag((s, v) => s with { AzureDevopsStatus = v })),
         ("pr_watch_fix_rounds", Whole(0, 10, (s, v) => s with { PrWatchFixRounds = v })),

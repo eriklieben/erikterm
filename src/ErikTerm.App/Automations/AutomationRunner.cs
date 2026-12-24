@@ -334,8 +334,8 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
 
     /// <summary>
     /// Why a run can't start now, with a word for the reason: the previous one still going, the repository, quiet hours or
-    /// battery (scheduled runs only), this month's budget (max_cost_month), a usage window over skip_above, or
-    /// automation_max_running.
+    /// battery (scheduled runs only), this month's budget (max_cost_month), a usage window over skip_above, today's
+    /// triggered runs (max_triggered_day), or automation_max_running.
     /// </summary>
     private (string Problem, string Reason)? Blocked(Live live, RunKind kind)
     {
@@ -351,10 +351,18 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
             return ($"this month's cost {Money(month)} reached max_cost_month {Money(cap)}", "budget");
         if (settings.SkipAbove is { } most && host.TightestLimit(settings.Profile) is { } limit && limit.UsedPercent >= most)
             return ($"the {limit.Label} limit is at {Math.Round(limit.UsedPercent).ToString("0", System.Globalization.CultureInfo.InvariantCulture)}% (skip_above = {most})", LimitReason);
+        if (kind == RunKind.Trigger && settings.MaxTriggeredDay > 0 && TriggeredToday(live) >= settings.MaxTriggeredDay)
+            return ($"{settings.MaxTriggeredDay} triggered runs started today (max_triggered_day)", "triggered");
         if (kind != RunKind.Manual && globals.MaxRunning > 0 && _live.Values.Count(Running) >= globals.MaxRunning)
             return ($"{globals.MaxRunning} automation runs are going (automation_max_running)", "max_running");
         return null;
     }
+
+    /// <summary>The local day as a number, for <see cref="AutomationRecord.TriggeredDay"/>.</summary>
+    private long Today() => TimeZoneInfo.ConvertTime(host.Now, host.Zone).Date.Ticks / TimeSpan.TicksPerDay;
+
+    /// <summary>How many triggered runs this automation started today (max_triggered_day): items are created by others, so their number is not yours to choose.</summary>
+    private int TriggeredToday(Live live) => live.Record.TriggeredDay == Today() ? live.Record.TriggeredRuns : 0;
 
     /// <summary>A run going now: being launched or in its pane (not one being wrapped up).</summary>
     private static bool Running(Live live) => live.Launching is not null || live.PaneId is not null;
@@ -399,6 +407,7 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         var local = TimeZoneInfo.ConvertTime(now, host.Zone).DateTime;
         string branch = AutomationConfig.Branch(settings.BranchTemplate, settings.Name, local, item?.Number);
         string prompt = AutomationPrompt.Fill(template, PromptValues(live, now, branch, item));
+        if (kind == RunKind.Trigger) (live.Record.TriggeredRuns, live.Record.TriggeredDay) = (TriggeredToday(live) + 1, Today());
         live.Record.Archive();
         live.Record.LastRun = new AutomationRun
         {
@@ -630,7 +639,11 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         Log(live, run, s.Output);
     }
 
-    /// <summary>The draft pull request (and commit) of on_change: the agent's last message as the title, the prompt and result in the body.</summary>
+    /// <summary>
+    /// The draft pull request (and commit) of on_change: the agent's last message as the title, the prompt in the body.
+    /// What the agent's screen showed last goes in only with on_change_output: nobody has read those lines, and a pull
+    /// request is public where the repository is.
+    /// </summary>
     private (string Title, string Body) PullRequestText(Live live, Settling s)
     {
         var local = TimeZoneInfo.ConvertTime(host.Now, host.Zone);
@@ -641,7 +654,7 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         body.Append("Automation `").Append(live.Settings.Name).Append("` ran on ").Append(local.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)).Append(".\n");
         if (live.Item is { } item) body.Append("\nFor ").Append(item.Url).Append('\n');
         body.Append("\n### Prompt\n\n").Append(live.Prompt ?? live.Settings.Prompt).Append('\n');
-        if (s.Output is { Length: > 0 } output)
+        if (live.Settings.OnChangeOutput && s.Output is { Length: > 0 } output)
         {
             var tail = output.Split('\n').TakeLast(30);
             string fence = new('`', 3);

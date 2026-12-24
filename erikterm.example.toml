@@ -161,6 +161,8 @@ notify_command_duration = 10         # seconds: a shell command (OSC 133) that r
 
 # --- Developer tools -----------------------------------------------------------
 git_status = true                    # branch, ↑ahead ↓behind and change counts on tabs/panes (git status in the background)
+# git_trusted_folders = ["~/src/work"]   # default none. erikterm's own git never runs a program a repository's configuration names; a repository
+                                       # with a content filter other than git-lfs / git-crypt shows its branch only. Folders listed here (and below them) get the full status.
 github_status = true                 # the branch's PR + CI checks via `gh` (when installed and logged in)
 git_worktree_dir = "../{repo}.worktrees/{name}"   # New Agent Worktree (Ctrl+Shift+G): where worktrees go; relative to the main worktree's root
 worktree_open_in = "tab"                          # New Agent Worktree: "tab" or "split" (next to the focused pane); Alt+Enter the other one
@@ -334,6 +336,10 @@ skip_close_confirmation_for_processes_named = ["bash", "sh", "zsh", "fish", "tmu
 # max_cost_month = 30                      # no runs once this month's runs cost $30
 # cleanup = true                           # a run that changed nothing: close its tab, remove its worktree and branch
 # on_change = "none"                       # or "push" / "draft-pr" for a run that changed something
+# on_change_hooks = false                  # true: on_change's commit and push also run the repository's git hooks (the agent may have edited what
+#                                          # they run). The hooks of your own git config (a global core.hooksPath) run either way.
+# on_change_output = false                 # true: the draft pull request also quotes the agent's last 30 screen lines
+# max_triggered_day = 10                   # a trigger starts at most this many runs a day; 0: no limit
 # catch_up = false                         # true: run a missed slot once, after erikterm starts or the computer wakes
 #
 # automation_max_running = 0               # at most this many runs at once; 0: no limit

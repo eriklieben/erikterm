@@ -7,7 +7,9 @@ internal sealed record WorktreeRepo(string MainRoot, string Name, string Default
 
 /// <summary>
 /// The git half of "New Agent Worktree": reading the repository and creating the worktree. Everything is an argv
-/// (<see cref="ToolRunner"/>), branch and base are validated before they reach git, and nothing is ever forced.
+/// (<see cref="ToolRunner"/>), branch and base are validated before they reach git, and nothing is ever forced. Reading
+/// runs nothing the repository names (<see cref="GitHardening"/>); creating the worktree is what the user asked for, in
+/// their own repository, and runs as if they had typed it.
 /// </summary>
 internal static class WorktreeGit
 {
@@ -54,7 +56,7 @@ internal static class WorktreeGit
         if (CreateParent(request.Directory) is { } parentProblem) return parentProblem;
 
         // --no-track: a base like origin/main must not become the new branch's upstream (a plain push would go there).
-        var add = Git(cwd, CreateTimeoutMs, "worktree", "add", "--no-track", "-b", request.Branch, "--", request.Directory, request.Base);
+        var add = Asked(cwd, "worktree", "add", "--no-track", "-b", request.Branch, "--", request.Directory, request.Base);
         return add.Ok ? null : Failure(add, "git worktree add failed");
     }
 
@@ -75,7 +77,7 @@ internal static class WorktreeGit
         if (RemoteOf(remotes.Ok ? remotes.Stdout : "", pr) is not { } remote)
             return $"No remote of this repository points at {IssueLink.RepoOf(pr.Url) ?? "the pull request's repository"}";
         string tracking = $"refs/remotes/{remote}/{branch}";
-        var fetch = Git(cwd, CreateTimeoutMs, "fetch", "--no-tags", "--", remote, $"+refs/heads/{branch}:{tracking}");
+        var fetch = Asked(cwd, "fetch", "--no-tags", "--", remote, $"+refs/heads/{branch}:{tracking}");
         if (!fetch.Ok) return Failure(fetch, $"git fetch {remote} {branch} failed");
         if (CreateParent(request.Directory) is { } parentProblem) return parentProblem;
         return AddPullRequestWorktree(cwd, request.Directory, branch, remote, tracking);
@@ -89,10 +91,10 @@ internal static class WorktreeGit
     {
         if (BranchExists(cwd, branch))
         {
-            var existing = Git(cwd, CreateTimeoutMs, "worktree", "add", "--", directory, branch);
+            var existing = Asked(cwd, "worktree", "add", "--", directory, branch);
             return existing.Ok ? null : Failure(existing, "git worktree add failed");
         }
-        var add = Git(cwd, CreateTimeoutMs, "worktree", "add", "--no-track", "-b", branch, "--", directory, tracking);
+        var add = Asked(cwd, "worktree", "add", "--no-track", "-b", branch, "--", directory, tracking);
         if (!add.Ok) return Failure(add, "git worktree add failed");
         // The upstream by hand: --track refuses a ref outside the remote's fetch refspec (a --single-branch clone).
         bool tracked = Git(cwd, ProbeTimeoutMs, "config", $"branch.{branch}.remote", remote).Ok
@@ -131,6 +133,17 @@ internal static class WorktreeGit
         return detail.Length > 0 ? detail : fallback;
     }
 
+    /// <summary>
+    /// git to read the repository at <paramref name="cwd"/>. A bare repository that isn't inside a checkout (one kept for
+    /// its worktrees) is named to git, which otherwise refuses it (<see cref="GitHardening.GitDir"/>).
+    /// </summary>
     private static ToolResult Git(string cwd, int timeoutMs, params string[] arguments) =>
-        ToolRunner.Run(["git", "-C", cwd, .. arguments], null, timeoutMs);
+        ToolRunner.Run(["git", "-C", cwd, .. GitHardening.GitDir(cwd), .. arguments], null, timeoutMs);
+
+    /// <summary>
+    /// The fetch and the <c>git worktree add</c> the user asked for in the form: with their hooks (post-checkout; git-lfs
+    /// and husky install theirs) and able to fetch what a partial clone leaves out, as when they type the command.
+    /// </summary>
+    private static ToolResult Asked(string cwd, params string[] arguments) =>
+        ToolRunner.Run(["git", "-C", cwd, .. GitHardening.GitDir(cwd), .. arguments], null, CreateTimeoutMs, git: GitPermissions.UserAsked);
 }

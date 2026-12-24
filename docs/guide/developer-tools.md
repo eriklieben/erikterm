@@ -37,6 +37,30 @@ The palette has *Git: Status*, *Git: Diff* and *Git: Log* (in a split, through `
 git_status = true
 ```
 
+### What erikterm's own git never runs
+
+erikterm runs git on its own, in whatever folder a pane is in: for this badge, the [prompt](prompt.md), the
+worktree lists and the conflict warning. A repository's configuration can name programs for git to run, and a
+folder you only unpacked or cloned is not yours to trust yet. So the git that erikterm starts itself never runs a
+hook, a file system monitor, a signature checker or a remote's helper from the repository's configuration, doesn't
+fetch missing objects, doesn't run git inside submodules (one with uncommitted changes inside doesn't count as
+changed; one on another commit does), and doesn't take a folder inside a checkout that merely looks like a git
+directory for the repository. What you start yourself is not affected: a command you type, the palette's Git
+entries, a new worktree, a checkout or a fetch from Issues & PRs run with your hooks as always.
+
+Content filters and merge drivers can't be switched off like that. When a repository's own configuration (its
+`.git/config`, not your global one) sets a `filter.….clean` or `filter.….process` program other than git-lfs or
+git-crypt in their standard form, erikterm doesn't run `git status` or `git diff` there at all: the badge and the
+prompt show the branch only, and the pill says *no status: custom git filter*. A merge driver other than `true`
+turns off the conflict warning the same way. Agent turns aren't recorded there, and an automation doesn't commit.
+
+For repositories of your own that use such a filter (nbstripout, a secrets filter), list the folders they are in. A
+folder covers everything below it, and there erikterm's git also looks inside submodules again:
+
+```toml
+git_trusted_folders = ["~/src/work", "~/Repository/notebooks"]   # default: none
+```
+
 ## GitHub
 
 With `gh` installed and logged in, and a github.com remote, the badge adds the branch's pull request and its checks

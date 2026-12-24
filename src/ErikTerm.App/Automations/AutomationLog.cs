@@ -35,7 +35,8 @@ internal sealed partial class AutomationLogJsonContext : JsonSerializerContext;
 
 /// <summary>
 /// automation-runs.jsonl next to automations.json: every run that ended or was skipped, one JSON object per line, appended
-/// (two erikterm processes can both write). Readable only by you. Past <see cref="MaxBytes"/> the oldest half goes.
+/// (two erikterm processes can both write). Readable only by you, from the moment it is created (it holds prompts and
+/// what agents showed). Past <see cref="MaxBytes"/> the oldest half goes.
 /// </summary>
 internal sealed class AutomationLog(string path)
 {
@@ -56,9 +57,8 @@ internal sealed class AutomationLog(string path)
         {
             string? dir = System.IO.Path.GetDirectoryName(Path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            bool created = !File.Exists(Path);
-            File.AppendAllText(Path, JsonSerializer.Serialize(entry, AutomationLogJsonContext.Default.AutomationLogEntry) + "\n");
-            if (created && !OperatingSystem.IsWindows()) File.SetUnixFileMode(Path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            using (var writer = new StreamWriter(Private(Path, FileMode.Append)))
+                writer.Write(JsonSerializer.Serialize(entry, AutomationLogJsonContext.Default.AutomationLogEntry) + "\n");
             if (new FileInfo(Path).Length > MaxBytes) Trim();
             return true;
         }
@@ -74,9 +74,20 @@ internal sealed class AutomationLog(string path)
     {
         var lines = File.ReadAllLines(Path);
         string temp = Path + ".tmp";
-        File.WriteAllLines(temp, lines.Skip(lines.Length / 2));
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        using (var writer = new StreamWriter(Private(temp, FileMode.Create)))
+            foreach (string line in lines.Skip(lines.Length / 2)) writer.WriteLine(line);
         File.Move(temp, Path, overwrite: true);
+    }
+
+    /// <summary>
+    /// The file opened for writing, created for its owner only (0600) when it isn't there: restricting it after it was
+    /// created would leave a moment in which others could open it. A file that exists keeps its mode.
+    /// </summary>
+    private static FileStream Private(string path, FileMode mode)
+    {
+        var options = new FileStreamOptions { Mode = mode, Access = FileAccess.Write, Share = FileShare.Read };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        return new FileStream(path, options);
     }
 
     /// <summary>The newest runs first, of one automation or all (<paramref name="automation"/> null), at most <paramref name="limit"/>; a bad line is left out.</summary>

@@ -195,7 +195,7 @@ internal sealed class GitHubCi(CiRun run) : ICiProvider
     /// <summary>The argv for the base branch's runs: those of a commit, or the branch's latest pushes.</summary>
     public static string[] RunsArgv(string baseBranch, string? mergeCommit) => mergeCommit is not null
         ? ["gh", "run", "list", "--commit", mergeCommit, "--limit", "20", Json, RunFields]
-        : ["gh", "run", "list", "--branch", baseBranch, "--event", "push", "--limit", "10", Json, RunFields];
+        : ["gh", "run", "list", "--branch=" + baseBranch, "--event", "push", "--limit", "10", Json, RunFields];
 
     public CiResult<CiBuild> BaseBuild(in CiQuery q, string baseBranch, string? mergeCommit, bool detailed)
     {

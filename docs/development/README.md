@@ -161,8 +161,13 @@ cat` together with `AI_AGENT` or `CLAUDE_CODE_ENTRYPOINT`, followed by `respawn-
 base64 payloads filtered out of messages), then the screen rules in `AgentCatalog.cs`, which run every 400 ms on panes
 whose content changed. Built-in prompt arguments: `-- PROMPT` for claude and codex, `--interactive=PROMPT` for copilot.
 
-**Git and GitHub.** `git status --porcelain=v2` runs at most every 2 seconds (10 seconds for the focused pane), with
-`GIT_OPTIONAL_LOCKS=0` and a 1.5-second cutoff. `gh` refreshes every 3 minutes, every minute while checks run, and
+**Git and GitHub.** Every git erikterm starts itself goes through `ToolRunner` or `GitTool`, which put
+`GitHardening`'s options first (no hooks, no fsmonitor, no signature check, no lazy fetch, no git inside submodules,
+`safe.bareRepository=explicit`); a call site passes a `GitPermissions` flag only for what the user asked for, with a comment
+that says why. Before a status, diff, add or merge-tree of its own, `GitTrust` checks the repository's configuration
+for content filters and merge drivers, and the caller shows the branch only when there is one it doesn't know. Files a
+folder supplies are read with `SmallFile` (regular files, at most 1 MB). `git status --porcelain=v2` runs at most
+every 2 seconds (10 seconds for the focused pane), with `GIT_OPTIONAL_LOCKS=0` and a 1.5-second cutoff. `gh` refreshes every 3 minutes, every minute while checks run, and
 backs off on errors and rate limits. Review uses `git diff <base>...HEAD -M` and `git merge-tree`. Finish and Clean Up
 use `merge --squash`, `git cherry` and `merge-tree --write-tree`, and run `branch -D` only after a fresh check that the
 branch has landed. The theme catalogue is a shallow HTTPS clone with hooks, redirects and symlinks off, size caps, and

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
+using ErikTerm.App.Integrations;
 
 namespace ErikTerm.App.Prompt;
 
@@ -108,9 +109,7 @@ internal static class NodeVersion
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
         if (Headers.TryGetValue(header, out var known) && known.Stamp == stamp) return known.Version;
-        string? version;
-        try { version = ParseHeader(File.ReadAllText(header)); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { version = null; }
+        string? version = SmallFile.ReadText(header) is { } text ? ParseHeader(text) : null;
         Headers[header] = (stamp, version);
         return version;
     }
@@ -153,26 +152,22 @@ internal static class NodeVersion
     /// <summary>The first line of a .nvmrc or .node-version that isn't a comment, "v" left off a version; null when there is none.</summary>
     private static string? VersionFile(string path)
     {
-        if (!File.Exists(path)) return null;
-        try
-        {
-            string first = File.ReadLines(path).Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0 && !l.StartsWith('#')) ?? "";
-            if (first.Length == 0) return null;
-            return first.StartsWith('v') && VersionLike(first) is not null ? first[1..] : first;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; /* unreadable: look further up */ }
+        if (!File.Exists(path) || SmallFile.ReadText(path) is not { } text) return null; // unreadable, or not a plain small file: look further up
+        string first = text.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0 && !l.StartsWith('#')) ?? "";
+        if (first.Length == 0) return null;
+        return first.StartsWith('v') && VersionLike(first) is not null ? first[1..] : first;
     }
 
     private static string? ReadJson(string file, string a, string b)
     {
         try
         {
-            if (!File.Exists(file)) return null;
-            using var doc = JsonDocument.Parse(File.ReadAllText(file));
+            if (!File.Exists(file) || SmallFile.ReadBytes(file) is not { } json) return null;
+            using var doc = JsonDocument.Parse(json);
             return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty(a, out var x)
                 && x.ValueKind == JsonValueKind.Object && x.TryGetProperty(b, out var y) && y.ValueKind == JsonValueKind.String
                 && y.GetString() is { Length: > 0 and <= 64 } s ? s.Trim() : null;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
+        catch (JsonException) { return null; }
     }
 }
