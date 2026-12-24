@@ -131,8 +131,30 @@ internal static partial class IpcPaths
         if (!name.StartsWith("erikterm-", StringComparison.Ordinal) || !name.EndsWith(".sock", StringComparison.Ordinal)
             || !int.TryParse(name.AsSpan(9, name.Length - 9 - 5), System.Globalization.NumberStyles.None, null, out _))
             return false;
-        if (!UnixFiles.Supported) return true;
-        return UnixFiles.LStat(full) is { Type: UnixFiles.S_IFSOCK } info && info.Uid == UnixFiles.EffectiveUid;
+        return !UnixFiles.Supported || IsSocketOfOurs(full);
+    }
+
+    /// <summary>
+    /// True when <paramref name="path"/> itself is a socket (not a link to one) that we own: nobody else can have put
+    /// it there. For a socket whose folder may be a shared one. Where the system can't be asked (Windows, whose folder
+    /// is the user's own): whether it exists.
+    /// </summary>
+    public static bool IsSocketOfOurs(string path) =>
+        UnixFiles.Supported
+            ? UnixFiles.LStat(path) is { Type: UnixFiles.S_IFSOCK } info && info.Uid == UnixFiles.EffectiveUid
+            : File.Exists(path);
+
+    /// <summary>
+    /// A folder of the user's own for files that aren't sockets (the exports vim mode opens in an editor):
+    /// <paramref name="name"/> under <paramref name="dir"/>, both created private and checked like the socket
+    /// directory (<see cref="EnsureDirectory"/>). An IOException when either isn't ours alone.
+    /// </summary>
+    public static string EnsureSubdirectory(string dir, string name)
+    {
+        EnsureDirectory(dir);
+        string sub = Path.Combine(dir, name);
+        EnsureDirectory(sub);
+        return sub;
     }
 
     /// <summary>Records <paramref name="socket"/> as the most recently focused instance (atomic replace).</summary>
@@ -210,11 +232,14 @@ internal static partial class IpcPaths
     /// <summary>
     /// Every instance that is listening: the last-focused one first, then the others newest first (a second launch with
     /// single_instance tries them in this order). Dead sockets are skipped, and deleted when their process is gone.
+    /// Like <see cref="Discover"/>, it trusts nothing in a directory that isn't ours alone, and only sockets we own:
+    /// a launch hands its command line and folder to whatever it finds here.
     /// </summary>
     public static List<string> LiveSockets(string dir)
     {
         var list = new List<string>();
-        string? marked = ReadMarker(dir) is { } m && IsAlive(m) ? m : null;
+        if (System.IO.Directory.Exists(dir) && DirectoryProblem(dir) is not null) return list;
+        string? marked = ReadMarker(dir) is { } m && IsOwnSocket(dir, m) && IsAlive(m) ? m : null;
         if (marked is not null) list.Add(marked);
         string[] sockets;
         try
@@ -229,7 +254,7 @@ internal static partial class IpcPaths
         var others = new List<(string Socket, DateTime Time)>();
         foreach (string s in sockets)
         {
-            if (s == marked) continue;
+            if (s == marked || !IsOwnSocket(dir, s)) continue;
             if (!IsAlive(s))
             {
                 if (!ProcessRunning(s)) TryDelete(s);

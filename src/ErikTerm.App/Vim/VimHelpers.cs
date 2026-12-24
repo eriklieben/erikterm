@@ -60,6 +60,24 @@ internal static class VimFiles
         return n;
     }
 
+    /// <summary>How long an export stays before the next one removes it.</summary>
+    internal static readonly TimeSpan ExportKeep = TimeSpan.FromHours(6);
+
+    /// <summary>
+    /// The folder exports go to: <c>exports</c> under the control socket's directory <paramref name="ipcDirectory"/>
+    /// (Ipc/IpcPaths.cs: $XDG_RUNTIME_DIR/erikterm, or a folder under the temp directory), with exports older than
+    /// <see cref="ExportKeep"/> removed. Both folders must be the user's own, private and no links, or this throws an
+    /// IOException before anything is deleted: the fallback lives in a shared temp directory, where someone else could
+    /// have made the name first and pointed it at a folder of yours.
+    /// </summary>
+    internal static string ExportDirectory(string ipcDirectory, DateTime nowUtc)
+    {
+        string dir = ErikTerm.App.Ipc.IpcPaths.EnsureSubdirectory(ipcDirectory, "exports");
+        foreach (var old in Directory.EnumerateFiles(dir, "*.txt").Where(file => nowUtc - File.GetLastWriteTimeUtc(file) > ExportKeep))
+            File.Delete(old);
+        return dir;
+    }
+
     /// <summary>Writes a file readable only by you (0600 when it's created).</summary>
     public static void WritePrivate(string path, string text, bool overwrite)
     {

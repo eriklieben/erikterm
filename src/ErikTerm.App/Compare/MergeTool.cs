@@ -244,23 +244,40 @@ internal sealed class MergeHost : IMergeHost
     {
         if (_editorOverride is not null) return _editorOverride(text, Path.GetFileName(entry.Path));
 
-        string dir = Path.Combine(Path.GetTempPath(), $"erikterm-merge-{Environment.ProcessId}-{Guid.NewGuid().ToString("N")[..8]}");
-        Directory.CreateDirectory(dir);
-        string path = Path.Combine(dir, Path.GetFileName(entry.Path).Length == 0 ? "result" : Path.GetFileName(entry.Path));
+        string? path = null;
         _terminal?.LeaveFullScreen();
         try
         {
-            File.WriteAllText(path, text, new UTF8Encoding(false));
+            path = WriteWorkingCopy(Path.GetFileName(entry.Path), text);
             if (!RunEditor(path, line)) return null;
             return File.ReadAllText(path);
         }
         catch (IOException) { return null; }
         finally
         {
-            try { Directory.Delete(dir, recursive: true); } catch (IOException) { /* a stray temp directory does no harm */ } catch (UnauthorizedAccessException) { /* a stray temp directory does no harm */ }
+            try { if (Path.GetDirectoryName(path) is { Length: > 0 } dir) Directory.Delete(dir, recursive: true); }
+            catch (IOException) { /* a stray temp directory does no harm */ }
+            catch (UnauthorizedAccessException) { /* a stray temp directory does no harm */ }
             _terminal?.EnterFullScreen();
             _loop?.Invalidate();
         }
+    }
+
+    /// <summary>
+    /// The text for the editor as a file named <paramref name="name"/> ("result" without one), in a new folder of its
+    /// own under the temp directory that only the user can enter (0700 on Unix, the file 0600; on Windows the user's own
+    /// temp folder): the temp directory is shared, and this is a file of the repository. The caller deletes the folder.
+    /// </summary>
+    internal static string WriteWorkingCopy(string name, string text)
+    {
+        string dir = Directory.CreateTempSubdirectory("erikterm-merge-").FullName;
+        string path = Path.Combine(dir, name.Length == 0 ? "result" : name);
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        using var stream = new FileStream(path, options);
+        using var writer = new StreamWriter(stream, new UTF8Encoding(false));
+        writer.Write(text);
+        return path;
     }
 
     private static bool RunEditor(string path, int line)

@@ -61,6 +61,12 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     public ErikTerm.App.Ui.InfoBar? ExitBar;
     /// <summary>The pane whose program opened this one through `erikterm cli` (split-pane, spawn): it may use it without asking (WindowFeatures/WindowPaneAccess.cs).</summary>
     public int? OpenedBy;
+    /// <summary>
+    /// Set when erikterm itself started its review in this pane (WindowFeatures/WindowLaunches.cs): that process may
+    /// send comments to an agent without the question remote_control = "ask" puts (<see cref="IsOwnReview"/>). Gone
+    /// once another program runs here (<see cref="Respawn"/>).
+    /// </summary>
+    public ErikTerm.App.WindowFeatures.ReviewLaunch? OwnReview { get; private set; }
     public object? ExitBarOwner;
     /// <summary>OSC 9;4 progress as last drawn (Windowing/WindowProgress.cs), and the finished commands already looked at (WindowFeatures/WindowRecent.cs).</summary>
     public ProgressReport Progress;
@@ -352,8 +358,25 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
         Volatile.Write(ref _exitCode, int.MinValue);
         Exited = false;
         Held = false;
+        OwnReview = null; // whatever runs here now is not the review erikterm started
         StartReader(gate, wake);
     }
+
+    /// <summary>
+    /// Hook from WindowLaunches.SpawnToolTab, right after the pane was made for erikterm's own review: remembers the
+    /// process it runs as and when that was.
+    /// </summary>
+    public void MarkOwnReview() => OwnReview = new ErikTerm.App.WindowFeatures.ReviewLaunch(Pty.ProcessId, System.Diagnostics.Stopwatch.GetTimestamp());
+
+    /// <summary>
+    /// Whether a connection the system says process <paramref name="pid"/> made, accepted at <paramref name="connectedAt"/>,
+    /// comes from the review erikterm started in this pane (see <see cref="ErikTerm.App.WindowFeatures.PaneAccessRules.IsOwnReview"/>).
+    /// The exit status is asked of the pty itself: until erikterm has collected it the process id can't have gone to
+    /// another process, however long ago the program ended.
+    /// </summary>
+    public bool IsOwnReview(int pid, long connectedAt) =>
+        OwnReview is { } launch && pid == launch.ProcessId // first, so only the review's own pane asks its pty anything
+        && ErikTerm.App.WindowFeatures.PaneAccessRules.IsOwnReview(launch, Pty.ProcessId, running: !Exited && !Pty.TryGetExitCode(out _), pid, connectedAt);
 
     /// <summary>
     /// The upgrade restart couldn't go ahead after the pane's pty was handed over (Upgrade/UpgradeRestart.cs): the pane

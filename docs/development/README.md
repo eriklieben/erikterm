@@ -72,6 +72,12 @@ costs nothing (only the ignore paths look at it). `erikterm --version` (also `er
 version, commit and build date.
 `ERIKTERM_FRAME_STATS=1` prints frame build time (avg/p95/max), quads, rows rebuilt vs. replayed from the row
 cache and allocations per frame to stderr every 3 s (`0 frames (idle)` when nothing was drawn).
+`ERIKTERM_SCRIPT_STEP_MS` changes the 350 ms between script steps, and `ERIKTERM_RECORD_DIR` (with
+`ERIKTERM_RECORD_MIN_MS`) saves frames between the script's `record:on` and `record:off` for the README demos.
+These variables work in every build, release builds included (the integration tests and the screenshot scripts use
+the normal binary), and they are for the erikterm they are given to: panes don't inherit them
+(`Pty.DebugVariables`), so an erikterm started from a pane doesn't run the steps or write the files a second time.
+`ERIKTERM_TMUX_LOG` is the exception, because the tmux shim reads it inside the pane.
 
 ## How things work inside
 
@@ -149,7 +155,13 @@ arguments or 32 KiB per program line. A file from an incompatible version is ign
 **Control socket.** `$XDG_RUNTIME_DIR/erikterm/erikterm-<pid>.sock`, mode 0600 in a 0700 directory that must be owned
 by you and must not be a symlink; on macOS `$TMPDIR/erikterm`, or `/tmp/erikterm-<uid>` when that path would be too
 long for a socket. A `last-focused` marker picks the instance a new launch goes to. The protocol is one JSON object per
-line, for example `{"command":"split-pane",...}` answered by `{"ok":true,"pane_id":4}`.
+line, for example `{"command":"split-pane",...}` answered by `{"ok":true,"pane_id":4}`. On Linux without
+`XDG_RUNTIME_DIR` the directory is `$TMPDIR/erikterm-$USER`, in a shared place: everything that looks there (the CLI,
+a single-instance launch, the vim exports, the zsh prompt hook and `erikterm prompt print` asking the prompt service)
+first checks that the directory, or the socket, is the user's own. A client that sends its request slowly, or never, is read on a task of its own, so it
+can't keep the others from connecting. The caller of a request is the process the system names as the socket's
+other end; the review that may send comments to an agent without the `remote_control` question is the process
+erikterm started for it, not any process that runs `erikterm review` (`Pane.IsOwnReview`).
 
 **tmux emulation.** Panes get `TMUX=<socket>,<pid>,0` and `TMUX_PANE=%<id>`, and a `shim-<pid>` directory with a `tmux`
 link to `erikterm tmux-shim` goes first on their `PATH`. Claude Code's teammates are recognised by `split-window … --

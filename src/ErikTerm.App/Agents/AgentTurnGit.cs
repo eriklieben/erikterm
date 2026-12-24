@@ -46,9 +46,11 @@ internal static class AgentTurnGit
     /// </summary>
     public static string? WorkTreeTree(string root)
     {
-        string temp = Path.Combine(Path.GetTempPath(), $"erikterm-turn-{Guid.NewGuid():N}.index");
+        string? scratch = null;
         try
         {
+            scratch = ScratchDirectory();
+            string temp = Path.Combine(scratch, "index");
             if (IndexPath(root) is { } index && File.Exists(index)) File.Copy(index, temp);
             var environment = new Dictionary<string, string> { ["GIT_INDEX_FILE"] = temp };
             var add = GitTool.Run(root, ["-c", "core.fsmonitor=", "add", "-A", "--ignore-errors", "--", "."], environment, AddTimeoutMs);
@@ -63,9 +65,22 @@ internal static class AgentTurnGit
         }
         finally
         {
-            TryDelete(temp);
-            TryDelete(temp + ".lock");
+            TryDeleteDirectory(scratch); // the index and, when git was cut off, its lock file
         }
+    }
+
+    /// <summary>
+    /// A new folder under the temp directory for one git run's files (the copied index, a list of paths), which only
+    /// the user can enter (0700 on Unix; on Windows the user's own temp folder): the temp directory is shared, and
+    /// both files name the repository's files.
+    /// </summary>
+    internal static string ScratchDirectory() => Directory.CreateTempSubdirectory("erikterm-turn-").FullName;
+
+    private static void TryDeleteDirectory(string? directory)
+    {
+        if (directory is null) return;
+        try { Directory.Delete(directory, recursive: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* a stray folder in the temp directory does no harm */ }
     }
 
     private static string? IndexPath(string root)
@@ -151,16 +166,18 @@ internal static class AgentTurnGit
     /// <summary>Writes <paramref name="paths"/> back from <paramref name="tree"/>; returns how many (all or none).</summary>
     private static int Restore(string root, string tree, List<string> paths, List<string> errors)
     {
-        string list = Path.Combine(Path.GetTempPath(), $"erikterm-turn-{Guid.NewGuid():N}.paths");
+        string? scratch = null;
         try
         {
+            scratch = ScratchDirectory();
+            string list = Path.Combine(scratch, "paths");
             File.WriteAllText(list, string.Join('\0', paths) + "\0", new UTF8Encoding(false));
             var r = Git(root, "--literal-pathspecs", "restore", "--source=" + tree, "--worktree", "--pathspec-from-file=" + list, "--pathspec-file-nul");
             if (r.Ok) return paths.Count;
             errors.Add(FirstLine(r.Stderr) ?? "git restore failed");
         }
         catch (IOException ex) { errors.Add(ex.Message); }
-        finally { TryDelete(list); }
+        finally { TryDeleteDirectory(scratch); }
         return 0;
     }
 
@@ -219,11 +236,5 @@ internal static class AgentTurnGit
         int newline = text.IndexOf('\n');
         string line = (newline < 0 ? text : text[..newline]).Trim();
         return line.Length > 0 ? line : null;
-    }
-
-    private static void TryDelete(string path)
-    {
-        try { File.Delete(path); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* a stray file in the temp folder does no harm */ }
     }
 }

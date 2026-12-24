@@ -173,7 +173,7 @@ internal static class PromptInit
           # Inside erikterm its socket, elsewhere the prompt service: asked from here, no process started.
           if [[ -S $ERIKTERM_SOCKET ]]; then
             sock=$ERIKTERM_SOCKET
-          elif [[ -S $__erikterm_prompt_service ]]; then
+          elif [[ -S $__erikterm_prompt_service && -O $__erikterm_prompt_service ]]; then
             sock=$__erikterm_prompt_service
           fi
           if [[ -n $sock ]] && (( ${+builtins[zsocket]} && ${+builtins[sysread]} )); then

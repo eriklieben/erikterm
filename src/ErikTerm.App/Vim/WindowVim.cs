@@ -602,19 +602,14 @@ internal sealed class WindowVim<TPane>(IVimWindow<TPane> window, IVimProcess pro
     }
 
     /// <summary>
-    /// Writes text for Neovim to a file only you can read ($XDG_RUNTIME_DIR/erikterm, else the temp directory; 0600).
-    /// Old exports (over 6 hours) are removed on the way.
+    /// Writes text for Neovim to a file only you can read (0600), in <see cref="VimFiles.ExportDirectory"/>. Old exports
+    /// (over 6 hours) are removed on the way.
     /// </summary>
     private string? WriteExport(string text, string kind)
     {
         try
         {
-            string root = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is { Length: > 0 } run && Directory.Exists(run) ? run : Path.GetTempPath();
-            string dir = Path.Combine(root, "erikterm", "exports");
-            if (OperatingSystem.IsWindows()) Directory.CreateDirectory(dir);
-            else Directory.CreateDirectory(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            foreach (var old in Directory.EnumerateFiles(dir, "*.txt"))
-                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(old) > TimeSpan.FromHours(6)) File.Delete(old);
+            string dir = VimFiles.ExportDirectory(IpcPaths.Directory(), DateTime.UtcNow);
             string path = Path.Combine(dir, $"{kind}-{Environment.ProcessId}-{DateTime.Now:yyyyMMdd-HHmmss}-{Random.Shared.Next(1000, 9999)}.txt");
             VimFiles.WritePrivate(path, text, overwrite: false);
             return path;

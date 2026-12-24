@@ -45,7 +45,12 @@ internal sealed class IpcRequest
     [JsonIgnore] public bool FromAgent { get; set; }
     /// <summary>For the question: the caller's pane title or process name.</summary>
     [JsonIgnore] public string? FromName { get; set; }
-    /// <summary>The caller is erikterm's own review (`erikterm review`) sending comments to an agent.</summary>
+    /// <summary>When the server accepted the caller's connection (Stopwatch.GetTimestamp); 0 when unknown.</summary>
+    [JsonIgnore] public long ConnectedAt { get; set; }
+    /// <summary>
+    /// The caller is the review this erikterm started itself (Compare with main, a pull request's or a turn's review),
+    /// sending comments to an agent: the very process, not one that looks like it (Panes/Pane.cs IsOwnReview).
+    /// </summary>
     [JsonIgnore] public bool FromReview { get; set; }
 
     // ---- tmux emulation (Tmux/TmuxShim.cs) ----

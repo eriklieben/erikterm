@@ -286,24 +286,37 @@ public sealed class Pty : IDisposable
     }
 
     /// <summary>
-    /// The parent's environment minus other terminals' identity variables, plus COLORTERM=truecolor and
-    /// TERM_PROGRAM=erikterm. Linux: TERM=xterm-256color. Windows: TERM is removed and not set — see
-    /// the comment in the body. On Windows the dictionary compares keys case-insensitively, like the OS.
+    /// erikterm's own debugging switches (docs/development/README.md): scripted steps, screenshots and frames saved to
+    /// a path, logs written to a path, frame statistics. They are for the erikterm they were given to. Left in a
+    /// pane's environment, an erikterm started from that pane would act on them a second time: run the steps again,
+    /// write over the screenshot. ERIKTERM_TMUX_LOG isn't one of them: the tmux shim reads it inside the pane.
     /// </summary>
-    public static Dictionary<string, string> DefaultEnvironment()
+    public static readonly IReadOnlyList<string> DebugVariables =
+    [
+        "ERIKTERM_DEBUG_SCRIPT", "ERIKTERM_DEBUG_SCRIPT_FILE", "ERIKTERM_SCRIPT_STEP_MS",
+        "ERIKTERM_SCREENSHOT", "ERIKTERM_SCREENSHOT_DELAY",
+        "ERIKTERM_RECORD_DIR", "ERIKTERM_RECORD_MIN_MS",
+        "ERIKTERM_LOG_UNHANDLED", "ERIKTERM_FRAME_STATS",
+    ];
+
+    /// <summary>
+    /// The parent's environment minus other terminals' identity variables and erikterm's debugging switches
+    /// (<see cref="DebugVariables"/>), plus COLORTERM=truecolor and TERM_PROGRAM=erikterm. Linux: TERM=xterm-256color.
+    /// Windows: TERM is removed and not set — see the comment in the body. On Windows the dictionary compares keys
+    /// case-insensitively, like the OS.
+    /// </summary>
+    public static Dictionary<string, string> DefaultEnvironment() => DefaultEnvironment(System.Environment.GetEnvironmentVariables());
+
+    /// <summary><see cref="DefaultEnvironment()"/> from <paramref name="parent"/> instead of this process's environment.</summary>
+    internal static Dictionary<string, string> DefaultEnvironment(System.Collections.IDictionary parent)
     {
         bool windows = OperatingSystem.IsWindows();
         var env = new Dictionary<string, string>(windows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var cmp = windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        foreach (System.Collections.DictionaryEntry e in System.Environment.GetEnvironmentVariables())
+        foreach (System.Collections.DictionaryEntry e in parent)
         {
             string key = (string)e.Key;
-            // Don't leak the parent terminal's identity into ours.
-            if (key.StartsWith("WEZTERM_", cmp) || key is "TERM_PROGRAM_VERSION" or "WINDOWID" or "VTE_VERSION")
-                continue;
-            if (windows && (key.Equals("WT_SESSION", cmp) || key.Equals("WT_PROFILE_ID", cmp)))
-                continue;
-            env[key] = (string?)e.Value ?? "";
+            if (PassedOn(key, windows, cmp)) env[key] = (string?)e.Value ?? "";
         }
         if (windows)
         {
@@ -321,6 +334,15 @@ public sealed class Pty : IDisposable
         env["COLORTERM"] = "truecolor";
         env["TERM_PROGRAM"] = "erikterm";
         return env;
+    }
+
+    /// <summary>Whether a pane's program gets the parent's variable <paramref name="key"/> (see <see cref="DefaultEnvironment()"/>).</summary>
+    private static bool PassedOn(string key, bool windows, StringComparison cmp)
+    {
+        // Don't leak the parent terminal's identity into ours.
+        if (key.StartsWith("WEZTERM_", cmp) || key is "TERM_PROGRAM_VERSION" or "WINDOWID" or "VTE_VERSION") return false;
+        if (key.StartsWith("ERIKTERM_", cmp) && DebugVariables.Any(name => key.Equals(name, cmp))) return false;
+        return !(windows && (key.Equals("WT_SESSION", cmp) || key.Equals("WT_PROFILE_ID", cmp)));
     }
 
     /// <summary>

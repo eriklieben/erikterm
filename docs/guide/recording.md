@@ -24,7 +24,9 @@ recording_input = false                  # true: also keep what you type ("i" ev
 ```
 
 Files are named after the start time and the pane's title: `2026-12-05-143012-make-test.cast`. The videos folder is
-`XDG_VIDEOS_DIR` (usually `~/Videos`) on Linux, `~/Movies` on macOS and *Videos* on Windows.
+`XDG_VIDEOS_DIR` (usually `~/Videos`) on Linux, `~/Movies` on macOS and *Videos* on Windows. On Linux and macOS only
+you can read a recording (mode 0600), and a folder erikterm makes for them is yours alone; a folder that already
+exists keeps its permissions. Change a file's mode when you want to share it.
 
 Recording never slows the terminal down: output is handed to a writer thread of its own. If the disk can't keep up,
 output is left out of the file instead of making the pane wait; the file gets a marker where that happened, and the

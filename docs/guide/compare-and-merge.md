@@ -65,7 +65,10 @@ counts; a dot marks uncommitted changes.
 Comments follow their line as the file changes (`outdated` once it's gone). `s` sends them as one prompt with
 `file:line` references to the agent working in this worktree, in any window, and presses Enter. If there's no agent,
 or it's waiting for an answer, they stay. Unsent comments survive closing the review; nothing is written to the
-repository.
+repository. A review you started yourself with `erikterm review` in a pane, or one whose agent runs in another
+erikterm, is asked about first in the agent's window (see
+[Who may read and type into a pane](scripting.md#who-may-read-and-type-into-a-pane)); the review erikterm opens
+sends without a question.
 
 ### Pull request comments from GitHub
 
