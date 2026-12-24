@@ -158,6 +158,34 @@ public class WindowLinksTests
     }
 
     [Test]
+    public async Task Hovering_an_osc8_file_link_does_not_look_at_the_file()
+    {
+        // Arrange: a link to a file that exists; a click or the menu would make it an editor link (the next test).
+        string dir = Directory.CreateTempSubdirectory("etlinkhover").FullName;
+        string file = Path.Combine(dir, "global.json");
+        File.WriteAllText(file, "{}\n");
+        string uri = new Uri(file).AbsoluteUri;
+        using var window = new FakeFeatureWindow(new Settings { EditorOpen = "split" }, Osc8(uri));
+        window.PointerPane = window.Focused;
+        var links = New(window);
+        try
+        {
+            // Act: the pointer over the middle of "link" in the top row.
+            links.Hover(eligible: true, 15, 10, now: 0);
+            var hovered = window.Focused.Links;
+
+            // Assert: the link is known by its target only. Whether the file exists was not asked: no editor link.
+            await Assert.That(hovered.HoveredUri).IsEqualTo(uri);
+            await Assert.That(hovered.HoveredExplicit).IsTrue();
+            await Assert.That(hovered.HoveredSmart).IsNull();
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task An_osc8_link_to_a_local_file_gets_the_editor_menu()
     {
         // Arrange: a local file link, with the editor in a split (nothing is opened here).

@@ -34,8 +34,12 @@ erikterm runs the programs you start, as your user. The text it shows comes from
 - **Clipboard (OSC 52).** A program can ask to set the clipboard; erikterm asks you first by default. Programs can
   never read it. [Clipboard from programs](docs/guide/shell-integration.md#clipboard-from-programs).
 - **Pasting.** Escape sequences and control characters other than Tab and Enter are removed from every paste, drag
-  and drop, quick select and `erikterm cli send-text`, so pasted text can't press keys.
-  [Pasting](docs/guide/shell-integration.md#pasting).
+  and drop, quick select and `erikterm cli send-text`, so pasted text can't press keys. Several lines from the
+  clipboard into a program that doesn't use bracketed paste, where each line would run as it arrives, are pasted only
+  after you confirm. [Pasting](docs/guide/shell-integration.md#pasting).
+- **Links.** Anything can print a link. A link never starts a program, the hover hint always shows the host it leads
+  to, a file name with a control character is never typed into your editor, and on Windows a path on a network
+  server is never looked at. [Link security](docs/guide/shell-integration.md#link-security).
 - **Kitty images from files.** Images sent as a file path, temp file or shared memory are off by default, or anything
   printed could make erikterm read your local files. When on, only regular, non-empty files are read.
   [Supported protocols](docs/guide/images.md#supported-protocols).
@@ -48,7 +52,9 @@ erikterm runs the programs you start, as your user. The text it shows comes from
 - **Theme catalogue.** Downloaded with a shallow HTTPS clone with hooks, redirects and symlinks off, size caps, and a
   check of every file. [How things work inside](docs/development/README.md#how-things-work-inside).
 - **Limits.** Decoded images are capped at 320 MB per terminal and 50 megapixels per image, and input waiting for a
-  program that stops reading at 16 MB, so output can't exhaust memory.
+  program that stops reading at 16 MB, so output can't exhaust memory. Output held for a synchronized update is
+  released at 8 MB and parsed once, and an image placement of any height scrolls no more than what is on screen and
+  in the scrollback, so a few bytes of output can't keep a pane busy.
 
 ## Privacy
 
@@ -62,7 +68,7 @@ color schemes, fetch in the review screen or push a worktree, `ssh` for `erikter
 
 - **Code you run.** A program you start in erikterm can do what your user can do, including driving erikterm through
   its control socket. A program in one pane can control the others.
-- **Settings you turn on.** `osc52 = "allow"`, `paste_sanitize = false` and `allow_kitty_file_transmission = true`
-  switch a protection off on purpose.
+- **Settings you turn on.** `osc52 = "allow"`, `paste_sanitize = false`, `paste_confirm_multiline = false` and
+  `allow_kitty_file_transmission = true` switch a protection off on purpose.
 
 Found a way around one of the protections above? Please report it as described above.

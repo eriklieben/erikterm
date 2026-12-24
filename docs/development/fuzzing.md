@@ -33,6 +33,12 @@ into `ImageDecodeException`), so a bug the wrapper would hide still shows. A fin
 The seeds in [fuzz/seeds](../../fuzz/seeds) are tiny valid samples (under 3 KB together) made for this: the images are
 generated (the JPEGs with ImageMagick, `-strip`, so no metadata), the escape sequences and TOML written by hand.
 
+Not fuzzed: the app's own parsers of text a program chooses (`FileUrl`, `LinkDisplay`, `PasteSanitizer`,
+`LinkOpener`). They live in `ErikTerm.App`, which the harness doesn't reference and SharpFuzz doesn't instrument;
+their unit tests cover them. Inputs are small, so slow paths that need megabytes (output held for a synchronized
+update) or a high count in a few bytes (an image placement's rows) show as a timeout only when one input passes the
+10 seconds; the tests bound that work by counting it.
+
 So far fuzzing found three bugs, all fixed: sixel memory growing across raster declarations, sixel canvases allocated
 for declared sizes and grown near the pixel limit until the heap ran out, and the TOML `\U` escape.
 

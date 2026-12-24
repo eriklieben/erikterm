@@ -286,6 +286,11 @@ public sealed record Settings
     /// <summary>Outside a bracketed paste, strip ESC sequences and control characters (but TAB and Enter) from pasted text. Inside one they always go.</summary>
     public bool PasteSanitize { get; init; } = true;
     /// <summary>
+    /// paste_confirm_multiline: ask before pasting several lines from the clipboard or the primary selection into a
+    /// program that hasn't turned on bracketed paste, where every line break is Enter and each line runs as it arrives.
+    /// </summary>
+    public bool PasteConfirmMultiline { get; init; } = true;
+    /// <summary>
     /// Let programs send kitty graphics by naming a file, temporary file or shared memory object (t=f / t=t / t=s)
     /// for the terminal to read. Off: anything printed to the terminal could make it read your files. Inline image
     /// data (t=d, what Claude Code and most tools use) always works.

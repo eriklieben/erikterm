@@ -630,10 +630,10 @@ internal sealed class WindowVim<TPane>(IVimWindow<TPane> window, IVimProcess pro
     private void OpenReadOnly(string path, int line)
     {
         string? editor = window.PreferredEditor();
-        if (EditorCommands.IsNvim(editor) && window.RunningNvim() is { } target && ToolRunner.Find("nvim") is { } nvim)
+        if (EditorCommands.IsNvim(editor) && window.RunningNvim() is { } target && ToolRunner.Find("nvim") is { } nvim
+            && EditorCommands.ReadOnlyRemoteSendKeys(path, line) is { } keys) // modelines off: the text is a program's
         {
             var (pane, server) = target;
-            string keys = EditorCommands.RemoteSendKeys(path, line, 1) + ":<C-U>setlocal readonly nomodifiable<CR>";
             string[] argv = [nvim, "--server", server, "--remote-send", keys];
             window.RunInBackground(() => ToolRunner.Run(argv, null, 3000) is { Ok: true } ? "ok" : "failed", r =>
             {
@@ -647,10 +647,9 @@ internal sealed class WindowVim<TPane>(IVimWindow<TPane> window, IVimProcess pro
 
     private void OpenReadOnlyInSplit(string? editor, string path, int line)
     {
-        var argv = EditorCommands.EditorArgv(editor ?? "nvim", path, line, 1).ToList();
-        if (Path.GetFileName(argv[0]) is "nvim" or "vim" or "vi" or "view") argv.Insert(1, "-R");
+        string[] argv = EditorCommands.ReadOnlyArgv(editor ?? "nvim", path, line); // -R, and modelines off: the text is a program's
         if (ToolRunner.Find(argv[0]) is null && !File.Exists(argv[0])) { window.Toast(ToastKind.Error, "Editor not found", argv[0]); return; }
-        window.SplitRun(argv.ToArray());
+        window.SplitRun(argv);
     }
 
     // ==== Ex commands ==========================================================================

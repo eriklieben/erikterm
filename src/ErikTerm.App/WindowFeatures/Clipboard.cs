@@ -16,10 +16,13 @@ internal static class Clipboard
         chrome.Toast(ToastKind.Success, what, text);
     }
 
-    /// <summary>Opens a link with the system opener, with a toast either way.</summary>
+    /// <summary>
+    /// Opens a link with the system opener, with a toast either way. The toast names where the link goes the way the
+    /// hover hint does (<see cref="LinkDisplay"/>): a long target keeps its host, not just its start.
+    /// </summary>
     public static void OpenLink(IWindowChrome chrome, string uri)
     {
         if (LinkOpener.Open(uri) is { } error) chrome.Toast(ToastKind.Error, "Couldn't open link", error);
-        else chrome.Toast(ToastKind.Info, "Opening link", uri);
+        else chrome.Toast(ToastKind.Info, "Opening link", LinkDisplay.Of(uri).Short());
     }
 }

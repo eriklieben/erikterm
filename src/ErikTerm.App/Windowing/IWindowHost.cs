@@ -176,6 +176,8 @@ internal interface IWindowHost : IWindowSurface, IWindowPanes<Pane>, ITabSync, I
     void SendInput(Pane pane, string text);
     void WriteInput(Pane pane, ReadOnlySpan<byte> data);
     void PasteText(Pane pane, string text, bool broadcast);
+    /// <summary>A paste of the clipboard or the primary selection: asks first when several lines would go to a program without bracketed paste.</summary>
+    void PasteClipboard(Pane pane, string text);
     void PassThrough(uint key, ushort mod);
     void Copy(bool toClipboard, bool toPrimary);
     bool WantsMouse(Pane pane);
