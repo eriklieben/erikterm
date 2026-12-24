@@ -140,6 +140,11 @@ export default {
           { path: "dist/erikterm-win-x64-setup.exe", label: "Windows x64 installer, no administrator rights needed" },
           { path: "dist/*.spdx.json", label: "SBOM (SPDX 2.3) of a download" },
           { path: "dist/SHA256SUMS", label: "SHA256SUMS" },
+          // The build provenance of all of the above as a Sigstore bundle, erikterm-v<version>.intoto.jsonl, made by
+          // release.yml's attest job before this run. Uploaded here, with the rest, because nothing can be added once
+          // the release is published and immutable. Not there on a private repository (no artifact attestations): the
+          // plugin then logs that the asset can't be read and goes on.
+          { path: "dist/erikterm-v*.intoto.jsonl", label: "Build provenance (Sigstore bundle)" },
         ],
         // Defaults kept: released pull requests and issues get a comment and the label `released`, and a failed
         // release opens one issue ("The automated release is failing") that the next successful release closes. Set
