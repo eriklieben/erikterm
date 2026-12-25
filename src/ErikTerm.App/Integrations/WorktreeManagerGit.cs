@@ -27,7 +27,8 @@ internal sealed partial class GhMergedJsonContext : JsonSerializerContext;
 /// Everything is an argv through <see cref="ToolRunner"/>, time-limited, and commits are passed as resolved object ids.
 /// Nothing here changes a repository; changes run in a visible pane (WindowFeatures/WindowRepoPlans.cs). Nothing a
 /// repository's configuration names runs either: git status and merge-tree are skipped where they would run a content
-/// filter or a merge driver (<see cref="GitTrust"/>), and the caller says so.
+/// filter or a merge driver (<see cref="GitTrust"/>), and the caller says so; merge-tree never passes files through the
+/// content filters (<see cref="GitHardening"/> turns <c>merge.renormalize</c> off).
 /// </summary>
 internal static class WorktreeManagerGit
 {
@@ -105,7 +106,7 @@ internal static class WorktreeManagerGit
     public static ConflictPrediction Predict(string root, string targetOid, string headOid, bool hasWriteTree)
     {
         if (!hasWriteTree) return ConflictPrediction.Unknown("Conflict prediction needs git 2.38 or later");
-        // merge-tree runs the repository's merge drivers on the files it merges.
+        // merge-tree runs the repository's merge drivers on the files it merges (its content filters it does not: merge.renormalize is off).
         if (GitTrust.MergeProblem(root) is { } why) return ConflictPrediction.Unknown($"Not predicted: {GitTrust.Explain(why)}");
         var r = Git(root, SlowMs, "merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", targetOid, headOid);
         if (r.TimedOut) return ConflictPrediction.Unknown("git merge-tree timed out");
@@ -310,9 +311,27 @@ internal static class WorktreeManagerGit
 
     private static List<string> Unmerged(string root)
     {
-        // Read-only: no index refresh, so no file is read again (and no content filter runs); only the index's unmerged entries are listed.
-        var r = Git(root, QuickMs, "-c", "diff.autoRefreshIndex=false", "diff", "--name-only", "--diff-filter=U", "-z");
-        return r.Ok ? r.Stdout.Split('\0', StringSplitOptions.RemoveEmptyEntries).ToList() : [];
+        // Asked of the index alone: git ls-files reads no file of the work tree, so no content filter runs, however
+        // the times of the files and the index stand (git diff compares a file's content when it can't tell from those).
+        var r = Git(root, QuickMs, "ls-files", "--unmerged", "--full-name", "-z", "--", ":/");
+        return r.Ok ? UnmergedPaths(r.Stdout) : [];
+    }
+
+    /// <summary>
+    /// The paths in <c>git ls-files --unmerged -z</c> output, each once: an unmerged file has an entry per side
+    /// (<c>mode object stage TAB path NUL</c>).
+    /// </summary>
+    internal static List<string> UnmergedPaths(string output)
+    {
+        var paths = new List<string>();
+        foreach (string entry in output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int tab = entry.IndexOf('\t');
+            if (tab < 0 || tab == entry.Length - 1) continue;
+            string path = entry[(tab + 1)..];
+            if (paths.Count == 0 || paths[^1] != path) paths.Add(path); // the sides of one file follow each other
+        }
+        return paths;
     }
 
     /// <summary>The conflicted file <paramref name="relative"/> under <paramref name="root"/>, and the line of its first marker.</summary>

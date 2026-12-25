@@ -15,7 +15,7 @@ internal readonly record struct GitResult(int ExitCode, byte[] Stdout, string St
 
 /// <summary>
 /// Runs git as an argv (never through a shell), reading bytes up to <see cref="TextDocument.MaxBytes"/>. Git asks for
-/// nothing on the terminal, and gets <see cref="GitHardening"/>'s options: nothing the repository's configuration names
+/// nothing on the terminal, and gets <see cref="GitHardening"/>'s options and arguments: nothing the repository's configuration names
 /// runs unless the call says so (<see cref="GitPermissions"/>). Stateless, usable from background threads; failure to start
 /// is exit code -1.
 /// </summary>
@@ -82,7 +82,7 @@ internal static class GitTool
         GitHardening.Environment(psi.Environment, allow);
         if (environment is not null) foreach (var (name, value) in environment) psi.Environment[name] = value;
         foreach (string a in GitHardening.Options(allow, windows)) psi.ArgumentList.Add(a);
-        foreach (string a in arguments) psi.ArgumentList.Add(a);
+        foreach (string a in GitHardening.Arguments(arguments, allow)) psi.ArgumentList.Add(a);
         return psi;
     }
 

@@ -172,8 +172,8 @@ internal static class ToolRunner
 
     /// <summary>
     /// Redirected, windowless and with <see cref="QuietEnvironment"/>; the arguments after the program, in <paramref name="cwd"/>
-    /// when it exists. git gets <see cref="GitHardening"/>'s options before its own arguments, here, so that no call
-    /// site can leave them out.
+    /// when it exists. git gets <see cref="GitHardening"/>'s options before its own arguments (and its argument for
+    /// status and diff among them), here, so that no call site can leave them out.
     /// </summary>
     internal static ProcessStartInfo QuietStartInfo(string program, IReadOnlyList<string> argv, string? cwd, bool optionalLocks, GitPermissions git, bool windows)
     {

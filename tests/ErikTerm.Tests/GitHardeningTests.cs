@@ -67,7 +67,9 @@ public class GitHardeningTests
         var options = GitHardening.Options(GitPermissions.None, windows: false);
 
         // Assert
-        await Assert.That(options).IsEquivalentTo([.. Always, "-c", "core.hooksPath=/dev/null", "-c", "diff.ignoreSubmodules=dirty"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        string[] noHooks = [.. GitHardening.HookEvents.SelectMany(e => new[] { "-c", $"hook.{e}.enabled=false" })];
+        await Assert.That(options).IsEquivalentTo([.. Always, "-c", "core.hooksPath=/dev/null", "-c", "merge.renormalize=false", .. noHooks, "-c", "diff.ignoreSubmodules=dirty"],
+            TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     [Test]
@@ -75,7 +77,7 @@ public class GitHardeningTests
     {
         // Arrange
         // Act
-        var options = GitHardening.Options(GitPermissions.None, windows: true);
+        var options = GitHardening.Options(GitPermissions.None, GitHardening.HooksPath(windows: true, ownEmptyFolder: null));
 
         // Assert
         await Assert.That(options).Contains("core.hooksPath=NUL");
@@ -119,7 +121,7 @@ public class GitHardeningTests
         var psi = ToolRunner.QuietStartInfo("/usr/bin/git", argv, null, optionalLocks: false, GitPermissions.None, windows: false);
 
         // Assert
-        var expected = new List<string>(GitHardening.Options(GitPermissions.None, windows: false)) { "-C", "/repo", "status", "--porcelain=v2" };
+        var expected = new List<string>(GitHardening.Options(GitPermissions.None, windows: false)) { "-C", "/repo", "status", "--ignore-submodules=dirty", "--porcelain=v2" };
         await Assert.That(psi.ArgumentList).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(psi.Environment["GIT_NO_LAZY_FETCH"]).IsEqualTo("1");
     }
