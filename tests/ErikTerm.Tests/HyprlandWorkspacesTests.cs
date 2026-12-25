@@ -447,7 +447,13 @@ public class HyprlandWordingTests
     }
 }
 
+/// <summary>
+/// The requests over Hyprland's socket. Linux only, like the socket itself (<see cref="HyprlandWorkspaces.SocketPath"/>
+/// gives none elsewhere): on Windows the stand-in server here now and then never answered, which says nothing about
+/// erikterm.
+/// </summary>
 [NotInParallel]
+[RunOn(OS.Linux)]
 public class HyprlandSocketTests : IDisposable
 {
     private const string Clients = """[{"mapped":true,"workspace":{"id":3,"name":"3"},"class":"erikterm","title":"t","pid":1}]""";
