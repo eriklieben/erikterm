@@ -480,6 +480,16 @@ public class GitTrustAutomationTests
         await Assert.That(main).IsNull();
     }
 
+    /// <summary>Writes a worktree's .git file anew. On Windows git hides the one it made, and a hidden file cannot be
+    /// overwritten in place, so the old one is removed first.</summary>
+    private static void ReplaceGitFile(string worktree, string text)
+    {
+        string path = Path.Combine(worktree, ".git");
+        File.SetAttributes(path, FileAttributes.Normal);
+        File.Delete(path);
+        File.WriteAllText(path, text);
+    }
+
     [Test]
     public async Task A_worktree_whose_git_file_names_another_git_directory_is_refused()
     {
@@ -489,7 +499,7 @@ public class GitTrustAutomationTests
         Directory.CreateDirectory(Path.Combine(fake, "objects"));
         Directory.CreateDirectory(Path.Combine(fake, "refs"));
         File.WriteAllText(Path.Combine(fake, "HEAD"), "ref: refs/heads/auto/deps\n");
-        File.WriteAllText(Path.Combine(run.Worktree, ".git"), "gitdir: .mygit\n");
+        ReplaceGitFile(run.Worktree, "gitdir: .mygit\n");
 
         // Act
         string? problem = AutomationGit.WorktreeProblem(run.Repo.Dir, run.Worktree);
@@ -511,7 +521,7 @@ public class GitTrustAutomationTests
         run.Repo.Git("worktree", "add", "-q", "-b", "auto/other", second);
         try
         {
-            File.WriteAllText(Path.Combine(run.Worktree, ".git"), File.ReadAllText(Path.Combine(second, ".git")));
+            ReplaceGitFile(run.Worktree, File.ReadAllText(Path.Combine(second, ".git")));
 
             // Act
             string? problem = AutomationGit.WorktreeProblem(run.Repo.Dir, run.Worktree);
