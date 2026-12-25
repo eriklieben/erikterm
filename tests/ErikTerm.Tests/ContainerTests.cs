@@ -608,6 +608,25 @@ public class ContainerTests
     }
 
     [Test]
+    public async Task TheSetupCacheAndItsFolderAreForTheirUserOnly()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        // Arrange: a state folder that an earlier version left open to others
+        const UnixFileMode user = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        string state = Path.Combine(TempDir(), "erikterm");
+        Directory.CreateDirectory(state);
+        File.SetUnixFileMode(state, user | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        string cache = Path.Combine(state, "container-setup");
+
+        // Act
+        DevcontainerCommand.Store(cache, DevcontainerCommand.CacheKey("t", Info(), null), new DevcontainerCommand.Setup(true, true, "/bin/zsh", "/h"));
+
+        // Assert
+        await Assert.That(File.GetUnixFileMode(cache)).IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        await Assert.That(File.GetUnixFileMode(state)).IsEqualTo(user);
+    }
+
+    [Test]
     public async Task ThePayloadHoldsTheScriptsAndTheTerminfoSource()
     {
         // Act

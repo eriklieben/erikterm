@@ -19,6 +19,8 @@ releases: [Commit messages and releases](development/README.md#commit-messages-a
 | [`eng/release-assets.mjs`](../eng/release-assets.mjs) | Hands the version to the build; takes the release files out of the build artifacts by its list; checks the assets; writes `SHA256SUMS`. |
 | [`eng/sbom.mjs`](../eng/sbom.mjs) | The SPDX SBOM of a download. |
 | [`eng/packages.mjs`](../eng/packages.mjs) | The PKGBUILD, Scoop manifest and README edits, and the commit, in eriklieben/packages. |
+| [`eng/pinned-versions.mjs`](../eng/pinned-versions.mjs) | Compares the versions pinned by hand with their upstream (weekly, one issue). |
+| [`eng/pr-description.mjs`](../eng/pr-description.mjs) | Fails a pull request whose description would decide the version. |
 
 The scripts in `eng/` have no dependencies and are tested against mocks: `node --test eng/` (CI's *release scripts*
 job). The Node tooling in `package.json` (semantic-release, commitlint) is for the repository only; nothing of it ends
