@@ -299,6 +299,10 @@ gets the scope of what it breaks.
 format (the *Commit messages* workflow checks it; the commits inside are only checked as a warning). Commits pushed
 straight to `main` are checked by the local hook only.
 
+The description counts too: on a squash merge it becomes the commit's body. A line there that starts with
+`BREAKING CHANGE` would make the next release a major version, so the same check fails on it unless the title itself
+has the `!` marker. Write "No breaking change", not "BREAKING CHANGE: none".
+
 **Local check.** `pnpm install` in the repository root installs the release tooling and a `commit-msg` git hook that
 runs commitlint on every commit (skip it once with `git commit --no-verify`; don't install it:
 `SKIP_INSTALL_SIMPLE_GIT_HOOKS=1 pnpm install`). The hook goes into the repository's shared hooks folder, so it also

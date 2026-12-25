@@ -71,6 +71,9 @@ Pick whichever fits:
 - **A pull request:** add the label `cut-release` before merging it. CI on `main` then releases by itself. Forgot the
   label? Add it to the merged pull request and re-run the `release` job of that CI run, or run the workflow by hand.
 - **A vulnerability fix:** a pull request with the label `security` releases without `cut-release`.
+- **A .NET update:** Dependabot's pull request for the SDK in `global.json` is a `fix(deps)`, because the release is
+  built with exactly that SDK and its .NET runtime is compiled into the binary. Give it the label `security` when the
+  update fixes a vulnerability and merging it releases a patch; without a label it goes out with the next release.
 
 Only `feat`, `fix`, `perf`, `revert` and breaking changes release. Commits not in this format never
 release anything and don't appear in the notes, and neither do `docs`, `chore`, `refactor`, `test`, `ci`, `build` and

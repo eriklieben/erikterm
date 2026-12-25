@@ -181,19 +181,42 @@ That is the honest figure for the app; the one in the `coverage` job says how we
 | What | Commit type | Releases? |
 | --- | --- | --- |
 | GitHub Actions (pinned to a commit SHA, version in a comment) | `ci(deps)` | no |
-| The .NET SDK in `global.json` | `build(deps)` | no |
+| The .NET SDK in `global.json` | `fix(deps)` | yes, a patch: the release is built with exactly this SDK, and its .NET runtime is compiled into the binary |
 | The test project's packages (TUnit) | `build(deps)` | no |
-| The SonarQube Cloud scanner (`.config/dotnet-tools.json`) | `ci(deps)` | no |
+| The SonarQube Cloud scanner and `dotnet-coverage` (`.config/dotnet-tools.json`) | `ci(deps)` | no |
 | Release and commit tooling in `package.json` | `build(deps-dev)` | no |
 
-None of them is `fix(deps)`, because nothing that ships has a package dependency. Updates wait until a release is
-three days old (`cooldown`), as compromised releases are usually pulled by then. Security updates arrive as soon as
-an alert is raised, outside the schedule.
+Only the SDK is `fix(deps)`: nothing else that ships has a package dependency. Its update goes out with the next
+release; with the label `security` (or `cut-release`) on the pull request, merging it releases at once
+([releasing.md](../releasing.md#cutting-a-release)). Updates wait until a release is three days old (`cooldown`), as
+compromised releases are usually pulled by then. Security updates arrive as soon as an alert is raised, outside the
+schedule.
 
-Dependabot and not Renovate (which labcoat uses): erikterm has a handful of dependencies, none of them shipped, so
-labcoat's rules for which package gets `fix` and which gets `build` aren't needed. Dependabot needs no app installed,
-works the same while the repository is private, and handles SHA-pinned actions and security updates by itself.
+Dependabot and not Renovate (which labcoat uses): erikterm has a handful of dependencies, of which only the SDK
+ships, so labcoat's rules for which package gets `fix` and which gets `build` aren't needed. Dependabot needs no app
+installed, works the same while the repository is private, and handles SHA-pinned actions and security updates by
+itself.
 Renovate is the better choice once there are many packages to group or rules per file.
+
+### Versions pinned by hand
+
+Some versions are not in a manifest but in script or workflow text, with a SHA-256 next to them: the Windows console
+host (`scripts/publish-windows.ps1`), Inno Setup (`build-binaries.yml`), wingetcreate (`release.yml`), JetBrains Mono
+for the scenarios (`build.yml`), the fuzzing driver (`fuzz/build-driver.sh`) and the Arch Linux image (`build.yml`,
+`packages.yml`). Dependabot doesn't see them. The *Pinned versions* workflow compares them with their upstream's
+newest stable release every Monday and keeps one issue, *Hand-pinned versions are behind their upstream*: it opens
+the issue when something is behind, changes its text when the findings change and closes it when all are current.
+A failed run of that workflow means the check itself is broken (a pin moved, an upstream didn't answer), not that
+something is behind.
+
+```sh
+node eng/pinned-versions.mjs      # the same comparison, as a table
+```
+
+The list is `PINS` in [`eng/pinned-versions.mjs`](../../eng/pinned-versions.mjs): a new hand-pinned version goes
+there, and a pin that stays on an older line of versions on purpose gets a `hold`. The Arch image's tag moves every
+week, so it only counts once the pin is 90 days old. The native libraries of the Windows downloads (vcpkg) have no
+pin to compare: they follow the runner image.
 
 ## README badges
 

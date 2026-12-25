@@ -2,12 +2,18 @@
 #
 # The PR title is the squash-merge commit message, so it decides about releases:
 # - ci(deps): ...        GitHub Actions, the CI tools in .config/dotnet-tools.json (the SonarQube Cloud scanner,
-#                        SharpFuzz), the quality gate's analyzer (SonarAnalyzer.CSharp in Directory.Build.props), the
-#                        fuzz harness's SharpFuzz package and coverage.py for the fuzz report's tests.
-# - build(deps): ...     the .NET SDK (global.json) and the test projects' NuGet packages (TUnit, FsCheck).
+#                        dotnet-coverage, SharpFuzz), the quality gate's analyzer (SonarAnalyzer.CSharp in
+#                        Directory.Build.props), the fuzz harness's SharpFuzz package and coverage.py for the fuzz
+#                        report's tests.
+# - build(deps): ...     the test projects' NuGet packages (TUnit, FsCheck).
 # - build(deps-dev): ... the release and commit tooling in package.json (devDependencies).
-# None of them releases: the shipped binary takes no packages (src/ and bench/ have no PackageReference), so there is
-# no fix(deps). Should something that ships ever get a dependency, give it its own entry with prefix "fix".
+# - fix(deps): ...       the .NET SDK (global.json): the one update that changes what ships. The release build uses
+#                        exactly that SDK (build-binaries.yml), and the SDK brings the .NET runtime that is compiled
+#                        into the binary. So it is a patch release, listed under Dependencies in the notes. It goes
+#                        out with the next release, or at once when the pull request has the label security (or
+#                        cut-release) when it is merged.
+# The others don't release: the shipped binary takes no packages (src/ and bench/ have no PackageReference). Should
+# something else that ships ever get a dependency, give it its own entry with prefix "fix(deps)".
 #
 # Security updates come on top, as soon as an alert is raised (Settings → Advanced Security → Dependabot security
 # updates), with the same prefixes.
@@ -51,7 +57,8 @@ updates:
       tunit:
         patterns: ['TUnit', 'TUnit.*']
 
-  # The root: only the .NET tool manifest (.config/dotnet-tools.json), the analyzer of the quality gate
+  # The root: only the .NET tool manifest (.config/dotnet-tools.json: every tool in it is on the allow list below, a
+  # new tool must be added there too), the analyzer of the quality gate
   # (SonarAnalyzer.CSharp in Directory.Build.props: analysis only, nothing of it ships), and the fuzz harness
   # (fuzz/ErikTerm.Fuzz, not shipped). The allow list keeps the test projects' packages, which the solution also leads
   # to, in the entry above. SharpFuzz (the harness's library) and SharpFuzz.CommandLine (the tool that instruments for
@@ -71,6 +78,7 @@ updates:
     labels: [dependencies]
     allow:
       - dependency-name: dotnet-sonarscanner
+      - dependency-name: dotnet-coverage
       - dependency-name: SonarAnalyzer.CSharp
       - dependency-name: SharpFuzz
       - dependency-name: SharpFuzz.CommandLine
@@ -86,8 +94,8 @@ updates:
       time: '05:00'
       timezone: Europe/Amsterdam
     commit-message:
-      # NuGet updates come without a scope (and then with a capital "Bump"): give the scope here.
-      prefix: build(deps)
+      # fix, not build: a new SDK is a new .NET runtime in the binary, so it must lead to a release (see the top).
+      prefix: fix(deps)
     labels: [dependencies]
 
   # coverage.py for the fuzz report's tests in CI (fuzz/requirements-coverage.txt, pinned with hashes).

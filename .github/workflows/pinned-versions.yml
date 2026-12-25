@@ -1,0 +1,109 @@
+name: Pinned versions
+
+# Once a week: compares the versions that are pinned by hand in scripts and workflows (the Windows console host, Inno
+# Setup, wingetcreate, the font, the fuzzing driver, the Arch image) with their upstream's newest stable release
+# (eng/pinned-versions.mjs has the list). Dependabot doesn't see these pins, so without this nothing says when one of
+# them falls behind, a security fix included.
+#
+# What is behind goes into one issue, "Hand-pinned versions are behind their upstream": opened when something is
+# behind, its text changed when the findings change, closed when every pin is current again. One issue and not a
+# failing run: a failing scheduled run sends a mail every week for as long as an update waits, and looks the same as
+# a broken check. Here a failed run means only that: a pin is no longer where the script looks, or an upstream didn't
+# answer.
+#
+# Two jobs, so the one that runs the script and talks to other hosts has a read-only token, and the one that may write
+# issues runs no code of the repository. No secrets.
+#
+# Actions are pinned to a commit SHA (the version in the comment).
+
+on:
+  schedule:
+    # Mondays 06:17 UTC, after Dependabot's pull requests of that morning.
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pinned-versions
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: compare with upstream
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      behind: ${{ steps.pins.outputs.behind }}
+      report: ${{ steps.pins.outputs.report }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+
+      # eng/pinned-versions.mjs has no dependencies: nothing is installed. The token only raises the GitHub API's rate
+      # limit for reading public releases, and is sent to that API alone.
+      - name: Compare the pins
+        id: pins
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=0
+          node eng/pinned-versions.mjs > "$RUNNER_TEMP/pins.txt" || status=$?
+          cat "$RUNNER_TEMP/pins.txt"
+          { echo '```text'; cat "$RUNNER_TEMP/pins.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+  issue:
+    name: keep the issue
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: Hand-pinned versions are behind their upstream
+      BEHIND: ${{ needs.check.outputs.behind }}
+      REPORT: ${{ needs.check.outputs.report }}
+    steps:
+      - name: Open, update or close the issue
+        shell: bash
+        run: |
+          case "$BEHIND" in
+            ''|*[!0-9]*) echo "::error::The check job gave no count of pins that are behind (got '$BEHIND')."; exit 1 ;;
+          esac
+          # The open issue with this title that this workflow made (issues by anyone else are left alone).
+          number=$(gh issue list --state open --app github-actions --search "in:title \"$TITLE\"" --json number,title \
+            --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
+          printf '%s\n' "$REPORT" > "$RUNNER_TEMP/report.md"
+
+          if [ "$BEHIND" = "0" ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "Every hand-pinned version is at its upstream's newest stable release again."
+              echo "Closed #$number: nothing is behind." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Nothing is behind." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          elif [ -z "$number" ]; then
+            url=$(gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/report.md")
+            echo "$BEHIND behind: opened $url" >> "$GITHUB_STEP_SUMMARY"
+          else
+            # Only when the findings changed: an edit sends no notification, and an unchanged issue stays untouched.
+            current=$(gh issue view "$number" --json body --jq .body | tr -d '\r')
+            if [ "$current" = "$REPORT" ]; then
+              echo "$BEHIND behind: #$number already says so." >> "$GITHUB_STEP_SUMMARY"
+            else
+              gh issue edit "$number" --body-file "$RUNNER_TEMP/report.md"
+              echo "$BEHIND behind: updated #$number." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi

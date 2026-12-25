@@ -6,6 +6,10 @@ name: Commit messages
 # them; a PR merged with a merge commit keeps them, and then they decide the release).
 # Rules: commitlint.config.mjs. Commits pushed straight to main are checked by the local commit-msg hook only.
 #
+# The description is checked too (eng/pr-description.mjs): on a squash merge it becomes the commit's body, where a line
+# starting with BREAKING CHANGE makes the next release a major version. Such a line fails the check unless the title
+# marks the breaking change itself (`feat(config)!: ...`). Editing the title or the description runs the check again.
+#
 # Actions are pinned to a commit SHA (the version in the comment).
 
 on:
@@ -50,6 +54,12 @@ jobs:
             echo "::error title=PR title::'$TITLE' isn't an Angular-style commit message, e.g. 'feat(tabs): reopen a closed tab' or 'fix(pty): ...'. See docs/development/README.md, \"Commit messages and releases\"."
             exit 1
           fi
+
+      # Whatever the title step said, so both problems show at once. The script reads the title and the description
+      # from the event's file.
+      - name: PR description
+        if: ${{ !cancelled() }}
+        run: node eng/pr-description.mjs
 
       - name: Commits (advisory)
         env:

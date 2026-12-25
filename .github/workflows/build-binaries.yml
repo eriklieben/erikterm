@@ -52,9 +52,37 @@ jobs:
         with:
           fetch-depth: 0 # build/BuildInfo.targets stamps the commit
           persist-credentials: false
+      # Exactly the SDK global.json names, and no other: the SDK decides which .NET runtime is compiled into the binary,
+      # so what ships changes when global.json does (Dependabot's pull request), not when a newer SDK appears.
+      # `global-json-file` would not do that: with rollForward latestFeature, setup-dotnet installs the newest 11.0.x,
+      # and dotnet itself uses the newest SDK it finds. So the version is read here, installed into a folder that has
+      # no other SDK (not next to the ones of the runner image), and checked.
+      - name: .NET SDK version (global.json)
+        id: sdk
+        shell: bash
+        run: |
+          # tr: a checkout on Windows may have CRLF line ends.
+          version=$(tr -d '\r' < global.json | sed -n 's/^ *"version": *"\([0-9][0-9A-Za-z.-]*\)",\{0,1\} *$/\1/p')
+          case "$version" in
+            [0-9]*.[0-9]*.[0-9]*) echo "version=$version" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::No SDK version in global.json (got '$version')."; exit 1 ;;
+          esac
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
-          dotnet-version: '11.0.x'
+          dotnet-version: ${{ steps.sdk.outputs.version }}
+      - name: .NET SDK is the one of global.json
+        shell: bash
+        env:
+          WANT: ${{ steps.sdk.outputs.version }}
+        run: |
+          got=$(dotnet --version)
+          if [ "$got" != "$WANT" ]; then
+            echo "::error::The build would use .NET SDK $got, but global.json names $WANT."
+            exit 1
+          fi
+          echo "Building with .NET SDK $got."
       # eng/sbom.mjs (no dependencies)
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -185,8 +213,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $innoVersion = '6.7.1'
-          $innoSha256 = '4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0'
+          $innoVersion = '6.7.4'
+          $innoSha256 = 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c'
           $setup = "$env:RUNNER_TEMP\innosetup-$innoVersion.exe"
           Invoke-WebRequest -UseBasicParsing -OutFile $setup `
             -Uri "https://github.com/jrsoftware/issrc/releases/download/is-$($innoVersion.Replace('.', '_'))/innosetup-$innoVersion.exe"
