@@ -375,8 +375,10 @@ public class GitKnownGapsRepositoryTests
 
     private static ToolResult Answer(string stdout) => new(0, stdout, "", false, null);
 
+    // GetFullPath first: on Windows git writes a path with forward slashes, which RealPath would take for one long name.
     private static bool SameFolder(string a, string b) =>
-        string.Equals(PromptPaths.RealPath(a), PromptPaths.RealPath(b), OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+        string.Equals(PromptPaths.RealPath(Path.GetFullPath(a)), PromptPaths.RealPath(Path.GetFullPath(b)),
+            OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
 
     [Test]
     public async Task A_git_folder_that_is_no_git_directory_is_passed_over_as_git_does()
@@ -389,11 +391,13 @@ public class GitKnownGapsRepositoryTests
         // Act
         var head = GitHead.Find(sub);
         string gitSays = repo.Git("-C", sub, "rev-parse", "--show-toplevel").Trim();
+        string gitSaysOfTheRoot = repo.Git("-C", repo.Dir, "rev-parse", "--show-toplevel").Trim();
 
-        // Assert
+        // Assert: erikterm finds the repository around it, and so does git (asked from both folders, since git has
+        // one spelling for one folder, which on Windows need not be the one this process uses)
         await Assert.That(head!.Root).IsEqualTo(repo.Dir);
         await Assert.That(head.Branch).IsEqualTo("main");
-        await Assert.That(SameFolder(gitSays, head.Root)).IsTrue();
+        await Assert.That(gitSays).IsEqualTo(gitSaysOfTheRoot);
     }
 
     [Test]
