@@ -132,23 +132,42 @@ internal sealed class ContainerEngine(string program, IReadOnlyList<string> opti
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    /// <summary>The nearest folder from <paramref name="start"/> up that has a dev container configuration, or null.</summary>
-    public static string? ConfigFolderFor(string start, Func<string, bool>? hasConfig = null)
-    {
-        hasConfig ??= HasDevcontainerConfig;
-        for (string? d = Path.GetFullPath(start); d is not null; d = Path.GetDirectoryName(d))
-            if (hasConfig(d)) return d;
-        return null;
-    }
-
-    /// <summary>The folder a dev container belongs to, from <paramref name="start"/>: the nearest one up with a dev container configuration, else the git repository's root, else <paramref name="start"/>.</summary>
-    public static string WorkspaceFolderFor(string start, Func<string, bool>? hasConfig = null)
+    /// <summary>
+    /// The nearest folder with a dev container configuration, from <paramref name="start"/> up to the root of the git
+    /// repository it is in; outside a repository only <paramref name="start"/> itself. Null when there is none.
+    /// A configuration says how a container is built and what it gets of this machine, so it has to belong to the
+    /// project being worked in: one in a folder above the repository (a shared parent, the temp folder) is not that.
+    /// </summary>
+    public static string? ConfigFolderFor(string start, Func<string, bool>? hasConfig = null, Func<string, bool>? isRepositoryRoot = null)
     {
         hasConfig ??= HasDevcontainerConfig;
         string full = Path.GetFullPath(start);
-        if (ConfigFolderFor(full, hasConfig) is { } configured) return configured;
+        string? root = RepositoryRootFor(full, isRepositoryRoot);
+        if (root is null) return hasConfig(full) ? full : null;
         for (string? d = full; d is not null; d = Path.GetDirectoryName(d))
-            if (Directory.Exists(Path.Combine(d, ".git")) || File.Exists(Path.Combine(d, ".git"))) return d;
-        return full;
+        {
+            if (hasConfig(d)) return d;
+            if (d == root) break;
+        }
+        return null;
+    }
+
+    /// <summary>The nearest folder from <paramref name="full"/> up that holds a <c>.git</c> (a folder, or a worktree's or submodule's file), or null.</summary>
+    private static string? RepositoryRootFor(string full, Func<string, bool>? isRepositoryRoot)
+    {
+        isRepositoryRoot ??= static d => Directory.Exists(Path.Combine(d, ".git")) || File.Exists(Path.Combine(d, ".git"));
+        for (string? d = full; d is not null; d = Path.GetDirectoryName(d))
+            if (isRepositoryRoot(d)) return d;
+        return null;
+    }
+
+    /// <summary>
+    /// The folder a dev container belongs to, from <paramref name="start"/>: the nearest one with a dev container
+    /// configuration (<see cref="ConfigFolderFor"/>), else the git repository's root, else <paramref name="start"/>.
+    /// </summary>
+    public static string WorkspaceFolderFor(string start, Func<string, bool>? hasConfig = null, Func<string, bool>? isRepositoryRoot = null)
+    {
+        string full = Path.GetFullPath(start);
+        return ConfigFolderFor(full, hasConfig, isRepositoryRoot) ?? RepositoryRootFor(full, isRepositoryRoot) ?? full;
     }
 }

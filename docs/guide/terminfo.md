@@ -31,7 +31,8 @@ terminfo directory, since some ncurses builds ignore root's `~/.terminfo`), then
   entry.
 - A host without `tic` gets `TERM=xterm-256color`, and that is remembered too. A failed connection is tried again next
   time.
-- The first time costs one extra connection, without a terminal or port forwarding.
+- The first time costs one extra connection, without a terminal or port forwarding. It goes where your ssh goes:
+  options count wherever ssh reads them, also after the destination (`erikterm ssh host -p 2222`).
 - Nothing else is installed. Shell integration on the remote host is up to you (`contrib/shell/`).
 - Outside erikterm it is plain ssh.
 
