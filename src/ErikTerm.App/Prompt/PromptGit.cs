@@ -179,10 +179,8 @@ internal static class PromptGit
         string path = Path.Combine(commonDir, "logs", "refs", "stash");
         try
         {
-            if (!File.Exists(path)) return 0;
             int n = 0;
-            if (!SmallFile.IsRegular(path)) return 0; // counted line by line: not something that never ends
-            foreach (string line in File.ReadLines(path)) if (line.Length > 0) n++;
+            foreach (string line in GitLines.Read(path)) if (line.Length > 0) n++; // counted line by line, within GitLines' limits
             return n;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return 0; }

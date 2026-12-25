@@ -466,7 +466,7 @@ public partial class PromptLayoutTests
         await Assert.That(forged).IsNull();
         await Assert.That(plain).IsNull();
         await Assert.That(unknownVerb).IsNull();
-        await Assert.That(PromptActions.Key.Length).IsEqualTo(24);
+        await Assert.That(PromptActions.KeyFor(1).Length).IsEqualTo(24);
     }
 
     [Test]
@@ -475,14 +475,13 @@ public partial class PromptLayoutTests
         // Arrange
         using var tmp = new PromptTempDir();
         var settings = new PromptSettings { Names = ["path"] };
-        var withKey = new PromptBuilder(new FixedGit(null), _ => null) { ActionKey = "k3y" };
-        var withoutKey = new PromptBuilder(new FixedGit(null), _ => null);
+        var builder = new PromptBuilder(new FixedGit(null), _ => null);
 
         // Act
-        string inside = Left(withKey.Prompt(Input(tmp.Path, 80, erikterm: true), settings));
-        string elsewhere = Left(withKey.Prompt(Input(tmp.Path, 80), settings));
-        string off = Left(withKey.Prompt(Input(tmp.Path, 80, erikterm: true), settings with { Actions = false }));
-        string noKey = Left(withoutKey.Prompt(Input(tmp.Path, 80, erikterm: true), settings));
+        string inside = Left(builder.Prompt(Input(tmp.Path, 80, erikterm: true) with { ActionKey = "k3y" }, settings));
+        string elsewhere = Left(builder.Prompt(Input(tmp.Path, 80) with { ActionKey = "k3y" }, settings));
+        string off = Left(builder.Prompt(Input(tmp.Path, 80, erikterm: true) with { ActionKey = "k3y" }, settings with { Actions = false }));
+        string noKey = Left(builder.Prompt(Input(tmp.Path, 80, erikterm: true), settings));
 
         // Assert: the last folder copies the path; nothing is a link without the key, outside erikterm or when turned off
         await Assert.That(inside).Contains("\e]8;;erikterm-prompt:k3y?do=copy&arg=").And.Contains("\e]8;;\e\\");

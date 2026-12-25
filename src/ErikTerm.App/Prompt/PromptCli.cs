@@ -111,7 +111,7 @@ internal static class PromptCli
     /// </summary>
     public static string Print(PromptQuery query, bool local, string? configFile, Func<string, string?> env, string? serve = null)
     {
-        if (!local && (Ask(env(IpcPaths.SocketVariable), query) ?? Ask(serve, query, ownOnly: true)) is { } answer) return answer;
+        if (!local && (Ask(env(IpcPaths.SocketVariable), query, ownOnly: true) ?? Ask(serve, query, ownOnly: true)) is { } answer) return answer;
         if (serve is { Length: > 0 }) PromptServer.StartInBackground(serve, configFile);
         Integrations.GitTrust.UseConfigFile(ConfigPath(configFile, env)); // git_trusted_folders and git_trust_after_command of the same file as [prompt]
         var builder = new PromptBuilder(new LocalGitSource(LocalGitTimeoutMs), env);
@@ -119,15 +119,36 @@ internal static class PromptCli
     }
 
     /// <summary>
+    /// Whether <paramref name="socket"/> is itself a socket of this user (not a link to one) and its folder a real
+    /// folder of this user with nothing for group or others: the rule erikterm keeps its sockets by
+    /// (<see cref="IpcPaths.EnsureDirectory"/>), and the one the shells' hooks check before they ask a socket
+    /// themselves (<see cref="PromptInit"/>). Windows, where the folder is in the user's own profile: whether it exists.
+    /// </summary>
+    internal static bool IsOwnSocket(string socket)
+    {
+        if (!IpcPaths.IsSocketOfOurs(socket)) return false;
+        try
+        {
+            return Path.GetDirectoryName(Path.GetFullPath(socket)) is { Length: > 0 } dir && IpcPaths.DirectoryProblem(dir) is null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// The prompt from the socket at <paramref name="socket"/>, or null (none there, no answer in time).
-    /// <paramref name="ownOnly"/>: only from a socket that is ours (the prompt service's: without XDG_RUNTIME_DIR its
-    /// folder is in the shared temp directory, where another user could have made the folder and a socket first; what
-    /// answers there would get this shell's folder and PATH and write its prompt).
+    /// <paramref name="ownOnly"/>: only from a socket that is ours, in a folder that is ours alone
+    /// (<see cref="IsOwnSocket"/>). Both sockets a prompt asks are checked so: the path of the instance's comes from the
+    /// environment and the service's is made from the runtime folder's, and without XDG_RUNTIME_DIR that folder is in
+    /// the shared temp directory, where another user could have made the folder and a socket first; what answers there
+    /// would get this shell's folder and PATH and write its prompt.
     /// </summary>
     internal static string? Ask(string? socket, PromptQuery query, bool ownOnly = false)
     {
         if (socket is not { Length: > 0 } || !File.Exists(socket)) return null;
-        if (ownOnly && !IpcPaths.IsSocketOfOurs(socket)) return null;
+        if (ownOnly && !IsOwnSocket(socket)) return null;
         try
         {
             var response = IpcClient.Send(socket, new IpcRequest { Command = "prompt", ShellPrompt = query }, SocketTimeout);

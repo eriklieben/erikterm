@@ -646,7 +646,8 @@ public class SharedTempFolderTests
         string script = PromptInit.Script(PromptShell.Zsh, "/usr/bin/erikterm", "/tmp/erikterm-u/prompt-1.sock");
 
         // Assert
-        await Assert.That(script).Contains("[[ -S $__erikterm_prompt_service && -O $__erikterm_prompt_service ]]");
+        await Assert.That(script).Contains("elif __erikterm_prompt_sock_ok \"$__erikterm_prompt_service\"; then");
+        await Assert.That(script).Contains("[[ -n $1 && ! -L $1 && -S $1 && -O $1 ]] || return 1");
     }
 }
 

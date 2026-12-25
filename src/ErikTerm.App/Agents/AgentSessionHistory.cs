@@ -311,8 +311,8 @@ internal static class PastSessionFiles
 
     private static string? LinkedGitDir(string gitFile, string worktree)
     {
-        if (new FileInfo(gitFile).Length > 4096) return null;
-        string? line = System.IO.File.ReadLines(gitFile).FirstOrDefault(l => l.StartsWith("gitdir:", StringComparison.Ordinal));
+        // A worktree's .git file is one short line; the folder supplies it, so it is read as any such file (a regular file, with a limit).
+        string? line = Prompt.GitLines.Read(gitFile, maxBytes: 4096).FirstOrDefault(l => l.StartsWith("gitdir:", StringComparison.Ordinal));
         if (line is null) return null;
         string target = Path.GetFullPath(Path.Combine(worktree, line["gitdir:".Length..].Trim()))
             .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);

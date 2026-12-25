@@ -12,8 +12,18 @@ public static class PromptClick
     private const int MaxRows = 16;
 
     /// <summary>
+    /// The most keys one click types; a click further from the cursor is left alone. Where the command line is comes
+    /// from marks that any output can print, so one click must not be worth much to whatever reads the keys. 512 covers
+    /// a command line of six rows at 80 columns and four at 120, and the longest ones people edit by hand (a curl call
+    /// with its headers, a docker run) are a few hundred characters; past that a click in the line does nothing and the
+    /// shell's own keys still move through it.
+    /// </summary>
+    public const int MaxKeys = 512;
+
+    /// <summary>
     /// The keys to send for a click on screen cell (<paramref name="col"/>, <paramref name="row"/>): "" when the cursor
-    /// is there already, null when the click isn't in the command being typed (it is then an ordinary click).
+    /// is there already, null when the click isn't in the command being typed or is more than <see cref="MaxKeys"/>
+    /// characters from the cursor (it is then an ordinary click).
     /// </summary>
     public static string? Keys(Terminal t, int col, int row)
     {
@@ -32,6 +42,7 @@ public static class PromptClick
         int target = Math.Min(Offset(t, start, startCol, col, row), length); // past the text: its end
         int moves = target - Offset(t, start, startCol, t.CursorX, t.CursorY);
         if (moves == 0) return "";
+        if (Math.Abs(moves) > MaxKeys) return null;
         string key = (t.CursorKeysApplication, moves < 0) switch
         {
             (true, true) => "\eOD",

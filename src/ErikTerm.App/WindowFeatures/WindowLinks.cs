@@ -180,7 +180,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
     private bool ShowLinkHint(Pane pane, PaneLinks links, string target, int row, long now)
     {
         // A part of erikterm's own prompt: what it is, and what a click on it does (no Ctrl needed: PromptActionAt).
-        if (Prompt.PromptActions.Parse(target, Prompt.PromptActions.Key) is { } action)
+        if (Prompt.PromptActions.Parse(target, Prompt.PromptActions.KeyFor(pane.Id)) is { } action)
         {
             links.Armed = action.Clickable;
             _linkHint.Show(pane, new LinkHint.Message(action.Clickable ? ShellIcons.Zap : ShellIcons.Output, action.Tip, action.Hint), action.Clickable,
@@ -354,15 +354,18 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
     public Action<Pane>? TrustClicked { get; init; }
 
     /// <summary>
-    /// A plain click on a part of erikterm's own prompt (Prompt/PromptActions.cs): a folder of the path goes there, the
+    /// A plain click on a part of the prompt erikterm drew for this pane (Prompt/PromptActions.cs): a folder of the path goes there, the
     /// last one copies the path, the mark where the git counts would be asks about the repository's trust, and the rest
     /// types its command at the prompt without running it, so a click never does more than you can read first. False
     /// for any other cell: the click is then an ordinary one.
     /// </summary>
-    public bool TryPromptAction(Pane pane, float x, float y)
+    public bool TryPromptAction(Pane pane, float x, float y) => !CtrlHeld && !ShiftHeld && PromptActionAt(pane, x, y);
+
+    /// <summary><see cref="TryPromptAction"/> for a click without Ctrl or Shift; it asks the keyboard nothing.</summary>
+    internal bool PromptActionAt(Pane pane, float x, float y)
     {
-        if (CtrlHeld || ShiftHeld || LinkUnder(pane, x, y) is not { Smart: null } link) return false;
-        if (Prompt.PromptActions.Parse(link.Uri, Prompt.PromptActions.Key) is not { Clickable: true } action) return false;
+        if (LinkUnder(pane, x, y) is not { Smart: null } link) return false;
+        if (Prompt.PromptActions.Parse(link.Uri, Prompt.PromptActions.KeyFor(pane.Id)) is not { Clickable: true } action) return false;
         switch (action.Verb)
         {
             case Prompt.PromptAction.TrustVerb:
@@ -379,6 +382,13 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
                 {
                     // The command would be typed behind what is there and run with it.
                     window.Toast(ToastKind.Info, "Not while a command is being typed", "Clear the line first, then click the folder");
+                    break;
+                }
+                // Where the prompt is comes from marks any output can print; who would read the line doesn't. With ssh, a
+                // REPL or another program in front the line and its Enter would go there (as "Go to folder" checks).
+                if (!Prompt.ShellInFront.AtPrompt(pane, gate))
+                {
+                    window.Toast(ToastKind.Info, "Not while a program is running", "The folder is typed only at a shell's own prompt");
                     break;
                 }
                 string? shell = pane.Pty.ForegroundProcessName ?? (pane.LaunchArgv.Length > 0 ? pane.LaunchArgv[0] : null);

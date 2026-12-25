@@ -210,14 +210,6 @@ internal sealed class WindowRecent(IRecentWindow window, IPaneLauncher launcher,
         PressEnter();
     }
 
-    /// <summary>Whether what's in the foreground is a shell waiting at its prompt, as far as can be told.</summary>
-    private bool AtShellPrompt(Pane pane)
-    {
-        bool running, alt;
-        lock (gate) (running, alt) = (pane.Term.CommandRunning, pane.Term.IsAlternateScreen);
-        if (running || alt) return false;
-        if (pane.Pty.ForegroundProcessName is { } name) return ShellCd.IsShell(name);
-        int group = pane.Pty.ForegroundProcessGroup();
-        return group <= 0 || group == pane.Pty.ProcessId; // not known here (Windows): assume the pane's own program
-    }
+    /// <summary>Whether what's in the foreground is a shell waiting at its prompt, as far as can be told (Prompt/ShellInFront.cs).</summary>
+    private bool AtShellPrompt(Pane pane) => Prompt.ShellInFront.AtPrompt(pane, gate);
 }

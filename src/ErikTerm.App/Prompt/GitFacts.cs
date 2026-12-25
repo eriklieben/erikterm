@@ -137,9 +137,8 @@ internal sealed partial record GitFacts(GitOpState State, bool IsWorktree, int W
     private static IEnumerable<(string Sha, string Name)> PackedRefs(string commonDir)
     {
         string path = Path.Combine(commonDir, "packed-refs");
-        if (!SmallFile.IsRegular(path)) yield break; // read line by line (it can be big), so not something that never ends
         string? last = null;
-        foreach (string line in File.ReadLines(path))
+        foreach (string line in GitLines.Read(path)) // it can be big by rights: line by line, within GitLines' limits
         {
             if (line.Length == 0 || line[0] == '#') continue;
             if (line[0] == '^')

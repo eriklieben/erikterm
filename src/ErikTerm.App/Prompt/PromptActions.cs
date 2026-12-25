@@ -33,22 +33,33 @@ internal readonly record struct PromptAction(string Verb, string Arg, string Tip
 }
 
 /// <summary>
-/// The prompt's parts as links only this erikterm honours. The prompt wraps a part in an OSC 8 hyperlink with the
-/// scheme <see cref="Scheme"/> and this process's <see cref="Key"/>; the window shows the link's tip on hover and does
-/// what it says on a plain click (WindowLinks). The key is random per process and only leaves it in the prompts it
-/// draws, so text that comes from elsewhere (a file shown with cat, a remote host's output) can't make a link that
-/// types or changes folders: without the key it is an ordinary link to a scheme nothing opens. A program of the same
-/// user on this machine can ask the control socket for a prompt and read the key from it; such a program can already
-/// type into panes through that socket, so the key is no boundary against it. What a link may do is limited all the
-/// same: nothing with a control character (<see cref="Parse"/>), "cd" only to a folder that exists and only at an empty
-/// prompt, and the links are left out where an address is shown or copied (<see cref="IsPromptLink"/>).
+/// The prompt's parts as links only the pane they were drawn for honours. The prompt wraps a part in an OSC 8 hyperlink
+/// with the scheme <see cref="Scheme"/> and the key of the pane whose shell asked for it (<see cref="KeyFor"/>); the
+/// window shows the link's tip on hover and does what it says on a plain click (WindowLinks). The keys come from a
+/// secret that is random per process and never leaves it, so text that comes from elsewhere (a file shown with cat, a
+/// remote host's output) can't make a link that types or changes folders: without the pane's key it is an ordinary
+/// link to a scheme nothing opens. A prompt gets a key only when the process that asks for it runs in a pane (the
+/// system says which process asks: Panes/LivePanes.cs), and then that pane's: a program outside erikterm's panes gets a
+/// prompt without links, and a link printed in another pane than its own does nothing there. A program in a pane can
+/// read that pane's key from its prompt; it can print into that pane anyway. What a link may do is limited all the
+/// same: nothing with a control character (<see cref="Parse"/>), "cd" only to a folder that exists, at an empty prompt
+/// with a shell in front, and the links are left out where an address is shown or copied (<see cref="IsPromptLink"/>).
 /// </summary>
 internal static class PromptActions
 {
     public const string Scheme = "erikterm-prompt:";
 
-    /// <summary>This process's key.</summary>
-    public static readonly string Key = Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
+    /// <summary>This process's secret: every pane's key is made from it, and it is never sent anywhere itself.</summary>
+    private static readonly byte[] s_secret = RandomNumberGenerator.GetBytes(32);
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, string> s_keys = new();
+
+    /// <summary>
+    /// The key of pane <paramref name="paneId"/> (Pane.Id, never used twice in one process): the links of a prompt drawn
+    /// for that pane carry it, and only that pane's window part honours them. One pane's key says nothing about another's.
+    /// </summary>
+    public static string KeyFor(int paneId) => s_keys.GetOrAdd(paneId, static id =>
+        Convert.ToHexString(HMACSHA256.HashData(s_secret, System.Text.Encoding.ASCII.GetBytes("pane " + id.ToString(System.Globalization.CultureInfo.InvariantCulture))), 0, 12).ToLowerInvariant());
 
     /// <summary>The link for <paramref name="action"/>, signed with <paramref name="key"/>.</summary>
     public static string Uri(string key, PromptAction action) =>

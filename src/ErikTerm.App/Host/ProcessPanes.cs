@@ -55,16 +55,7 @@ internal sealed class ProcessPanes(WindowSet<TermWindow, Tab> windows)
     /// program that started a session of its own). Null: outside erikterm. Windows doesn't walk parents: pids are reused
     /// there, and a process detached from the pane's console is asked about, which is the safe way to be wrong.
     /// </summary>
-    public Pane? PaneOfProcess(int pid)
-    {
-        if (pid <= 0) return null;
-        if (ErikTerm.Pty.ProcessInfo.SessionOf(pid) is > 0 and var session && Find(p => p.Pty.SessionId == session) is { } pane) return pane;
-        if (OperatingSystem.IsWindows()) return null;
-        int cur = pid;
-        for (int i = 0; i < 64 && cur > 1; i++, cur = ErikTerm.Pty.ProcessInfo.ParentOf(cur))
-            if (Find(p => p.Pty.ProcessId == cur) is { } shell) return shell;
-        return null;
-    }
+    public Pane? PaneOfProcess(int pid) => LivePanes.OfProcess(pid, Find); // the rule itself: Panes/LivePanes.cs
 
     /// <summary>
     /// Whether the connection process <paramref name="pid"/> made (accepted at <paramref name="connectedAt"/>) is from a
