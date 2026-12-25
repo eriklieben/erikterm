@@ -16,18 +16,21 @@ internal static class WorktreeChangedFiles
     private const int TimeoutMs = 5000;
     private const int MaxOutputChars = 256 * 1024; // thousands of paths; a bigger diff is reported as "or more"
 
-    private static ToolResult Git(string cwd, params string[] arguments) =>
-        ToolRunner.Run(["git", "-C", cwd, .. arguments], null, TimeoutMs, MaxOutputChars);
+    private static ToolResult Git(string cwd, GitPermissions allow, params string[] arguments) =>
+        ToolRunner.Run(["git", "-C", cwd, .. arguments], null, TimeoutMs, MaxOutputChars, git: allow);
 
     private static bool CutOff(ToolResult r) => r.Stdout.Length >= MaxOutputChars;
 
     /// <summary>
-    /// Null when git didn't answer. Status instead of <c>git diff &lt;base&gt;</c> for the uncommitted part: it also
+    /// Null when git didn't answer, or isn't asked because status would run the repository's own content filter
+    /// (<see cref="GitTrust"/>). Status instead of <c>git diff &lt;base&gt;</c> for the uncommitted part: it also
     /// lists untracked files, and a plain diff would rewrite the index or report files that were only touched.
     /// </summary>
     public static WorktreeChangesRead? Read(string path, string targetOid, WorktreeCommittedFiles? known)
     {
-        var status = Git(path, "-c", "core.fsmonitor=", "status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--untracked-files=all");
+        var read = GitTrust.WorkTree(path);
+        if (!read.Ok) return null;
+        var status = Git(path, read.Allow, "status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--untracked-files=all");
         if (!status.Ok) return null;
         var (head, uncommitted) = WorktreeOverlap.ParseStatus(status.Stdout, CutOff(status));
         if (head is null) return new WorktreeChangesRead(uncommitted, null);
@@ -38,11 +41,11 @@ internal static class WorktreeChangedFiles
     private static WorktreeCommittedFiles? Committed(string path, string head, string targetOid)
     {
         if (head == targetOid) return new WorktreeCommittedFiles(head, targetOid, WorktreeChanges.None);
-        var mergeBase = Git(path, "merge-base", targetOid, head);
+        var mergeBase = Git(path, GitPermissions.None, "merge-base", targetOid, head);
         if (mergeBase.TimedOut || mergeBase.StartError is not null) return null;
         if (!mergeBase.Ok) return new WorktreeCommittedFiles(head, targetOid, WorktreeChanges.None); // unrelated histories: no common base
         // --no-renames: a file moved away here still collides with an edit to it elsewhere.
-        var diff = Git(path, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", mergeBase.Stdout.Trim(), head, "--");
+        var diff = Git(path, GitPermissions.None, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", mergeBase.Stdout.Trim(), head, "--");
         return diff.Ok ? new WorktreeCommittedFiles(head, targetOid, WorktreeOverlap.ParseNames(diff.Stdout, CutOff(diff))) : null;
     }
 }

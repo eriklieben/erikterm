@@ -157,7 +157,7 @@ public partial class PromptGitStateTests
     }
 
     [Test]
-    public async Task Working_and_staging_are_counted_untracked_first_and_split_by_a_bar()
+    public async Task Staged_changed_untracked_and_conflicted_files_are_counted_with_the_git_pills_signs()
     {
         // Arrange
         var (tmp, head) = Repo();
@@ -176,9 +176,9 @@ public partial class PromptGitStateTests
         string noUntracked = Git(Builder(), info, head, new GitSegmentOptions { ShowUntracked = false, ShowStaging = false, ShowStash = false });
 
         // Assert
-        await Assert.That(nerd).IsEqualTo(" main  ?1 ~3 -1 |  +2 x1  2");
-        await Assert.That(plain).IsEqualTo("main ?1 ~3 -1 | +2 x1 stash 2");
-        await Assert.That(noUntracked).IsEqualTo(" main  ~3 -1");
+        await Assert.That(nerd).IsEqualTo("\uE0A0 main +2 ●4 ?1 !1 \uEB4B 2");
+        await Assert.That(plain).IsEqualTo("main +2 ●4 ?1 !1 stash 2");
+        await Assert.That(noUntracked).IsEqualTo("\uE0A0 main ●4 !1");
     }
 
     [Test]
@@ -206,7 +206,7 @@ public partial class PromptGitStateTests
     }
 
     [Test]
-    public async Task A_long_branch_is_cut_to_the_maximum_length()
+    public async Task A_long_branch_keeps_its_start_and_its_end()
     {
         // Arrange
         var (tmp, head) = Repo("feat/a-very-long-branch-name");
@@ -216,7 +216,7 @@ public partial class PromptGitStateTests
         string text = Git(Builder(), new GitPromptInfo(head.Branch, false, null, 0, 0), head, new GitSegmentOptions { BranchMaxLength = 10 }, nerd: false);
 
         // Assert
-        await Assert.That(text).IsEqualTo("feat/a-ve…");
+        await Assert.That(text).IsEqualTo("feat/…name");
     }
 
     // ---- States from the git directory -----------------------------------------------------------------------------
@@ -402,7 +402,7 @@ public partial class PromptGitStateTests
     [Test]
     [Arguments("Pass", " ✓")]
     [Arguments("Fail", " ✗")]
-    [Arguments("Running", " ●")]
+    [Arguments("Running", " ○")]
     public async Task The_checks_follow_ahead_and_behind_without_changing_the_colour(string markName, string glyph)
     {
         // Arrange

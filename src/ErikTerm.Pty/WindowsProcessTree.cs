@@ -7,6 +7,129 @@ namespace ErikTerm.Pty;
 /// <paramref name="ConsoleHost"/>: the pid of the console host (conhost.exe / OpenConsole.exe) the process is attached
 /// to, 0 when unknown or not asked (see <see cref="WindowsProcessTree"/>, step 2).
 /// </summary>
+/// <summary>Where a process comes from: the process that started it, when it was created (FILETIME), its executable's path.</summary>
+internal readonly record struct ProcessOrigin(int Parent, long Created, string? Image)
+{
+    /// <summary>
+    /// Whether this is the program a pane's cmd.exe runs for one of erikterm's own tools (WindowsCommandLine.Launch):
+    /// started by the pane's process <paramref name="root"/>, not before that process existed
+    /// (<paramref name="rootCreated"/>; an older process can carry the id as its parent from an earlier owner), and
+    /// running erikterm's own executable (<paramref name="self"/>, as the same query names this process).
+    /// </summary>
+    public bool IsToolOf(int root, long rootCreated, string? self) =>
+        root > 0 && Parent == root && rootCreated > 0 && Created >= rootCreated
+        && Image is { Length: > 0 } && self is { Length: > 0 } && string.Equals(Image, self, StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>One process for good: its id together with its creation time (FILETIME), which no later process with that id shares.</summary>
+internal readonly record struct ProcessIdentity(int Pid, long Created);
+
+/// <summary>A process from the process list, with where it comes from as the system describes it.</summary>
+internal readonly record struct StartedProcess(int Pid, ProcessOrigin Origin);
+
+/// <summary>
+/// Which process is the erikterm a pane's cmd.exe was started to run (WindowsCommandLine.Launch). Pure (no OS calls),
+/// so it is unit-tested everywhere. That cmd.exe starts exactly one program, at once, and ends when it does. Who a
+/// process's parent is says less on Windows than it seems: a program can start another one and name any process of
+/// the same user as its parent. So being a child of the pane's cmd.exe is not enough: it has to be the first one.
+/// <list type="number">
+/// <item><see cref="First"/>: of the programs the cmd.exe started that run erikterm's own executable, the one created
+/// earliest. The pane looks for it from the moment it starts and keeps the answer (<see cref="OwnToolMemory"/>), so a
+/// process that turns up under the cmd.exe later is never taken for it, also not after the first one has ended.</item>
+/// <item><see cref="Is"/>: a caller is that process only with the same id and the same creation time.</item>
+/// <item><see cref="Runs"/>: and only when its command line starts the tool the pane was opened for.</item>
+/// </list>
+/// </summary>
+internal static class OwnTool
+{
+    /// <summary>
+    /// The earliest-created process among <paramref name="processes"/> that is a tool of the pane's process
+    /// <paramref name="root"/> (<see cref="ProcessOrigin.IsToolOf"/>), or null: none yet, or two share the earliest
+    /// time, which leaves no way to tell them apart.
+    /// </summary>
+    public static ProcessIdentity? First(IReadOnlyList<StartedProcess> processes, int root, long rootCreated, string? self)
+    {
+        ProcessIdentity? first = null;
+        bool shared = false;
+        foreach (var p in processes)
+        {
+            if (p.Pid <= 0 || p.Pid == root || !p.Origin.IsToolOf(root, rootCreated, self)) continue;
+            if (first is not { } f || p.Origin.Created < f.Created)
+            {
+                first = new ProcessIdentity(p.Pid, p.Origin.Created);
+                shared = false;
+            }
+            else if (p.Origin.Created == f.Created && p.Pid != f.Pid) shared = true;
+        }
+        return shared ? null : first;
+    }
+
+    /// <summary>
+    /// Whether process <paramref name="pid"/>, as the system describes it now (<paramref name="now"/>; null: gone), is
+    /// the remembered <paramref name="tool"/>: the same id, created at the same time (an id goes to another process
+    /// once its owner has ended), and still the child of the pane's process <paramref name="root"/>.
+    /// </summary>
+    public static bool Is(ProcessIdentity? tool, int pid, ProcessOrigin? now, int root) =>
+        tool is { Pid: > 0, Created: > 0 } t && pid == t.Pid && now is { } o && o.Created == t.Created && root > 0 && o.Parent == root;
+
+    /// <summary>
+    /// Whether <paramref name="commandLine"/> (a process's own, as CreateProcess passed it) starts the tool
+    /// <paramref name="verb"/>: its first argument after the program is exactly that word (<c>review</c>).
+    /// </summary>
+    public static bool Runs(string? commandLine, string? verb) =>
+        verb is { Length: > 0 } && commandLine is { Length: > 0 }
+        && WindowsCommandLine.Parse(commandLine) is { Count: > 1 } argv && string.Equals(argv[1], verb, StringComparison.Ordinal);
+}
+
+/// <summary>
+/// What one pane remembers of the erikterm its cmd.exe started (<see cref="OwnTool"/>): which process it is, from the
+/// first look that finds one, and whether its command line starts the tool the pane was opened for
+/// (<paramref name="verb"/>). The system is asked through the three functions, so the remembering itself is tested
+/// on every system: <paramref name="startedBy"/> lists what a process started (WindowsProcesses.StartedBy),
+/// <paramref name="origin"/> describes one process now and <paramref name="commandLine"/> reads its command line.
+/// Safe to call from any thread.
+/// </summary>
+internal sealed class OwnToolMemory(int root, long rootCreated, string? self, string? verb,
+    Func<int, IReadOnlyList<StartedProcess>> startedBy, Func<int, ProcessOrigin?> origin, Func<int, string?> commandLine)
+{
+    private readonly Lock _gate = new();
+    private ProcessIdentity? _tool;
+    private bool? _runsIt;
+
+    /// <summary>Nothing more to find out: the tool is known, and so is what its command line starts.</summary>
+    public bool Settled
+    {
+        get { lock (_gate) return _tool is not null && _runsIt is not null; }
+    }
+
+    /// <summary>
+    /// Looks for the tool unless it is known already, and reads its command line unless that is. A process is only
+    /// ever remembered once: what appears under the pane's process afterwards is another one, whatever it runs. The
+    /// command line is read as early as it can be, and counts only when the process is still the remembered one
+    /// after the read, so it was its own.
+    /// </summary>
+    public ProcessIdentity? Look()
+    {
+        lock (_gate)
+        {
+            _tool ??= OwnTool.First(startedBy(root), root, rootCreated, self);
+            if (_tool is { } tool && _runsIt is null && commandLine(tool.Pid) is { } text && OwnTool.Is(tool, tool.Pid, origin(tool.Pid), root))
+                _runsIt = OwnTool.Runs(text, verb);
+            return _tool;
+        }
+    }
+
+    /// <summary>
+    /// Whether process <paramref name="pid"/> is the remembered tool, runs now, and was started for the pane's tool.
+    /// Looks first, so a caller that comes before the pane's own look-out has found anything is judged the same way.
+    /// </summary>
+    public bool Is(int pid)
+    {
+        lock (_gate)
+            return pid > 0 && Look() is { } tool && _runsIt == true && OwnTool.Is(tool, pid, origin(pid), root);
+    }
+}
+
 internal readonly record struct ProcessEntry(int Pid, int ParentPid, string ExeName, long CreationTime, bool Windowed = false, int ConsoleHost = 0);
 
 /// <summary>

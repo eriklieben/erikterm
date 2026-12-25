@@ -206,7 +206,7 @@ public class CiMergeProviderTests
 
         // Assert
         await Assert.That(show).StartsWith("az repos pr show --id 128 --org ");
-        await Assert.That(list).StartsWith("az repos pr list --source-branch fix/x --status active --top 1 --project web --repository shop --org ");
+        await Assert.That(list).StartsWith("az repos pr list --source-branch=fix/x --status active --top 1 --project=web --repository=shop --org ");
         await Assert.That(policy).StartsWith("az repos pr policy list --id 128 --org ");
     }
 }

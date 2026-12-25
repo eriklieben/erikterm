@@ -109,6 +109,90 @@ public class RemoteControlTests
         await Checks.CleanExitAsync(run);
     }
 
+    [Test]
+    public async Task The_review_erikterm_opens_sends_its_comments_unasked_and_one_started_in_a_pane_is_asked_about()
+    {
+        // On Windows the review erikterm opens runs under the pane's cmd.exe (a GUI-subsystem program needs cmd's
+        // console), so there this also covers that the program cmd started is taken for the review. The two pictures
+        // are for reading a failed run: what the review offered to send to, and the question on the bar.
+        // Arrange: a stand-in agent in the worktree that keeps what is typed into it. The script opens the review with
+        // Compare with main, comments on a line and sends; then it starts `erikterm review` by hand in the shell's pane
+        // and does the same, which puts the question in the window's bar. It presses Allow only when told to.
+        string dir = AppRun.NewDirectory();
+        var (_, worktree) = GitRepo.WithReviewWorktree(Path.Combine(dir, "reviewrepo"));
+        string got = Path.Combine(dir, "agent-got.txt");
+        await using var run = AppRun.Start(new Scenario
+        {
+            Directory = dir,
+            Cwd = worktree,
+            Config = "remote_control = \"ask\"",
+            Env = { ["AGENT_GOT"] = Platform.ShPath(got), ["FAKE_ERIKTERM"] = Platform.ShPath(AppRun.Executable) },
+            Fakes = { ["claude"] = "#!/bin/sh\nprintf '\\033]7501;state=idle:app=claude-code\\033\\\\'\nexec cat >> \"$AGENT_GOT\"\n" },
+            Script = """
+                wait-file:agent
+                action:CompareWithMain
+                wait-file:opened
+                sleep:2500
+                type:a
+                sleep:600
+                type:first-note
+                key:enter
+                sleep:600
+                type:s
+                sleep:2500
+                shot:own-review-sends.bmp
+                key:enter
+                wait-file:first
+                type:q
+                sleep:1000
+                action:ActivatePaneDirection(Left)
+                sleep:400
+                type:"$FAKE_ERIKTERM" review
+                key:enter
+                sleep:4000
+                type:a
+                sleep:600
+                type:second-note
+                key:enter
+                sleep:600
+                type:s
+                sleep:2500
+                key:enter
+                sleep:1500
+                shot:hand-started-review-asked.bmp
+                wait-file:allow
+                infobar:0
+                sleep:1000
+                infobar:0
+                sleep:2000
+                infobar:0
+                wait-file:done
+                close-window
+                """,
+        });
+        string agent = (await run.CliAsync("split-pane", "--right", "--cwd", worktree, "--", "claude")).Trim();
+        await run.CliAsync("wait-for-state", "--pane-id", agent, "--state", "idle", "--timeout", "20s");
+        run.Release("agent");
+        await run.WaitForPanesAsync(p => p.Tabs() == 2, timeoutMs: 60_000);
+        run.Release("opened");
+
+        // Act 1: the review erikterm opened sends. Nobody presses a button here, so a question would never be answered.
+        await Wait.UntilAsync(() => ReadShared(got).Contains("first-note", StringComparison.Ordinal), "the review's comment never reached the agent", 60_000);
+        run.Release("first");
+
+        // Act 2: the review started by hand sends: the comment waits for the answer, and arrives once it is Allow.
+        await Task.Delay(25_000); // the script's steps up to its send, with room: the question is up, nobody has answered
+        string waiting = ReadShared(got);
+        run.Release("allow");
+        await Wait.UntilAsync(() => ReadShared(got).Contains("second-note", StringComparison.Ordinal), "the allowed comment never reached the agent", 60_000);
+
+        // Assert
+        await Assert.That(waiting).Contains("first-note");
+        await Assert.That(waiting).DoesNotContain("second-note");
+        run.Release("done");
+        await Checks.CleanExitAsync(run);
+    }
+
     /// <summary>
     /// The file's text while the shell may still have it open for writing ("" while it doesn't exist): on Windows a plain
     /// File.ReadAllText refuses a file another process writes to, so open it sharing reads and writes.

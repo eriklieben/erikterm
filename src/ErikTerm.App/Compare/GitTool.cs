@@ -15,16 +15,19 @@ internal readonly record struct GitResult(int ExitCode, byte[] Stdout, string St
 
 /// <summary>
 /// Runs git as an argv (never through a shell), reading bytes up to <see cref="TextDocument.MaxBytes"/>. Git asks for
-/// nothing on the terminal. Stateless, usable from background threads; failure to start is exit code -1.
+/// nothing on the terminal, and gets <see cref="GitHardening"/>'s options and arguments: nothing the repository's configuration names
+/// runs unless the call says so (<see cref="GitPermissions"/>). Stateless, usable from background threads; failure to start
+/// is exit code -1.
 /// </summary>
 internal static class GitTool
 {
     /// <summary>Exit code of a command that ran past its time limit.</summary>
     public const int TimedOut = -3;
 
-    public static GitResult Run(string? workingDirectory, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment = null, int timeoutMs = 0)
+    public static GitResult Run(string? workingDirectory, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment = null, int timeoutMs = 0,
+        GitPermissions allow = GitPermissions.None)
     {
-        if (StartInfo(workingDirectory, arguments, environment, Environment.GetEnvironmentVariable("PATH")) is not { } psi)
+        if (StartInfo(workingDirectory, arguments, environment, Environment.GetEnvironmentVariable("PATH"), OperatingSystem.IsWindows(), allow) is not { } psi)
             return new GitResult(-1, [], "git isn't on PATH");
 
         Process process;
@@ -61,7 +64,8 @@ internal static class GitTool
         StartInfo(workingDirectory, arguments, environment, pathVariable, OperatingSystem.IsWindows());
 
     /// <summary><see cref="StartInfo(string?, IReadOnlyList{string}, IReadOnlyDictionary{string, string}?, string?)"/>, looked up as on Windows when <paramref name="windows"/>.</summary>
-    internal static ProcessStartInfo? StartInfo(string? workingDirectory, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment, string? pathVariable, bool windows)
+    internal static ProcessStartInfo? StartInfo(string? workingDirectory, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment, string? pathVariable, bool windows,
+        GitPermissions allow = GitPermissions.None)
     {
         if (ToolRunner.Search("git", pathVariable, windows) is not { } git) return null;
         var psi = new ProcessStartInfo(git)
@@ -75,8 +79,10 @@ internal static class GitTool
         if (workingDirectory is not null) psi.WorkingDirectory = workingDirectory;
         psi.Environment["GIT_TERMINAL_PROMPT"] = "0";
         psi.Environment["GIT_OPTIONAL_LOCKS"] = "0";
+        GitHardening.Environment(psi.Environment, allow);
         if (environment is not null) foreach (var (name, value) in environment) psi.Environment[name] = value;
-        foreach (string a in arguments) psi.ArgumentList.Add(a);
+        foreach (string a in GitHardening.Options(allow, windows)) psi.ArgumentList.Add(a);
+        foreach (string a in GitHardening.Arguments(arguments, allow)) psi.ArgumentList.Add(a);
         return psi;
     }
 
@@ -98,7 +104,7 @@ internal static class GitTool
 
     /// <summary>The bytes of a <c>git show</c> spec (<c>rev:path</c>, <c>:1:path</c> or an object id) with content filters off.</summary>
     public static GitResult Show(string? workingDirectory, string spec) =>
-        Run(workingDirectory, "show", "--no-textconv", "--end-of-options", spec);
+        Run(workingDirectory, ["show", "--no-textconv", "--end-of-options", spec], allow: GitPermissions.LazyFetch); // for a review or merge the user opened: a partial clone may have to fetch the file
 
     /// <summary>The top level of the repository containing <paramref name="cwd"/>, or null.</summary>
     public static string? TopLevel(string cwd)

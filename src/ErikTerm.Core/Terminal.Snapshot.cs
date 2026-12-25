@@ -31,6 +31,7 @@ public sealed partial class Terminal
             CursorBlink = _cursorBlink,
             Title = Title,
             WorkingDirectoryUri = WorkingDirectoryUri,
+            WorkingDirectoryFromShell = WorkingDirectoryFromShell,
         };
         CaptureLines(s);
         if (_altActive) (s.AltLines, s.AltWrapped) = EncodeRows(_alt);
@@ -49,11 +50,12 @@ public sealed partial class Terminal
             bool wraps = row.Wrapped && i < total - 1;
             s.Lines.Add(SnapshotRows.Encode(row, _cols, wraps, GetHyperlink));
             if (wraps) wrapped.Add(i);
-            if (row.Marks != SemanticMarks.None || row.ExitCode != Row.NoExitCode || row.CommandLine is not null)
+            if (row.Marks != SemanticMarks.None || row.ExitCode != Row.NoExitCode || row.CommandLine is not null || row.HasSplit)
                 marks.Add(new SnapshotRowMarks
                 {
                     Row = i, Marks = (int)row.Marks, Column = row.CommandColumn,
                     ExitCode = row.ExitCode != Row.NoExitCode ? row.ExitCode : null, CommandLine = row.CommandLine,
+                    Fill = row.HasSplit ? row.Split.Fill : null, Right = row.HasSplit ? row.Split.Right : null,
                 });
         }
         s.Wrapped = wrapped.Count > 0 ? wrapped : null;
@@ -155,6 +157,7 @@ public sealed partial class Terminal
             row.CommandColumn = m.Column;
             row.ExitCode = m.ExitCode ?? Row.NoExitCode;
             row.CommandLine = m.CommandLine;
+            if (m is { Fill: { } fill, Right: { } right }) row.SetSplit(fill, right);
             if ((row.Marks & SemanticMarks.Prompt) != 0) _shell.PromptLine = firstLine + m.Row;
         }
     }
@@ -189,8 +192,8 @@ public sealed partial class Terminal
         _cursorBlink = s.CursorBlink;
         if (s.KeyboardMain is { } km) _input.Keyboard(alt: false).Load(km);
         if (s.KeyboardAlt is { } ka) _input.Keyboard(alt: true).Load(ka);
-        if (s.Title is { } title) Title = title;
-        WorkingDirectoryUri = s.WorkingDirectoryUri;
+        if (s.Title is { } title && title != Title) SetProgramTitle(title); // not the built-in title: a program set it
+        SetWorkingDirectory(s.WorkingDirectoryUri, s.WorkingDirectoryFromShell);
         if (s.UserVars is { } vars) _userVars.Load(vars);
         if (s.ProgramStatus is { Count: > 0 } status) _signals.Load(status.Where(r => r is not null));
     }

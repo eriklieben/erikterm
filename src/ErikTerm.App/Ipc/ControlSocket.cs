@@ -13,7 +13,7 @@ namespace ErikTerm.App.Ipc;
 /// <param name="settings">The current settings, for the prompt and status line answered off the main thread (null: none).</param>
 internal sealed class ControlSocket(Action wake, Func<ErikTerm.Config.Settings>? settings = null)
 {
-    private readonly Prompt.PromptService? _prompts = settings is null ? null : new Prompt.PromptService(settings);
+    private readonly Prompt.PromptService? _prompts = settings is null ? null : new Prompt.PromptService(settings, actionKey: Prompt.PromptActions.Key);
     private readonly TmuxShimDirectory _tmuxShim = new();
     private IpcServer? _server;
     private RequestQueue<IpcRequest, IpcResponse>? _queue;

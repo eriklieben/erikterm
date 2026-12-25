@@ -19,7 +19,9 @@ editor_open = "nvim"   # or "split", "system", "none"
 
 `file://` hyperlinks a program prints (OSC 8) open the same way, at the line their fragment gives (`#L12`). See
 [Hyperlinks](shell-integration.md#hyperlinks-osc-8). With `"system"`, files that would run as programs are never
-opened.
+opened. A file whose name holds a control character opens in a split of its own, never in the running Neovim, and on
+Windows a path on a network server (`\\server\share\…`) is not a link: see
+[Link security](shell-integration.md#link-security).
 
 For the running Neovim to be found, load `contrib/nvim/erikterm.lua` (see
 [Scripting](scripting.md#neovim-smart-splitsnvim-across-neovim-splits-and-erikterm-panes)).
@@ -36,6 +38,95 @@ The palette has *Git: Status*, *Git: Diff* and *Git: Log* (in a split, through `
 ```toml
 git_status = true
 ```
+
+### What erikterm's own git never runs
+
+erikterm runs git on its own, in whatever folder a pane is in: for this badge, the [prompt](prompt.md), the
+worktree lists and the conflict warning. A repository's configuration can name programs for git to run, and a
+folder you only unpacked or cloned is not yours to trust yet. So the git that erikterm starts itself never runs a
+hook (one in the hooks folder or one named in the configuration), a file system monitor, a signature checker or a
+remote's helper from the repository's configuration, doesn't fetch missing objects, doesn't pass files through
+content filters when it tries out a merge for the conflict warning, and doesn't take a folder inside a checkout that
+merely looks like a git directory for the repository. It doesn't run git inside submodules either, whatever a
+submodule's own `ignore` setting says: one with uncommitted changes inside doesn't count as changed, one on another
+commit does (also one that `.gitmodules` marks `ignore = all`). What you start yourself is not affected: a command
+you type, the palette's Git entries, a new worktree, a checkout or a fetch from Issues & PRs run with your hooks as
+always.
+
+### Repositories erikterm asks about
+
+Not everything can be switched off like that: a content filter, a merge driver, a signing program, an ssh command,
+and whatever the next git adds. So erikterm doesn't keep a list of dangerous settings. It reads the repository's own
+configuration (its `.git/config` and `config.worktree`, not your global one, and nothing those files include) and
+runs `git status`, `git diff` and the like there on its own only when every setting in it is one it knows to be
+harmless:
+
+| Plain | For example |
+|---|---|
+| What `git init` and `git clone` write | `core.bare`, `core.filemode`, `core.ignorecase`, `extensions.worktreeConfig`, a partial clone's `promisor` |
+| Remotes and branches | `remote.….url` and `fetch`, `branch.….remote`, `merge` and `rebase`, what VS Code and `gh` note per branch |
+| Who you are and how you commit | `user.name`, `user.email`, `user.signingkey`, `commit.gpgsign`, `pull.rebase`, `merge.ff`, `rerere.enabled` |
+| How git treats files | `core.autocrlf`, `core.sparseCheckout`, `core.untrackedCache`, `gc.auto`, `color.…`, `advice.…` |
+| Submodules | `submodule.….url` and `active`, and `core.worktree` in a submodule's own git directory |
+| What erikterm overrides anyway | `core.hooksPath`, `core.fsmonitor`, `log.showSignature`, `merge.renormalize` |
+| git-lfs and git-crypt in their standard form | `filter.lfs.clean = git-lfs clean -- %f`, `lfs.….access`, `filter.git-crypt.…`, a merge driver `true` |
+
+That covers an ordinary repository, which gets its full status with nothing asked. Anything else, known to git or
+not, makes the repository one erikterm asks about: an `include`, `core.sshCommand`, `core.pager`, a filter such as
+nbstripout, `lfs.storage`, a credential helper, a URL rewrite. There the badge and the prompt show the branch only,
+the pill says *no status: git configuration not trusted*, the conflict warning is off, agent turns aren't recorded,
+and the info bar asks once:
+
+```text
+⚠ Trust this repository?  filter.strip.clean → tools/strip-secrets.sh and 2 more in its git config.   [Trust] [Show all] [Keep branch only]
+```
+
+- **Trust**: the full status from then on, for this repository and its worktrees.
+- **Show all**: every setting that isn't plain, as a list inside erikterm. Nothing is opened in an editor and no
+  git runs for it; `Enter` copies a line.
+- **Keep branch only**: stays as it is and isn't asked again.
+- **✕**: no answer; it is asked again after the next start.
+
+The question comes once per repository, however many panes, tabs and windows are in it, never while another
+question is on the bar, and it takes neither the keyboard nor the focus. What it lists comes from the repository's
+file: it is shown as one plain line each, cut when long, with control characters removed and characters that reorder
+or hide text shown as `�`.
+
+To change your mind, right-click the pane's git pill, or use the palette: *Git: Trust This Repository*, *Git: Keep
+Branch Only for This Repository*, *Git: Stop Trusting This Repository* and *Git: Show the Settings That Aren't
+Plain…*. In erikterm's [prompt](prompt.md) a small lock stands where the counts would be; point at it for the reason
+and click it to get the question back. The click types nothing.
+
+Two kinds of repository are trusted without the question:
+
+```toml
+git_trusted_folders = ["~/src/work", "~/Repository/notebooks"]   # default: none
+git_trust_after_command = true                                    # default
+```
+
+- **`git_trusted_folders`**: the folders you list, with everything below them. There erikterm's git also looks
+  inside submodules again. This is also the way for the prompt in another terminal, which has no bar to ask on.
+- **`git_trust_after_command`**: a repository in which you ran a git command yourself. Once you typed `git status`
+  there, erikterm running git there adds nothing. It counts only what is certain: a command line the pane's own
+  shell reported with [its key](shell-integration.md#your-shells-key), that is one plain `git` command (`status`,
+  `diff`, `log`, `add`, `commit`, `switch`, `pull`, `push` and the like, no `;`, `|` or `&&`, no `-C`, `-c` or
+  `--git-dir`), run in a folder of the repository, and that didn't fail. Looking a repository over with `git config
+  --list` doesn't count. *Keep branch only* and *Stop Trusting* outrank it: a command typed later doesn't bring the
+  trust back. Set it to `false` and only the folders and your answers count.
+
+The answers are kept in `git-trust` in erikterm's state folder (`~/.local/state/erikterm`, on Windows
+`%LOCALAPPDATA%\erikterm`), a file only you can read, one line per repository. A repository is its `.git` folder by
+its real path, so an answer holds for all its worktrees. It is not tied to what the configuration held when you
+answered: git changes that file with every remote and branch you add. Another repository put at the same path later
+inherits the answer until you stop trusting it.
+
+One more case shows the branch only, without a question: erikterm asks git where the repository is before it reads
+the configuration, and if git names another one than erikterm found from the folder's `.git`, or can't read the
+file, the pill says *no status: git config unreadable*.
+
+Nobody can be asked during a [scheduled run](coding-agents.md#scheduled-agent-runs). Its `on_change` commits and pushes only
+in a repository whose configuration is plain or that you trusted beforehand, and only when the worktree is still
+the one git made for the run; otherwise nothing is committed, and the run's log and its notification say why.
 
 ## GitHub
 
@@ -435,6 +526,16 @@ Once a pane's shell runs in a container, whether you started it this way or type
   container's bind mounts, and the git badge follows the repository on your machine.
 - A restored session opens the shell in the container again. If the container is gone, you get a shell on your machine
   instead.
+
+To learn about the container, erikterm asks the `docker` or `podman` on its own `PATH`, whatever path the command in
+the pane was started by, and only for a program that runs under your own account. Of the options before `exec` it uses
+a named context or connection again (`docker --context NAME`, `podman --connection NAME`, `podman --remote`). An exec
+with an option that names a host, a file or a folder (`-H`, `--host`, `--url`, `--config`, `--identity`, `--root`,
+the TLS options) still runs as you typed it, but the pane isn't treated as a container pane. To work on another
+machine's containers, name it in a context (`docker context create`, `podman system connection add`), or set
+`DOCKER_HOST` / `DOCKER_CONTEXT` (podman: `CONTAINER_HOST` / `CONTAINER_CONNECTION`) in the environment erikterm starts
+with. An engine that isn't on `PATH` can be given to `erikterm devcontainer --engine /path/to/docker`; add its folder to
+`PATH` as well if its panes should be recognised.
 
 The palette offers *Dev Container: Open … in Its Container* when the focused pane is in a folder with a dev container
 configuration, and *Rebuild …'s Container*.

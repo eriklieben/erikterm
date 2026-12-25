@@ -3,8 +3,11 @@ namespace ErikTerm.App.Containers;
 /// <summary>
 /// A shell in a container, as a pane's foreground program shows it: <c>docker exec -it ID zsh</c>, <c>podman exec …</c>,
 /// the devcontainer CLI's <c>devcontainer exec --workspace-folder DIR …</c>, or <c>erikterm devcontainer</c> just
-/// before it replaces itself with one of those. <see cref="Engine"/> is the program to ask about the container (with
-/// <see cref="EngineOptions"/>, the global options that pick another daemon or connection, before every subcommand).
+/// before it replaces itself with one of those. <see cref="Engine"/> is which engine to ask about the container:
+/// "docker" or "podman", a name and never a path. A program chooses its own command line, so the path it was started
+/// by only says which of the two it is; the one erikterm runs is the one on its own PATH
+/// (<see cref="ContainerEngine.Find"/>). <see cref="EngineOptions"/> are the global options used again before every
+/// subcommand: only those that name a context or connection in the user's own engine configuration.
 /// Exactly one of <see cref="Container"/> (an id or name) and <see cref="WorkspaceFolder"/> (a host folder whose dev
 /// container has the <c>devcontainer.local_folder</c> label) is known, or neither for a devcontainer CLI exec that
 /// didn't name a folder: that one means the process's own directory. A compose exec names a
@@ -44,7 +47,7 @@ internal static class ContainerExec
         };
     }
 
-    // Global options that take a value (docker 27, podman 5). Those that pick the daemon are kept for later calls.
+    // Global options that take a value (docker 27, podman 5).
     private static readonly HashSet<string> GlobalWithValue = new(StringComparer.Ordinal)
     {
         "--context", "-c", "-H", "--host", "--config", "--log-level", "-l", "--tlscacert", "--tlscert", "--tlskey",
@@ -52,10 +55,17 @@ internal static class ContainerExec
         "--events-backend", "--runtime", "--tmpdir", "--module", "--network-cmd-path", "--conmon", "--imagestore",
     };
 
-    private static readonly HashSet<string> GlobalKept = new(StringComparer.Ordinal)
+    // The ones erikterm uses again for its own calls: a docker context or a podman connection, by name. The name
+    // stands for an entry in the user's own engine configuration, which only the user adds to.
+    private static readonly HashSet<string> GlobalNamed = new(StringComparer.Ordinal) { "--context", "-c", "--connection" };
+
+    // The ones that point the engine somewhere by a host, a file or a folder. erikterm never repeats these from a
+    // command line it only read, and asking the default engine instead would describe some other container, so an
+    // exec that has one isn't taken as a container shell at all.
+    private static readonly HashSet<string> GlobalElsewhere = new(StringComparer.Ordinal)
     {
-        "--context", "-c", "-H", "--host", "--config", "--tlscacert", "--tlscert", "--tlskey", "--tls", "--tlsverify",
-        "--connection", "--url", "--identity", "--remote", "-r", "--root", "--runroot",
+        "-H", "--host", "--config", "--tlscacert", "--tlscert", "--tlskey", "--tls", "--tlsverify",
+        "--url", "--identity", "--root", "--runroot",
     };
 
     // exec's options that take a value. Single letters may also come clustered (-it, -itu root, -uroot).
@@ -101,14 +111,34 @@ internal static class ContainerExec
     private static ContainerExecTarget? ParseEngineExec(IReadOnlyList<string> argv)
     {
         int i = 1;
-        var kept = GlobalOptions(argv, ref i);
-        if (i < argv.Count && argv[i] == "compose") return ParseComposeExec(argv, i + 1, argv[0], kept); // docker compose / podman compose
+        if (EngineName(argv[0]) is not { } engine || GlobalOptions(argv, ref i) is not { } kept) return null;
+        if (i < argv.Count && argv[i] == "compose") return ParseComposeExec(argv, i + 1, engine, kept); // docker compose / podman compose
         if (i < argv.Count && argv[i] == "container") i++; // docker container exec / podman container exec
         if (i >= argv.Count || argv[i] != "exec") return null;
         i++;
         if (!ExecOptions(argv, ref i, out string? user, out string? workdir)) return null;
-        if (i >= argv.Count || argv[i].Length == 0) return null;
-        return new ContainerExecTarget(argv[0], kept, argv[i], null, user, workdir, false);
+        if (i >= argv.Count || !IsPlainName(argv[i])) return null;
+        return new ContainerExecTarget(engine, kept, argv[i], null, user, workdir, false);
+    }
+
+    /// <summary>
+    /// A container's name or id, or a context's or connection's name, as the engines accept them: a letter or digit,
+    /// then letters, digits, '_', '.', '-' and '+'. Anything else isn't passed to an engine: a word that starts with a
+    /// dash would be read as an option there.
+    /// </summary>
+    public static bool IsPlainName(string? name) =>
+        name is { Length: > 0 and <= 255 } && char.IsAsciiLetterOrDigit(name[0])
+        && name.All(static c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-' or '+');
+
+    /// <summary>
+    /// Global engine options from somewhere other than a command line just parsed (a session file, a stored pane), as
+    /// far as they may be used again: the same rule as for a pane's program. Null when one of them points the engine
+    /// at a host, a file or a folder, or isn't an option at all; the entry can't be used then.
+    /// </summary>
+    public static List<string>? Replayable(IReadOnlyList<string> options)
+    {
+        int i = 0;
+        return GlobalOptions(options, ref i) is { } kept && i >= options.Count ? kept : null;
     }
 
     /// <summary>
@@ -210,23 +240,41 @@ internal static class ContainerExec
         return argv[++i];
     }
 
-    /// <summary>The engine's options before its subcommand; those that pick the daemon or connection are returned, to be used again.</summary>
-    private static List<string> GlobalOptions(IReadOnlyList<string> argv, ref int i)
+    /// <summary>
+    /// The engine's options before its subcommand (moving past them). Returned, to be used again: a context or
+    /// connection by name (<c>--context NAME</c>, <c>-c NAME</c>, <c>--connection NAME</c>) and podman's
+    /// <c>--remote</c>. Null when an option points the engine at a host, a file or a folder, or the name isn't a
+    /// plain one: that exec isn't recognised. The rest (log level, debug) is passed over.
+    /// </summary>
+    private static List<string>? GlobalOptions(IReadOnlyList<string> argv, ref int i)
     {
         var kept = new List<string>();
         while (i < argv.Count && argv[i].StartsWith('-'))
         {
-            string a = argv[i];
-            string key = OptionName(a);
-            bool takesValue = GlobalWithValue.Contains(key) && !a.Contains('=');
-            if (GlobalKept.Contains(key))
+            var (key, inWord) = SplitGlobal(argv[i]);
+            if (GlobalElsewhere.Contains(key)) return null;
+            bool nextIsValue = inWord is null && GlobalWithValue.Contains(key);
+            if (GlobalNamed.Contains(key))
             {
-                kept.Add(a);
-                if (takesValue && i + 1 < argv.Count) kept.Add(argv[i + 1]);
+                string? name = inWord ?? argv.ElementAtOrDefault(i + 1);
+                if (!IsPlainName(name)) return null;
+                kept.AddRange([key, name!]);
             }
-            i += takesValue ? 2 : 1;
+            else if (key is "--remote" or "-r" && inWord is not "false")
+            {
+                kept.Add(key);
+            }
+            i += nextIsValue ? 2 : 1;
         }
         return kept;
+    }
+
+    /// <summary>A global option's name, and its value when that is in the same word: <c>--context=x</c>, <c>-c=x</c>, <c>-cx</c>, <c>-Hx</c>.</summary>
+    private static (string Key, string? Value) SplitGlobal(string a)
+    {
+        if (a.IndexOf('=') is > 0 and var eq) return (a[..eq], a[(eq + 1)..]);
+        if (a.Length > 2 && a[1] is 'c' or 'H' or 'l') return (a[..2], a[2..]);
+        return (a, null);
     }
 
     /// <summary>
@@ -276,7 +324,10 @@ internal static class ContainerExec
                 case "--docker-path": dockerPath = value; break;
             }
         }
-        return new ContainerExecTarget(dockerPath ?? Docker, [], container, container is null ? folder : null, null, null, true);
+        if (container is not null && !IsPlainName(container)) return null;
+        // --docker-path only says which engine it is (docker when it names neither): the path itself isn't run.
+        string engine = (dockerPath is null ? null : EngineName(dockerPath)) ?? Docker;
+        return new ContainerExecTarget(engine, [], container, container is null ? folder : null, null, null, true);
     }
 
     /// <summary>Where the devcontainer CLI's script is in the first three words, or -1.</summary>

@@ -8,7 +8,8 @@ run-name: Release${{ inputs.first_release && ' (first release)' || '' }}${{ inpu
 #   2. build     build-binaries.yml with that version: the five downloads and their SBOMs (the same build as CI's).
 #   3. attest    signs what was built (public repository only): the build provenance of the downloads, their SBOMs and
 #                SHA256SUMS, and an SBOM attestation per download. The only job that may sign, and it runs none of
-#                the npm tooling. It hands the provenance bundle to the next job.
+#                the npm tooling. It signs the files on the list in eng/release-assets.mjs and stops on any other.
+#                It hands the provenance bundle to the next job.
 #   4. release   semantic-release for real: checks the version is still the one just built and that dist/ is complete
 #                (eng/release-assets.mjs), with the GitHub App also commits CHANGELOG.md (signed, "Verified"), tags
 #                v<version>, creates the GitHub release with the downloads, their SBOMs, SHA256SUMS and the provenance
@@ -213,15 +214,20 @@ jobs:
         with:
           node-version: lts/*
 
+      # Each artifact into a folder of its own (no merge-multiple), so the next step knows which build a file is from.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: erikterm-*
-          path: dist
-          merge-multiple: true
+          path: artifacts
 
-      # The same file the release job writes from the same artifacts; that job checks they are equal.
-      - name: SHA256SUMS
-        run: node eng/release-assets.mjs checksums dist
+      # Only what is on the list in eng/release-assets.mjs reaches dist/: the four artifacts of the build job, each
+      # with exactly its downloads and their SBOMs, for this version. An artifact or a file that isn't on the list, or
+      # one that is missing, fails the job here, before anything is signed. It also writes SHA256SUMS; the release job
+      # does the same from the same artifacts and checks that the two are equal.
+      - name: Collect the files to sign
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: node eng/release-assets.mjs collect "$VERSION" artifacts dist
 
       - name: Attest build provenance
         id: provenance
@@ -278,7 +284,7 @@ jobs:
             echo "::notice::No provenance bundle: artifact attestations need a public repository."
           fi
           ls -l provenance
-      # Not erikterm-*: the release job takes every artifact of that pattern as a download.
+      # Not named erikterm-*: this job and the release job refuse an artifact of that pattern that isn't a build's.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: provenance
@@ -318,15 +324,18 @@ jobs:
       - name: Install semantic-release
         run: pnpm install --frozen-lockfile --ignore-scripts
 
+      # As in the attest job: each artifact into its own folder, then only the files on the list in
+      # eng/release-assets.mjs into dist/, with SHA256SUMS. Anything else stops the job.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: erikterm-*
-          path: dist
-          merge-multiple: true
+          path: artifacts
 
       - name: SHA256SUMS
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          node eng/release-assets.mjs checksums dist
+          node eng/release-assets.mjs collect "$VERSION" artifacts dist
           cat dist/SHA256SUMS
           { echo '```text'; cat dist/SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 

@@ -12,6 +12,24 @@ internal static class RowContent
         return i + 1;
     }
 
+    /// <summary>
+    /// Cells of a line's last row that a reflow carries along: up to and including the last one that isn't a plain blank.
+    /// Spaces printed at the end of a row count as little as erased cells here (unlike <see cref="ContentLength"/>),
+    /// unless something shows on them (a background, inverse video, an underline, a strike or an overline). zsh prints a
+    /// full row of spaces before each prompt to find out whether the last output ended its line (PROMPT_SP); a row
+    /// that keeps them, such as an empty line a prompt puts before itself, would otherwise turn into two or three
+    /// rows when the terminal gets narrower.
+    /// </summary>
+    public static int ReflowLength(Row row)
+    {
+        const CellAttributes shows = CellAttributes.WideTrail | CellAttributes.Image | CellAttributes.Inverse | CellAttributes.Underline
+            | CellAttributes.Strike | CellAttributes.Overline;
+        var cells = row.Cells;
+        int i = cells.Length - 1;
+        while (i >= 0 && cells[i].Rune is 0 or ' ' && cells[i].Bg == TermColor.Default && (cells[i].Flags & shows) == 0) i--;
+        return i + 1;
+    }
+
     /// <summary>A wrapped row ending in an empty cell before a wide character: the blank left when it didn't fit.</summary>
     public static bool IsWidePadding(Row row, Row next)
     {

@@ -4,9 +4,13 @@ using ErikTerm.Ui;
 
 namespace ErikTerm.App.Ui;
 
-/// <summary>Modifiers held when a palette entry was chosen (Shift+Enter, Ctrl+Enter, Alt+Enter, or with a click).</summary>
+/// <summary>
+/// Modifiers held when a palette entry was chosen (Shift+Enter, Ctrl+Enter, Alt+Enter, or with a click), and
+/// <see cref="Cut"/>: the entry's title is what a key press types or runs (<see cref="Command.TitleIsPayload"/>) and
+/// the palette had not shown all of it.
+/// </summary>
 [Flags]
-internal enum RunModifiers { None = 0, Shift = 1, Ctrl = 2, Alt = 4 }
+internal enum RunModifiers { None = 0, Shift = 1, Ctrl = 2, Alt = 4, Cut = 8 }
 
 /// <summary>Something the user can run from the command palette or a menu.</summary>
 internal sealed class Command
@@ -26,6 +30,13 @@ internal sealed class Command
     public Action? Preview { get; init; }
     public Func<bool>? IsEnabled { get; init; }
     public string[] Shortcut { get; set; } = [];
+
+    /// <summary>
+    /// The title is text that choosing the entry types or runs (a recent command). Too long for its row, it is cut in
+    /// the middle, never at the end, and <see cref="RunWith"/> is told with <see cref="RunModifiers.Cut"/> that not all
+    /// of it was on screen: nothing is run that wasn't shown in full.
+    /// </summary>
+    public bool TitleIsPayload { get; init; }
 
     /// <summary>Muted text after the title (a snippet's description, a command's directory); searched too.</summary>
     public string? Detail { get; init; }

@@ -37,11 +37,14 @@ public static class Png
         return true;
     }
 
-    public static DecodedImage Decode(ReadOnlySpan<byte> data)
+    public static DecodedImage Decode(ReadOnlySpan<byte> data) => Decode(data, data.Length);
+
+    /// <summary>Decodes a PNG of which <paramref name="encodedBytes"/> bytes arrived (fewer than <paramref name="data"/> holds when the file itself was sent compressed).</summary>
+    public static DecodedImage Decode(ReadOnlySpan<byte> data, long encodedBytes)
     {
         if (!IsPng(data)) throw new ImageDecodeException("not a PNG");
         var idat = new MemoryStream();
-        var info = ReadChunks(data, idat);
+        var info = ReadChunks(data, idat, Math.Min(encodedBytes, data.Length));
         if (!info.HasHeader) throw new ImageDecodeException("PNG without IHDR");
         if (info.ColorType == 3 && info.Palette is null) throw new ImageDecodeException("palette PNG without PLTE");
 
@@ -51,6 +54,8 @@ public static class Png
 
         long expected = ExpectedRawSize(info, bitsPerPixel);
         if (expected > int.MaxValue) throw new ImageDecodeException("PNG too large");
+        // Nothing is allocated for scanlines the data cannot hold: deflate never expands more than this.
+        if (expected > idat.Length * MaxDeflateRatio) throw new ImageDecodeException("truncated PNG data");
         byte[] raw = Inflate(idat, expected);
 
         int width = info.Width, height = info.Height;
@@ -60,6 +65,9 @@ public static class Png
         else UnfilterInterlaced(raw, width, height, bitsPerPixel, bpp, ctx);
         return new DecodedImage(width, height, rgba);
     }
+
+    /// <summary>The most deflate can expand its input: 258 bytes for a code of two bits (zlib's documented limit, 1032 to 1), rounded up.</summary>
+    private const long MaxDeflateRatio = 1040;
 
     /// <summary>What the chunks before the image data say.</summary>
     private struct ImageInfo
@@ -72,7 +80,7 @@ public static class Png
     }
 
     /// <summary>Walks the chunks up to IEND, collecting the header and palette fields and appending IDAT bodies to <paramref name="idat"/>.</summary>
-    private static ImageInfo ReadChunks(ReadOnlySpan<byte> data, MemoryStream idat)
+    private static ImageInfo ReadChunks(ReadOnlySpan<byte> data, MemoryStream idat, long encodedBytes)
     {
         var info = new ImageInfo { ColorType = -1, TransGray = -1, TransR = -1, TransG = -1, TransB = -1 };
         int pos = 8;
@@ -85,7 +93,7 @@ public static class Png
             var body = data.Slice(pos, (int)len);
             pos += (int)len + 4; // + CRC
 
-            if (type.SequenceEqual("IHDR"u8)) ReadHeader(body, ref info);
+            if (type.SequenceEqual("IHDR"u8)) ReadHeader(body, ref info, encodedBytes);
             else if (type.SequenceEqual("PLTE"u8)) info.Palette = body[..(body.Length / 3 * 3)].ToArray();
             else if (type.SequenceEqual("tRNS"u8)) ReadTransparency(body, ref info);
             else if (type.SequenceEqual("IDAT"u8))
@@ -98,7 +106,7 @@ public static class Png
         return info;
     }
 
-    private static void ReadHeader(ReadOnlySpan<byte> body, ref ImageInfo info)
+    private static void ReadHeader(ReadOnlySpan<byte> body, ref ImageInfo info, long encodedBytes)
     {
         if (body.Length < 13) throw new ImageDecodeException("bad IHDR");
         uint w = BinaryPrimitives.ReadUInt32BigEndian(body);
@@ -106,9 +114,7 @@ public static class Png
         info.Depth = body[8];
         info.ColorType = body[9];
         info.Interlace = body[12];
-        if (w == 0 || h == 0) throw new ImageDecodeException("PNG has no pixels");
-        if ((ulong)w * h > ImageLimits.MaxPixels || w > ImageLimits.MaxDimension || h > ImageLimits.MaxDimension)
-            throw new ImageDecodeException($"PNG too large ({w}x{h})");
+        ImageLimits.CheckSize(w, h, encodedBytes);
         if (body[10] != 0 || body[11] != 0 || info.Interlace > 1) throw new ImageDecodeException("unsupported PNG compression/filter/interlace method");
         if (!IsValidFormat(info.ColorType, info.Depth)) throw new ImageDecodeException($"invalid PNG color type {info.ColorType} / bit depth {info.Depth}");
         info.Width = (int)w;
@@ -365,4 +371,34 @@ public static class ImageLimits
     public const int MaxDimension = 32_768;
     /// <summary>Largest encoded payload (after base64) we accept for one image.</summary>
     public const int MaxEncodedBytes = 64 * 1024 * 1024;
+
+    /// <summary>
+    /// Most pixels a picture may have for every byte of it that arrived. A size in a header costs a file nothing, and
+    /// the pixels are allocated and filled by that size, so without this a few dozen bytes cost hundreds of megabytes.
+    /// The most compressible real pictures stay under it with room to spare: a blank 1-bit PNG reaches about 8000
+    /// pixels a byte (deflate's best, 1032 to 1, at eight pixels a byte), a solid-colour GIF 2700 (a 12-bit code for
+    /// up to 4096 pixels), sixel with repeat counts 3200 for a 4K picture, a single-colour JPEG a few hundred.
+    /// </summary>
+    public const int MaxPixelsPerEncodedByte = 16_384;
+
+    /// <summary>
+    /// Most pixels a picture of <paramref name="encodedBytes"/> bytes may have, never more than <see cref="MaxPixels"/>:
+    /// <paramref name="pixelsPerByte"/> for each, which a format that cannot be as dense as
+    /// <see cref="MaxPixelsPerEncodedByte"/> sets lower.
+    /// </summary>
+    public static long MaxPixelsFor(long encodedBytes, int pixelsPerByte = MaxPixelsPerEncodedByte) =>
+        Math.Min(MaxPixels, Math.Max(0, encodedBytes) * pixelsPerByte);
+
+    /// <summary>
+    /// The check every decoder passes before it allocates anything by the size a picture declares: both sides and the
+    /// pixel count within the limits, and the pixel count in proportion to the <paramref name="encodedBytes"/> that
+    /// arrived for it (the file as sent: for a file that was itself sent compressed, its compressed size).
+    /// </summary>
+    public static void CheckSize(long width, long height, long encodedBytes, int pixelsPerByte = MaxPixelsPerEncodedByte)
+    {
+        if (width <= 0 || height <= 0) throw new ImageDecodeException("image has no pixels");
+        if (width > MaxDimension || height > MaxDimension || width * height > MaxPixels)
+            throw new ImageDecodeException($"image too large ({width}x{height})");
+        if (width * height > MaxPixelsFor(encodedBytes, pixelsPerByte)) throw new ImageDecodeException("image size out of proportion to its data");
+    }
 }

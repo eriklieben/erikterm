@@ -158,7 +158,7 @@ public sealed class Row
     public bool IsPacked => _packed is not null;
 
     /// <summary>A packed row that is its own line and, once unpacked, would be no wider than <paramref name="columns"/>.</summary>
-    internal bool PackedFits(int columns) => !Wrapped && _packedLength <= columns;
+    internal bool PackedFits(int columns) => !Wrapped && !HasSplit && _packedLength <= columns;
 
     /// <summary>Packs the row when that makes it smaller. Returns the previous array, free for the caller to reuse, or null when nothing changed.</summary>
     internal Cell[]? Pack()
@@ -316,6 +316,39 @@ public sealed class Row
 
     public bool HasLinks => Links is { Count: > 0 };
 
+    // The split of erikterm's prompt bar (OSC 7502 ; right): cells [_fillAt, _rightAt) are a run of one repeated cell,
+    // and what follows them belongs at the right edge. Offsets count from this row's start and can lie past its end when
+    // the right-hand part has wrapped onto the next row. Only good while the row hasn't changed since (_splitVersion).
+    private int _fillAt = -1, _rightAt = -1, _splitVersion;
+
+    /// <summary>
+    /// This row is a prompt bar with a right-hand part, as printed: a resize moves that part to the new right edge instead
+    /// of wrapping the row (<see cref="ScreenResizer"/>). Any write to the row since ends it.
+    /// </summary>
+    internal bool HasSplit => _rightAt >= 0 && _splitVersion == Version;
+
+    /// <summary>Where the bar's filler starts and where its right-hand part starts, or -1 for both.</summary>
+    internal (int Fill, int Right) Split => HasSplit ? (_fillAt, _rightAt) : (-1, -1);
+
+    /// <summary>Records the bar's split for the row as it is now.</summary>
+    internal void SetSplit(int fill, int right)
+    {
+        _fillAt = fill;
+        _rightAt = right;
+        _splitVersion = Version;
+    }
+
+    /// <summary>
+    /// <see cref="Touch"/> for a change that leaves the cells where they are (a mark in the gutter, an exit code, storage
+    /// of another length): the bar's split stays good.
+    /// </summary>
+    internal void TouchKeepingSplit()
+    {
+        bool keep = HasSplit;
+        Version++;
+        if (keep) _splitVersion = Version;
+    }
+
     /// <summary>The prompt on this row ran a command that failed.</summary>
     public bool CommandFailed => ExitCode != NoExitCode && ExitCode != 0;
 
@@ -341,6 +374,7 @@ public sealed class Row
         CommandColumn = -1;
         ExitCode = NoExitCode;
         CommandLine = null;
+        _rightAt = -1;
     }
 
     /// <summary>Hyperlink id at a column, 0 if none.</summary>

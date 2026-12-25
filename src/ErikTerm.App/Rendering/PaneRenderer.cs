@@ -31,6 +31,8 @@ internal sealed class PaneRenderer
     public bool SmoothScrolling = true;
     /// <summary>sticky_command_header: pin the command whose output is at the top while scrolled back (StickyHeaderRenderer.cs).</summary>
     public bool StickyCommandHeader = true;
+    /// <summary>command_timer: how long the running command has run, at the end of its row (CommandTimerRenderer).</summary>
+    public bool CommandTimer = true;
 
     /// <summary>When a kitty animation drawn in the last frame changes frame next (long.MaxValue: none).</summary>
     public long NextAnimationAt => _images.NextAnimationAt;
@@ -105,6 +107,7 @@ internal sealed class PaneRenderer
         if (pane.Vim is not null) VimCursorRenderer.Draw(in frame, theme, focused && windowFocused);
 
         StickyHeaderRenderer.Draw(dl, pane, rect, theme, appear, StickyCommandHeader); // the scrolled-off command (StickyHeaderRenderer.cs)
+        CommandTimerRenderer.Draw(dl, pane, rect, theme, appear, now, CommandTimer); // the running command's time (CommandTimerRenderer.cs)
         ScrollbarRenderer.Draw(dl, pane, rect, theme, now, Search);
 
         float bell = pane.Bell.Value(now);
@@ -112,6 +115,32 @@ internal sealed class PaneRenderer
 
         dl.PopClip();
         ShellDecorations.Draw(dl, pane, rect, theme, now, oy - MathF.Round(rect.Y)); // link underline, prompt marks (ShellDecorations.cs)
+    }
+
+    /// <summary>window_padding_color = "extend": the room around a pane's cells takes the program's background (PaddingFill.cs).</summary>
+    public bool ExtendPadding;
+
+    // Per-draw scratch for DrawPadding: the rectangles of one pane.
+    private readonly List<(RectF Rect, uint Color)> _paddingFills = [];
+
+    /// <summary>
+    /// Before <see cref="Draw"/>, with window_padding_color = "extend": fills the room between the pane's cells and
+    /// <paramref name="reach"/> (the pane's rectangle, and the window padding where the pane lies against it) with the
+    /// background of the cells next to it (PaddingFill.cs).
+    /// </summary>
+    public void DrawPadding(DrawList dl, Pane pane, RectF rect, RectF reach, Theme theme, long now)
+    {
+        if (!ExtendPadding) return;
+        var t = pane.Term;
+        _paddingFills.Clear();
+        var grid = new PaddingFill.Grid(MathF.Round(rect.X), MathF.Round(rect.Y), dl.Fonts.CellWidth, dl.Fonts.CellHeight);
+        PaddingFill.Fills(t, t.Palette, grid, reach, _paddingFills);
+        if (_paddingFills.Count == 0) return;
+        float inactive = 1 - pane.Focus.Value(now);
+        var hsb = theme.InactiveHsb;
+        _dim.Configure(1 + (hsb.H - 1) * inactive, 1 + (hsb.S - 1) * inactive, 1 + (hsb.B - 1) * inactive); // as the cells are dimmed
+        float alpha = theme.TextBackgroundOpacity * pane.Appear.Value(now);
+        foreach (var (fill, color) in _paddingFills) dl.Rect(fill, _dim.Apply(color), alpha);
     }
 
     /// <summary>The user variable a program sets (to 1) to have its OSC 11 background drawn as a rounded card.</summary>
@@ -175,7 +204,7 @@ internal sealed class PaneRenderer
         }
     }
 
-    private static uint BackgroundOf(in Cell c, Palette pal) =>
+    internal static uint BackgroundOf(in Cell c, Palette pal) =>
         (c.Flags & CellAttributes.Inverse) != 0 ? pal.ResolveForeground(c.Fg, (c.Flags & CellAttributes.Bold) != 0) : pal.ResolveBackground(c.Bg);
 
     private void BuildBackground(DrawList dl, in GridPass grid, Row row, float py, Theme theme)

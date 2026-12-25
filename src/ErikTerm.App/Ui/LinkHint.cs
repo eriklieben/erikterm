@@ -20,12 +20,18 @@ internal static class ShellIcons
 /// A browser-style status pill at the bottom of a pane: the URL under the pointer (and how to open
 /// it), or what a gutter click would do. Fades and slides in; moves to the top when the pointer is
 /// near the bottom so it never covers what it describes.
+/// <para>
+/// A link's target is shown through <see cref="LinkDisplay"/>: when it is too long for the pane its middle goes, not
+/// its end, so the host the link leads to is always in view.
+/// </para>
 /// </summary>
 internal sealed class LinkHint
 {
     private Pane? _pane;
     public Pane? Pane => _pane;
     private string _text = "", _action = "";
+    private LinkDisplay? _link;              // the text is a link's target: fitted by LinkDisplay, not cut at the end
+    private (float Width, float Px, string? Text) _fitted; // the target as it fits the pill, kept while neither changes
     private int _icon;
     private uint? _iconColor;
     private bool _atTop;
@@ -35,8 +41,11 @@ internal sealed class LinkHint
 
     public bool IsAnimating(long now) => _visible.IsAnimating(now) || _armedFade.IsAnimating(now);
 
-    /// <summary>What the pill says: an icon (in <see cref="IconColor"/>; null: muted, the accent once armed), the text, and how to act on it.</summary>
-    public readonly record struct Message(int Icon, string Text, string Action, uint? IconColor = null);
+    /// <summary>
+    /// What the pill says: an icon (in <see cref="IconColor"/>; null: muted, the accent once armed), the text, and how
+    /// to act on it. <see cref="IsLink"/>: the text is a link's target (a URI), shown as <see cref="LinkDisplay"/> has it.
+    /// </summary>
+    public readonly record struct Message(int Icon, string Text, string Action, uint? IconColor = null, bool IsLink = false);
 
     public void Show(Pane pane, in Message message, bool armed, bool atTop, Theme th, long now)
     {
@@ -44,6 +53,9 @@ internal sealed class LinkHint
         _animMs = th.AnimationMs;
         _pane = pane;
         _icon = message.Icon;
+        // Shown again on every pointer move over the same link: read the target only when it is another one.
+        if (!message.IsLink) _link = null;
+        else if (_link is null || _text != message.Text) (_link, _fitted) = (LinkDisplay.Of(message.Text), default);
         _text = message.Text;
         _action = message.Action;
 
@@ -77,7 +89,7 @@ internal sealed class LinkHint
 
         float actionW = _action.Length > 0 ? dl.Measure(_action, smallPx) : 0;
         float textMax = MathF.Max(th.S(60), maxW - padX * 2 - iconW - (actionW > 0 ? actionW + gap : 0));
-        string text = dl.Ellipsize(_text, px, textMax);
+        string text = _link is { } link ? Fitted(dl, link, px, textMax) : dl.Ellipsize(_text, px, textMax);
         float textW = dl.Measure(text, px);
         float w = MathF.Round(padX * 2 + iconW + textW + (actionW > 0 ? gap + actionW : 0));
 
@@ -98,5 +110,13 @@ internal sealed class LinkHint
         x += textW + gap;
         if (actionW > 0)
             dl.Text(_action, x, Widgets.Baseline(dl, smallPx, r.Y, h), smallPx, Colors.Mix(th.Muted, th.Accent, armed), v);
+    }
+
+    /// <summary>The link's target in <paramref name="maxWidth"/> pixels; measured again only when the width or the size changed.</summary>
+    private string Fitted(DrawList dl, LinkDisplay link, float px, float maxWidth)
+    {
+        bool same = _fitted.Text is not null && MathF.Abs(_fitted.Width - maxWidth) < 0.5f && MathF.Abs(_fitted.Px - px) < 0.01f;
+        if (!same) _fitted = (maxWidth, px, dl.Ellipsize(link.Fit(maxWidth, s => dl.Measure(s, px)), px, maxWidth)); // a pane too narrow even for the host: cut
+        return _fitted.Text!;
     }
 }

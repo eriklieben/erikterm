@@ -142,6 +142,55 @@ public sealed class LayoutTree<T> where T : class
     }
 
     /// <summary>
+    /// Where a pane sits in its split, kept from before it is removed so <see cref="PutBack"/> can undo the removal:
+    /// the split's node (which holds the pane's sibling once the pane is gone), the split's axis and first child's
+    /// share, and whether the pane was the first child.
+    /// </summary>
+    public readonly record struct Slot(Node Node, SplitAxis Axis, double Ratio, bool First);
+
+    /// <summary>The place of <paramref name="pane"/> in its split; null for the tree's only pane or a pane that isn't in it.</summary>
+    public Slot? SlotOf(T pane)
+    {
+        if (Find(pane) is not { Parent: { } parent } leaf) return null;
+        return new Slot(parent, parent.Axis, parent.Ratio, ReferenceEquals(parent.First, leaf));
+    }
+
+    /// <summary>
+    /// Puts <paramref name="pane"/> back where a removed pane was: next to everything that took its place, on the side
+    /// and with the share it had. False (and no change) when that place is gone: the panes there closed too.
+    /// </summary>
+    public bool PutBack(Slot slot, T pane)
+    {
+        var node = slot.Node;
+        if (!Holds(node)) return false;
+        _leafList = null;
+        var moved = new Node { Pane = node.Pane, Axis = node.Axis, Ratio = node.Ratio, First = node.First, Second = node.Second };
+        var added = new Node { Pane = pane };
+        node.Pane = null;
+        node.Axis = slot.Axis;
+        node.Ratio = slot.Ratio;
+        node.First = slot.First ? added : moved;
+        node.Second = slot.First ? moved : added;
+        added.Parent = node;
+        moved.Parent = node;
+        if (moved.First is not null) moved.First.Parent = moved;
+        if (moved.Second is not null) moved.Second.Parent = moved;
+        return true;
+    }
+
+    /// <summary>Whether <paramref name="node"/> is still part of this tree (a node of a removed pane keeps its stale parent link).</summary>
+    private bool Holds(Node node)
+    {
+        var n = node;
+        while (n.Parent is { } parent)
+        {
+            if (!ReferenceEquals(parent.First, n) && !ReferenceEquals(parent.Second, n)) return false;
+            n = parent;
+        }
+        return ReferenceEquals(n, Root) && (node.IsLeaf || (node.First is not null && node.Second is not null));
+    }
+
+    /// <summary>
     /// The rectangles of the shown panes (hidden leaves take no room: see <see cref="ILayoutLeaf"/>), or with
     /// <paramref name="includeHidden"/> of every pane as if none were hidden — where a hidden pane would be.
     /// </summary>

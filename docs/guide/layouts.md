@@ -15,7 +15,8 @@ Arrange the tab, start what each pane should run, then pick *Save Tab as Layoutâ
      in whichever clone or worktree you open it from.
    - *These folders*: the folders as they are (`~` for your home folder).
 
-The toast that confirms the save has an *Edit* button that opens the file in your editor.
+The line under the name field lists the commands the layout will start, and so does the toast that confirms the
+save, which has an *Edit* button that opens the file in your editor.
 
 What each pane runs is taken from what it runs at that moment:
 
@@ -25,7 +26,8 @@ What each pane runs is taken from what it runs at that moment:
   the file (`command = "claude --resume <id>"`). Resuming after a restart is the session's job: see
   [Resuming coding agents](sessions.md#resuming-coding-agents).
 - Any other program is saved as the command line your shell reported for it (with [shell integration](shell-integration.md)),
-  else as the program's arguments.
+  else as the program's arguments. Only the pane's own shell counts for that ([its key](shell-integration.md#your-shells-key)):
+  a command line printed by the program itself, such as by a remote host while `ssh` is in front, is never saved.
 
 Agent-team teammates are left out, as in the [session](sessions.md). A shell inside a dev container isn't reopened in
 the container: its pane gets a plain shell.

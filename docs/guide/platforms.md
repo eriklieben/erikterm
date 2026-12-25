@@ -27,6 +27,7 @@ Cmd is the app's modifier; the `Ctrl+Shift` chords work as well. Ctrl and Option
 | `Cmd+Shift+P` | Command palette |
 | `Cmd+T` / `Cmd+N` | New tab / new window |
 | `Cmd+W` | Close the pane |
+| `Cmd+Shift+T` | Reopen the pane or tab closed last |
 | `Cmd+F` / `Cmd+Shift+F` | Search the scrollback / all panes |
 | `Cmd+K` | Clear the scrollback |
 | `Cmd+D` / `Cmd+Shift+D` | Split right / down |

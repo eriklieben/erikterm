@@ -105,6 +105,11 @@ internal sealed record GitStatusInfo
 /// <summary>What the git segment and the diff segment show. <see cref="Status"/> null: only the branch is known.</summary>
 internal sealed record GitPromptInfo(string Branch, bool Detached, GitStatusInfo? Status, int Added, int Deleted)
 {
+    /// <summary>
+    /// Why only the branch is known, when that is erikterm's own choice: git wasn't run, because the repository's
+    /// configuration is neither plain nor trusted (<see cref="GitTrust"/>). Null otherwise.
+    /// </summary>
+    public string? Limited { get; init; }
     /// <summary>origin's default branch ("main"), when the branch isn't it; null otherwise or when unknown.</summary>
     public string? DefaultBranch { get; init; }
     /// <summary>Commits on origin's default branch that this branch doesn't have.</summary>
@@ -125,8 +130,10 @@ internal interface IGitSource
 /// Runs git for the prompt: <c>git status --porcelain=v2 --branch --show-stash</c> (upstream, ahead/behind, change counts and
 /// the stash in one call) next to <c>git diff --numstat HEAD</c> (the +/- lines). Plain <c>git status</c>, not
 /// <c>--no-optional-locks</c>: it writes the refreshed index back, so a checkout or build doesn't leave every later run
-/// slow. A repository's own fsmonitor hook is never run (<c>-c core.fsmonitor=</c>), as elsewhere in erikterm. git before
-/// 2.35 has no --show-stash: then the stash is counted from its reflog.
+/// slow. Writing the index would run the repository's post-index-change hook: no hook runs, nor its fsmonitor
+/// program, nor a fetch for a missing object (<see cref="GitHardening"/>, as for every git erikterm starts). A repository
+/// whose own configuration is neither plain nor trusted gets no git at all, only the branch (<see cref="GitTrust"/>).
+/// git before 2.35 has no --show-stash: then the stash is counted from its reflog.
 /// </summary>
 internal static class PromptGit
 {
@@ -136,16 +143,18 @@ internal static class PromptGit
     /// <summary>Both commands, side by side, within <paramref name="timeoutMs"/>; null when git failed or ran out of time.</summary>
     public static GitPromptInfo? Run(GitHead head, int timeoutMs)
     {
-        var diff = Task.Run(() => ToolRunner.Run(["git", "-C", head.Root, "-c", "core.fsmonitor=", "diff", "--numstat", "--no-renames", "HEAD"], null, timeoutMs, optionalLocks: true));
+        var read = GitTrust.WorkTree(head);
+        if (read.Blocked is { } why) return GitPromptInfo.BranchOnly(head) with { Limited = why };
+        var diff = Task.Run(() => ToolRunner.Run(["git", "-C", head.Root, "diff", "--numstat", "--no-renames", "HEAD"], null, timeoutMs, optionalLocks: true, git: read.Allow));
         string? defaultBranch = head.Detached ? null : GitFacts.DefaultBranch(head.CommonDir);
         if (defaultBranch == head.Branch) defaultBranch = null;
         var drift = defaultBranch is null ? null : Task.Run(() => ToolRunner.Run(
             ["git", "-C", head.Root, "rev-list", "--left-right", "--count", "HEAD...refs/remotes/origin/" + defaultBranch], null, timeoutMs, optionalLocks: true));
-        var st = Status(head, timeoutMs, withStash: !s_noShowStash);
+        var st = Status(head, timeoutMs, withStash: !s_noShowStash, read.Allow);
         if (!st.Ok && st.ExitCode == 129 && !s_noShowStash)
         {
             s_noShowStash = true;
-            st = Status(head, timeoutMs, withStash: false);
+            st = Status(head, timeoutMs, withStash: false, read.Allow);
         }
         bool merging = File.Exists(Path.Combine(head.GitDir, "MERGE_HEAD")) || Directory.Exists(Path.Combine(head.GitDir, "rebase-merge"))
             || Directory.Exists(Path.Combine(head.GitDir, "rebase-apply"));
@@ -159,10 +168,10 @@ internal static class PromptGit
         return info;
     }
 
-    private static ToolResult Status(GitHead head, int timeoutMs, bool withStash) =>
+    private static ToolResult Status(GitHead head, int timeoutMs, bool withStash, GitPermissions allow) =>
         ToolRunner.Run(withStash
-            ? ["git", "-C", head.Root, "-c", "core.fsmonitor=", "status", "--porcelain=v2", "--branch", "--show-stash"]
-            : ["git", "-C", head.Root, "-c", "core.fsmonitor=", "status", "--porcelain=v2", "--branch"], null, timeoutMs, optionalLocks: true);
+            ? ["git", "-C", head.Root, "status", "--porcelain=v2", "--branch", "--show-stash"]
+            : ["git", "-C", head.Root, "status", "--porcelain=v2", "--branch"], null, timeoutMs, optionalLocks: true, git: allow);
 
     /// <summary>The stash's entries: the lines of <c>logs/refs/stash</c> (what <c>git stash list</c> shows).</summary>
     internal static int StashFromReflog(string commonDir)
@@ -172,6 +181,7 @@ internal static class PromptGit
         {
             if (!File.Exists(path)) return 0;
             int n = 0;
+            if (!SmallFile.IsRegular(path)) return 0; // counted line by line: not something that never ends
             foreach (string line in File.ReadLines(path)) if (line.Length > 0) n++;
             return n;
         }
@@ -224,6 +234,8 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
     {
         public GitPromptInfo? Info;
         public long InfoStamp;
+        /// <summary>The trust answers' count when git was asked (<see cref="GitTrustStore.Epoch"/>): an answer since may have turned the status on or off.</summary>
+        public int InfoEpoch;
         public Task? Running;
         public bool Again;
         public long UsedAt;
@@ -243,7 +255,7 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
         lock (e)
         {
             e.UsedAt = Environment.TickCount64;
-            current = e.Info is not null && e.InfoStamp == head.Stamp;
+            current = e.Info is not null && e.InfoStamp == head.Stamp && e.InfoEpoch == GitTrustStore.Epoch;
             running = Refresh(e, head, current ? StartDelayMs : 0);
         }
         if (!current) running.Wait(waitMs);
@@ -275,6 +287,8 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
         lock (e)
         {
             if (e.Info is null) return GitPromptInfo.BranchOnly(head);
+            // "Branch only" from before an answer to the trust question says nothing now: the run that is under way will.
+            if (e.InfoEpoch != GitTrustStore.Epoch && e.Info.Limited is not null) return GitPromptInfo.BranchOnly(head);
             if (e.InfoStamp == head.Stamp || e.Info.Branch == head.Branch) return e.Info;
             return GitPromptInfo.BranchOnly(head); // another branch since: no counts rather than the old branch's
         }
@@ -306,10 +320,11 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
         while (true)
         {
             long stamp = head.Stamp;
+            int epoch = GitTrustStore.Epoch;
             var info = _run(head, gitTimeoutMs);
             lock (e)
             {
-                if (info is not null) (e.Info, e.InfoStamp) = (info, stamp);
+                if (info is not null) (e.Info, e.InfoStamp, e.InfoEpoch) = (info, stamp, epoch);
                 if (!e.Again) return;
                 e.Again = false;
             }

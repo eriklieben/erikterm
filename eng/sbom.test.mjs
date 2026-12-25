@@ -149,7 +149,7 @@ describe("buildSbom", () => {
       assets: assetsFor("win-x64"),
       vcpkg,
       triplet: "x64-windows",
-      conpty: "1.25.260930003",
+      conpty: "1.25.261221001",
     });
     const root = doc.packages[0];
     const sdl = pkg(doc, "sdl3");
@@ -164,7 +164,7 @@ describe("buildSbom", () => {
     assert.ok(rel(doc, root.SPDXID, "CONTAINS", sdl.SPDXID));
     assert.ok(rel(doc, sdl.SPDXID, "CONTAINS", dll.SPDXID));
     const conpty = pkg(doc, "Microsoft.Windows.Console.ConPTY");
-    assert.equal(conpty.versionInfo, "1.25.260930003");
+    assert.equal(conpty.versionInfo, "1.25.261221001");
     assert.ok(rel(doc, conpty.SPDXID, "CONTAINS", doc.files.find((f) => f.fileName === "./erikterm/OpenConsole.exe").SPDXID));
     assert.equal(pkg(doc, "SDL3"), undefined); // no "from the system" entries on Windows
   });
@@ -197,7 +197,7 @@ describe("buildSbom", () => {
 
 describe("helpers", () => {
   it("reads the pinned ConPTY version from the publish script", () => {
-    assert.equal(conptyVersion("    $conptyTag = 'v1.25.2733.0'\n    $conptyVersion = '1.25.260930003'\n"), "1.25.260930003");
+    assert.equal(conptyVersion("    $conptyTag = 'v1.25.3551.0'\n    $conptyVersion = '1.25.261221001'\n"), "1.25.261221001");
     assert.throws(() => conptyVersion("nothing"), /conptyVersion/);
   });
 

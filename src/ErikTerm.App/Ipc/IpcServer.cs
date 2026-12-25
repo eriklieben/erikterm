@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Sockets;
 using System.Text;
 
@@ -10,10 +11,11 @@ namespace ErikTerm.App.Ipc;
 /// <see cref="RequestQueue{TRequest,TResponse}"/> so it runs on the main thread). The socket file is
 /// created 0600 (in a 0700 directory) and removed on <see cref="Dispose"/>.
 /// <para>
-/// A few accept loops read a connection's first request themselves: one that
+/// A few accept loops look at a connection's first request themselves: one that has already arrived and that
 /// <paramref name="quick"/> answers (a shell's prompt) is answered right there, without handing the
 /// connection from thread to thread, which costs more than drawing the prompt; anything else goes on
-/// the usual way.
+/// the usual way. An accept loop never waits on a client for longer than <see cref="FirstLineWaitMs"/> in all:
+/// a client that sends slowly, or nothing, is then read on a task of its own and keeps nobody else from connecting.
 /// </para>
 /// </summary>
 /// <param name="quick">Answers a request on the accepting thread, or null to leave it to <paramref name="handler"/>.</param>
@@ -23,8 +25,16 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
 {
     /// <summary>Accept loops: prompts of several shells at once each get one.</summary>
     private const int AcceptLoops = 3;
-    /// <summary>The longest the accepting thread waits for a first request before handing the connection on.</summary>
-    private const int FirstLineWaitMs = 500;
+    /// <summary>
+    /// The longest the accepting thread waits for a first request before handing the connection on: for the whole line,
+    /// not for each read. A shell sends its request as it connects, so it is nearly always there within a millisecond.
+    /// A prompt's client gives up after 100 ms (Prompt/PromptCli.SocketTimeout): up to then, waiting here is quicker
+    /// than the hand-over, which on a busy machine costs the answer its time; beyond it nobody is waiting for a quick
+    /// answer any more.
+    /// </summary>
+    private const int FirstLineWaitMs = 100;
+    /// <summary>The most the accepting thread reads of a first request; a longer one is read after the hand-over.</summary>
+    private const int FirstLineInlineBytes = 64 * 1024;
 
     /// <summary>Requests longer than this are refused (and the connection closed).</summary>
     public const int MaxLineBytes = 16 << 20;
@@ -80,22 +90,25 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
                 client.Dispose();
                 continue;
             }
-            var (rest, answered) = ReadFirst(client);
-            if (answered is { RawFollowUp: null })
+            long connected = Stopwatch.GetTimestamp();
+            var (rest, answered) = ReadFirst(client, connected);
+            if (answered is { RawFollowUp: null, RawUpdates: null })
             {
                 client.Dispose(); // answered in full
                 continue;
             }
-            _ = Task.Run(() => Serve(client, rest, answered, token), CancellationToken.None); // Serve must run even when stopping: it owns the client socket
+            _ = Task.Run(() => Serve(client, rest, answered, connected, token), CancellationToken.None); // Serve must run even when stopping: it owns the client socket
         }
     }
 
     /// <summary>
-    /// What the client sent first, read right here (up to its first newline, for at most <see cref="FirstLineWaitMs"/>);
-    /// a request <c>quick</c> answers is answered right away. Returns what is left for <see cref="Serve"/>: the bytes not
-    /// yet handled, and a raw answer already sent (Serve sends its follow-up, if any, and ends the connection).
+    /// What the client sent first, read right here: up to its first newline, for at most <see cref="FirstLineWaitMs"/>
+    /// in all, and never blocking in a read (a time limit per read would let a client that sends a byte now and then
+    /// keep this thread, and with it an accept loop, for as long as it likes). A whole request that <c>quick</c>
+    /// answers is answered right away. Returns what is left for <see cref="Serve"/>: the bytes not yet handled, and a
+    /// raw answer already sent (Serve sends its follow-up, if any, and ends the connection).
     /// </summary>
-    private (byte[] Unread, IpcResponse? Answered) ReadFirst(Socket client)
+    private (byte[] Unread, IpcResponse? Answered) ReadFirst(Socket client, long connected)
     {
         if (quick is null) return ([], null);
         var got = new MemoryStream();
@@ -103,27 +116,31 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
         int nl = -1;
         try
         {
-            client.ReceiveTimeout = FirstLineWaitMs;
-            while (nl < 0 && got.Length < MaxLineBytes)
+            long deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency * FirstLineWaitMs / 1000;
+            while (nl < 0 && got.Length < FirstLineInlineBytes)
             {
-                int n = client.Receive(buffer);
+                long left = deadline - Stopwatch.GetTimestamp();
+                if (left <= 0 || !client.Poll((int)(left * 1_000_000 / Stopwatch.Frequency), SelectMode.SelectRead)) break;
+                int waiting = client.Available;
+                if (waiting <= 0) break; // readable with nothing to read: the client hung up
+                int n = client.Receive(buffer, 0, Math.Min(buffer.Length, waiting), SocketFlags.None);
                 if (n == 0) break;
                 int at = Array.IndexOf(buffer, (byte)'\n', 0, n);
                 if (at >= 0) nl = (int)got.Length + at;
                 got.Write(buffer, 0, n);
             }
-            client.ReceiveTimeout = 0;
         }
         catch (Exception ex) when (ex is SocketException or ObjectDisposedException) { return (got.ToArray(), null); }
-        return nl < 0 ? (got.ToArray(), null) : AnswerQuick(client, got.ToArray(), nl);
+        return nl < 0 ? (got.ToArray(), null) : AnswerQuick(client, got.ToArray(), nl, connected);
     }
 
     /// <summary>The first request, answered here when <c>quick</c> can (see <see cref="ReadFirst"/>).</summary>
-    private (byte[] Unread, IpcResponse? Answered) AnswerQuick(Socket client, byte[] got, int nl)
+    private (byte[] Unread, IpcResponse? Answered) AnswerQuick(Socket client, byte[] got, int nl, long connected)
     {
         string line = Encoding.UTF8.GetString(got, 0, nl).TrimEnd('\r');
         if (IpcJson.DecodeRequest(line) is not { } request) return (got, null);
         request.FromPid = PeerPid(client);
+        request.ConnectedAt = connected;
         IpcResponse? response;
         try { response = quick!(request); }
         catch (Exception ex) { response = IpcResponse.Failure(ex.Message); }
@@ -134,7 +151,7 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
             {
                 client.Send(Encoding.UTF8.GetBytes(raw));
                 if (response.RawFollowUp is { IsCompletedSuccessfully: true, Result: null }) response.RawFollowUp = null; // nothing to redraw
-                if (response.RawFollowUp is null) client.Shutdown(SocketShutdown.Send);
+                if (response.RawFollowUp is null && response.RawUpdates is null) client.Shutdown(SocketShutdown.Send);
                 return ([], response);
             }
             client.Send(Encoding.UTF8.GetBytes(IpcJson.Encode(response) + "\n"));
@@ -143,7 +160,7 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
         return (got[(nl + 1)..], null);
     }
 
-    private async Task Serve(Socket client, byte[] rest, IpcResponse? answered, CancellationToken token)
+    private async Task Serve(Socket client, byte[] rest, IpcResponse? answered, long connected, CancellationToken token)
     {
         using var _ = client;
         int peer = PeerPid(client); // who is asking: the kernel says, so a program can't claim another's pane
@@ -154,7 +171,7 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
         {
             if (answered is not null)
             {
-                await FinishRawAsync(client, stream, reader, answered.RawFollowUp, token).ConfigureAwait(false);
+                await FinishRawAsync(client, stream, reader, answered, token).ConfigureAwait(false);
                 return;
             }
             while (!token.IsCancellationRequested)
@@ -164,7 +181,7 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
                 if (line is null) return;
                 if (line.Length == 0) continue;
 
-                IpcResponse response = await Respond(line, peer).ConfigureAwait(false);
+                IpcResponse response = await Respond(line, peer, connected).ConfigureAwait(false);
                 if (response.Later is { } later)
                 {
                     nextLine = ReadLine(reader, token);
@@ -174,7 +191,7 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
                 if (response.RawOutput is { } raw) // a shell's prompt: the text alone (and its redraw), then the connection ends
                 {
                     await stream.WriteAsync(Encoding.UTF8.GetBytes(raw), token).ConfigureAwait(false);
-                    await FinishRawAsync(client, stream, reader, response.RawFollowUp, token).ConfigureAwait(false);
+                    await FinishRawAsync(client, stream, reader, response, token).ConfigureAwait(false);
                     return;
                 }
                 byte[] bytes = Encoding.UTF8.GetBytes(IpcJson.Encode(response) + "\n");
@@ -187,14 +204,38 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
         }
     }
 
-    /// <summary>After a raw answer: its follow-up (a redraw) unless the shell hung up first, then the end of the connection.</summary>
-    private static async Task FinishRawAsync(Socket client, NetworkStream stream, LineReader reader, Task<string?>? followUp, CancellationToken token)
+    /// <summary>
+    /// After a raw answer: its follow-up (a redraw) and then its updates as they come, until the shell hangs up (it closes
+    /// its end when it moves on: the next prompt, a command, or exit); then the end of the connection.
+    /// </summary>
+    private static async Task FinishRawAsync(Socket client, NetworkStream stream, LineReader reader, IpcResponse response, CancellationToken token)
     {
-        // The shell closes its end when it moves on (the next prompt, or exit): then the redraw is dropped.
-        if (followUp is not null && await Task.WhenAny(followUp, ReadLine(reader, token)).ConfigureAwait(false) == followUp
-            && followUp is { IsCompletedSuccessfully: true, Result: { } more })
-            await stream.WriteAsync(Encoding.UTF8.GetBytes(more), token).ConfigureAwait(false);
-        client.Shutdown(SocketShutdown.Send);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        try
+        {
+            var left = ReadLine(reader, stop.Token); // ends when the shell closes its end
+            string? more = null;
+            if (response.RawFollowUp is { } followUp)
+            {
+                if (await Task.WhenAny(followUp, left).ConfigureAwait(false) != followUp) return;
+                more = followUp.IsCompletedSuccessfully ? followUp.Result : null;
+                if (more is not null) await stream.WriteAsync(Encoding.UTF8.GetBytes(more), token).ConfigureAwait(false);
+            }
+            if (response.RawUpdates is not { } updates) return;
+            await using var texts = updates(more, stop.Token).GetAsyncEnumerator(stop.Token);
+            while (true)
+            {
+                var next = texts.MoveNextAsync().AsTask();
+                if (await Task.WhenAny(next, left).ConfigureAwait(false) != next || !await next.ConfigureAwait(false)) return;
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(texts.Current), token).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync().ConfigureAwait(false);
+            try { client.Shutdown(SocketShutdown.Send); }
+            catch (Exception ex) when (ex is SocketException or ObjectDisposedException) { /* the shell is gone already */ }
+        }
     }
 
     /// <summary>
@@ -257,11 +298,12 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
         return true;
     }
 
-    private async Task<IpcResponse> Respond(string line, int peer)
+    private async Task<IpcResponse> Respond(string line, int peer, long connected)
     {
         if (IpcJson.DecodeRequest(line) is not { } request)
             return IpcResponse.Failure("malformed request (expected one JSON object per line)");
         request.FromPid = peer;
+        request.ConnectedAt = connected;
         try
         {
             return await handler(request).ConfigureAwait(false);

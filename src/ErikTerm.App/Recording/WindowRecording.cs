@@ -129,7 +129,7 @@ internal sealed class WindowRecording(IWindowHost window, Lock gate, Toasts toas
         CastRecorder recorder;
         try
         {
-            Directory.CreateDirectory(folder);
+            RecordingFiles.CreateFolder(folder);
             string path = RecordingFiles.UniquePath(folder, RecordingFiles.FileName(DateTime.Now, title), p => File.Exists(p) || Directory.Exists(p));
             recorder = CastRecorder.Create(path, header, options);
         }

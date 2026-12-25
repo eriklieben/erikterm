@@ -8,17 +8,22 @@ namespace ErikTerm.App.WindowFeatures;
 /// Git status per directory: <c>git status --porcelain=v2 --branch</c> in a pane's directory, in the background, cached
 /// per directory and refreshed on directory change, finished commands and focus (at most every 2 s; every 10 s for
 /// the focused pane). Directories that aren't work trees (or bare repositories) show nothing; a status that takes
-/// longer than 1.5 s (a huge repository) hides the badge and backs off for two minutes. The badge and pill that show
+/// longer than 1.5 s (a huge repository) hides the badge and backs off for two minutes. The repository is the one whose
+/// <c>.git</c> is found from the directory upwards (<see cref="Prompt.GitHead"/>), never a folder that only looks like a git
+/// directory, and one whose own configuration is neither plain nor trusted shows its branch only, read from its
+/// files (<see cref="GitTrust"/>; <see cref="WindowGitTrust"/> asks about it). The badge and pill that show
 /// it are <see cref="WindowIntegrations"/>'s. Also commits (<c>git show</c> in a split) and the palette's Git entries.
 /// </summary>
 internal sealed class WindowGit(IFeatureWindow window, BackgroundJobs jobs, PaneTracks tracks, WindowLaunches launches)
 {
-    private sealed class GitJobResult
+    internal sealed class GitJobResult
     {
         public GitStatus? Status;
         public bool TimedOut, Failed, RemotesFetched;
         public string? Root, Slug;
         public ErikTerm.App.Integrations.Ci.CiRemote? Ci;
+        /// <summary>How the repository stands with erikterm's own git (<see cref="GitTrust"/>): what the question, the pill's menu and the palette go by.</summary>
+        public GitTrustState? Trust;
     }
 
     private readonly Dictionary<string, RepoInfo> _repos = new(StringComparer.Ordinal);
@@ -72,22 +77,42 @@ internal sealed class WindowGit(IFeatureWindow window, BackgroundJobs jobs, Pane
     }
 
     /// <summary>Background: status, then (now and then) the work tree root and GitHub remote.</summary>
-    private static GitJobResult RunGit(string cwd, bool remotes)
+    internal static GitJobResult RunGit(string cwd, bool remotes)
     {
         var result = new GitJobResult();
-        var st = ToolRunner.Run(["git", "-C", cwd, "-c", "core.fsmonitor=", "status", "--porcelain=v2", "--branch"], null, GitTimeoutMs);
+        if (Prompt.GitHead.Find(cwd) is not { } head) return result; // no work tree here: nothing to show, and nothing for git to discover on its own
+        var read = GitTrust.WorkTree(head);
+        result.Trust = read.Trust;
+        if (read.Blocked is { } why) return BranchOnly(result, head, why, remotes);
+        var st = ToolRunner.Run(["git", "-C", head.Root, "status", "--porcelain=v2", "--branch"], null, GitTimeoutMs, git: read.Allow);
         if (st.TimedOut) { result.TimedOut = true; return result; }
         if (st.StartError is not null) { result.Failed = true; return result; }
         if (st.ExitCode != 0) return result; // not a work tree (or a bare repository): nothing to show
         result.Status = GitStatusParser.Parse(st.Stdout);
         if (result.Status is null || !remotes) return result;
+        ReadRemotes(result, head.Root);
+        return result;
+    }
 
-        var top = ToolRunner.Run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], null, GitTimeoutMs);
-        result.Root = top.Ok && top.Stdout.Trim() is { Length: > 0 } root && Path.IsPathRooted(root) ? root : null;
-        var config = ToolRunner.Run(["git", "-C", cwd, "config", "--get-regexp", @"^remote\..*\.url$"], null, GitTimeoutMs);
+    /// <summary>The work tree's root and its remotes, which read no file of the work tree.</summary>
+    private static void ReadRemotes(GitJobResult result, string root)
+    {
+        var top = ToolRunner.Run(["git", "-C", root, "rev-parse", "--show-toplevel"], null, GitTimeoutMs);
+        result.Root = top.Ok && top.Stdout.Trim() is { Length: > 0 } found && Path.IsPathRooted(found) ? found : null;
+        var config = ToolRunner.Run(["git", "-C", root, "config", "--get-regexp", @"^remote\..*\.url$"], null, GitTimeoutMs);
         result.Slug = config.Ok ? GitStatusParser.GitHubSlugFromRemotes(config.Stdout) : null;
         result.Ci = config.Ok ? ErikTerm.App.Integrations.Ci.CiRemote.FromRemotes(config.Stdout) : null;
         result.RemotesFetched = !top.TimedOut && !config.TimedOut;
+    }
+
+    /// <summary>
+    /// A repository git status isn't run in (<paramref name="why"/>): the branch as its HEAD file names it, and the
+    /// reason for the pill. No counts, and no commit, so nothing that compares commits starts either.
+    /// </summary>
+    private static GitJobResult BranchOnly(GitJobResult result, Prompt.GitHead head, string why, bool remotes)
+    {
+        result.Status = new GitStatus { Branch = head.Branch, Detached = head.Detached, Limited = why };
+        if (remotes) ReadRemotes(result, head.Root);
         return result;
     }
 
@@ -115,6 +140,7 @@ internal sealed class WindowGit(IFeatureWindow window, BackgroundJobs jobs, Pane
     {
         bool changed = !Equals(repo.Status, r.Status); // a timeout clears it: hide rather than show stale counts
         repo.Status = r.Status;
+        repo.Trust = r.Trust;
         if (r.RemotesFetched)
         {
             changed |= repo.Root != r.Root || repo.Slug != r.Slug || repo.Ci != r.Ci;

@@ -411,6 +411,9 @@ public class WindowOutputAlertsTests : IDisposable
         public bool IsPaneSeen(Tab tab, Pane pane) => Focused && pane == FocusedPane && tab == ActiveTab;
         public void DeliverAlert(int tabIndex, Pane pane, string title, string body, bool seen, long now) => Delivered.Add((tabIndex, pane.Id, title, body));
         public void RingAlertBell(Pane pane, long now) => Bells.Add(pane.Id);
+        public bool BellAttention => true;
+        public bool IsTabSeen(Tab tab) => Focused && tab == ActiveTab;
+        public void AskForAttention() { }
         public void Toast(ToastKind kind, string title, string? detail = null) => Toasts.Add(title);
         public void OpenPalette(List<Command> commands, CommandPalette.Options options) { }
         public void Redraw() { }

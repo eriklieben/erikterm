@@ -313,9 +313,34 @@ internal sealed class WindowIntegrations(
             float margin = th.S(8);
             float slide = (1 - Ease.OutCubic(a)) * th.S(-6);
             float right = RepoPillRight(th, pane, pr) - margin;
-            float w = RepoBadge.DrawPill(f.Dl, th, badge, new RepoBadge.PillAnchor(right, pr.Y + margin + slide, pr.W - margin * 2), a, f.WindowFocused ? now : 0);
-            if (w > 0) _pillRects[pane.Id] = new RectF(right - w, pr.Y + margin, w, RepoBadge.PillHeight(th));
+            var prompt = pane.Term.ViewOffset == 0 ? pane.Term.PromptRows : null; // scrolled back: the prompt isn't on screen
+            float top = PillTop(pr, pr.Y + margin, RepoBadge.PillHeight(th), th.S(4), prompt, window.CellHeight);
+            float w = RepoBadge.DrawPill(f.Dl, th, badge, new RepoBadge.PillAnchor(right, top + slide, pr.W - margin * 2), a, f.WindowFocused ? now : 0);
+            if (w > 0) _pillRects[pane.Id] = new RectF(right - w, top, w, RepoBadge.PillHeight(th));
         }
+    }
+
+    /// <summary>The pane whose repo pill is under the point, as it was drawn last; null when none is.</summary>
+    public Pane? PillAt(float x, float y)
+    {
+        foreach (var (id, rect) in _pillRects)
+            if (rect.Contains(x, y)) return window.FindPane(id);
+        return null;
+    }
+
+    /// <summary>
+    /// Where the repo pill's top goes: <paramref name="usual"/> (the pane's corner), or just below the prompt being typed
+    /// at (<paramref name="prompt"/>: its screen rows) when the pill would lie over those rows. The prompt's first row
+    /// reaches the pane's right edge (its right-hand segments), and in a new pane it is the first row: the pill would sit
+    /// on it. The usual place too when there is no room below the prompt.
+    /// </summary>
+    internal static float PillTop(RectF pane, float usual, float height, float gap, (int First, int Last)? prompt, int cellHeight)
+    {
+        if (prompt is not var (first, last)) return usual;
+        float promptTop = pane.Y + first * cellHeight, promptBottom = pane.Y + (last + 1) * cellHeight;
+        if (usual >= promptBottom || usual + height <= promptTop) return usual;
+        float below = promptBottom + gap;
+        return below + height <= pane.Bottom ? below : usual;
     }
 
     /// <summary>

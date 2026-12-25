@@ -209,6 +209,7 @@ internal sealed class Theme
 internal static class Icons
 {
     public const int Search = 0xEA6D;
+    public const int Clock = 0xEA82;       // history: a clock face
     public const int SplitRight = 0xEB56;
     public const int SplitDown = 0xEB57;
     public const int Close = 0xEA76;

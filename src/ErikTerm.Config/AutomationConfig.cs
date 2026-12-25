@@ -50,6 +50,19 @@ public sealed record AutomationSettings
     public bool CatchUp { get; init; }
     /// <summary>What a run that changed something does with its branch: nothing, push it, or push it and open a draft pull request.</summary>
     public AutomationOnChange OnChange { get; init; } = AutomationOnChange.None;
+    /// <summary>
+    /// on_change_hooks: on_change's commit and push run the repository's git hooks. Off by default: the agent edited the
+    /// tree unattended, and a hook (or a file it reads) may be among what it changed. The hooks of the user's own git
+    /// configuration (a global core.hooksPath outside the worktree) run either way.
+    /// </summary>
+    public bool OnChangeHooks { get; init; }
+    /// <summary>on_change_output: the draft pull request also quotes the last lines the agent's screen showed. Off by default: nobody read them first.</summary>
+    public bool OnChangeOutput { get; init; }
+    /// <summary>
+    /// max_triggered_day: at most this many runs a day start from the trigger (the items are created by others, a pull
+    /// request or an issue each); further items that day are skipped and logged. 0: no limit.
+    /// </summary>
+    public int MaxTriggeredDay { get; init; } = AutomationConfig.DefaultMaxTriggeredDay;
 
     /// <summary>The schedule, the trigger, or both, as the lists show it: "weekdays 07:30", "on review requests".</summary>
     public string When => (Schedule?.Text, AutomationConfig.TriggerText(Trigger)) switch
@@ -93,12 +106,15 @@ public static class AutomationConfig
 {
     public const int MaxNameLength = 48;
     public const string DefaultBranch = "auto/{name}-{date}";
+    /// <summary>max_triggered_day when it isn't set: room for a busy day of review requests, an end to a flood of them.</summary>
+    public const int DefaultMaxTriggeredDay = 10;
+    private const int MostTriggeredDay = 1000;
     private const string PromptField = "prompt";
 
     private static readonly string[] Fields =
     [
         "name", "schedule", "trigger", "repo", "agent", PromptField, "prompt_file", "branch_prefix", "enabled", "model", "effort", "prompt_input", "profile", "skip_above",
-        "when_over", "cleanup", "max_cost", "max_cost_month", "catch_up", "on_change",
+        "when_over", "cleanup", "max_cost", "max_cost_month", "catch_up", "on_change", "on_change_hooks", "on_change_output", "max_triggered_day",
     ];
 
     /// <summary>The placeholders a prompt can hold, filled in when the run starts (AutomationPrompt in ErikTerm.App).</summary>
@@ -199,6 +215,9 @@ public static class AutomationConfig
             WhenOver = Choice(t, "when_over", where, warn, AutomationWhenOver.Skip, ("skip", AutomationWhenOver.Skip), ("wait", AutomationWhenOver.Wait)),
             CatchUp = Flag(t, "catch_up", where, warn, fallback: false),
             OnChange = onChange,
+            OnChangeHooks = Flag(t, "on_change_hooks", where, warn, fallback: false),
+            OnChangeOutput = Flag(t, "on_change_output", where, warn, fallback: false),
+            MaxTriggeredDay = TriggeredDay(t, where, warn),
             BranchTemplate = BranchTemplate(t, name, where, warn),
             Enabled = Flag(t, "enabled", where, warn),
             Model = Text(t, "model", where, warn) is { Length: > 0 } model ? model : null,
@@ -229,6 +248,15 @@ public static class AutomationConfig
         if (v is double d && d is >= 1 and <= 100) return (int)Math.Round(d);
         warn($"{where}: {key} must be a percentage from 1 to 100");
         return null;
+    }
+
+    private static int TriggeredDay(TomlTable t, string where, Action<string> warn)
+    {
+        const string Key = "max_triggered_day";
+        if (!t.TryGet(Key, out var v, out _)) return DefaultMaxTriggeredDay;
+        if (v is long n and >= 0 and <= MostTriggeredDay) return (int)n;
+        warn($"{where}: {Key} must be a whole number from 0 (no limit) to {MostTriggeredDay}");
+        return DefaultMaxTriggeredDay;
     }
 
     private static double? Dollars(TomlTable t, string key, string where, Action<string> warn)

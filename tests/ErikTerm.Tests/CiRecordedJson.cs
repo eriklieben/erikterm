@@ -35,7 +35,7 @@ internal static class CiRecordedJson
         [{"conclusion":"","databaseId":990,"event":"push","headSha":"790bbba1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7","name":"CI","startedAt":"2026-12-06T10:00:20Z","status":"in_progress","updatedAt":"2026-12-06T10:02:00Z","url":"https://github.com/you/erikterm/actions/runs/990","workflowName":"CI"}]
         """;
 
-    /// <summary><c>gh run list --branch main --event push --json …</c>: the newest commit's two runs, then an older one.</summary>
+    /// <summary><c>gh run list --branch=main --event push --json …</c>: the newest commit's two runs, then an older one.</summary>
     public const string GhRunsLatestMain = """
         [{"conclusion":"success","databaseId":981,"event":"push","headSha":"aaaa1111bbbb2222","name":"CI","startedAt":"2026-12-06T08:00:00Z","status":"completed","updatedAt":"2026-12-06T08:06:00Z","url":"https://github.com/you/erikterm/actions/runs/981","workflowName":"CI"},
          {"conclusion":"failure","databaseId":982,"event":"push","headSha":"aaaa1111bbbb2222","name":"CodeQL","startedAt":"2026-12-06T08:00:00Z","status":"completed","updatedAt":"2026-12-06T08:04:00Z","url":"https://github.com/you/erikterm/actions/runs/982","workflowName":"CodeQL"},
@@ -51,7 +51,7 @@ internal static class CiRecordedJson
         ]}
         """;
 
-    /// <summary><c>az repos pr list --source-branch … --status active --top 1 …</c>.</summary>
+    /// <summary><c>az repos pr list --source-branch=… --status active --top 1 …</c>.</summary>
     public const string AzPrList = """
         [{"pullRequestId":128,"codeReviewId":128,"title":"Add invoice export","status":"active","isDraft":false,
           "sourceRefName":"refs/heads/feature/invoice-export","targetRefName":"refs/heads/main",
@@ -87,7 +87,7 @@ internal static class CiRecordedJson
          {"evaluationId":"b04c","status":"approved","configuration":{"id":16,"isBlocking":true,"isEnabled":false,"type":{"displayName":"Status"},"settings":{}},"context":null}]
         """;
 
-    /// <summary><c>az pipelines runs list --branch refs/pull/128/merge …</c>: two runs of one pipeline (the newer counts), one of another.</summary>
+    /// <summary><c>az pipelines runs list --branch=refs/pull/128/merge …</c>: two runs of one pipeline (the newer counts), one of another.</summary>
     public const string AzPrRuns = """
         [{"id":20931,"buildNumber":"20261206.4","status":"inProgress","result":null,"reason":"pullRequest",
           "definition":{"id":7,"name":"PR validation"},"project":{"name":"web"},"sourceBranch":"refs/pull/128/merge",
@@ -101,7 +101,7 @@ internal static class CiRecordedJson
           "startTime":"2026-12-06T09:00:00+00:00","finishTime":"2026-12-06T09:11:47+00:00"}]
         """;
 
-    /// <summary><c>az pipelines runs list --branch refs/heads/main …</c>: a batched run whose commit is after the merge, and an older one.</summary>
+    /// <summary><c>az pipelines runs list --branch=refs/heads/main …</c>: a batched run whose commit is after the merge, and an older one.</summary>
     public const string AzMainRuns = """
         [{"id":20940,"buildNumber":"20261206.5","status":"inProgress","result":null,"reason":"batchedCI",
           "definition":{"id":9,"name":"CI"},"sourceBranch":"refs/heads/main","sourceVersion":"88b0e32f1a2b3c4d5e6f708192a3b4c5d6e7f809",

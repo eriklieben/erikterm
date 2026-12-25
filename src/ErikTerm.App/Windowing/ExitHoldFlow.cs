@@ -118,6 +118,7 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
         // tools are started as they are.
         bool shell = argv.AsSpan().SequenceEqual(Profiles.ProfileCatalog.Shared.DefaultShell(window.Settings))
             || (pane.Profile is { } profile && argv.AsSpan().SequenceEqual(profile.Argv));
+        string? markKey = shell ? window.AddMarkKey(env) : null;
         string[] spawnArgv = shell ? window.WithShellIntegration(argv, env) : argv;
 
         bool wasHeld = pane.Held;
@@ -141,7 +142,7 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
         }
         pty.Resize(cols, rows, pane.Target.W, pane.Target.H - pane.BottomPx);
         lock (gate) pane.Term.TerminalName = env.TryGetValue("TERM", out var termName) ? termName : Core.TermCapabilities.BaseEntry;
-        pane.Respawn(pty, gate, window.Wake, keepOutput: true, banner); // Panes/Pane.cs
+        pane.Respawn(pty, gate, window.Wake, keepOutput: true, banner, markKey); // Panes/Pane.cs
         pane.LaunchCwd = cwd;
         pane.ExitBar?.Remove(MessageKey, Now);
         pane.Agent.Pgid = -2; // identify the new program (Agents/WindowAgents.cs)

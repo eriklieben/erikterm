@@ -15,6 +15,11 @@ internal sealed class PromptFacts
     public bool Codespaces { get; set; }
     public string? User { get; set; }
     public string? Host { get; set; }
+    /// <summary>
+    /// The shell's terminal is erikterm (TERM_PROGRAM; inside tmux or over ssh it isn't): the prompt may use what only
+    /// erikterm draws, soft fills and the empty line that depends on the last command's output.
+    /// </summary>
+    public bool Erikterm { get; set; }
     /// <summary>"windows", "macos", or a Linux distribution's ID from /etc/os-release ("arch", "ubuntu"), else "linux".</summary>
     public string? Os { get; set; }
 
@@ -29,6 +34,7 @@ internal sealed class PromptFacts
         Codespaces = string.Equals(env("CODESPACES"), "true", StringComparison.OrdinalIgnoreCase),
         User = env("USER") is { Length: > 0 } u ? u : Environment.UserName,
         Host = Environment.MachineName,
+        Erikterm = string.Equals(env("TERM_PROGRAM"), "erikterm", StringComparison.Ordinal),
         Os = OsName(osRelease),
     };
 

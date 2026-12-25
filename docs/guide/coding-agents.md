@@ -521,7 +521,10 @@ on_change = "none"                       # optional: "push" or "draft-pr" for a 
 | `cleanup` | A run that ends **done** (or with the agent exited) and changed nothing (no changed or new file in its worktree, no commit that isn't on another branch) is removed 20 seconds later: its tab closes, `git worktree remove` and the branch are deleted, and the notification says *nothing to do*. Start typing in the tab within those 20 seconds and it is kept. A run that changed something, or needed you, always stays. `false` keeps every run. Default `true`. |
 | `when_over` | `skip` (default): a run due while `skip_above` is reached is skipped. `wait`: it waits, and runs as soon as the window is below `skip_above` again (said once with a notification; the list shows *waiting*). One waiting run covers the slots that pass meanwhile; after 24 hours it is skipped after all. |
 | `catch_up` | `true`: the latest slot missed while erikterm was closed or the computer slept runs once, 30 seconds after it starts or wakes. Default `false`. |
-| `on_change` | For a run that ends **done** having changed something: `push` commits what it left uncommitted (your commit hooks run) and pushes its branch to `origin`; `draft-pr` also opens a draft pull request with `gh`, titled with the agent's last message, with the prompt and the agent's last lines in its description, and the notification links to it. Start typing in the tab within 20 seconds and nothing is pushed. Your hooks run as usual (a pre-push hook can refuse it), and a signed commit needs a key loaded in ssh-agent or gpg-agent, since nothing can ask for its passphrase; a refusal is said with an urgent notification and the tab stays. Default `none`. |
+| `on_change` | For a run that ends **done** having changed something: `push` commits what it left uncommitted and pushes its branch to `origin`; `draft-pr` also opens a draft pull request with `gh` in origin's repository (never in the one a fork came from), titled with the agent's last message, with the prompt in its description, and the notification links to it. Start typing in the tab within 20 seconds and nothing is pushed. The repository's git hooks don't run for this commit and push; the hooks of your own git configuration do, and can refuse them (see `on_change_hooks`). A signed commit needs a key loaded in ssh-agent or gpg-agent, since nothing can ask for its passphrase; a refusal is said with an urgent notification and the tab stays. Default `none`. |
+| `on_change_hooks` | Which git hooks the commit and push of `on_change` run. Default `false`: the repository's hooks don't run (`.git/hooks`, a `core.hooksPath` in the repository's own config, a husky folder in the worktree, a hook the repository's config names with `hook.….command`). The agent has just edited that tree unattended, and a hook script, or a file a hook reads (a lint or commit-message configuration), may be among what it changed: running it would let an agent that may only edit files run programs. Hooks from your own git configuration still run, and a refusal stops the commit or the push: when your global (or system) git config sets `core.hooksPath` to a folder outside the worktree, that folder's pre-commit, commit-msg and pre-push hooks are used, so a push guard you installed there holds for automations too. (If your own hooks call the repository's, those run with them.) `true`: git picks the hooks as it does when you type the command, the repository's included; for a repository whose hooks you rely on (a formatter, a commit-message check) and whose agent you would let run commands anyway. |
+| `on_change_output` | `true`: the draft pull request's description also quotes the last 30 lines the agent's screen showed. Default `false`: nobody has read those lines before they are published. |
+| `max_triggered_day` | For a `trigger`: at most this many runs start from it in a day (your local date). Further items that day are skipped, said once and logged with their link (`erikterm cli automation log`), and don't run later. `0`: no limit. Scheduled runs and Run Now don't count. Default `10`. |
 
 **Schedules** are in local time:
 
@@ -550,7 +553,9 @@ back, a time that happens twice runs once.
 remote) that asks for your review; `trigger = "assigned"` for each issue newly assigned to you. erikterm asks GitHub
 through `gh` every 3 minutes while it runs. The items already there when it first looks don't start runs, nor do
 those that arrive while it is disabled; each item runs once. With several new items they run one after the other.
-`{item}` in `branch_prefix` is the item's number. A trigger and a schedule can be combined.
+`{item}` in `branch_prefix` is the item's number. A trigger and a schedule can be combined. The items are created by
+other people, so their number isn't yours to choose: `max_triggered_day` (10 unless you set it) is the most runs a
+trigger starts in a day, next to `max_cost_month` for what they may cost.
 
 ```toml
 [[automation]]
@@ -619,7 +624,13 @@ can't add or change one (the four `automation_…` settings can only hold runs b
 can only list, run, enable, disable and show them. The agent runs with the same permissions
 as when you start it from the form: an automation can't answer its permission prompts, so set them up in the agent
 itself if it should work unattended. A run's branch and worktree stay until you finish or clean them up, unless `cleanup` removed a run that changed nothing. `on_change` pushes only the run's own branch, and only after a
-run that ended on its own and that you didn't take over.
+run that ended on its own and that you didn't take over, without running the repository's hooks (unless
+`on_change_hooks`; the hooks of your own git configuration always run). Nobody is there to ask during a run, so it
+commits only in a repository whose own git configuration is plain or that you trusted beforehand (a signing program
+or an ssh command the repository names is reason enough not to), and only when the run's worktree is still the one
+git made for it; otherwise nothing is committed and the run's log and notification say why
+([Repositories erikterm asks about](developer-tools.md#repositories-erikterm-asks-about)). A trigger starts at most
+`max_triggered_day` runs a day.
 
 ## Worktrees
 

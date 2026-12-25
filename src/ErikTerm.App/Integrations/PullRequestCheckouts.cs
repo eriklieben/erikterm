@@ -286,7 +286,8 @@ internal sealed class PullRequestCheckouts(Func<GitCall, ToolResult>? git = null
         Dictionary<string, string>? environment = null;
         if (call.Network && Environment.GetEnvironmentVariable("GIT_SSH_COMMAND") is null && !GitTool.Run(call.Cwd, "config", "core.sshCommand").Ok)
             environment = new Dictionary<string, string> { ["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes" };
-        var r = GitTool.Run(call.Cwd, call.Args, environment, call.TimeoutMs);
+        // A fetch or a clone is what Enter on the pull request asked for, so it runs as typed (hooks, a partial clone's fetches); the lookups run nothing.
+        var r = GitTool.Run(call.Cwd, call.Args, environment, call.TimeoutMs, call.Network ? GitPermissions.UserAsked : GitPermissions.None);
         return new ToolResult(r.ExitCode, System.Text.Encoding.UTF8.GetString(r.Stdout), r.Stderr, r.ExitCode == GitTool.TimedOut, r.ExitCode == -1 ? r.Stderr : null);
     }
 }

@@ -1,3 +1,5 @@
+using ErikTerm.App.Integrations;
+
 namespace ErikTerm.App.Prompt;
 
 /// <summary>
@@ -14,7 +16,12 @@ internal sealed record GitHead(string Root, string GitDir, string CommonDir, str
 {
     private const string HeadFile = "HEAD";
 
-    /// <summary>The work tree <paramref name="cwd"/> is in, or null (no repository, or a bare one, or unreadable).</summary>
+    /// <summary>
+    /// The work tree <paramref name="cwd"/> is in, or null (no repository, or a bare one, or unreadable). Found the way
+    /// git finds it, to the letter, because what erikterm reads here decides what git is allowed to do there
+    /// (<see cref="GitTrust"/>): a <c>.git</c> folder that isn't a git directory is passed over and the search goes on
+    /// further up; a <c>.git</c> file that doesn't lead to one ends it.
+    /// </summary>
     public static GitHead? Find(string cwd)
     {
         string? dir = cwd;
@@ -23,31 +30,67 @@ internal sealed record GitHead(string Root, string GitDir, string CommonDir, str
             string dotGit = Path.Combine(dir, ".git");
             try
             {
-                if (Directory.Exists(dotGit)) return Read(dir, dotGit);
-                if (File.Exists(dotGit)) return GitDirFromFile(dotGit, dir) is { } linked ? Read(dir, linked) : null;
+                if (Directory.Exists(dotGit))
+                {
+                    if (Read(dir, dotGit) is { } head) return head;
+                }
+                else if (File.Exists(dotGit)) return GitDirFromFile(dotGit, dir) is { } linked ? Read(dir, linked) : null;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return null; }
         }
         return null;
     }
 
-    /// <summary>The directory a <c>.git</c> file names (<c>gitdir: ../.git/worktrees/x</c>, relative to the file's folder).</summary>
+    private const string GitDirPrefix = "gitdir: ";
+
+    /// <summary>
+    /// The directory a <c>.git</c> file names (<c>gitdir: ../.git/worktrees/x</c>, relative to the file's folder), read as
+    /// git reads it: the prefix with its one space, then the path up to the line breaks at the end. Nothing else is
+    /// trimmed, since a folder's name may end in a space.
+    /// </summary>
     internal static string? GitDirFromFile(string file, string folder)
     {
-        string text = File.ReadAllText(file).Trim();
-        if (!text.StartsWith("gitdir:", StringComparison.Ordinal)) return null;
-        string path = text["gitdir:".Length..].Trim();
+        if (ReadExact(file) is not { } text || !text.StartsWith(GitDirPrefix, StringComparison.Ordinal)) return null;
+        string path = text[GitDirPrefix.Length..].TrimEnd('\n', '\r');
         return path.Length == 0 ? null : Path.GetFullPath(path, folder);
     }
 
+    /// <summary>
+    /// Where <paramref name="gitDir"/> keeps what its worktrees share: the folder its <c>commondir</c> file names
+    /// (relative to it; only the line breaks at the end are not part of the name), itself without that file, null when
+    /// the file can't be used.
+    /// </summary>
+    internal static string? CommonDirOf(string gitDir)
+    {
+        string file = Path.Combine(gitDir, "commondir");
+        if (!Path.Exists(file)) return gitDir;
+        if (ReadExact(file) is not { Length: > 0 } text) return null;
+        string path = text.TrimEnd('\n', '\r');
+        return path.Length == 0 ? gitDir : Path.GetFullPath(path, gitDir);
+    }
+
+    /// <summary>A file of .git as its bytes say (no byte order mark is taken off); null when it isn't a small regular file or names nothing a path can hold.</summary>
+    private static string? ReadExact(string file) =>
+        SmallFile.ReadBytes(file) is { } bytes && Array.IndexOf(bytes, (byte)0) < 0 ? System.Text.Encoding.UTF8.GetString(bytes) : null;
+
+    /// <summary>What git accepts as a HEAD: <c>ref:</c> and a name under <c>refs/</c>, or a commit id.</summary>
+    internal static bool IsHead(string text)
+    {
+        if (text.StartsWith("ref:", StringComparison.Ordinal)) return text.AsSpan(4).TrimStart(" \t\n\v\f\r").StartsWith("refs/", StringComparison.Ordinal);
+        return text.Length >= 40 && text.AsSpan(0, 40).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0;
+    }
+
+    /// <summary>
+    /// The head of the git directory <paramref name="gitDir"/>, or null when git wouldn't take it for one: it asks for
+    /// a HEAD it can read, and for <c>objects</c> and <c>refs</c> where the shared part is.
+    /// </summary>
     private static GitHead? Read(string root, string gitDir)
     {
         string headFile = Path.Combine(gitDir, HeadFile);
-        if (!File.Exists(headFile)) return null;
-        string common = gitDir;
-        string commonFile = Path.Combine(gitDir, "commondir");
-        if (File.Exists(commonFile) && File.ReadAllText(commonFile).Trim() is { Length: > 0 } c) common = Path.GetFullPath(c, gitDir);
-        string text = File.ReadAllText(headFile);
+        // These files are whatever the folder holds: only regular, small ones are read (SmallFile).
+        if (!File.Exists(headFile) || ReadExact(headFile) is not { } text || !IsHead(text)) return null;
+        if (CommonDirOf(gitDir) is not { } common) return null;
+        if (!Directory.Exists(Path.Combine(common, "objects")) || !Directory.Exists(Path.Combine(common, "refs"))) return null;
         (string branch, bool detached, string? refName) = ParseHead(text);
         long stamp = StampOf(gitDir, common, refName);
         return new GitHead(root, gitDir, common, branch, detached, stamp, detached ? text.Trim() : null);

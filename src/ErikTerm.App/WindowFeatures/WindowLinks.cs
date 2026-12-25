@@ -154,7 +154,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         if (_probe == (pane, line, col)) return;
         _probe = (pane, line, col);
         if (_linkPane is { } old && old != pane) { old.Links.Hovered.Clear(); old.Links.HoverFade.Snap(0); }
-        bool found = FindLinkAt(pane, line, col, _scratchSegments, out string uri, out bool isExplicit, out var foundSmart);
+        bool found = FindLinkAt(pane, line, col, LinkLookup.Hover, out string uri, out bool isExplicit, out var foundSmart);
         links.HoveredSmart = foundSmart; // file / commit / issue links (WindowEditor)
         float anim = window.Anim;
         if (!found)
@@ -179,6 +179,14 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
     /// <summary>The hint pill for the hovered link; true when Ctrl has armed it.</summary>
     private bool ShowLinkHint(Pane pane, PaneLinks links, string target, int row, long now)
     {
+        // A part of erikterm's own prompt: what it is, and what a click on it does (no Ctrl needed: PromptActionAt).
+        if (Prompt.PromptActions.Parse(target, Prompt.PromptActions.Key) is { } action)
+        {
+            links.Armed = action.Clickable;
+            _linkHint.Show(pane, new LinkHint.Message(action.Clickable ? ShellIcons.Zap : ShellIcons.Output, action.Tip, action.Hint), action.Clickable,
+                row >= pane.Term.Rows - 2, window.Theme, now);
+            return action.Clickable;
+        }
         bool tracking = pane.Term.MouseTracking != MouseTracking.None;
         bool armed = CtrlHeld && (!tracking || ShiftHeld);
         links.Armed = armed;
@@ -188,7 +196,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         if (links.HoveredSmart is { } smart && armed)
             _linkHint.Show(pane, new LinkHint.Message(WindowEditor.SmartLinkIcon(smart), smart.Display, editor.SmartLinkAction(smart)), armed, nearBottom, window.Theme, now);
         else if (links.HoveredExplicit || armed)
-            _linkHint.Show(pane, new LinkHint.Message(armed ? ShellIcons.LinkExternal : ShellIcons.Link, target, armed ? "Click to open" : how), armed, nearBottom, window.Theme, now);
+            _linkHint.Show(pane, new LinkHint.Message(armed ? ShellIcons.LinkExternal : ShellIcons.Link, target, armed ? "Click to open" : how, IsLink: true), armed, nearBottom, window.Theme, now);
         else _linkHint.Hide(now);
         return armed;
     }
@@ -207,14 +215,23 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
 
     /// <summary>The link at a cell (vim mode's gx): its target, and the smart link when it is one. Caller holds the lock.</summary>
     public bool FindLinkAt(Pane pane, long line, int col, out string uri, out SmartLink? smart) =>
-        FindLinkAt(pane, line, col, _scratchSegments, out uri, out _, out smart);
+        FindLinkAt(pane, line, col, LinkLookup.Open, out uri, out _, out smart);
+
+    /// <summary>Why a link is looked up: the pointer passing over it, or the user acting on it (a click, the menu, gx).</summary>
+    private enum LinkLookup { Hover, Open }
 
     /// <summary>
     /// The link at a cell: an OSC 8 span (extended over soft wraps) or a URL detected in the
     /// logical line. Caller holds the lock. Detection runs only when the pointer enters a new cell.
+    /// <para>
+    /// A hyperlink's target is whatever a program printed, so the pointer passing over one (<see cref="LinkLookup.Hover"/>)
+    /// only reads it: whether a <c>file:</c> target exists, and so opens in the editor, is asked when the user acts on
+    /// the link. A path detected in the text has to be checked to be a link at all (<see cref="FileRefResolver"/>).
+    /// </para>
     /// </summary>
-    private bool FindLinkAt(Pane pane, long line, int col, List<LineSegment> segments, out string uri, out bool isExplicit, out SmartLink? smart)
+    private bool FindLinkAt(Pane pane, long line, int col, LinkLookup why, out string uri, out bool isExplicit, out SmartLink? smart)
     {
+        var segments = _scratchSegments; // the link's cells, for the hover underline
         var t = pane.Term;
         uri = "";
         isExplicit = false;
@@ -228,7 +245,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
             segments.Clear();
             uri = link.Uri;
             isExplicit = true;
-            smart = LocalFileLink(uri);
+            smart = why == LinkLookup.Open ? LocalFileLink(uri) : null;
             AddOsc8Segments(t, line, col, id, segments);
             return true;
         }
@@ -333,6 +350,53 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         return true;
     }
 
+    /// <summary>A click on the prompt's mark for "no git status: configuration not trusted": the window asks about the pane's repository.</summary>
+    public Action<Pane>? TrustClicked { get; init; }
+
+    /// <summary>
+    /// A plain click on a part of erikterm's own prompt (Prompt/PromptActions.cs): a folder of the path goes there, the
+    /// last one copies the path, the mark where the git counts would be asks about the repository's trust, and the rest
+    /// types its command at the prompt without running it, so a click never does more than you can read first. False
+    /// for any other cell: the click is then an ordinary one.
+    /// </summary>
+    public bool TryPromptAction(Pane pane, float x, float y)
+    {
+        if (CtrlHeld || ShiftHeld || LinkUnder(pane, x, y) is not { Smart: null } link) return false;
+        if (Prompt.PromptActions.Parse(link.Uri, Prompt.PromptActions.Key) is not { Clickable: true } action) return false;
+        switch (action.Verb)
+        {
+            case Prompt.PromptAction.TrustVerb:
+                TrustClicked?.Invoke(pane); // the question on the window's bar; nothing goes to the shell
+                break;
+            case "copy":
+                Sdl.SetClipboardText(action.Arg);
+                window.Toast(ToastKind.Success, "Copied the path", action.Arg);
+                break;
+            case "cd":
+                bool empty;
+                lock (gate) empty = PromptClick.NothingTyped(pane.Term);
+                if (!empty)
+                {
+                    // The command would be typed behind what is there and run with it.
+                    window.Toast(ToastKind.Info, "Not while a command is being typed", "Clear the line first, then click the folder");
+                    break;
+                }
+                string? shell = pane.Pty.ForegroundProcessName ?? (pane.LaunchArgv.Length > 0 ? pane.LaunchArgv[0] : null);
+                if (!Directory.Exists(action.Arg) || ShellCd.Command(action.Arg, ShellCd.Detect(shell)) is not { } line)
+                {
+                    window.Toast(ToastKind.Error, "Can't go to that folder", action.Arg);
+                    break;
+                }
+                input.PasteText(pane, line);
+                input.SendInput(pane, "\r");
+                break;
+            default:
+                input.PasteText(pane, action.Arg);
+                break;
+        }
+        return true;
+    }
+
     /// <summary>Opens a hyperlink clicked in <paramref name="pane"/>, wherever <see cref="LinkRoute"/> sends it.</summary>
     public void OpenLink(Pane pane, string uri)
     {
@@ -361,7 +425,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
     {
         var (col, row) = window.CellAt(pane, x, y);
         lock (gate)
-            return FindLinkAt(pane, pane.Term.ViewTopLine + row, col, _scratchSegments, out string uri, out _, out var smart) ? (uri, smart) : null;
+            return FindLinkAt(pane, pane.Term.ViewTopLine + row, col, LinkLookup.Open, out string uri, out _, out var smart) ? (uri, smart) : null;
     }
 
     // ==== Prompt gutter ========================================================================
@@ -394,7 +458,12 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
     private bool SetGutterHover(Pane pane, long line, long now)
     {
         CommandBlock? block;
-        lock (gate) block = WindowPrompts.BlockContaining(pane.Term, line);
+        string described = "";
+        lock (gate)
+        {
+            block = WindowPrompts.BlockContaining(pane.Term, line);
+            if (block is { } found) described = WindowPrompts.DescribeBlock(pane.Term, found);
+        }
         var links = pane.Links;
         if (block is not { } b) { ClearGutterHover(now); return false; }
         float anim = window.Anim;
@@ -407,7 +476,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         links.GutterFade.Set(1, now, anim);
         bool failed = b.ExitCode is not (Row.NoExitCode or 0);
         var th = window.Theme;
-        _linkHint.Show(pane, new LinkHint.Message(failed ? ShellIcons.Error : ShellIcons.Output, WindowPrompts.DescribeBlock(b), "Click to select output", failed ? th.Danger : null), true, line - pane.Term.ViewTopLine >= pane.Term.Rows - 2, th, now);
+        _linkHint.Show(pane, new LinkHint.Message(failed ? ShellIcons.Error : ShellIcons.Output, described, "Click to select output", failed ? th.Danger : null), true, line - pane.Term.ViewTopLine >= pane.Term.Rows - 2, th, now);
         return true;
     }
 
@@ -473,7 +542,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
                 if (t.GetLine(top + y) is not { Links: { Count: > 0 } spans }) continue;
                 foreach (var span in spans)
                 {
-                    if (t.GetHyperlink(span.Id) is not { } link) continue;
+                    if (t.GetHyperlink(span.Id) is not { } link || Prompt.PromptActions.IsPromptLink(link.Uri)) continue; // not the prompt's own
                     var seg = new LineSegment(top + y, span.Start, span.End - 1);
                     items.RemoveAll(i => i.Segments.Any(s => s.Line == seg.Line && s.StartCol <= seg.EndCol && seg.StartCol <= s.EndCol));
                     var segments = new List<LineSegment> { seg };
@@ -547,7 +616,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         if (pane is null) return;
         var link = LinkUnder(pane, x, y);
         if (link?.Smart is { } smart) editor.AddMenuItems(items, pane, smart); // Open in Neovim, Show Commit, … (WindowEditor)
-        else if (link?.Uri is { } uri)
+        else if (link?.Uri is { } uri && !Prompt.PromptActions.IsPromptLink(uri)) // the prompt's own parts aren't links to open or copy
         {
             var route = LinkRoute.Of(uri);
             bool opens = route.Kind is LinkRouteKind.System or LinkRouteKind.LocalFile;

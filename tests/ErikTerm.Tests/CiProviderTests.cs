@@ -3,7 +3,7 @@ using ErikTerm.App.Integrations.Ci;
 
 namespace ErikTerm.Tests;
 
-/// <summary>Recorded answers by the start of the command line ("gh pr view", "az pipelines runs list --branch refs/heads/main").</summary>
+/// <summary>Recorded answers by the start of the command line ("gh pr view", "az pipelines runs list --branch=refs/heads/main").</summary>
 internal sealed class RecordedTools
 {
     private readonly List<(string Prefix, ToolResult Result)> _answers = [];
@@ -90,7 +90,7 @@ public class CiProviderTests
     public async Task The_latest_GitHub_base_build_is_the_newest_commits_runs_without_jobs_unless_asked()
     {
         // Arrange
-        var tools = new RecordedTools().Answer("gh run list --branch main --event push", CiRecordedJson.GhRunsLatestMain);
+        var tools = new RecordedTools().Answer("gh run list --branch=main --event push", CiRecordedJson.GhRunsLatestMain);
         var gh = new GitHubCi(tools.Run);
 
         // Act
@@ -158,7 +158,7 @@ public class CiProviderTests
         // Arrange
         var tools = new RecordedTools()
             .Answer("az repos pr list", CiRecordedJson.AzPrList)
-            .Answer("az pipelines runs list --branch refs/pull/128/merge", CiRecordedJson.AzPrRuns)
+            .Answer("az pipelines runs list --branch=refs/pull/128/merge", CiRecordedJson.AzPrRuns)
             .Answer("az repos pr policy list --id 128", CiRecordedJson.AzPolicies);
         var az = new AzureDevOpsCi(tools.Run);
 
@@ -166,7 +166,7 @@ public class CiProviderTests
         var pr = az.PullRequest(new CiQuery("/repo", "feature/invoice-export", Ado)).Value!;
 
         // Assert
-        await Assert.That(tools.Calls[0]).IsEqualTo("az repos pr list --source-branch feature/invoice-export --status active --top 1 --project web --repository shop "
+        await Assert.That(tools.Calls[0]).IsEqualTo("az repos pr list --source-branch=feature/invoice-export --status active --top 1 --project=web --repository=shop "
             + "--org https://dev.azure.com/contoso --detect false --only-show-errors --output json");
         await Assert.That(pr.Number).IsEqualTo(128);
         await Assert.That(pr.State).IsEqualTo(CiPrState.Open);
@@ -224,10 +224,10 @@ public class CiProviderTests
         // Arrange: no run has the merge commit itself; the newer run's commit contains it.
         const string merge = "77a9d21e0f1a2b3c4d5e6f708192a3b4c5d6e7f8";
         var tools = new RecordedTools()
-            .Answer("az pipelines runs list --branch refs/heads/main", CiRecordedJson.AzMainRuns)
+            .Answer("az pipelines runs list --branch=refs/heads/main", CiRecordedJson.AzMainRuns)
             .Answer($"git -C /repo merge-base --is-ancestor {merge} 88b0e32f", "")
             .Answer("git -C /repo merge-base --is-ancestor", "", exit: 1)
-            .Answer("git -C /repo log --first-parent", "Merged PR 127: Fix totals\nMerged PR 126: Tidy\n")
+            .Answer("git -C /repo log --no-show-signature --first-parent", "Merged PR 127: Fix totals\nMerged PR 126: Tidy\n")
             .Answer("az devops invoke --area build --resource timeline", CiRecordedJson.AzTimeline);
         var az = new AzureDevOpsCi(tools.Run);
 

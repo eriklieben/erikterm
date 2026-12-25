@@ -16,7 +16,9 @@ internal sealed record TurnUndoResult(int Restored, int Deleted, string? Error);
 /// their uncommitted changes, plus untracked files that aren't ignored), written through a throwaway copy of the index:
 /// the user's index, branches and commits stay as they are, and nothing is signed or committed. The tree is held by a
 /// ref under <see cref="RefRoot"/> so git gc keeps it (a ref may name a tree; log and gc are fine with that). Every
-/// call runs git as an argv and blocks: call it off the UI thread.
+/// call runs git as an argv and blocks: call it off the UI thread. Hashing the work tree runs the repository's content
+/// filters, so a repository whose own configuration is neither plain nor trusted gets no snapshots
+/// (<see cref="Integrations.GitTrust"/>).
 /// </summary>
 internal static class AgentTurnGit
 {
@@ -32,11 +34,7 @@ internal static class AgentTurnGit
     /// <summary>The ref folder of one pane of one erikterm process (pane ids are only unique within a process).</summary>
     public static string PaneRefDir(int processId, int paneId) => $"{RefRoot}{processId}-{paneId}";
 
-    private static GitResult Git(string root, params string[] arguments)
-    {
-        IReadOnlyList<string> all = ["-c", "core.fsmonitor=", .. arguments];
-        return GitTool.Run(root, all);
-    }
+    private static GitResult Git(string root, params string[] arguments) => GitTool.Run(root, arguments);
 
     private static string Text(GitResult r) => Encoding.UTF8.GetString(r.Stdout);
 
@@ -46,12 +44,17 @@ internal static class AgentTurnGit
     /// </summary>
     public static string? WorkTreeTree(string root)
     {
-        string temp = Path.Combine(Path.GetTempPath(), $"erikterm-turn-{Guid.NewGuid():N}.index");
+        // This runs on its own at every turn of an agent, and git add hashes each changed file through the repository's filters.
+        var read = Integrations.GitTrust.WorkTree(root);
+        if (!read.Ok) return null;
+        string? scratch = null;
         try
         {
+            scratch = ScratchDirectory();
+            string temp = Path.Combine(scratch, "index");
             if (IndexPath(root) is { } index && File.Exists(index)) File.Copy(index, temp);
             var environment = new Dictionary<string, string> { ["GIT_INDEX_FILE"] = temp };
-            var add = GitTool.Run(root, ["-c", "core.fsmonitor=", "add", "-A", "--ignore-errors", "--", "."], environment, AddTimeoutMs);
+            var add = GitTool.Run(root, ["add", "-A", "--ignore-errors", "--", "."], environment, AddTimeoutMs, read.Allow);
             // --ignore-errors: an unreadable file is left out (exit 1) instead of losing the whole snapshot.
             if (add.ExitCode is not (0 or 1)) return null;
             var tree = GitTool.Run(root, ["write-tree"], environment);
@@ -63,9 +66,22 @@ internal static class AgentTurnGit
         }
         finally
         {
-            TryDelete(temp);
-            TryDelete(temp + ".lock");
+            TryDeleteDirectory(scratch); // the index and, when git was cut off, its lock file
         }
+    }
+
+    /// <summary>
+    /// A new folder under the temp directory for one git run's files (the copied index, a list of paths), which only
+    /// the user can enter (0700 on Unix; on Windows the user's own temp folder): the temp directory is shared, and
+    /// both files name the repository's files.
+    /// </summary>
+    internal static string ScratchDirectory() => Directory.CreateTempSubdirectory("erikterm-turn-").FullName;
+
+    private static void TryDeleteDirectory(string? directory)
+    {
+        if (directory is null) return;
+        try { Directory.Delete(directory, recursive: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* a stray folder in the temp directory does no harm */ }
     }
 
     private static string? IndexPath(string root)
@@ -151,16 +167,20 @@ internal static class AgentTurnGit
     /// <summary>Writes <paramref name="paths"/> back from <paramref name="tree"/>; returns how many (all or none).</summary>
     private static int Restore(string root, string tree, List<string> paths, List<string> errors)
     {
-        string list = Path.Combine(Path.GetTempPath(), $"erikterm-turn-{Guid.NewGuid():N}.paths");
+        string? scratch = null;
         try
         {
+            scratch = ScratchDirectory();
+            string list = Path.Combine(scratch, "paths");
             File.WriteAllText(list, string.Join('\0', paths) + "\0", new UTF8Encoding(false));
-            var r = Git(root, "--literal-pathspecs", "restore", "--source=" + tree, "--worktree", "--pathspec-from-file=" + list, "--pathspec-file-nul");
+            // Undo is what the user asked for: the files come back as a checkout would write them, with the repository's filters and hooks.
+            var r = GitTool.Run(root, ["--literal-pathspecs", "restore", "--source=" + tree, "--worktree", "--pathspec-from-file=" + list, "--pathspec-file-nul"],
+                allow: Integrations.GitPermissions.UserAsked);
             if (r.Ok) return paths.Count;
             errors.Add(FirstLine(r.Stderr) ?? "git restore failed");
         }
         catch (IOException ex) { errors.Add(ex.Message); }
-        finally { TryDelete(list); }
+        finally { TryDeleteDirectory(scratch); }
         return 0;
     }
 
@@ -219,11 +239,5 @@ internal static class AgentTurnGit
         int newline = text.IndexOf('\n');
         string line = (newline < 0 ? text : text[..newline]).Trim();
         return line.Length > 0 ? line : null;
-    }
-
-    private static void TryDelete(string path)
-    {
-        try { File.Delete(path); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* a stray file in the temp folder does no harm */ }
     }
 }

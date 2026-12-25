@@ -148,10 +148,14 @@ internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null, Revie
     /// <summary>Untracked files are counted by reading them: at most this many and only this big.</summary>
     private const int MaxCountedUntracked = 4000, MaxCountedBytes = 1 << 20;
 
+    /// <summary>
+    /// git for the review the user opened: a partial clone may fetch the file versions the diff needs. Nothing else the
+    /// repository names runs (no hooks, no external diff or textconv, see the diff calls).
+    /// </summary>
     private static GitResult Git(string root, params string[] arguments)
     {
-        IReadOnlyList<string> all = ["-c", "core.fsmonitor=", "-c", "diff.autoRefreshIndex=false", .. arguments];
-        return GitTool.Run(root, all);
+        IReadOnlyList<string> all = ["-c", "diff.autoRefreshIndex=false", .. arguments];
+        return GitTool.Run(root, all, allow: GitPermissions.LazyFetch);
     }
 
     private static string Text(GitResult r) => Encoding.UTF8.GetString(r.Stdout);
@@ -396,7 +400,7 @@ internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null, Revie
     private static CompareSide ReadRevision(string root, string rev, string path, string label, bool filters)
     {
         string spec = $"{rev}:{path}";
-        var r = filters ? GitTool.Run(root, "cat-file", "--filters", spec) : GitTool.Show(root, spec);
+        var r = filters ? GitTool.Run(root, ["cat-file", "--filters", spec], allow: GitPermissions.LazyFetch) : GitTool.Show(root, spec);
         if (r.ExitCode == -2) return new CompareSide(path, label, TextDocument.TooLarge(TextDocument.MaxBytes + 1));
         if (r.Ok) return new CompareSide(path, label, TextDocument.Decode(r.Stdout));
         if (r.ExitCode == -1) return CompareSide.Failed(path, "git is not available");
@@ -488,7 +492,7 @@ internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null, Revie
     {
         if (snapshot.PullRequest is { } pr) return FetchPullRequest(snapshot.Root, pr);
         string branch = snapshot.Base.StartsWith("origin/", StringComparison.Ordinal) ? snapshot.Base["origin/".Length..] : snapshot.Base;
-        var r = GitTool.Run(snapshot.Root, ["fetch", "origin", EndOfOptions, branch], FetchEnvironment(snapshot.Root), FetchTimeoutMs);
+        var r = GitTool.Run(snapshot.Root, ["fetch", "origin", EndOfOptions, branch], FetchEnvironment(snapshot.Root), FetchTimeoutMs, GitPermissions.UserAsked); // F in the review: the user's fetch
         if (r.Ok) return null;
         if (r.ExitCode == GitTool.TimedOut) return $"git fetch origin {branch} timed out";
         return FirstLine(r.Stderr) ?? $"git fetch origin {branch} failed";
@@ -510,7 +514,7 @@ internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null, Revie
         string? target = pr.Base.StartsWith(prefix, StringComparison.Ordinal) ? pr.Base[prefix.Length..] : null;
         if (PullRequestCheckouts.FetchArgs(!pr.IsGitHub, pr.Number, pr.HeadBranch, pr.Remote, target) is not { } args)
             return $"{pr.Label} can't be fetched from here";
-        var r = GitTool.Run(root, args, FetchEnvironment(root), FetchTimeoutMs);
+        var r = GitTool.Run(root, args, FetchEnvironment(root), FetchTimeoutMs, GitPermissions.UserAsked);
         if (r.Ok) return null;
         if (r.ExitCode == GitTool.TimedOut) return $"git fetch {pr.Remote} timed out";
         return FirstLine(r.Stderr) ?? $"git fetch {pr.Remote} failed";

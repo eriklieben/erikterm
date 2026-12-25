@@ -68,6 +68,15 @@ internal static unsafe class WindowsProcesses
         /// <summary>The parent of <paramref name="pid"/>, or 0 when it isn't in the snapshot.</summary>
         public int ParentOf(int pid) => _rowOf.TryGetValue(pid, out int r) && _rows[r].ParentPid != pid ? _rows[r].ParentPid : 0;
 
+        /// <summary>The ids of the processes whose parent is <paramref name="pid"/>, as the list had them.</summary>
+        public List<int> ChildrenOf(int pid)
+        {
+            var ids = new List<int>();
+            if (_children.TryGetValue(pid, out var rows))
+                foreach (int r in rows) ids.Add(_rows[r].Pid);
+            return ids;
+        }
+
         /// <summary>The executable's file name of <paramref name="pid"/>, or null.</summary>
         public string? NameOf(int pid) => _rowOf.TryGetValue(pid, out int r) ? _rows[r].Name : null;
 
@@ -385,6 +394,45 @@ internal static unsafe class WindowsProcesses
 
     /// <summary>PROCESSINFOCLASS ProcessConsoleHostProcess (phnt's ntpsapi.h).</summary>
     private const int ProcessConsoleHostProcess = 49;
+
+    /// <summary>
+    /// Process <paramref name="pid"/> as the system describes it now (not from a snapshot): the process that started
+    /// it, its creation time (FILETIME) and its executable. Null when it is gone or not ours to ask.
+    /// </summary>
+    public static ProcessOrigin? Origin(int pid)
+    {
+        if (pid <= 0) return null;
+        nint h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, (uint)pid);
+        if (h == 0) return null;
+        try
+        {
+            PROCESS_BASIC_INFORMATION pbi;
+            uint returned;
+            if (Ntdll.NtQueryInformationProcess(h, WindowsPeb.ProcessBasicInformation, &pbi, (uint)sizeof(PROCESS_BASIC_INFORMATION), &returned) < 0)
+                return null;
+            long created, exited, kernel, user;
+            if (GetProcessTimes(h, &created, &exited, &kernel, &user) == 0) return null;
+            return new ProcessOrigin((int)pbi.InheritedFromUniqueProcessId, created, ImagePath(h));
+        }
+        finally { CloseHandle(h); }
+    }
+
+    /// <summary>
+    /// The processes <paramref name="parent"/> started that run now, from a process list taken for this call (not the
+    /// shared one, which can be seconds old), each as <see cref="Origin"/> describes it. Empty when there are none or
+    /// the list couldn't be taken.
+    /// </summary>
+    public static List<StartedProcess> StartedBy(int parent)
+    {
+        var started = new List<StartedProcess>();
+        if (parent <= 0) return started;
+        Snapshot? list;
+        lock (Gate) list = Snapshot.Take(0); // Take shares its table of names under Gate; version 0 is nobody's answer
+        if (list is null) return started;
+        foreach (int pid in list.ChildrenOf(parent))
+            if (Origin(pid) is { } origin) started.Add(new StartedProcess(pid, origin));
+        return started;
+    }
 
     /// <summary>The executable's full path (QueryFullProcessImageNameW), or null.</summary>
     public static string? ImagePath(int pid)

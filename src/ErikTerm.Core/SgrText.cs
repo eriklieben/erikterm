@@ -58,6 +58,11 @@ public static class SgrText
             else if (i < 16 && bright >= 0) sb.Append(';').Append(bright + i - 8);
             else sb.Append(';').Append(extended).Append(sep).Append('5').Append(sep).Append(i);
         }
+        else if (TermColor.IsTint(color))
+        {
+            // erikterm's own: always in the colon form, which is the one the parser reads it from.
+            sb.Append(';').Append(extended).Append(":5:").Append(TermColor.Index(color)).Append(':').Append(TermColor.TintPercent(color));
+        }
         else if (TermColor.IsRgb(color))
         {
             sb.Append(';').Append(extended).Append(sep).Append('2').Append(sep);

@@ -8,7 +8,8 @@ namespace ErikTerm.App.Integrations;
 internal sealed record WorktreeInventory(string MainRoot, string RepoName, IReadOnlyList<WorktreeEntry> Entries, string? Target, string? TargetOid, bool HasWriteTree);
 
 /// <summary>One row's background status: dirty files, ahead/behind the default branch.</summary>
-internal sealed record WorktreeRowStatus(int Changes, int Ahead, int Behind, bool TimedOut);
+/// <param name="Limited">Why git status wasn't run in this worktree (<see cref="GitTrust"/>); null when it was.</param>
+internal sealed record WorktreeRowStatus(int Changes, int Ahead, int Behind, bool TimedOut, string? Limited = null);
 
 /// <summary><c>gh pr list --json number,headRefOid</c>.</summary>
 internal sealed class GhMergedPr
@@ -24,7 +25,10 @@ internal sealed partial class GhMergedJsonContext : JsonSerializerContext;
 /// <summary>
 /// The read-only git half of worktree management: list, status, landed evidence, conflict prediction, merge state.
 /// Everything is an argv through <see cref="ToolRunner"/>, time-limited, and commits are passed as resolved object ids.
-/// Nothing here changes a repository; changes run in a visible pane (WindowFeatures/WindowRepoPlans.cs).
+/// Nothing here changes a repository; changes run in a visible pane (WindowFeatures/WindowRepoPlans.cs). Nothing a
+/// repository's configuration names runs either: git status and merge-tree are skipped where the repository's own
+/// configuration is neither plain nor trusted (<see cref="GitTrust"/>), and the caller says so; merge-tree never passes
+/// files through the content filters (<see cref="GitHardening"/> turns <c>merge.renormalize</c> off).
 /// </summary>
 internal static class WorktreeManagerGit
 {
@@ -36,8 +40,15 @@ internal static class WorktreeManagerGit
 
     private const int QuickMs = 3000, SlowMs = 8000;
 
+    /// <summary>git in <paramref name="cwd"/>: a worktree, or the main root, which is named to git when it is a bare repository (<see cref="GitHardening.GitDir"/>).</summary>
     private static ToolResult Git(string cwd, int timeoutMs, params string[] arguments) =>
-        ToolRunner.Run(["git", "-C", cwd, .. arguments], null, timeoutMs);
+        ToolRunner.Run(["git", "-C", cwd, .. GitHardening.GitDir(cwd), .. arguments], null, timeoutMs);
+
+    /// <summary><c>git status</c> with <paramref name="arguments"/> in a worktree, when its files may be read (<paramref name="read"/>): else a result that isn't Ok.</summary>
+    private static ToolResult StatusIn(string path, GitRead read, params string[] arguments) =>
+        read.Ok
+            ? ToolRunner.Run(["git", "-C", path, "status", .. arguments], null, QuickMs, git: read.Allow)
+            : new ToolResult(-1, "", "", false, read.Blocked);
 
     private static string? Oid(ToolResult r) => r.Ok && r.Stdout.Trim() is { Length: >= 40 } oid ? oid : null;
 
@@ -63,7 +74,9 @@ internal static class WorktreeManagerGit
     /// <summary>Time-limited status of one worktree (for the switcher's row); never blocks longer than two git calls.</summary>
     public static WorktreeRowStatus Status(WorktreeEntry entry, string? targetOid)
     {
-        var status = Git(entry.Path, QuickMs, "-c", "core.fsmonitor=", "status", "--porcelain=v2", "--branch");
+        var read = GitTrust.WorkTree(entry.Path);
+        if (read.Blocked is { } why) return new WorktreeRowStatus(0, 0, 0, TimedOut: false, Limited: why);
+        var status = StatusIn(entry.Path, read, "--porcelain=v2", "--branch");
         if (status.TimedOut) return new WorktreeRowStatus(0, 0, 0, TimedOut: true);
         int changes = status.Ok ? GitStatusParser.Parse(status.Stdout)?.Changes ?? 0 : 0;
         int ahead = 0, behind = 0;
@@ -77,10 +90,10 @@ internal static class WorktreeManagerGit
         return new WorktreeRowStatus(changes, ahead, behind, TimedOut: false);
     }
 
-    /// <summary>Uncommitted entries of a worktree (status porcelain), or null when git didn't answer.</summary>
+    /// <summary>Uncommitted entries of a worktree (status porcelain), or null when git didn't answer or wasn't asked (<see cref="GitTrust"/>).</summary>
     public static int? Changes(string path)
     {
-        var status = Git(path, QuickMs, "-c", "core.fsmonitor=", "status", "--porcelain=v2");
+        var status = StatusIn(path, GitTrust.WorkTree(path), "--porcelain=v2");
         if (!status.Ok) return null;
         int n = 0;
         foreach (var line in status.Stdout.AsSpan().EnumerateLines()) if (!line.IsEmpty) n++;
@@ -93,6 +106,9 @@ internal static class WorktreeManagerGit
     public static ConflictPrediction Predict(string root, string targetOid, string headOid, bool hasWriteTree)
     {
         if (!hasWriteTree) return ConflictPrediction.Unknown("Conflict prediction needs git 2.38 or later");
+        // merge-tree runs the repository's merge drivers on the files it merges (its content filters it does not: merge.renormalize is off),
+        // so it is for a repository whose configuration is plain or trusted, like a status.
+        if (GitTrust.MergeProblem(root) is { } why) return ConflictPrediction.Unknown($"Not predicted: {GitTrust.Explain(why)}");
         var r = Git(root, SlowMs, "merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", targetOid, headOid);
         if (r.TimedOut) return ConflictPrediction.Unknown("git merge-tree timed out");
         if (r.StartError is { } start) return ConflictPrediction.Unknown(start);
@@ -186,9 +202,9 @@ internal static class WorktreeManagerGit
 
         var mainState = StatusOf(main.Path);
         var wtState = StatusOf(wt.Path);
-        if (mainState is null || wtState is null) { error = "git status didn't answer in time"; return null; }
+        if (mainState is null || wtState is null) { error = StatusProblem(main.Path) ?? StatusProblem(wt.Path) ?? "git status didn't answer in time"; return null; }
 
-        var log = Git(wt.Path, SlowMs, "log", "--no-merges", "--reverse", "-n", "500", "--format=%B%x00", $"{targetOid}..{head}");
+        var log = Git(wt.Path, SlowMs, "log", "--no-show-signature", "--no-merges", "--reverse", "-n", "500", "--format=%B%x00", $"{targetOid}..{head}");
         var messages = log.Ok
             ? log.Stdout.Split('\0').Select(m => m.Trim()).Where(m => m.Length > 0).ToList()
             : [];
@@ -215,9 +231,15 @@ internal static class WorktreeManagerGit
 
     private static GitStatus? StatusOf(string path)
     {
-        var r = Git(path, QuickMs, "-c", "core.fsmonitor=", "status", "--porcelain=v2", "--branch");
+        var r = StatusIn(path, GitTrust.WorkTree(path), "--porcelain=v2", "--branch");
         return r.Ok ? GitStatusParser.Parse(r.Stdout) : null;
     }
+
+    /// <summary>Why erikterm doesn't run git status in <paramref name="path"/>, as a sentence for a dialog; null when it does.</summary>
+    internal static string? StatusProblem(string path) =>
+        GitTrust.WorkTree(path).Blocked is { } why
+            ? $"{FileRefResolver.HomeRelative(path)}: no git status ({GitTrust.Explain(why)})"
+            : null;
 
     /// <summary>Re-checks what the dialog showed, right before anything runs: null when it all still holds, else why not (nothing ran).</summary>
     public static string? VerifyFinish(FinishFacts f, FinishOption option, bool afterRebase = false)
@@ -225,12 +247,12 @@ internal static class WorktreeManagerGit
         if (!afterRebase && ResolveCommit(f.MainRoot, BranchRefPrefix + f.Branch) != f.HeadOid) return $"{f.Branch} moved since this dialog opened: nothing was touched";
         if (option == FinishOption.PullRequest) return null;
         if (ResolveCommit(f.MainRoot, BranchRefPrefix + f.Target) != f.TargetOid) return $"{f.Target} moved since this dialog opened: nothing was touched";
-        if (StatusOf(f.MainRoot) is not { } main) return "git status of the main worktree didn't answer: nothing was touched";
+        if (StatusOf(f.MainRoot) is not { } main) return $"{StatusProblem(f.MainRoot) ?? "git status of the main worktree didn't answer"}: nothing was touched";
         if (main.Detached || main.Branch != f.Target) return $"The main worktree isn't on {f.Target} any more: nothing was touched";
         if (main.Changes > 0) return $"{Counted.Of(main.Changes, "uncommitted change")} appeared in the main worktree: nothing was touched";
         if (OperationOf(f.MainRoot) != GitOperationKind.None) return "The main worktree is in the middle of a merge or rebase: nothing was touched";
         if (afterRebase) return null;
-        if (StatusOf(f.Worktree) is not { } wt) return "git status of the worktree didn't answer: nothing was touched";
+        if (StatusOf(f.Worktree) is not { } wt) return $"{StatusProblem(f.Worktree) ?? "git status of the worktree didn't answer"}: nothing was touched";
         return wt.Changes > 0 ? $"{Counted.Of(wt.Changes, "uncommitted change")} appeared in the worktree: nothing was touched" : null;
     }
 
@@ -238,7 +260,7 @@ internal static class WorktreeManagerGit
     public static string? VerifyRemoval(WorktreeEntry entry, string target, bool hasWriteTree, bool useGh, string mainRoot)
     {
         if (entry.Head is not { Length: 40 } head) return "This worktree has no commit";
-        if (Changes(entry.Path) is not { } changes) return "git status of the worktree didn't answer: it wasn't removed";
+        if (Changes(entry.Path) is not { } changes) return $"{StatusProblem(entry.Path) ?? "git status of the worktree didn't answer"}: it wasn't removed";
         if (changes > 0) return $"{Counted.Of(changes, "uncommitted change")} in the worktree: it wasn't removed";
         if (ResolveCommit(entry.Path, "HEAD") != head) return "The worktree moved on since the check: it wasn't removed";
         return Landed(mainRoot, head, entry.Branch, target, hasWriteTree, useGh) is { Landed: true } ? null : "The landed check no longer passes for this commit: it wasn't removed";
@@ -258,7 +280,7 @@ internal static class WorktreeManagerGit
     {
         var argv = new List<string> { RevParse };
         foreach (string name in GitOperationDetector.StatePaths) { argv.Add("--git-path"); argv.Add(name); }
-        var r = ToolRunner.Run(["git", "-C", root, .. argv], null, QuickMs);
+        var r = Git(root, QuickMs, [.. argv]);
         if (!r.Ok) return null;
         string[] lines = r.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         if (lines.Length != GitOperationDetector.StatePaths.Length) return null;
@@ -276,8 +298,7 @@ internal static class WorktreeManagerGit
         bool Exists(string name) => Path.Exists(Resolve(paths, name));
         string? Read(string name)
         {
-            try { return File.ReadAllText(Resolve(paths, name)); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+            return SmallFile.ReadText(Resolve(paths, name)); // git's own state files, in a folder that may be anyone's: regular and small, or not read
         }
         var state = GitOperationDetector.Detect(Exists, Read, () => Unmerged(root).Count > 0);
         return (state, state.Kind == GitOperationKind.None ? [] : Unmerged(root));
@@ -291,8 +312,27 @@ internal static class WorktreeManagerGit
 
     private static List<string> Unmerged(string root)
     {
-        var r = Git(root, QuickMs, "-c", "diff.autoRefreshIndex=false", "diff", "--name-only", "--diff-filter=U", "-z"); // read-only: no index refresh
-        return r.Ok ? r.Stdout.Split('\0', StringSplitOptions.RemoveEmptyEntries).ToList() : [];
+        // Asked of the index alone: git ls-files reads no file of the work tree, so no content filter runs, however
+        // the times of the files and the index stand (git diff compares a file's content when it can't tell from those).
+        var r = Git(root, QuickMs, "ls-files", "--unmerged", "--full-name", "-z", "--", ":/");
+        return r.Ok ? UnmergedPaths(r.Stdout) : [];
+    }
+
+    /// <summary>
+    /// The paths in <c>git ls-files --unmerged -z</c> output, each once: an unmerged file has an entry per side
+    /// (<c>mode object stage TAB path NUL</c>).
+    /// </summary>
+    internal static List<string> UnmergedPaths(string output)
+    {
+        var paths = new List<string>();
+        foreach (string entry in output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int tab = entry.IndexOf('\t');
+            if (tab < 0 || tab == entry.Length - 1) continue;
+            string path = entry[(tab + 1)..];
+            if (paths.Count == 0 || paths[^1] != path) paths.Add(path); // the sides of one file follow each other
+        }
+        return paths;
     }
 
     /// <summary>The conflicted file <paramref name="relative"/> under <paramref name="root"/>, and the line of its first marker.</summary>

@@ -107,17 +107,20 @@ same place. Under WSL it uses `wslpath` for that, and only when the folder chang
 
 ## What it shows
 
-The default, in a repository with changes:
+The default, in a repository with changes: where you are on the left, the rest on the right.
 
 ```
- ~/Repository/erikterm   main  ?1 ~2 |  +1   1.2s  󰪮 11.0.100  󰎙 26.10.0 
+ ~/Repository/erikterm   main ≡ +1 ●2 ?1                               1.2s  󰪮 11.0.100  󰎙 26.10.0
 
 ❯
 ```
 
+The folder and git are blocks. The other segments are quiet text at the right end of the first line: the icon in its
+colour, the text dim. [Layout](#layout) has the rules.
+
 | Segment | Shows | When |
 |---|---|---|
-| `path` | the folder, your home as `~`. Folder names between the first and the last that are longer than `max_folder_length` (30) become `..` | always |
+| `path` | the folder, your home as `~`; the repository's folder and the last folder are bold. Folder names between the first and the last that are longer than `max_folder_length` (30) become `..` | always |
 | `git` | the branch and its state (below) | in a repository |
 | `diff` | lines added and removed since the last commit (`+2468 -69`) | in a repository with changes |
 | `duration` | how long the last command ran (`820ms`, `1.2s`, `2m 3s`, `1h 2m`) | after a command that ran at least `duration_min` (500 ms) |
@@ -150,8 +153,10 @@ off. What the shell is (root, ssh, a container, its system) comes from the shell
 its own environment, and for zsh, `erikterm prompt init zsh` reads it once and the hook sends it with each prompt. So
 a prompt erikterm draws describes the shell, not erikterm.
 
-The marker on the input line (`❯`) is dim, and red after a failed command. An empty line comes before each prompt (not
-the first).
+The marker on the input line (`❯`) is dim, and red after a failed command. What stays in the scrollback once the
+prompt has shrunk is always dim: red would sit beside the next command, not the one that failed (erikterm marks that
+one in the margin). An empty line comes before each prompt (not the first); inside erikterm only after a command that
+printed something, so commands without output follow each other without gaps (`blank_line`, below).
 
 ### The git segment
 
@@ -161,13 +166,12 @@ The git segment shows, in this order:
 |---|---|
 | worktree | `` in a linked worktree |
 | host | off by default (`show_upstream_icon`): the upstream's host: GitHub ``, GitLab ``, Bitbucket ``, Azure DevOps ``, Codeberg ``, others `` |
-| HEAD | ` main`. A detached HEAD shows its tag (` v1.2.0`) or commit (` 9a3f2c1`) |
+| HEAD | ` main`; past `branch_max_length` the middle of the name is left out (`feature/che…lidation`). A detached HEAD shows its tag (` v1.2.0`) or commit (` 9a3f2c1`) |
 | HEAD during an operation | rebase: ` feat onto  main 2/5`; merge: ` main ← feat/login`; cherry-pick: ` 9a3f2c1 onto  main`; revert: ` 9a3f2c1 onto  main`; bisect: `bisect  main` |
 | branch status | `↑1 ↓3` ahead and behind, `≡` in step with the upstream, `≢` when the upstream branch is gone, nothing without an upstream |
-| checks | the pull request's checks: `✓` passed, `✗` failed, `●` running. Inside erikterm only, from its own CI tracking (no extra network calls); left out when that data is stale |
+| changes | `+1 ●2 ?1 !1`: files staged, changed in the work tree, untracked and in conflict. The same signs as the git pill in the pane's corner |
+| checks | the pull request's checks: `✓` passed, `✗` failed, `○` running. Inside erikterm only, from its own CI tracking (no extra network calls); left out when that data is stale |
 | drift | `· main −12`: commits on origin's default branch (what `origin/HEAD` points at, else `main` or `master`) that the branch doesn't have. Not on the default branch itself |
-| working | ` ?1 ~2 -1`: untracked, modified and deleted files in the work tree |
-| staging | ` +1 ~1 x1`: added, modified, deleted and conflicted files in the index, after a `|` |
 | stash | ` 2` |
 | merged | `󰃢 merged`, in a linked worktree whose branch is done with: its upstream is gone, or it was pushed and the default branch has all of it and moved on. Time to remove the worktree |
 | worktrees | ` 3`: how many linked worktrees the repository has |
@@ -176,6 +180,7 @@ Counts that are zero are left out.
 
 The block is blue. It turns:
 
+- red with conflicts
 - yellow with changes
 - red when the branch is behind its upstream
 - green when it is ahead
@@ -231,6 +236,73 @@ The .NET and Node versions are worked out without starting `dotnet` or `node`. S
 With no `node` on PATH it shows what the project asks for in `.nvmrc`, `.node-version` or `package.json`'s
 `engines.node`, marked *wanted*.
 
+## Layout
+
+**Left and right.** The folder and git (and `diff`, `elevated`, `session`) are on the left. Everything else describes
+the surroundings and rarely changes, so it goes to the right end of the first line as quiet text: the duration and
+exit status of the last command, the time, Azure, the versions, the agent sessions and the shell. To have a segment
+back as a block on the left, give it `align = "left"`.
+
+**A crowded right side gives way one segment at a time.** When the left side is long, the segment that matters least
+goes first: the shell, the time, Azure, Angular, then .NET and Node.js, the agent sessions and the AppHost, the
+duration, a missing SDK, and the exit status last. A version whose packages need a restore or an install doesn't go at
+once: it shrinks to its icon and ⟳ first, because that is the part with something to do.
+
+**Blocks never break in the middle.** When the blocks are wider than the terminal, a block that doesn't fit starts a
+row of its own, whole. Only a block that is wider than the terminal by itself is cut: the path leaves out folders
+after the first (`~/…/checkout/components`), git leaves out the middle of the branch name.
+
+**Following the terminal's width.** In zsh the prompt is asked again and drawn in place when the terminal changes
+size (a split, a resize), so the right side and the rows fit the new width. erikterm erases the old prompt first and
+keeps its rows, which is what makes the redraw land in the right place; other terminals that do the same (kitty,
+Ghostty) behave alike. The script uses `TRAPWINCH` for this; one of your own that is defined before the prompt's
+line keeps running.
+
+bash, fish and PowerShell can't draw a prompt again in place, and no shell can for a prompt that has scrolled up. In
+erikterm those bars stay whole as well: the prompt tells the terminal where its right side starts, and the terminal
+moves that side to the new right edge when the width changes. In a pane too narrow for both sides, the right side
+goes to a row of its own, and comes back when the pane is wide enough again. In other terminals such a bar wraps
+like any other line.
+
+**Frame and filler** (off by default) tie the two lines together and lead the eye to the right side:
+
+```
+╭─ ~/Repository/erikterm   main ≡ ·································· 1.2s  󰎙 26.10.0
+╰─❯
+```
+
+```toml
+[prompt]
+frame = true
+filler = "·"     # one character, repeated; "─" draws a line
+```
+
+## Pointing at the prompt and clicking it
+
+Inside erikterm the prompt on screen isn't a picture. Point at a part and the pane's hint says what it is; a plain
+click does the obvious thing:
+
+| Part | Click |
+|---|---|
+| a folder of the path | goes there (`cd`); only while nothing is typed yet |
+| the last folder | copies the path |
+| the branch | types `git switch ` |
+| `↑2` / `↓1` | types `git push` / `git pull` |
+| `+1 ●2 ?1 !1` | types `git status` |
+| `· main −12` | types `git log --oneline HEAD..origin/main` |
+| the stash and worktree counts | types `git stash list` / `git worktree list` |
+| ⟳ after a version | types `dotnet restore`, or `npm install` (`pnpm install`, `yarn install` by the lock file) |
+| the Azure subscription | types `az account set --subscription ` |
+| the duration, a version, the checks | nothing: the hint says when the command ended, where the version comes from, how the checks stand |
+
+Commands are typed, not run, the way *Run again* does it: a click never does more than you can read first. Going to
+a folder is the exception.
+
+The parts are hyperlinks (OSC 8) with a scheme of erikterm's own, signed with a key that is random for each run of
+erikterm. Text a program prints can't forge one: without the key it is a link to a scheme nothing opens. Other
+terminals, the prompt service outside erikterm and a shell inside tmux don't get them. `actions = false` turns them
+off.
+
 ## Presets and caps
 
 ```toml
@@ -243,7 +315,7 @@ caps = "round"
 
 | Preset | Look |
 |---|---|
-| `powerline` (default) | Blocks with an arrow into the next. The path, diff and duration sit on a dark surface; git, .NET, node and the rest are solid blocks in their colour, with the scheme's background as text. |
+| `powerline` (default) | Blocks with an arrow into the next. The path and diff sit on a dark surface; git and any other coloured block is soft inside erikterm (a quarter of its colour behind text in the full colour) and solid elsewhere (`fill`, below). |
 | `chevrons` | Notched blocks with a gap of the terminal's background between them. The first has a flat left edge. The path is a cyan block with a yellow folder icon. |
 | `pills` | Each segment in a capsule of its own. |
 | `plain` | Coloured text separated by dots, no special glyphs. |
@@ -253,7 +325,7 @@ caps = "round"
 
 | `caps` | powerline | pills |
 |---|---|---|
-| `round` (default) | a half circle before the first block | half circles on both ends |
+| `round` (default) | a half circle before the first block and after the last | half circles on both ends |
 | `sharp` | no cap before; arrows only | an arrow after each |
 | `none` | flat ends; arrows only between blocks | flat ends |
 
@@ -291,8 +363,15 @@ caps = "round"                # "round", "sharp" or "none"
 glyphs = "nerd"               # or "plain"
 duration_min = "500ms"        # "2s", "1m", or a number of seconds
 newline = true                # the input on a line of its own (compact: false)
-blank_line = true             # an empty line before each prompt
+blank_line = "after_output"   # an empty line before a prompt: inside erikterm only after a command that printed
+                              # something (elsewhere always); true: always, false: never
 transient = true              # the prompt shrinks to the marker after Enter
+fill = "soft"                 # coloured blocks inside erikterm: a quarter of the colour behind text in the full
+                              # colour; "solid": the colour, with the background's as text (as in other terminals)
+live = true                   # the prompt on screen follows its repository (zsh, PowerShell 7)
+actions = true                # inside erikterm: point at a part for what it is, click it to act
+frame = false                 # a connector before both lines: ╭─ and ╰─
+filler = ""                   # between the left and the right side: one character, repeated ("·", "─")
 marker = "❯"                  # where you type; "…", ">" or anything up to 8 characters
 marker_color = "bright_black"
 marker_error_color = "red"    # after a failed command
@@ -339,8 +418,8 @@ color = "bright_black"
 
 | Option | Values | Default |
 |---|---|---|
-| `style` | `block`, `plain` or `pill` | `exit` and `time` are `plain`; the rest are `block` |
-| `align` | `left` or `right` | `exit` and `time` are `right`; the rest are `left` |
+| `style` | `block`, `plain` (text in the segment's colour), `quiet` (the icon in colour, the text dim) or `pill` | `exit` and `time` are `plain`; the other right-hand segments are `quiet`; on the left they are `block` |
+| `align` | `left` or `right` | `path`, `git`, `diff`, `elevated` and `session` are `left`; the rest are `right` |
 | `color` | an ANSI colour | the segment's own; on a dark-surface block it also makes the block solid |
 
 Colours are ANSI names: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, each also as
@@ -364,6 +443,21 @@ Two lines with git, the last command's duration, Azure, Angular, .NET and Node.j
 preset = "powerline"
 segments = ["path", "git", "duration", "az", "angular", "dotnet", "node"]
 title = "terminal in {folder}"
+```
+
+The look from before 1.11: every segment a solid block in one row, an empty line before every prompt:
+
+```toml
+[prompt]
+fill = "solid"
+blank_line = true
+
+[prompt.segment.duration]
+align = "left"
+
+[prompt.segment.az]
+align = "left"
+# and the same for angular, dotnet and node
 ```
 
 Notched blocks, an icon before them and a blue `…` to type at:
@@ -400,7 +494,8 @@ user that answers prompts only, with the same caching as erikterm itself.
 - It starts by itself: the first prompt that finds none draws the prompt the slow way (`erikterm prompt print`) and
   starts the service for the prompts after it.
 - Its socket is `prompt-<id>.sock` in erikterm's runtime folder (`$XDG_RUNTIME_DIR/erikterm` on Linux, a folder only
-  you can open). On Linux and macOS it answers only processes of the same user.
+  you can open). On Linux and macOS it answers only processes of the same user, and zsh and `erikterm prompt print`
+  only ask a socket that is your own.
 - It follows changes to `[prompt]` in the config file, and leaves after 30 minutes without a prompt.
 - After an update it answers once more and leaves; the next prompt starts the new version.
 - zsh and PowerShell 7 ask it over its socket; bash and fish run `erikterm prompt print`, which asks it.
@@ -409,13 +504,27 @@ When the service can't start, `erikterm prompt print` does it all itself. It run
 --show-stash` and `git diff --numstat HEAD` side by side, for at most 300 ms. Past that it shows only the branch, read
 from `.git/HEAD`.
 
-**Redrawn when git is done.** The prompt shows what git said last time. When git's run for this prompt finishes and
-changes what the prompt shows (a new file, a branch now ahead), the prompt is redrawn in place:
+The prompt also shows the branch only in a repository whose own configuration holds more than plain settings (a
+content filter that isn't git-lfs or git-crypt, an ssh command, an include) and that you haven't trusted, because
+`git status` could run what it names. A small lock (`⊘` without Nerd Font glyphs) stands where the counts would be.
+Inside erikterm, pointing at it says why and a click brings the question back on the window's bar; the click types
+nothing. In another terminal there is nobody to ask: list the folder in `git_trusted_folders` to get the full status
+there. See [Repositories erikterm asks about](developer-tools.md#repositories-erikterm-asks-about).
+Outside `git_trusted_folders` a submodule with uncommitted changes inside doesn't count as a change (one on another
+commit does), because looking inside would run git with the submodule's own configuration.
+The project files the prompt reads (`global.json`, `package.json`, `.nvmrc`, project files) count only when they
+are ordinary files of at most 1 MB.
+
+**Never out of date.** The prompt shows what git said last time. When git's run for this prompt finishes and changes
+what the prompt shows (a new file, a branch now ahead), the prompt is redrawn in place. After that it follows its
+repository for as long as it is on screen (`live`): a commit, checkout or `git add` by another pane or an agent shows
+within two seconds, an edited or new file within two to thirty (git runs again after 2, 4, 8, 16 and then every 30
+seconds while nothing changes, once per repository however many prompts show it).
 
 | Shell | Redraw after git |
 |---|---|
-| zsh | yes, also while you type: what you typed stays as it is |
-| PowerShell 7 | yes, from the second prompt of a session and while nothing is typed yet (PSReadLine doesn't redraw a line being edited from an event) |
+| zsh | yes, every change, also while you type: what you typed stays as it is |
+| PowerShell 7 | the first change, from the second prompt of a session and while nothing is typed yet (PSReadLine doesn't redraw a line being edited from an event) |
 | fish, bash, Windows PowerShell 5.1 | no: the next prompt shows it |
 
 The redraw stops as soon as a command starts, so nothing is drawn over its output.

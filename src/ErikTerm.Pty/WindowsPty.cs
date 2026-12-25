@@ -51,6 +51,16 @@ internal sealed unsafe class WindowsPty : IPtyBackend
     private readonly long _created;
     private ForegroundPick? _pick;
 
+    /// <summary>
+    /// Set when the pane was started for erikterm's own executable, which runs under cmd.exe (see <see cref="Spawn"/>):
+    /// the erikterm that cmd.exe started, as this pane remembers it, for the tool named by its first argument
+    /// (<c>review</c>). Null for every other pane.
+    /// </summary>
+    private readonly OwnToolMemory? _tool;
+
+    /// <summary>How long the look-out for the tool waits between two looks: short at first (cmd.exe starts it within milliseconds), then longer.</summary>
+    private const int ToolLookFirstMs = 5, ToolLookMaxMs = 250;
+
     /// <summary>The pid of the pseudoconsole's host process, as the child sees it (0 until it has connected to it).</summary>
     private int _consoleHost;
 
@@ -85,7 +95,7 @@ internal sealed unsafe class WindowsPty : IPtyBackend
     public int ForegroundProcessId => Foreground() is { } fg ? fg.Pid : -1;
     public string? ForegroundProcessName => Foreground() is { } fg ? WindowsProcessTree.DisplayName(fg.ExeName) : null;
 
-    private WindowsPty(SafeFileHandle input, SafeFileHandle output, SafeProcessHandle process, int pid, nint console)
+    private WindowsPty(SafeFileHandle input, SafeFileHandle output, SafeProcessHandle process, int pid, nint console, string? ownTool)
     {
         _input = input;
         _output = output;
@@ -96,6 +106,35 @@ internal sealed unsafe class WindowsPty : IPtyBackend
         // real children from orphans that carry an older owner's pid as their parent.
         _created = WindowsProcesses.CreationTime(process);
         new Thread(WatchForExit, maxStackSize: 64 * 1024) { IsBackground = true, Name = "conpty-exit-watcher" }.Start();
+        if (ownTool is null) return;
+        _tool = new OwnToolMemory(pid, _created, WindowsProcesses.ImagePath(System.Environment.ProcessId), ownTool,
+            WindowsProcesses.StartedBy, WindowsProcesses.Origin, WindowsProcesses.CommandLine);
+        new Thread(LookOutForTool, maxStackSize: 64 * 1024) { IsBackground = true, Name = "conpty-own-tool" }.Start();
+    }
+
+    /// <summary>
+    /// Whether process <paramref name="pid"/> is the erikterm this pane was started for: one of erikterm's own tools
+    /// runs under the pane's cmd.exe, so it is that cmd's child, not the pane's own process. Only the first program
+    /// the cmd.exe started counts (<see cref="OwnTool"/>), and only while the system still describes it as that
+    /// process, asked now.
+    /// </summary>
+    public bool RunsOwnTool(int pid) => Volatile.Read(ref _disposed) == 0 && _tool is { } tool && tool.Is(pid);
+
+    /// <summary>
+    /// Looks for the pane's tool from the moment the pane starts, until it is found (and its command line read) or
+    /// the pane's process has ended: found this early, it is the program cmd.exe itself started, and nothing has to
+    /// ask about the pane first for it to be remembered.
+    /// </summary>
+    private void LookOutForTool()
+    {
+        int wait = ToolLookFirstMs;
+        while (_tool is { Settled: false } tool && Volatile.Read(ref _disposed) == 0 && Interlocked.Read(ref _exitCode) == NoExitCode)
+        {
+            tool.Look();
+            if (tool.Settled) return;
+            Thread.Sleep(wait);
+            wait = Math.Min(wait * 2, ToolLookMaxMs);
+        }
     }
 
     /// <summary>The pane's foreground process in the current shared snapshot (see <see cref="WindowsProcessTree"/>), or null.</summary>
@@ -121,11 +160,17 @@ internal sealed unsafe class WindowsPty : IPtyBackend
         string? path = null;
         foreach (var (k, v) in env)
             if (string.Equals(k, "PATH", StringComparison.OrdinalIgnoreCase)) { path = v; break; }
+        string? ownTool = null;
         // An npm .cmd shim runs its node.exe directly; another .bat / .cmd, and erikterm itself (a GUI-subsystem program:
         // its terminal tools need cmd's console), start through cmd.exe, which parses the command line by its own rules.
         var (application, commandLine) = WindowsCommandLine.Launch(options.Program, argv, SearchDirectories(path), File.Exists,
                 shim => NpmShim.Resolve(shim, File.Exists, name => ResolveProgram(name, path)),
-                Path.Combine(System.Environment.SystemDirectory, "cmd.exe"), IsThisExecutable)
+                Path.Combine(System.Environment.SystemDirectory, "cmd.exe"), application =>
+                {
+                    bool own = IsThisExecutable(application);
+                    if (own) ownTool = argv.Count > 1 ? argv[1] : "";
+                    return own;
+                })
             ?? throw new FileNotFoundException($"CreateProcess('{options.Program}') failed: program not found", options.Program);
         string? cwd = options.WorkingDirectory is { } d ? Path.GetFullPath(d) : null;
 
@@ -163,7 +208,7 @@ internal sealed unsafe class WindowsPty : IPtyBackend
             PROCESS_INFORMATION pi = StartProcess(application, commandLine, environmentBlock, cwd, console);
             CloseHandle(pi.hThread);
             var process = new SafeProcessHandle(pi.hProcess, ownsHandle: true);
-            return new WindowsPty(inputWrite, outputRead, process, (int)pi.dwProcessId, console);
+            return new WindowsPty(inputWrite, outputRead, process, (int)pi.dwProcessId, console, ownTool);
         }
         catch
         {

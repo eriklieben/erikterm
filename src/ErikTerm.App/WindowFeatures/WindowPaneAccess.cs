@@ -14,6 +14,12 @@ internal readonly record struct PaneAccessTarget(int Id, int? Lead, int? OpenedB
 internal enum PaneAccessKind { Read, Type }
 
 /// <summary>
+/// The review erikterm started itself in a pane: the process it started as, and when (Stopwatch.GetTimestamp, taken
+/// once the process existed).
+/// </summary>
+internal readonly record struct ReviewLaunch(int ProcessId, long StartedAt);
+
+/// <summary>
 /// remote_control's rules (pure, so testable): which `erikterm cli` requests that read or type into a pane go through
 /// at once, and which ask first. The caller is known by its process (Ipc/IpcServer.cs: the socket's peer, matched to a
 /// pane by Host/ProcessPanes.PaneOfProcess), never by what the request says about itself.
@@ -22,8 +28,9 @@ internal static class PaneAccessRules
 {
     /// <summary>
     /// True: go ahead. Always with remote_control = "full"; else for a pane's own panes (itself, panes it opened, its
-    /// agent-team teammates), erikterm's own review sending comments to an agent, an agent when agents may use other
-    /// panes, and a pane the user said "Always" for. Everything else asks.
+    /// agent-team teammates), the review erikterm started itself sending comments to an agent
+    /// (<see cref="IsOwnReview"/>), an agent when agents may use other panes, and a pane the user said "Always" for.
+    /// Everything else asks.
     /// </summary>
     public static bool Allowed(string mode, bool agentsAllowed, int? from, bool fromAgent, bool fromReview, bool trusted, PaneAccessTarget target)
     {
@@ -31,6 +38,29 @@ internal static class PaneAccessRules
         if (from is { } f && (f == target.Id || target.Lead == f || target.OpenedBy == f)) return true;
         return fromAgent && agentsAllowed;
     }
+
+    /// <summary>
+    /// Whether a request comes from the review erikterm started itself. What a process is called proves nothing: any
+    /// program can start erikterm's executable with <c>review</c> as its argument, or become it after connecting. So
+    /// the caller has to be the very process erikterm started for the review (<paramref name="launch"/>): the pane
+    /// still runs it (<paramref name="paneProcess"/>, <paramref name="running"/>), the system names it as the
+    /// connection's other end (<paramref name="peer"/>), and the connection was accepted after it started
+    /// (<paramref name="connectedAt"/>), so it isn't one an earlier process with the same id left open. On Windows
+    /// the review runs under the pane's cmd.exe, so there the other end is the one erikterm that cmd started first,
+    /// remembered from the moment the pane was made (<paramref name="peerIsItsTool"/>, Pty.IsStartedProgram). There the
+    /// rule is as tight as the system allows and no tighter: a program running as the same user, at the same
+    /// integrity level, can change what the user's other programs do (docs/guide/scripting.md).
+    /// </summary>
+    public static bool IsOwnReview(ReviewLaunch? launch, int paneProcess, bool running, int peer, long connectedAt, bool peerIsItsTool = false) =>
+        launch is { ProcessId: > 0 } started && running && peer > 0 && (peer == started.ProcessId || peerIsItsTool)
+        && paneProcess == started.ProcessId && connectedAt > started.StartedAt;
+
+    /// <summary>
+    /// Whether <paramref name="argv"/> starts erikterm's own review: <paramref name="self"/> (this executable) with
+    /// <c>review</c> as its first argument. Only for commands erikterm builds itself (WindowLaunches.SpawnToolTab).
+    /// </summary>
+    public static bool StartsOwnReview(IReadOnlyList<string> argv, string? self) =>
+        self is { Length: > 0 } && argv.Count > 1 && argv[0] == self && argv[1] == "review";
 
     /// <summary>The question: "claude (pane 3) wants to type into bash (pane 1)".</summary>
     public static string Question(string from, int? fromPane, PaneAccessKind kind, string target, int targetPane) =>

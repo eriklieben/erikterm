@@ -22,12 +22,13 @@ Split a window into panes and tabs, and reach every action from the keyboard. If
 | `Ctrl+Shift+B` | Notification history of every window, grouped by window, tab and pane; `W` / `T` narrow it to this window or tab, `V` switches to the detail view |
 | `Ctrl+Shift+Alt+I` | Broadcast input to all panes of the tab, and back |
 | `Ctrl+Shift+Alt+R` | [Record the pane](recording.md) to a `.cast` file, and stop |
-| `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / paste |
+| `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / paste ([asks first](shell-integration.md#pasting) for several lines into a program without bracketed paste) |
 | `Shift+Insert`, middle click | Paste the primary selection |
 | `Ctrl+Shift+Space` | Quick select: labels URLs, paths, hashes, IPs, UUIDs and numbers on screen. Type a label to copy, `Shift`+label to copy and paste, `Ctrl`+label to open the URL, file or commit. |
 | `Shift+↑` / `Shift+↓` | Previous / next shell prompt (needs [shell integration](shell-integration.md); while a command runs, the key goes to the program) |
 | `Shift+PgUp` / `PgDn` / `Home` / `End` | Scroll back |
-| `Ctrl+Shift+F` | Search the scrollback: `Enter`/`↑` older, `Shift+Enter`/`↓` newer, `Alt+C` case, `Alt+R` regex, `Esc` closes |
+| `Ctrl+Shift+K` | Clear the scrollback (what is on screen stays) |
+| `Ctrl+Shift+F` | Search the scrollback: `Enter`/`↑` older, `Shift+Enter`/`↓` newer, `Alt+C` case, `Alt+R` regex, `Ctrl+U` empties the field, `Esc` closes. Opened again, the bar still holds the last search, selected: `Enter` repeats it, typing replaces it, `→` or `End` keeps it to add to |
 | `Ctrl+Shift+S` | Search all panes of every tab and window; `Enter` goes to a match |
 | `Ctrl+Shift+X` | [Vim mode](vim-mode.md) |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Font size, per window |
@@ -70,6 +71,15 @@ skip_close_confirmation_for_processes_named = ["bash", "sh", "zsh", "fish", "tmu
 
 Closing a tab's last pane closes the tab, a window's last tab closes the window, and the last window quits erikterm.
 
+**Reopen Closed Pane** (palette, `ReopenClosedPane`; `Cmd+Shift+T` on macOS) brings back the pane or tab you closed
+last, and the one before that when you run it again: a pane goes back into its split at the size it had, a tab to its
+place in the bar. It comes back the way a [restored session](sessions.md#what-is-restored) does: the same profile and
+folder (or container, or `restore_programs` program), and up to 10,000 lines of the text it showed, above a fresh
+prompt. The program that ran in it is gone; for a coding agent, *Resume* offers its session. A window remembers its
+last 10 closes for as long as it is open. Only what you closed yourself counts (*Close Pane*, *Close Tab*, a tab's ×):
+not a pane whose program exited, a teammate or one of erikterm's own splits (*Git: Diff*, …). There is no default key
+outside macOS, where `Ctrl+Shift+T` is *New Tab*; bind one with `"CTRL+SHIFT+ALT+t" = "ReopenClosedPane"`.
+
 ## When a program exits
 
 | `exit_behavior` | |
@@ -92,6 +102,16 @@ has an agent waiting or something unread).
 ```toml
 enable_tab_bar = true
 hide_tab_bar_if_only_one_tab = true
+```
+
+A tab you didn't name shows the program in front, and a shell's folder. With `tab_title = "title"` it shows the title
+that program set itself (`OSC 0` / `OSC 2`) when it set one: the host and folder a remote shell reports, the file open
+in Neovim (`:set title`). The title a command set goes when that command ends (with
+[shell integration](shell-integration.md)), so a tab doesn't keep the name of an ssh session that is over; a title
+your shell sets at its prompt stays. A name you gave the tab always wins, and an agent pane keeps its agent's name.
+
+```toml
+tab_title = "program"              # "title": the title the program set, when it set one
 ```
 
 ### Tab switcher
@@ -121,8 +141,22 @@ paused, moving when the length is unknown. It goes away at the next shell prompt
 ## Mouse and scrollbar
 
 Drag to select; double-click selects a word, triple-click a line, and selecting copies to the primary selection.
+A word or a line that wraps onto the next row is selected whole, so a double-click takes all of a long URL.
+Drag past the pane's top or bottom edge to select more than is on screen: the history scrolls for as long as you hold
+the button there, faster the further out the pointer is.
+`Shift+click` extends the selection to where you click (and you can drag on from there). `Alt+drag` (the left Alt) selects a block:
+the same columns on every line, as vim mode's `Ctrl-v` does.
 Drag a divider to resize. The wheel scrolls the pane under the pointer (`smooth_scrolling = false` scrolls whole
 lines). When a program uses the mouse (vim, htop, tmux), hold `Shift` to select anyway.
+
+A word is letters, digits, any character outside ASCII and the punctuation in `selection_word_characters`: the
+default takes a path, a URL or an option in one double-click. With `mouse_hide_while_typing = true` the pointer goes
+away when you type, so it doesn't sit on the text you are reading, and comes back when you move the mouse.
+
+```toml
+selection_word_characters = "_-./~:@#%+=?&"   # without ":" a double-click on "error:" takes "error"; add "," for lists
+mouse_hide_while_typing = false
+```
 
 The scrollbar appears while you scroll or when the pointer is near a pane's right edge. Its ticks mark prompts,
 failed commands (red), vim-mode marks and search matches; click one to go there.

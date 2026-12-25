@@ -78,7 +78,10 @@ internal sealed record CiRemote(CiHost Host, string? Slug, string Org = "", stri
         repo = Uri.UnescapeDataString(repo);
         return Ok(org) && Ok(project) && Ok(repo) ? new CiRemote(CiHost.AzureDevOps, null, org, project, repo) : null;
 
-        static bool Ok(string s) => s.Length is > 0 and <= 256 && s is not ("." or "..") && !s.AsSpan().ContainsAny("\0\n\r\t\"'<>`\\/");
+        // The URL is whatever the repository's config holds, and these parts become arguments of az: none may look like an
+        // option (a leading '-') or hold a control character. Such a remote is not an Azure DevOps remote to erikterm.
+        static bool Ok(string s) =>
+            s.Length is > 0 and <= 256 && s[0] != '-' && s is not ("." or "..") && !s.AsSpan().ContainsAny("\"'<>`\\/") && !s.Any(char.IsControl);
     }
 
     /// <summary>

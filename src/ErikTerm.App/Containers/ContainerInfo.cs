@@ -53,8 +53,9 @@ internal sealed record ContainerInfo(
             var root = doc.RootElement;
             if (root.ValueKind == JsonValueKind.Array) root = root.GetArrayLength() > 0 ? root[0] : default;
             if (root.ValueKind != JsonValueKind.Object) return null;
+            // The id goes back to the engine as a word of later calls (exec, cp, start): a plain one only.
             string? id = Str(root, "Id");
-            if (id is not { Length: > 0 }) return null;
+            if (!ContainerExec.IsPlainName(id)) return null;
             string name = (Str(root, "Name") ?? "").TrimStart('/');
             bool running = root.TryGetProperty("State", out var state) && state.ValueKind == JsonValueKind.Object
                 && state.TryGetProperty("Running", out var r) && r.ValueKind == JsonValueKind.True;
@@ -70,7 +71,7 @@ internal sealed record ContainerInfo(
                     composeDir = Str(labels, ComposeWorkingDirLabel);
                 }
             }
-            return new ContainerInfo(id, name, running, startedAt, localFolder, RemoteUserOf(metadata), workingDir, MountsOf(root), composeDir);
+            return new ContainerInfo(id!, name, running, startedAt, localFolder, RemoteUserOf(metadata), workingDir, MountsOf(root), composeDir);
         }
         catch (JsonException) { return null; }
     }
@@ -141,7 +142,11 @@ internal sealed record ContainerInfo(
     private static string LastSegment(string path) => path.TrimEnd('/', '\\') is var t && t.LastIndexOfAny(['/', '\\']) is var i && i >= 0 ? t[(i + 1)..] : path;
 }
 
-/// <summary>Paths between a container and the host, through its bind mounts (the longest matching mount wins).</summary>
+/// <summary>
+/// Paths between a container and the host, through its bind mounts (the longest matching mount wins). A path is taken
+/// without its <c>.</c> and <c>..</c> segments first, so what a shell in the container reports or prints maps into a
+/// mounted folder or not at all, never to a place beside or above one.
+/// </summary>
 internal static class ContainerPaths
 {
     /// <summary>The host path of a path inside the container, or null when no bind mount holds it.</summary>
@@ -155,6 +160,7 @@ internal static class ContainerPaths
     private static string? Translate(IReadOnlyList<ContainerMount> mounts, string path, Func<ContainerMount, string> from, Func<ContainerMount, string> to)
     {
         if (path.Length == 0 || path[0] != '/' && !IsDrivePath(path)) return null;
+        path = WithoutDotSegments(path);
         string? best = null;
         int bestLength = -1;
         foreach (var m in mounts)
@@ -169,6 +175,24 @@ internal static class ContainerPaths
             }
         }
         return best;
+    }
+
+    /// <summary>
+    /// <c>/a/b/../c/./d</c> as <c>/a/c/d</c>: by the text alone, as the mounts are matched, and never above the root
+    /// (<c>/</c>, or a drive's <c>C:/</c>). Unchanged when it has no such segment.
+    /// </summary>
+    internal static string WithoutDotSegments(string path)
+    {
+        if (!path.Contains("/.", StringComparison.Ordinal)) return path;
+        int root = path[0] == '/' ? 1 : 3;
+        var kept = new List<string>();
+        foreach (string part in path[root..].Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (part == ".") continue;
+            if (part != "..") kept.Add(part);
+            else if (kept.Count > 0) kept.RemoveAt(kept.Count - 1);
+        }
+        return path[..root] + string.Join('/', kept);
     }
 
     private static bool IsDrivePath(string p) => p.Length >= 3 && char.IsAsciiLetter(p[0]) && p[1] == ':' && p[2] is '/' or '\\';

@@ -5,27 +5,40 @@
 //       Dry run (the Release workflow's `version` job, local dry runs): writes version=<version> to GITHUB_OUTPUT, so the
 //       build jobs build exactly that version. Real run (the `release` job): the version must be ERIKTERM_RELEASE_VERSION,
 //       the one the binaries in dist/ were built with (another release in between would change it), and dist/ must hold
-//       every asset, its SBOM (for that version) and a SHA256SUMS that matches them. Anything else stops the release
-//       before a tag or a GitHub release exists.
+//       every asset, its SBOM (for that version) and a SHA256SUMS that matches them, and nothing besides them but the
+//       provenance bundle of that version. Anything else stops the release before a tag or a GitHub release exists.
+//   node eng/release-assets.mjs collect <version> <from> [dir]
+//       The Release workflow's `attest` and `release` jobs, on the downloaded build artifacts (one folder per artifact
+//       in <from>): takes exactly the files of ARTIFACTS below into <dir> (default dist), writes <dir>/SHA256SUMS and
+//       checks the set as `verify` does. An artifact or a file that isn't on the list, or one that is missing, stops
+//       the job: nothing else is ever signed or released.
 //   node eng/release-assets.mjs checksums [dir]
 //       Writes <dir>/SHA256SUMS (default dir: dist) for every other file in it, in `sha256sum -c` format.
 //
 // Environment: ERIKTERM_RELEASE_VERSION, ERIKTERM_RELEASE_DIR (default dist), GITHUB_OUTPUT, GITHUB_STEP_SUMMARY.
 // Tests: node --test eng/release-assets.test.mjs
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** The downloads of a release, one per platform (plus the Windows installer). Each has <asset>.spdx.json next to it. */
-export const ASSETS = [
-  "erikterm-linux-x64.tar.gz",
-  "erikterm-osx-arm64.tar.gz",
-  "erikterm-osx-x64.tar.gz",
-  "erikterm-win-x64.zip",
-  "erikterm-win-x64-setup.exe",
-];
+/**
+ * The one list of what is signed and released: the artifacts build-binaries.yml uploads (one per runtime, named
+ * erikterm-<rid>) and the downloads each of them holds. Each download has <asset>.spdx.json next to it. A new download
+ * is added here and nowhere else in the checks; release.config.mjs gives it its label on the release.
+ */
+export const ARTIFACTS = {
+  "erikterm-linux-x64": ["erikterm-linux-x64.tar.gz"],
+  "erikterm-osx-arm64": ["erikterm-osx-arm64.tar.gz"],
+  "erikterm-osx-x64": ["erikterm-osx-x64.tar.gz"],
+  "erikterm-win-x64": ["erikterm-win-x64.zip", "erikterm-win-x64-setup.exe"],
+};
+/** The downloads of a release, one per platform (plus the Windows installer). */
+export const ASSETS = Object.values(ARTIFACTS).flat();
 export const SUMS = "SHA256SUMS";
+/** The provenance bundle the attest job makes; the release job puts it next to the assets after SHA256SUMS exists. */
+export const bundleName = (version) => `erikterm-v${version}.intoto.jsonl`;
+const withSboms = (assets) => assets.flatMap((asset) => [asset, `${asset}.spdx.json`]);
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 export class AssetError extends Error {}
@@ -50,11 +63,50 @@ export function writeChecksums(dir) {
   return files;
 }
 
-/** Throws AssetError unless `dir` holds a complete, consistent set of release assets for `version`. */
+/** Throws AssetError unless `names` is exactly `expected`; `where` names the place in the message. */
+function exactly(where, names, expected) {
+  const missing = expected.filter((name) => !names.includes(name));
+  if (missing.length) throw new AssetError(`missing in ${where}: ${missing.join(", ")}`);
+  const extra = names.filter((name) => !expected.includes(name));
+  if (extra.length) throw new AssetError(`not expected in ${where}: ${extra.join(", ")}`);
+}
+
+/**
+ * Copies the release assets out of the downloaded build artifacts: `from` holds one folder per artifact, as
+ * actions/download-artifact and `gh run download` leave them. Exactly the artifacts of ARTIFACTS, each with exactly
+ * its files, all regular files; `dir` must be new or empty. Anything else throws AssetError before a file is copied.
+ * Returns the file names.
+ */
+export function collectArtifacts(from, dir) {
+  if (existsSync(dir) && readdirSync(dir).length) throw new AssetError(`${dir}/ isn't empty`);
+  exactly(`${from}/`, readdirSync(from), Object.keys(ARTIFACTS));
+  const files = [];
+  for (const [artifact, assets] of Object.entries(ARTIFACTS)) {
+    const folder = path.join(from, artifact);
+    if (!lstatSync(folder).isDirectory()) throw new AssetError(`${folder} isn't a folder`);
+    const expected = withSboms(assets);
+    exactly(`${folder}/`, readdirSync(folder), expected);
+    for (const name of expected) {
+      if (!lstatSync(path.join(folder, name)).isFile()) throw new AssetError(`${path.join(folder, name)} isn't a regular file`);
+      files.push([folder, name]);
+    }
+  }
+  mkdirSync(dir, { recursive: true });
+  for (const [folder, name] of files) copyFileSync(path.join(folder, name), path.join(dir, name));
+  return files.map(([, name]) => name);
+}
+
+/**
+ * Throws AssetError unless `dir` holds a complete, consistent set of release assets for `version` and nothing else
+ * (the provenance bundle of that version may be there).
+ */
 export function verifyAssets(dir, version) {
-  const expected = ASSETS.flatMap((asset) => [asset, `${asset}.spdx.json`]);
-  const missing = [...expected, SUMS].filter((name) => !existsSync(path.join(dir, name)));
-  if (missing.length) throw new AssetError(`missing in ${dir}/: ${missing.join(", ")}`);
+  const expected = withSboms(ASSETS);
+  const present = readdirSync(dir).filter((name) => name !== bundleName(version));
+  exactly(`${dir}/`, present, [...expected, SUMS]);
+  for (const name of readdirSync(dir)) {
+    if (!lstatSync(path.join(dir, name)).isFile()) throw new AssetError(`${path.join(dir, name)} isn't a regular file`);
+  }
 
   for (const asset of ASSETS) {
     const sbom = JSON.parse(readFileSync(path.join(dir, `${asset}.spdx.json`), "utf8"));
@@ -76,6 +128,7 @@ export function verifyAssets(dir, version) {
         return [m[2], m[1]];
       }),
   );
+  exactly(SUMS, [...listed.keys()], expected);
   for (const name of expected) {
     if (listed.get(name) !== sha256(path.join(dir, name))) throw new AssetError(`${SUMS} doesn't match ${name}`);
   }
@@ -105,12 +158,19 @@ function main(argv, env) {
   if (command === "verify") {
     const dryRun = rest.includes("--dry-run") || rest.includes("--dry-run=true");
     verify(rest.find((a) => !a.startsWith("--")), dryRun, env);
+  } else if (command === "collect" && rest.length >= 2) {
+    const [version, from, dir = "dist"] = rest;
+    if (!SEMVER.test(version)) throw new AssetError(`not a version: ${version}`);
+    const files = collectArtifacts(from, dir);
+    writeChecksums(dir);
+    verifyAssets(dir, version);
+    console.log(`[release-assets] ${dir}/: the ${files.length} files of ${version} from ${from}/, and ${SUMS}`);
   } else if (command === "checksums") {
     const dir = rest[0] ?? "dist";
     const files = writeChecksums(dir);
     console.log(`[release-assets] ${dir}/${SUMS}: ${files.length} file(s)`);
   } else {
-    console.error("usage: node eng/release-assets.mjs verify <version> --dry-run=<true|false> | checksums [dir]");
+    console.error("usage: node eng/release-assets.mjs verify <version> --dry-run=<true|false> | collect <version> <from> [dir] | checksums [dir]");
     process.exit(2);
   }
 }

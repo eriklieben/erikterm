@@ -30,6 +30,9 @@ internal sealed class SearchBar : IVimSearch<Pane>
     private Tween _pulse = new(0);
     private float _animMs = 160;
     private string _query = "";
+    // The bar opened with text already in the field (the last search, or a selection): all of it is selected, so typing
+    // replaces it instead of adding to it, as a browser's or an editor's find box does.
+    private bool _querySelected;
     private bool _caseSensitive, _regex;
     private long _caretResetAt;
 
@@ -61,6 +64,8 @@ internal sealed class SearchBar : IVimSearch<Pane>
     /// <summary>The bar is open or vim is searching: the engine scans and highlights draw.</summary>
     public bool IsActive => _open || _vim;
     public string Query => _query;
+    /// <summary>The whole query is selected: what is typed or pasted next replaces it.</summary>
+    public bool QuerySelected => _querySelected;
     public bool IsVisible(long now) => _open || _visible.Value(now) > 0.001f;
     public bool IsAnimating(long now) => _visible.IsAnimating(now) || _pulse.IsAnimating(now) || (IsActive && !Engine.Complete);
 
@@ -83,6 +88,7 @@ internal sealed class SearchBar : IVimSearch<Pane>
         Pane = pane;
         _animMs = th.AnimationMs;
         if (initialQuery is not null) _query = initialQuery;
+        _querySelected = _query.Length > 0;
         _open = true;
         _visible.Set(1, now, _animMs);
         _caretResetAt = now;
@@ -308,6 +314,7 @@ internal sealed class SearchBar : IVimSearch<Pane>
     public void HandleText(string text, long now)
     {
         if (!_open) return;
+        if (_querySelected) ClearQuery();
         _query += text.Replace("\n", " ").Replace("\r", "");
         _caretResetAt = now;
     }
@@ -324,16 +331,19 @@ internal sealed class SearchBar : IVimSearch<Pane>
             case Sdl.K_UP: return SearchKeyResult.Previous;
             case Sdl.K_DOWN: return SearchKeyResult.Next;
             case Sdl.K_BACKSPACE: DeleteBack(ctrl); return SearchKeyResult.Handled;
+            // The caret is at the end already: these keep the text, so the next key adds to it.
+            case Sdl.K_RIGHT or Sdl.K_END when _querySelected: _querySelected = false; return SearchKeyResult.Handled;
         }
         if (alt && !ctrl) return HandleAltKey(key, now);
         return ctrl && !shift ? HandleCtrlKey(key, now) : SearchKeyResult.NotHandled;
     }
 
-    /// <summary>Backspace: one character, or with Ctrl the last word.</summary>
+    /// <summary>Backspace: one character, or with Ctrl the last word; all of it while it is selected.</summary>
     private void DeleteBack(bool word)
     {
         if (_query.Length == 0) return;
-        if (word)
+        if (_querySelected) ClearQuery();
+        else if (word)
         {
             string trimmed = _query.TrimEnd();
             int cut = trimmed.LastIndexOf(' ');
@@ -357,11 +367,17 @@ internal sealed class SearchBar : IVimSearch<Pane>
         switch (key)
         {
             case 'r': CycleMode(now); return SearchKeyResult.Handled; // wezterm: cycle match mode
-            case 'u': _query = ""; return SearchKeyResult.Handled;
+            case 'u': ClearQuery(); return SearchKeyResult.Handled;
             case 'n': return SearchKeyResult.Next;
             case 'p': return SearchKeyResult.Previous;
             default: return SearchKeyResult.NotHandled;
         }
+    }
+
+    private void ClearQuery()
+    {
+        _query = "";
+        _querySelected = false;
     }
 
     public void ToggleCase(long now) { _caseSensitive = !_caseSensitive; _caretResetAt = now; }
@@ -409,7 +425,7 @@ internal sealed class SearchBar : IVimSearch<Pane>
             case Hit.Previous: return SearchKeyResult.Previous;
             case Hit.Next: return SearchKeyResult.Next;
             case Hit.Close: return SearchKeyResult.Close;
-            default: _caretResetAt = now; return SearchKeyResult.Handled;
+            default: _querySelected = false; _caretResetAt = now; return SearchKeyResult.Handled; // a click in the field puts the caret at the end
         }
     }
 
@@ -536,16 +552,23 @@ internal sealed class SearchBar : IVimSearch<Pane>
         if (counterW > 0) dl.Text(counter, right - counterW, baseline, counterPx, counterRgb, v);
         right -= counterW + th.S(10);
 
-        // Query field: scrolls so the end (and caret) stays visible.
-        var field = new RectF(x, panel.Y, MathF.Max(0, right - x), h);
+        DrawQuery(dl, th, new RectF(x, panel.Y, MathF.Max(0, right - x), h), baseline, v, now);
+    }
+
+    /// <summary>The query field: scrolls so the end (and caret) stays visible, and shows the text selected while it is (<see cref="QuerySelected"/>).</summary>
+    private void DrawQuery(DrawList dl, Theme th, RectF field, float baseline, float v, long now)
+    {
+        float px = th.UiPx * 0.95f, x = field.X;
         float typedW = dl.Measure(_query, px);
         float shift = MathF.Max(0, typedW + th.S(4) - field.W);
+        var m = dl.MetricsFor(px);
         dl.PushClip(field);
+        if (_querySelected && _open)
+            dl.RoundRect(new RectF(x - shift - th.S(2), baseline - m.Ascender, typedW + th.S(4), m.Height), th.S(3), th.Accent, 0.32f * v);
         if (_query.Length == 0) dl.Text("Find in scrollback", x, baseline, px, th.Muted, v);
         else dl.Text(_query, x - shift, baseline, px, Engine.Error is null ? th.PanelFg : th.Danger, v);
         if (_open && (now - _caretResetAt) % 1060 < 600)
         {
-            var m = dl.MetricsFor(px);
             dl.Rect(new RectF(x - shift + typedW + th.S(1), baseline - m.Ascender + th.S(1), MathF.Max(1, th.S(2)), m.Height - th.S(2)), th.Accent, v);
         }
         dl.PopClip();

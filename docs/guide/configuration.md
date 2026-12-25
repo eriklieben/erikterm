@@ -14,7 +14,8 @@ they were. It also runs on its own: `erikterm settings`.
 
 ## The config file
 
-Use `--config-file PATH` or `$ERIKTERM_CONFIG_FILE` to read another file. A small example:
+Use `--config-file PATH` or `$ERIKTERM_CONFIG_FILE` to read another file. If that file does not exist, erikterm says so
+(on stderr and in a toast) and starts with the built-in settings. A small example:
 
 ```toml
 color_scheme = "Catppuccin Macchiato"
@@ -35,8 +36,9 @@ split = "#b7bdf8"
 
 If a setting is unknown or has a bad value, erikterm reports it with its line number (and a "did you mean" for near
 misses) and skips it; the rest of the file still applies. A font that isn't installed is reported too. The first
-problem shows as a toast, and *Show Config Problems* in the palette lists them all. If you save a file with a syntax
-error, every window keeps its current settings.
+problem shows as a toast, and *Show Config Problems* in the palette lists them all, each with its line number;
+`Enter` on one opens the file at that line. If you save a file with a syntax error, every window keeps its current
+settings.
 
 ## Overriding settings for one run
 
@@ -81,6 +83,24 @@ text_scale = "auto"      # "off" keeps the font sizes as set
 They work on top of your other settings. Reduce motion makes erikterm behave as if `animation_duration_ms = 0`, but
 your `animation_duration_ms` stays in the file, and it's used again when reduce motion goes off.
 [Accessibility](accessibility.md#following-the-system) says which system setting each one follows.
+
+## Padding
+
+`window_padding` is the room between the window's edge and the text, in pixels: one number, or a table.
+
+```toml
+window_padding = { left = 6, right = 6, top = 6, bottom = 6 }
+window_padding_color = "background"   # "extend": the color of the program next to it
+```
+
+A program that paints its own background, such as Neovim with a color scheme that isn't your terminal's, btop or
+lazygit, sits in a frame of the terminal's background: the padding, plus the few pixels at the right and bottom where
+no whole cell fits. With `window_padding_color = "extend"` that room takes the program's color instead: every row
+carries the background of its first and last cell out to the sides, and the first and last row carry theirs up and
+down, so a status line reaches the window's edge in its own color. Only a row that is painted at both ends counts.
+A full-screen program paints every cell; a line of shell output with a colored word ends in the terminal's own
+background and leaves the padding as it was. The gap between two panes always stays, and above the panes the color
+reaches the window's edge only while no tab bar is showing.
 
 ## Screensaver
 

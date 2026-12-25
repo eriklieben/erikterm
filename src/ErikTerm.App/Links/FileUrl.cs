@@ -8,14 +8,21 @@ namespace ErikTerm.App;
 /// fragment (<c>#L12</c>, <c>#L12C5</c>, <c>#12</c>, <c>#12:5</c>, <c>#L12-L20</c>). The OSC 8 spec asks terminals to
 /// check the host: only an empty one, <c>localhost</c> or this machine's name is local (<see cref="Local"/>), and a
 /// link to another computer's file is never opened.
+/// <para>
+/// The path is what a program chose to print, and it ends up in places that give some characters a meaning: typed
+/// into a running Neovim as keys, where a control character is a key press, and on Windows handed to the file
+/// system, where a network path is a server to contact. Neither kind is a file link (<see cref="Parse"/> returns null).
+/// </para>
 /// </summary>
 internal sealed partial record FileUrl(string Path, string Host, bool Local, int Line, int Column)
 {
     private const int MaxLine = 100_000_000;
 
     /// <summary>
-    /// Parses <paramref name="uri"/>; null when it isn't a well-formed <c>file:</c> URL (no path, control characters).
-    /// On Windows (<paramref name="windows"/>) <c>/C:/src</c> becomes <c>C:/src</c>, as for OSC 7 (PaneCwd).
+    /// Parses <paramref name="uri"/>; null when it isn't a well-formed <c>file:</c> URL: no path, or a control
+    /// character (C0, DEL or C1) in the decoded path or the host, so <c>%1b</c> can't bring in an ESC.
+    /// On Windows (<paramref name="windows"/>) <c>/C:/src</c> becomes <c>C:/src</c>, as for OSC 7 (PaneCwd), and a
+    /// network or device path (<c>file:////server/share/x</c>, <see cref="NetworkPaths"/>) is null too.
     /// </summary>
     public static FileUrl? Parse(string uri, Func<string, bool> isLocalHost, bool windows)
     {
@@ -26,8 +33,9 @@ internal sealed partial record FileUrl(string Path, string Host, bool Local, int
         if (rest.IndexOf('?') is >= 0 and var query) rest = rest[..query];
         if (!SplitHost(rest, out string host, out string encoded)) return null;
         string path = Uri.UnescapeDataString(encoded); // a bad escape stays as it is
-        if (path.AsSpan().ContainsAny('\0', '\n', '\r') || host.AsSpan().ContainsAny('\0', '\n', '\r')) return null;
+        if (path.Any(char.IsControl) || host.Any(char.IsControl)) return null;
         if (windows && path.Length >= 3 && path[0] == '/' && path[2] == ':' && char.IsAsciiLetter(path[1])) path = path[1..];
+        if (NetworkPaths.IsNetworkOrDevice(path, windows)) return null;
         var (line, col) = LineFromFragment(fragment);
         return new FileUrl(path, host, isLocalHost(host), line, col);
     }

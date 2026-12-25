@@ -71,8 +71,8 @@ internal static class PromptInit
     /// <summary>'…' for fish: \ and ' escaped with a backslash.</summary>
     internal static string FishQuote(string s) => "'" + s.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("'", "\\'", StringComparison.Ordinal) + "'";
 
-    /// <summary>'…' for PowerShell: a ' inside is doubled.</summary>
-    internal static string PwshQuote(string s) => "'" + s.Replace("'", "''", StringComparison.Ordinal) + "'";
+    /// <summary>'…' for PowerShell: a ' inside is doubled, and so are the typographic quotes it reads as one.</summary>
+    internal static string PwshQuote(string s) => PowerShellQuote.Literal(s);
 
     private const string Zsh = """
         # erikterm prompt for zsh: eval "$(erikterm prompt init zsh)"
@@ -80,6 +80,7 @@ internal static class PromptInit
         typeset -g __erikterm_prompt_ps1='' __erikterm_prompt_rps1='' __erikterm_prompt_t0='' __erikterm_prompt_transient=''
         typeset -g __erikterm_prompt_first=1 __erikterm_prompt_wtpwd='' __erikterm_prompt_wtdir='' __erikterm_prompt_facts=''
         typeset -g __erikterm_prompt_out='' __erikterm_prompt_fd='' __erikterm_prompt_rest='' __erikterm_prompt_tries=0
+        typeset -g __erikterm_prompt_shown=''   # exit status, duration and first of the prompt on screen; empty after Enter
         zmodload zsh/datetime 2>/dev/null
         zmodload zsh/net/socket 2>/dev/null
         zmodload zsh/system 2>/dev/null
@@ -96,15 +97,16 @@ internal static class PromptInit
 
         # Where this shell runs (root, ssh, a container), sent with each request: a prompt drawn elsewhere describes the shell.
         () {
-          local -a f=(false false false false)
+          local -a f=(false false false false false)
           local user host REPLY
           (( EUID == 0 )) && f[1]=true
           [[ -n $SSH_CONNECTION || -n $SSH_TTY ]] && f[2]=true
           [[ -n $REMOTE_CONTAINERS || -e /.dockerenv || -e /run/.containerenv ]] && f[3]=true
           [[ ${CODESPACES:l} == true ]] && f[4]=true
+          [[ $TERM_PROGRAM == erikterm ]] && f[5]=true
           __erikterm_prompt_json "${USER:-$USERNAME}"; user=$REPLY
           __erikterm_prompt_json "${HOST%%.*}"; host=$REPLY
-          __erikterm_prompt_facts="{\"elevated\":$f[1],\"ssh\":$f[2],\"container\":$f[3],\"codespaces\":$f[4],\"user\":\"$user\",\"host\":\"$host\",\"os\":@OS@}"
+          __erikterm_prompt_facts="{\"elevated\":$f[1],\"ssh\":$f[2],\"container\":$f[3],\"codespaces\":$f[4],\"erikterm\":$f[5],\"user\":\"$user\",\"host\":\"$host\",\"os\":@OS@}"
         }
 
         # Lets go of the connection kept open for a redraw.
@@ -160,20 +162,15 @@ internal static class PromptInit
           __erikterm_prompt_t0=$EPOCHREALTIME
         }
 
-        __erikterm_prompt_precmd() {
-          local ret=$? ms=-1 sock='' tried=0 qcwd qpath first=false REPLY
-          __erikterm_prompt_close
-          if [[ -n $__erikterm_prompt_t0 && -n $EPOCHREALTIME ]]; then
-            (( ms = (EPOCHREALTIME - __erikterm_prompt_t0) * 1000 ))
-            ms=${ms%.*}
-          fi
-          __erikterm_prompt_t0='' __erikterm_prompt_out=''
-          (( __erikterm_prompt_first )) && first=true
-          __erikterm_prompt_first=0
+        # The prompt for exit status $1, duration $2 (ms) and first $3 (true or false) at the terminal's width now, in
+        # __erikterm_prompt_out.
+        __erikterm_prompt_fetch() {
+          local ret=$1 ms=$2 first=$3 sock='' tried=0 qcwd qpath REPLY
+          __erikterm_prompt_out=''
           # Inside erikterm its socket, elsewhere the prompt service: asked from here, no process started.
           if [[ -S $ERIKTERM_SOCKET ]]; then
             sock=$ERIKTERM_SOCKET
-          elif [[ -S $__erikterm_prompt_service ]]; then
+          elif [[ -S $__erikterm_prompt_service && -O $__erikterm_prompt_service ]]; then
             sock=$__erikterm_prompt_service
           fi
           if [[ -n $sock ]] && (( ${+builtins[zsocket]} && ${+builtins[sysread]} )); then
@@ -194,15 +191,44 @@ internal static class PromptInit
             __erikterm_prompt_out=$("$__erikterm_prompt_exe" prompt print "${opts[@]}" 2>/dev/null)
           fi
           [[ -n $__erikterm_prompt_out ]] || __erikterm_prompt_out=$'%# \x1f\x1f'
+        }
+
+        # While the prompt is shown: the prompt drawn again when git changed it (__erikterm_prompt_redraw).
+        __erikterm_prompt_watch() {
+          [[ -n $__erikterm_prompt_fd ]] || return 0
+          [[ -o zle ]] && zle -F -w $__erikterm_prompt_fd __erikterm_prompt_redraw 2>/dev/null || __erikterm_prompt_close
+        }
+
+        __erikterm_prompt_precmd() {
+          local ret=$? ms=-1 first=false
+          __erikterm_prompt_close
+          if [[ -n $__erikterm_prompt_t0 && -n $EPOCHREALTIME ]]; then
+            (( ms = (EPOCHREALTIME - __erikterm_prompt_t0) * 1000 ))
+            ms=${ms%.*}
+          fi
+          __erikterm_prompt_t0=''
+          (( __erikterm_prompt_first )) && first=true
+          __erikterm_prompt_first=0
+          __erikterm_prompt_shown="$ret $ms $first"
+          __erikterm_prompt_fetch $ret $ms $first
           __erikterm_prompt_apply "$__erikterm_prompt_out"
           # The empty line before the prompt, outside it: the prompt's marks stay on its first line.
           if [[ $__erikterm_prompt_ps1 == $'\n'* ]]; then print; __erikterm_prompt_ps1=${__erikterm_prompt_ps1#$'\n'}; fi
-          # While the prompt is shown: the prompt drawn again when git changed it (__erikterm_prompt_redraw).
-          if [[ -n $__erikterm_prompt_fd ]]; then
-            [[ -o zle ]] && zle -F -w $__erikterm_prompt_fd __erikterm_prompt_redraw 2>/dev/null || __erikterm_prompt_close
-          fi
+          __erikterm_prompt_watch
           @WT@
           return $ret
+        }
+
+        # The terminal changed size while the prompt is shown: the same prompt asked again for the new width and drawn in
+        # place, what is typed stays. (zsh has drawn the old one again by now; this replaces it.)
+        __erikterm_prompt_winch() {
+          [[ -n $__erikterm_prompt_shown ]] && zle || return 0
+          __erikterm_prompt_close
+          __erikterm_prompt_fetch ${=__erikterm_prompt_shown}
+          __erikterm_prompt_apply "${__erikterm_prompt_out#$'\n'}"
+          __erikterm_prompt_watch
+          zle .reset-prompt 2>/dev/null
+          zle -R
         }
 
         # More on the connection while the prompt is shown: the prompt drawn again (redrawn in place; what is typed stays),
@@ -224,6 +250,7 @@ internal static class PromptInit
         # After Enter: the prompt shrinks to the marker (the transient prompt); the marks around PS1 stay.
         __erikterm_prompt_line_finish() {
           __erikterm_prompt_close
+          __erikterm_prompt_shown=''
           [[ -n $__erikterm_prompt_transient ]] || return 0
           __erikterm_prompt_ps1=$__erikterm_prompt_transient
           __erikterm_prompt_rps1=''
@@ -238,6 +265,15 @@ internal static class PromptInit
           zle -N __erikterm_prompt_redraw
           zle -N __erikterm_prompt_line_finish
           add-zle-hook-widget line-finish __erikterm_prompt_line_finish
+          # A TRAPWINCH of your own from before this line keeps running, first.
+          if (( ${+functions[TRAPWINCH]} )) && [[ $functions[TRAPWINCH] != *__erikterm_prompt_winch* ]]; then
+            functions[__erikterm_prompt_winch_before]=$functions[TRAPWINCH]
+          fi
+          TRAPWINCH() {
+            (( ${+functions[__erikterm_prompt_winch_before]} )) && __erikterm_prompt_winch_before "$@"
+            __erikterm_prompt_winch
+            return 0
+          }
         fi
 
         """;
@@ -250,7 +286,8 @@ internal static class PromptInit
               __erikterm_prompt_wtpwd=$PWD
               __erikterm_prompt_wtdir=$(wslpath -w "$PWD" 2>/dev/null)
             fi
-            [[ -n $__erikterm_prompt_wtdir ]] && printf '\e]9;9;%s\e\\' "$__erikterm_prompt_wtdir"
+            # Not for a folder whose name holds a control character: it would end the sequence early.
+            [[ -n $__erikterm_prompt_wtdir && $PWD$__erikterm_prompt_wtdir != *[[:cntrl:]]* ]] && printf '\e]9;9;%s\e\\' "$__erikterm_prompt_wtdir"
           fi
         """;
 
@@ -381,7 +418,8 @@ internal static class PromptInit
             set -g __erikterm_prompt_transient "$parts[3]"
             printf '%s' $parts[1]
             # Windows Terminal (WSL): its own directory sequence, for a new tab in the same folder.
-            if set -q WT_SESSION; and command -q wslpath
+            # Not for a folder whose name holds a control character: it would end the sequence early.
+            if set -q WT_SESSION; and command -q wslpath; and not string match -qr '[[:cntrl:]]' -- "$PWD"
                 printf '\e]9;9;%s\e\\' (wslpath -w "$PWD" 2>/dev/null)
             end
         end
@@ -433,6 +471,7 @@ internal static class PromptInit
             ',"ssh":', ([bool]($env:SSH_CONNECTION -or $env:SSH_TTY)).ToString().ToLowerInvariant(),
             ',"container":', ([bool]($env:REMOTE_CONTAINERS -or [IO.File]::Exists('/.dockerenv') -or [IO.File]::Exists('/run/.containerenv'))).ToString().ToLowerInvariant(),
             ',"codespaces":', ($env:CODESPACES -eq 'true').ToString().ToLowerInvariant(),
+            ',"erikterm":', ($env:TERM_PROGRAM -eq 'erikterm').ToString().ToLowerInvariant(),
             ',"user":"', (__ErikTermPromptJson ([Environment]::UserName)), '","host":"', (__ErikTermPromptJson ([Environment]::MachineName)),
             '","os":@OS@}')
 
@@ -547,6 +586,13 @@ internal static class PromptInit
                 if (-not $again) { [Console]::Write("`n") }
                 $left = $left.Substring(1)
             }
+            # erikterm's own empty line (only after a command that printed something) goes out before the prompt too:
+            # PSReadLine would count it into the width of a one-line prompt.
+            $gap = "$([char]27)]7502;gap$([char]27)\"
+            if ($left.Contains($gap)) {
+                if (-not $again) { [Console]::Write($gap) }
+                $left = $left.Replace($gap, '')
+            }
             # PSReadLine redraws a prompt of more than one line only when told how many more it has.
             $extra = $left.Split("`n").Length - 1
             if ($global:__ErikTermPromptReadLine -and $extra -ne $global:__ErikTermPromptExtra) {
@@ -554,7 +600,8 @@ internal static class PromptInit
                 [Microsoft.PowerShell.PSConsoleReadLine]::GetOptions().ExtraPromptLineCount = $extra
             }
             # Windows Terminal: its own directory sequence, for a new tab in the same folder.
-            if ($env:WT_SESSION) { $left = "$([char]27)]9;9;`"$cwd`"$([char]27)\" + $left }
+            # Not for a folder whose name holds a control character: it would end the sequence early.
+            if ($env:WT_SESSION -and $cwd -notmatch '\p{Cc}') { $left = "$([char]27)]9;9;`"$cwd`"$([char]27)\" + $left }
             $left
         }
 

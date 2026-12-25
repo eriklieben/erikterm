@@ -55,6 +55,8 @@ public sealed class TerminalSnapshot
 
     public string? Title { get; set; }
     public string? WorkingDirectoryUri { get; set; }
+    /// <summary>That report carried the shell's key (<see cref="Terminal.WorkingDirectoryFromShell"/>); the key itself is never in a snapshot.</summary>
+    public bool WorkingDirectoryFromShell { get; set; }
     public Dictionary<string, string>? UserVars { get; set; }
     /// <summary>OSC 7501 program status records (coding agents' state).</summary>
     public List<ProgramStatusRecord>? ProgramStatus { get; set; }
@@ -82,7 +84,7 @@ public sealed class SnapshotSavedCursor
     public bool UseG1 { get; set; }
 }
 
-/// <summary>A row's OSC 133 marks (Row.Marks, CommandColumn, ExitCode, CommandLine).</summary>
+/// <summary>A row's OSC 133 marks (Row.Marks, CommandColumn, ExitCode, CommandLine) and its prompt bar's split.</summary>
 public sealed class SnapshotRowMarks
 {
     public int Row { get; set; }
@@ -90,6 +92,9 @@ public sealed class SnapshotRowMarks
     public int Column { get; set; } = -1;
     public int? ExitCode { get; set; }
     public string? CommandLine { get; set; }
+    /// <summary>A prompt bar's split (Row.Split): where its filler and its right-hand part start.</summary>
+    public int? Fill { get; set; }
+    public int? Right { get; set; }
 }
 
 /// <summary>

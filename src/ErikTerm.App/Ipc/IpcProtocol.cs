@@ -45,7 +45,12 @@ internal sealed class IpcRequest
     [JsonIgnore] public bool FromAgent { get; set; }
     /// <summary>For the question: the caller's pane title or process name.</summary>
     [JsonIgnore] public string? FromName { get; set; }
-    /// <summary>The caller is erikterm's own review (`erikterm review`) sending comments to an agent.</summary>
+    /// <summary>When the server accepted the caller's connection (Stopwatch.GetTimestamp); 0 when unknown.</summary>
+    [JsonIgnore] public long ConnectedAt { get; set; }
+    /// <summary>
+    /// The caller is the review this erikterm started itself (Compare with main, a pull request's or a turn's review),
+    /// sending comments to an agent: the very process, not one that looks like it (Panes/Pane.cs IsOwnReview).
+    /// </summary>
     [JsonIgnore] public bool FromReview { get; set; }
 
     // ---- tmux emulation (Tmux/TmuxShim.cs) ----
@@ -287,6 +292,13 @@ internal sealed class IpcResponse
     /// <summary>Not sent as JSON: after <see cref="RawOutput"/>, text to send once this finishes (null: none), then the connection ends.</summary>
     [JsonIgnore]
     public Task<string?>? RawFollowUp { get; set; }
+    /// <summary>
+    /// Not sent as JSON: after <see cref="RawOutput"/> and <see cref="RawFollowUp"/> (whose text it is handed, or null),
+    /// more texts to send as they come, for as long as the client keeps the connection: a shell's prompt that follows
+    /// its repository while it is shown. The token is cancelled when the client hangs up.
+    /// </summary>
+    [JsonIgnore]
+    public Func<string?, CancellationToken, IAsyncEnumerable<string>>? RawUpdates { get; set; }
     /// <summary>Not sent: the real reply comes later, so the main thread isn't held up. The server cancels it when the client hangs up.</summary>
     [JsonIgnore]
     public TaskCompletionSource<IpcResponse>? Later { get; set; }

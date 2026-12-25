@@ -88,6 +88,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     private readonly InputModes _input = new();
     private readonly ColorReports _colors;
     private readonly Hyperlinks _hyperlinks;
+    private readonly ShellKey _shellKey = new();
     private readonly SemanticPrompts _shell;
     private readonly ProgramSignals _signals;
     private readonly UserVariables _userVars = new();
@@ -113,7 +114,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         _resizer = new ScreenResizer(_scrollback, _cellPool, _images);
         _colors = new ColorReports(Palette, _replies);
         _hyperlinks = new Hyperlinks(this);
-        _shell = new SemanticPrompts(this);
+        _shell = new SemanticPrompts(this, _shellKey);
         _signals = new ProgramSignals(_replies);
         _placements = new PlacementTracker(_images);
         _kitty = new KittyGraphics(_images, this, _replies);
@@ -177,11 +178,82 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
 
     private KittyKeyboardStack KeyboardStack => _input.Keyboard(_altActive);
     public string Title { get; private set; } = "erikterm";
+
+    /// <summary>
+    /// The title a program gave itself (OSC 0 / 2), for a tab that shows it (tab_title = "title"); null while there is
+    /// none: never set, set to nothing, or set by a command that has ended since (OSC 133;D or a new prompt). So the
+    /// title of an ssh session goes when ssh does, while one the shell sets at its prompt stays. <see cref="Title"/>
+    /// keeps what was set, as before.
+    /// </summary>
+    public string? ProgramTitle
+    {
+        get
+        {
+            if (!_titleSet || Title.Length == 0) return null;
+            return _titleCommand == 0 || (_shell.CommandRunning && _shell.CommandsStarted == _titleCommand) ? Title : null;
+        }
+    }
+
+    private bool _titleSet;      // a program set Title; false for the built-in "erikterm"
+    private long _titleCommand;  // which command (CommandsStarted) set it, 0 for one set outside a command
+
+    private void SetProgramTitle(string title)
+    {
+        Title = TitleText.Fit(title); // a program may send 64 KiB; no reader shows or can pass on that much
+        _titleSet = true;
+        _titleCommand = _shell.CommandRunning ? _shell.CommandsStarted : 0;
+    }
+
+    private void ResetTitle()
+    {
+        Title = "erikterm";
+        _titleSet = false;
+        _titleStack.Clear();
+    }
+
     public string? WorkingDirectoryUri { get; private set; }
+
+    /// <summary>
+    /// The latest directory report (OSC 7) carried the key of the pane's own shell (<see cref="TrustShellKey"/>). One
+    /// without it may come from any output, a remote host's or a file's: whoever uses the directory checks it first.
+    /// </summary>
+    public bool WorkingDirectoryFromShell => IsShellDirectory(WorkingDirectoryUri);
+
+    /// <summary>
+    /// Whether <paramref name="uri"/>, a value read from <see cref="WorkingDirectoryUri"/>, is a report that carried the
+    /// shell's key. It goes by the string itself, not by a flag next to it, so a reader without the lock can never
+    /// pair one report's directory with another report's key.
+    /// </summary>
+    public bool IsShellDirectory(string? uri) => uri is not null && ReferenceEquals(uri, _shellDirectoryUri);
+
+    private string? _shellDirectoryUri; // the WorkingDirectoryUri instance that came with the key, if the latest did
+
+    /// <summary>OSC 7 ; file://host/path [; key=…]: the directory, and whether the pane's own shell says so.</summary>
+    private void Osc7(ReadOnlySpan<byte> arg)
+    {
+        bool fromShell = _shellKey.TakeFromEnd(ref arg);
+        SetWorkingDirectory(Encoding.UTF8.GetString(arg), fromShell);
+    }
+
+    private void SetWorkingDirectory(string? uri, bool fromShell)
+    {
+        _shellDirectoryUri = fromShell ? uri : null;
+        WorkingDirectoryUri = uri;
+    }
+
+    /// <summary>
+    /// The key the pane's own shell was started with, or null for none (then no report is trusted). Its integration
+    /// script sends it with the command line (OSC 133;C) and the directory (OSC 7); see <see cref="ShellKey"/>. Call
+    /// under the lock that guards feeding.
+    /// </summary>
+    public void TrustShellKey(string? key) => _shellKey.Set(key);
     public int ScrollbackCount => _scrollback.Count;
 
     /// <summary>Scrollback storage arrays that had to be allocated rather than recycled (tests, diagnostics).</summary>
     internal long CellPoolMisses => _cellPool.Misses;
+
+    /// <summary>Blank scrollback rows of tall image placements that were written because they were read (tests, diagnostics).</summary>
+    internal long BlankRowsWritten => _scrollback.BlankRowsWritten;
 
     /// <summary>
     /// Scrollback rows wait to be compacted (<see cref="CompactScrollback"/>). Safe to read without the lock (a hint:
@@ -240,18 +312,46 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     public const int SynchronizedOutputTimeoutMs = 150;
     public const int SynchronizedOutputMaxHeld = 8 << 20;
 
-    /// <summary>Whether output is waiting for the end of a synchronized update.</summary>
+    /// <summary>Held output is released this many bytes at a time: what one read of a pane's output is at most.</summary>
+    public const int SynchronizedOutputPiece = 64 * 1024;
+
+    /// <summary>
+    /// How long an update that ended as it should may take to apply in one go when it is larger than
+    /// <see cref="SynchronizedOutputPiece"/>: half a frame at 60 Hz. What is left then follows in pieces.
+    /// </summary>
+    public const int SynchronizedOutputWholeMs = 8;
+
+    /// <summary>Whether output is waiting: for the end of a synchronized update, or to be parsed piece by piece after one.</summary>
     public bool HoldsSynchronizedOutput => _sync.Holds;
 
     /// <summary>
     /// Feeds program output. Between DEC 2026's begin and end sequences it is held back, not parsed, so the grid
-    /// always shows the last complete update (see <see cref="SynchronizedOutputGate"/>).
+    /// always shows the last complete update (see <see cref="SynchronizedOutputGate"/>). Everything that is due is
+    /// parsed in this call, however much was held: a caller that holds a lock the window draws with uses
+    /// <see cref="FeedInPieces"/>.
     /// </summary>
     public void Feed(ReadOnlySpan<byte> data) => _sync.Feed(data, Environment.TickCount64);
 
     internal void Feed(ReadOnlySpan<byte> data, long now) => _sync.Feed(data, now);
 
-    /// <summary>Parses held output whose update has taken too long. True when it did (the caller holds the terminal's lock).</summary>
+    /// <summary>
+    /// <see cref="Feed(ReadOnlySpan{byte})"/> for a caller that can give up its lock: held output that is due is
+    /// parsed <see cref="SynchronizedOutputPiece"/> bytes at a time. True when some is left: call
+    /// <see cref="ReleaseHeldOutput"/> until it returns false, letting go of the lock between the calls, so that megabytes
+    /// of held output never keep the window from drawing or taking input for longer than one read does.
+    /// </summary>
+    public bool FeedInPieces(ReadOnlySpan<byte> data) => _sync.Feed(data, Environment.TickCount64, inPieces: true);
+
+    internal bool FeedInPieces(ReadOnlySpan<byte> data, long now) => _sync.Feed(data, now, inPieces: true);
+
+    /// <summary>Parses the next piece of held output that is being released; true when more is left (see <see cref="FeedInPieces(ReadOnlySpan{byte})"/>).</summary>
+    public bool ReleaseHeldOutput() => _sync.ReleasePiece();
+
+    /// <summary>
+    /// Gives up on held output whose update has taken too long and parses a piece of it, or the next piece of a
+    /// release under way. True when it parsed something (the caller holds the terminal's lock, and calls again while
+    /// <see cref="HoldsSynchronizedOutput"/>).
+    /// </summary>
     public bool ReleaseExpiredSynchronizedOutput(long now) => _sync.ReleaseExpired(now);
 
     void ISynchronizedOutputTarget.Parse(ReadOnlySpan<byte> data)
@@ -295,7 +395,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
 
     IEnumerable<Row?> ILinkedRows.AllRows()
     {
-        for (int i = 0; i < _scrollback.Count; i++) yield return _scrollback.Peek(i);
+        for (int i = 0; i < _scrollback.Count; i++) yield return _scrollback.PeekWritten(i);
         foreach (var row in _main) yield return row;
         foreach (var row in _alt) yield return row;
     }
@@ -332,7 +432,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     /// <summary>A command started (OSC 133;C) and hasn't finished (D) or been replaced by a new prompt (A).</summary>
     public bool CommandRunning => _shell.CommandRunning && !_altActive;
 
-    /// <summary>The running command's line as the shell reported it (OSC 133;C cmdline), or null (see <see cref="SemanticPrompts.RunningCommandLine"/>).</summary>
+    /// <summary>The running command's line as the pane's own shell reported it (OSC 133;C cmdline with its key), or null (see <see cref="SemanticPrompts.RunningCommandLine"/>).</summary>
     public string? RunningCommandLine => _shell.RunningCommandLine;
 
     /// <summary>Commands started so far (OSC 133;C): lets callers tell command output from a prompt redraw.</summary>
@@ -375,6 +475,21 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     /// </summary>
     public long CommandDurationMs(long line) => _altActive ? -1 : _shell.CommandDurationMs(line);
 
+    /// <summary>When the command entered at the prompt on <paramref name="line"/> ended (UTC); null when unknown, as for its duration.</summary>
+    public DateTime? CommandEndedUtc(long line) => _altActive ? null : _shell.CommandEndedUtc(line);
+
+    /// <summary>
+    /// When the running command started, in <see cref="Environment.TickCount64"/> milliseconds; -1 when none runs or it
+    /// took the alternate screen (an editor, a pager).
+    /// </summary>
+    public long CommandStartedAt => _altActive ? -1 : _shell.CommandStartedAt;
+
+    /// <summary>The absolute line the running command was entered on (the row above its output); -1 when none runs.</summary>
+    public long RunningCommandRow => _altActive || _shell.CommandOutputLine < 0 ? -1 : _shell.CommandOutputLine - 1;
+
+    /// <summary>Columns of <paramref name="line"/> up to the last cell that shows something; 0 for a row that is gone.</summary>
+    public int UsedColumns(long line) => GetLine(line) is { } row ? RowContent.ContentWidth(row) : 0;
+
     /// <summary>The command line entered at the prompt on <paramref name="line"/> (sent by the shell, else typed after it), or "".</summary>
     public string PromptCommandText(long line) => _altActive ? "" : _shell.PromptCommandText(line);
 
@@ -397,6 +512,66 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     /// command — so "the command at the cursor" means the last one that ran.
     /// </summary>
     public CommandBlock? CommandAt(long line) => _altActive ? null : _shell.CommandAt(line, ScreenTopLine + _y);
+
+    /// <summary>
+    /// OSC 7502 ; gap, from erikterm's shell prompt at the start of its first row: an empty line before the prompt, but
+    /// only when the command before it printed something, and once however often the shell draws the prompt again
+    /// (<see cref="SemanticPrompts.TakeGap"/>). Commands without output then follow each other without gaps. The prompt
+    /// mark set just before moves down with the prompt. Nothing on the screen's first row: there is nothing above it to
+    /// stand apart from (after <c>clear</c>).
+    /// </summary>
+    private void Osc7502(ReadOnlySpan<byte> arg)
+    {
+        if (_altActive) return;
+        if (arg.StartsWith("right;"u8))
+        {
+            MarkBarSplit(arg["right;".Length..]);
+            return;
+        }
+        if (!arg.SequenceEqual("gap"u8) || !_shell.TakeGap() || _y == 0) return;
+        var row = _lines[_y];
+        bool prompt = _shell.PromptLine == ScreenTopLine + _y && (row.Marks & SemanticMarks.Prompt) != 0;
+        if (prompt)
+        {
+            row.Marks &= ~SemanticMarks.Prompt;
+            row.Touch();
+        }
+        Index();
+        if (!prompt) return;
+        _lines[_y].Marks |= SemanticMarks.Prompt;
+        _lines[_y].Touch();
+        _shell.PromptLine = ScreenTopLine + _y;
+    }
+
+    /// <summary>
+    /// OSC 7502 ; right ; FILL ; RIGHT, from erikterm's shell prompt at the end of its bar: on this row the columns from
+    /// FILL up to RIGHT hold the filler between the bar's two sides, and what starts at RIGHT belongs at the right edge.
+    /// A resize then moves that part instead of wrapping the row (<see cref="Row.HasSplit"/>); a shell can't draw a
+    /// prompt again that has scrolled up, and only zsh draws the current one again.
+    /// </summary>
+    private void MarkBarSplit(ReadOnlySpan<byte> arg)
+    {
+        int sep = arg.IndexOf((byte)';');
+        if (sep < 0 || !System.Buffers.Text.Utf8Parser.TryParse(arg[..sep], out int fill, out int used) || used != sep) return;
+        var rest = arg[(sep + 1)..];
+        if (!System.Buffers.Text.Utf8Parser.TryParse(rest, out int right, out used) || used != rest.Length) return;
+        if (fill < 0 || right <= fill || right >= _cols) return;
+        _lines[_y].SetSplit(fill, right);
+    }
+
+    /// <summary>
+    /// The screen rows of the prompt being typed at, from its first row to the cursor's; null when there is none on the
+    /// screen (a command runs, the alternate screen, no prompt marks, or the prompt began above the screen).
+    /// </summary>
+    public (int First, int Last)? PromptRows
+    {
+        get
+        {
+            if (_altActive || _shell.CommandRunning || !_shell.HasPromptMarks) return null;
+            long first = _shell.PromptLine - ScreenTopLine;
+            return first >= 0 && first <= _y ? ((int)first, _y) : null;
+        }
+    }
 
     /// <summary>OSC 133 ; A|B|C|D [; params]; ignored on the alternate screen.</summary>
     private void Osc133(ReadOnlySpan<byte> arg)
@@ -468,6 +643,12 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     /// <summary>Column range of the "word" under a position (for double-click selection).</summary>
     public (int Start, int End) WordAt(long line, int col) => ScreenText.WordAt(GetLine(line), col);
 
+    /// <summary>The "word" under a position, followed across soft wraps: a wrapped URL is one word (for double-click selection).</summary>
+    public (long StartLine, int StartCol, long EndLine, int EndCol) WordSpan(long line, int col) => ScreenText.WordSpan(this, line, col);
+
+    /// <summary>The first and last row of the soft-wrapped line that <paramref name="line"/> is a row of (for triple-click selection).</summary>
+    public (long First, long Last) WrappedLine(long line) => ScreenText.WrappedLine(this, line);
+
     /// <summary>Row as currently displayed, accounting for <see cref="ViewOffset"/>. May be wider or narrower than <see cref="Columns"/>.</summary>
     public Row GetVisibleRow(int y)
     {
@@ -511,6 +692,23 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     // ---- Resize -------------------------------------------------------------------------------
 
     /// <summary>
+    /// Before a reflow: the prompt on the main screen is erased, from its first row to the end of the screen, when its
+    /// shell draws it again after a resize (<see cref="SemanticPrompts.PromptRedraws"/>) and no command runs. The rows
+    /// stay where they are, blank, so the cursor keeps its distance to the prompt's first row. That distance is what the
+    /// shell goes by when it moves up to draw the prompt again: a prompt re-wrapped to a narrower width takes more rows
+    /// than the shell knows of, and it would leave the top ones behind, above the new prompt. True when it erased.
+    /// </summary>
+    private bool ErasePromptBeforeReflow(int cursorY)
+    {
+        if (_altActive || !_shell.PromptRedraws || _shell.CommandRunning) return false;
+        long first = _shell.PromptLine - ScreenTopLine;
+        if (first < 0 || first > cursorY) return false; // it began above the screen, or the cursor isn't in it
+        for (int y = (int)first; y < _main.Length; y++) _main[y].Clear(0);
+        _main[first].Marks |= SemanticMarks.Prompt; // the shell marks it again as it draws; until then it is still the prompt
+        return true;
+    }
+
+    /// <summary>
     /// Resizes the grid. When the column count changes, soft-wrapped lines of the main screen and scrollback are
     /// re-wrapped to the new width (reflow) and the main cursor stays on the same character; the alternate screen
     /// is only truncated/extended. Reflow renumbers absolute lines (<see cref="FirstLine"/> etc. stay coherent, but
@@ -532,6 +730,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         var imageAnchors = _placements.Capture(_scrollback, _main, _alt);
         if (cols != _cols)
         {
+            if (ErasePromptBeforeReflow(mainY)) (mainX, mainPending) = (Math.Min(mainX, cols - 1), false);
             var cursor = new ResizeCursor { X = mainX, Y = mainY, Pending = mainPending, AutoWrap = _autoWrap };
             long promptLine = _shell.PromptLine;
             _main = _resizer.ReflowMain(_main, _cols, cols, rows, ref promptLine, ref cursor);
@@ -733,17 +932,10 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     /// </summary>
     private bool TryJoinCluster(int cp, byte props)
     {
-        int px = _pendingWrap ? _x : _x - 1;
+        int px = ClusterCellBeforeCursor();
+        if (px < 0) return false;
         var row = _lines[_y];
-        var cells = row.Cells;
-        if ((uint)px >= (uint)cells.Length) return false;
-        if ((cells[px].Flags & CellAttributes.WideTrail) != 0)
-        {
-            if (px == 0) return false;
-            px--;
-        }
-        ref var c = ref cells[px];
-        if (c.Rune == 0) return false;
+        ref var c = ref row.Cells[px];
 
         if ((props & CharWidth.WidthMask) != 0 && !ContinuesCluster(row, px, props)) return false;
 
@@ -752,6 +944,20 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         if (emojiPresentation && (c.Flags & CellAttributes.WideLead) == 0 && CharWidth.IsEmoji(c.Rune))
             WidenCell(row, px);
         return true;
+    }
+
+    /// <summary>The column of the character before the cursor on its row, which a code point may join; -1 when there is none.</summary>
+    private int ClusterCellBeforeCursor()
+    {
+        int px = _pendingWrap ? _x : _x - 1;
+        var cells = _lines[_y].Cells;
+        if ((uint)px >= (uint)cells.Length) return -1;
+        if ((cells[px].Flags & CellAttributes.WideTrail) != 0)
+        {
+            if (px == 0) return -1;
+            px--;
+        }
+        return cells[px].Rune == 0 ? -1 : px;
     }
 
     /// <summary>Whether a code point with a width of its own (<paramref name="props"/>) continues the cluster in the cell at <paramref name="px"/>.</summary>
@@ -1172,11 +1378,9 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         {
             case 0:
             case 2:
-                Title = Encoding.UTF8.GetString(arg);
+                SetProgramTitle(Encoding.UTF8.GetString(arg));
                 break;
-            case 7:
-                WorkingDirectoryUri = Encoding.UTF8.GetString(arg);
-                break;
+            case 7: Osc7(arg); break;
             // Colors (ColorReports).
             case 4: Dirty |= _colors.Osc4(arg, _parser.OscEndedWithBel); break;
             case 104: _colors.Osc104(arg); Dirty = true; break;
@@ -1197,6 +1401,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
             case 99: _signals.Osc99(arg); break;
             case 777: _signals.Osc777(arg); break;
             case 7501: _signals.Osc7501(arg); break;
+            case 7502: Osc7502(arg); break;
             default: Unhandled?.Osc(data); break;
         }
     }
@@ -1252,6 +1457,46 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     {
         if (_y == _bottom) ScrollUpRegion(_top, _bottom, 1, allowScrollback: _top == 0);
         else if (_y < _rows - 1) _y++;
+    }
+
+    /// <summary>
+    /// How many line feeds in a row can change what the screen and the scrollback hold: after two screens and a whole
+    /// scrollback of them every row that was there has left, and every row still kept is a blank one.
+    /// </summary>
+    internal int LineFeedsThatShow => 2 * _rows + _scrollback.Capacity;
+
+    /// <summary>
+    /// <paramref name="count"/> line feeds, for a count a program chose (the rows of an image placement). The work
+    /// follows the screen, never the count: a few bytes asking for thousands of rows, again and again, would
+    /// otherwise keep the lock the window draws with for seconds. Once the region has scrolled out, every further
+    /// line feed only pushes one more blank row into the scrollback, and those are pushed as one block
+    /// (<see cref="Scrollback.PushBlankRows"/>). The result is the same as feeding every line.
+    /// </summary>
+    private void LineFeeds(int count)
+    {
+        // Lines are kept, and numbered, only where they scroll into the scrollback: the cursor in a region that starts
+        // at the top of the main screen. Anywhere else two screens of line feeds bring the cursor to the last line and
+        // scroll the region blank, and more of them change nothing.
+        bool intoHistory = !_altActive && _top == 0 && _y <= _bottom && _scrollback.Capacity > 0;
+        if (!intoHistory)
+        {
+            for (int i = Math.Min(count, 2 * _rows); i > 0; i--) Index();
+            return;
+        }
+        int down = Math.Min(count, _bottom - _y); // the cursor first moves down to the last line of the region
+        _y += down;
+        count -= down;
+        int region = _bottom + 1;
+        if (count <= region)
+        {
+            for (int i = 0; i < count; i++) Index();
+            return;
+        }
+        ScrollUpRegion(_top, _bottom, region, allowScrollback: true); // what the region showed, then it is blank
+        int blank = count - region;
+        if (_images.HasPlacements) _placements.ScrollUp(_altActive, ScreenTopLine, _rows, _top, _bottom, blank, toScrollback: true);
+        _scrollback.PushBlankRows(blank, _bg, _cols);
+        if (ViewOffset > 0) ViewOffset = (int)Math.Min((long)ViewOffset + blank, _scrollback.Count);
     }
 
     private void ReverseIndex()
@@ -1451,11 +1696,108 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         _pendingWrap = false;
     }
 
+    /// <summary>
+    /// REP: the last printed character <paramref name="n"/> more times, at most a screenful. A few bytes ask for
+    /// thousands of cells, so the run is written a row at a time (<see cref="PrintRun"/>), not a character at a time;
+    /// the result is the same. A character that cannot be written that way, because each one may join the one before
+    /// it (the two halves of a flag, a skin tone after a hand), is repeated one by one, and at most a row's worth.
+    /// </summary>
     private void Repeat(int n)
     {
         if (_lastPrinted < 0x20) return;
         n = Math.Min(n, _cols * _rows);
-        for (int i = 0; i < n; i++) Print(_lastPrinted);
+        // Without auto-wrap the cursor stops at the last column, and every character after that lands on the same cell.
+        if (!_autoWrap) n = Math.Min(n, _cols);
+        for (int single = 0; n > 0; n--)
+        {
+            // Asked again after each single one: the first can settle what the rest are (the line-drawing set maps
+            // a character once; a pictograph after a joiner completes that cluster and the next starts a cell).
+            int width = _autoWrap ? RunWidth(_lastPrinted) : 0;
+            if (width != 0)
+            {
+                PrintRun(_lastPrinted, width, n);
+                return;
+            }
+            if (++single > _cols) return;
+            Print(_lastPrinted);
+        }
+    }
+
+    /// <summary>
+    /// The width (1 or 2) of a character that, printed again and again from here, gets a cell of its own every time;
+    /// 0 when it may not: the line-drawing set maps it, it would join the cell before the cursor, or it joins a cell
+    /// of its own kind (a regional indicator).
+    /// </summary>
+    private int RunWidth(int cp)
+    {
+        if (cp < 0x300) return MappedByLineDrawing(cp) ? 0 : 1;
+        byte props = CharWidth.Props(cp);
+        int width = props & CharWidth.WidthMask;
+        if (width is not (1 or 2)) return 0;
+        return (props & JoinCandidate) != 0 && JoinsWhenRepeated(props) ? 0 : width;
+    }
+
+    private bool MappedByLineDrawing(int cp) => cp is >= 0x5F and <= 0x7E && (_useG1 ? _g1Graphics : _g0Graphics);
+
+    /// <summary>Whether a character that can join (<paramref name="props"/>) would join the cell before the cursor now, or a cell of its own kind after that.</summary>
+    private bool JoinsWhenRepeated(byte props)
+    {
+        bool modifier = (props & CharWidth.EmojiModifier) != 0, modifierBase = (props & CharWidth.EmojiModifierBase) != 0;
+        if ((props & CharWidth.RegionalIndicator) != 0 || (modifier && modifierBase)) return true;
+        int before = ClusterCellBeforeCursor();
+        return before >= 0 && ContinuesCluster(_lines[_y], before, props);
+    }
+
+    /// <summary>
+    /// Prints <paramref name="cp"/> (of <paramref name="width"/> 1 or 2, see <see cref="RunWidth"/>)
+    /// <paramref name="count"/> times with auto-wrap on, as <see cref="Print"/> would one by one, a row's part at a time.
+    /// </summary>
+    private void PrintRun(int cp, int width, int count)
+    {
+        Cell lead = new() { Rune = cp, Fg = _fg, Bg = _bg, Flags = _attr | (width == 2 ? CellAttributes.WideLead : 0) };
+        Cell trail = new() { Fg = _fg, Bg = _bg, Flags = _attr | CellAttributes.WideTrail };
+        while (count > 0)
+        {
+            if (_pendingWrap) WrapToNextLine();
+            if (width == 2 && _x == _cols - 1 && !WrapWideCharacter()) return;
+
+            int n = Math.Min((_cols - _x) / width, count);
+            WriteRun(lead, trail, n, width);
+            count -= n;
+            _x += n * width;
+            if (_x >= _cols)
+            {
+                _x = _cols - 1;
+                _pendingWrap = true;
+            }
+        }
+    }
+
+    /// <summary>Writes <paramref name="n"/> characters that fit on the cursor's row at the cursor: one cell each, or a lead and a trail.</summary>
+    private void WriteRun(in Cell lead, in Cell trail, int n, int width)
+    {
+        int span = n * width, end = _x + span;
+        var row = _lines[_y];
+        var cells = row.Cells;
+        if (_insertMode) InsertChars(span); // what is there moves right, as it does for each character
+        else
+        {
+            row.Touch();
+            FixWideAt(cells, _x);
+        }
+        if (width == 1) cells.AsSpan(_x, n).Fill(lead);
+        else
+        {
+            for (int i = 0; i < n; i++)
+            {
+                cells[_x + 2 * i] = lead;
+                cells[_x + 2 * i + 1] = trail;
+            }
+        }
+        // Written over: the run may have replaced the first half of a wide character whose second half lies just past it.
+        if (!_insertMode && end < _cols && (cells[end].Flags & CellAttributes.WideTrail) != 0) cells[end] = Cell.Blank(cells[end].Bg);
+        TagLink(row, _x, span); // OSC 8
+        ApplyUnderlineColor(row, _x, span);
     }
 
     private void ScreenAlignment()
@@ -1557,7 +1899,13 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         while (last + 1 < p.Count && p.IsSub(last + 1)) last++;
         int values = last - first;
         i = last;
-        if (kind == 5 && values >= 1) { color = TermColor.Indexed(p[first + 1]); return true; }
+        if (kind == 5 && values >= 1)
+        {
+            // 38:5:N:P and 48:5:N:P, erikterm's own: palette colour N at P percent over the background (TermColor.Tint).
+            bool tint = values >= 2 && p[first + 2] is > 0 and < 100;
+            color = tint ? TermColor.Tint(p[first + 1], p[first + 2]) : TermColor.Indexed(p[first + 1]);
+            return true;
+        }
         if (kind != 2 || values < 3) return false;
         int o = values >= 4 ? first + 2 : first + 1; // optional color-space id
         color = TermColor.Rgb(p[o], p[o + 1], p[o + 2]);
@@ -1715,8 +2063,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         _input.Reset();
         CursorShape = DefaultCursorShape;
         _cursorBlink = null;
-        Title = "erikterm";
-        _titleStack.Clear();
+        ResetTitle();
         _colors.Reset(); // OSC 4 / 10 / 11 / 12 colors, DECSET 2031
         InBandResize = false;
         _linkId = 0;
@@ -1744,8 +2091,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         _input.Reset();
         CursorShape = DefaultCursorShape;
         _cursorBlink = null;
-        Title = "erikterm";
-        _titleStack.Clear();
+        ResetTitle();
         _colors.Reset();
         InBandResize = false;
         _linkId = 0;
@@ -1867,7 +2213,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     void IImageGrid.MoveCursorPastPlacement(KittyPlacement p)
     {
         int startX = _x;
-        for (int r = 1; r < p.Rows; r++) Index();
+        LineFeeds(p.Rows - 1);
         long right = (long)startX + p.Columns; // never wraps around to a negative column
         if (right >= _cols) { _x = _cols - 1; _pendingWrap = _autoWrap; }
         else _x = (int)right;
@@ -1999,7 +2345,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
                 break;
             case 22: break; // icon title only: erikterm has none
             case 23 when which is 0 or 2:
-                if (_titleStack.TryPop(out var title)) Title = title;
+                if (_titleStack.TryPop(out var title)) SetProgramTitle(title);
                 break;
             case 23: break;
             // CSI 21 t (report title) stays unanswered on purpose: see the class summary.

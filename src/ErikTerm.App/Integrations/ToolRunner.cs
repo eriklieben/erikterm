@@ -126,7 +126,7 @@ internal static class ToolRunner
         return psi;
     }
 
-    /// <summary>Quiet, non-interactive, no locks taken behind the user's back.</summary>
+    /// <summary>Quiet, non-interactive, no locks taken behind the user's back. git also gets <see cref="GitHardening"/>.</summary>
     private static readonly (string Key, string Value)[] QuietEnvironment =
     [
         ("GIT_OPTIONAL_LOCKS", "0"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_PAGER", "cat"), ("PAGER", "cat"),
@@ -137,12 +137,14 @@ internal static class ToolRunner
     /// <summary>
     /// Runs <paramref name="argv"/> to completion or <paramref name="timeoutMs"/>, whichever comes first (the process tree is
     /// killed then). <paramref name="optionalLocks"/>: let git take its optional locks (git status then writes the refreshed
-    /// index back, which keeps the next run fast; the prompt wants that).
+    /// index back, which keeps the next run fast; the prompt wants that). <paramref name="git"/>: what a git may do
+    /// beyond <see cref="GitHardening"/>'s defaults (hooks, fetching missing objects), for a command the user asked for.
     /// </summary>
-    public static ToolResult Run(IReadOnlyList<string> argv, string? cwd, int timeoutMs, int maxOutputChars = 1 << 20, bool optionalLocks = false)
+    public static ToolResult Run(IReadOnlyList<string> argv, string? cwd, int timeoutMs, int maxOutputChars = 1 << 20, bool optionalLocks = false,
+        GitPermissions git = GitPermissions.None)
     {
         if (ProgramPath(argv[0]) is not { } program) return new ToolResult(-1, "", "", false, $"{argv[0]} isn't on PATH");
-        var psi = QuietStartInfo(program, argv, cwd, optionalLocks);
+        var psi = QuietStartInfo(program, argv, cwd, optionalLocks, git, OperatingSystem.IsWindows());
 
         Process process;
         try { process = Process.Start(psi) ?? throw new InvalidOperationException("not started"); }
@@ -168,10 +170,15 @@ internal static class ToolRunner
         }
     }
 
-    /// <summary>Redirected, windowless and with <see cref="QuietEnvironment"/>; the arguments after the program, in <paramref name="cwd"/> when it exists.</summary>
-    private static ProcessStartInfo QuietStartInfo(string program, IReadOnlyList<string> argv, string? cwd, bool optionalLocks)
+    /// <summary>
+    /// Redirected, windowless and with <see cref="QuietEnvironment"/>; the arguments after the program, in <paramref name="cwd"/>
+    /// when it exists. git gets <see cref="GitHardening"/>'s options before its own arguments (and its argument for
+    /// status and diff among them), here, so that no call site can leave them out.
+    /// </summary>
+    internal static ProcessStartInfo QuietStartInfo(string program, IReadOnlyList<string> argv, string? cwd, bool optionalLocks, GitPermissions git, bool windows)
     {
-        var psi = StartInfo(program, argv);
+        bool isGit = GitHardening.IsGit(argv[0]);
+        var psi = StartInfo(program, isGit ? GitHardening.Argv(argv, git, windows) : argv);
         psi.RedirectStandardInput = true;
         psi.RedirectStandardOutput = true;
         psi.RedirectStandardError = true;
@@ -181,6 +188,7 @@ internal static class ToolRunner
         if (cwd is not null && Directory.Exists(cwd)) psi.WorkingDirectory = cwd;
         foreach (var (k, v) in QuietEnvironment) psi.Environment[k] = v;
         if (optionalLocks) psi.Environment.Remove("GIT_OPTIONAL_LOCKS");
+        if (isGit) GitHardening.Environment(psi.Environment, git);
         return psi;
     }
 

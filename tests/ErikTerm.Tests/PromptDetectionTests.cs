@@ -20,9 +20,15 @@ internal sealed class PromptTempDir : IDisposable
 
     public string File(string relative, string content)
     {
-        string file = System.IO.Path.Combine(Path, relative);
-        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file)!);
+        string file = System.IO.Path.Combine(Path, relative), folder = System.IO.Path.GetDirectoryName(file)!;
+        Directory.CreateDirectory(folder);
         System.IO.File.WriteAllText(file, content);
+        // A pretend repository: git, and so GitHead, takes a .git folder for a git directory only with objects and refs beside its HEAD.
+        if (System.IO.Path.GetFileName(file) == "HEAD" && System.IO.Path.GetFileName(folder) == ".git")
+        {
+            Directory.CreateDirectory(System.IO.Path.Combine(folder, "objects"));
+            Directory.CreateDirectory(System.IO.Path.Combine(folder, "refs"));
+        }
         return file;
     }
 

@@ -16,7 +16,7 @@ releases: [Commit messages and releases](development/README.md#commit-messages-a
 | [`eng/dependency-commits.mjs`](../eng/dependency-commits.mjs) | Keeps `deps` / `deps-dev` commits (Dependabot's bodies) from making breaking changes or notes. |
 | [`eng/first-release.mjs`](../eng/first-release.mjs) | The Release workflow's *First release* option: releases 1.0.0 while there is no release tag yet. |
 | [`eng/release-commit.mjs`](../eng/release-commit.mjs) | The `CHANGELOG.md` commit through the GitHub API (signed, *Verified*). |
-| [`eng/release-assets.mjs`](../eng/release-assets.mjs) | Hands the version to the build; checks the assets; writes `SHA256SUMS`. |
+| [`eng/release-assets.mjs`](../eng/release-assets.mjs) | Hands the version to the build; takes the release files out of the build artifacts by its list; checks the assets; writes `SHA256SUMS`. |
 | [`eng/sbom.mjs`](../eng/sbom.mjs) | The SPDX SBOM of a download. |
 | [`eng/packages.mjs`](../eng/packages.mjs) | The PKGBUILD, Scoop manifest and README edits, and the commit, in eriklieben/packages. |
 
@@ -37,10 +37,13 @@ up in erikterm.
    --version` and About show it, so does the installer, and each download gets its SBOM.
 4. **attest:** signs what was built: the build provenance of every asset and each download's SBOM
    ([Verifying a download](#verifying-a-download)). It is the only job that may sign as this workflow, has no write
-   token and no secrets, and runs none of the npm tooling. A failure here stops the release before a tag exists.
-5. **semantic-release:** the real run. It first checks that the next version is still the one just built, that
-   every asset, its SBOM and `SHA256SUMS` are there (`eng/release-assets.mjs`), and that `SHA256SUMS` is the one the
-   attest job signed; anything off stops the release before a tag exists. Then:
+   token and no secrets, and runs none of the npm tooling. It takes the files by name from the four artifacts of the
+   build job: the list is `ARTIFACTS` in `eng/release-assets.mjs`, and a file or an artifact that isn't on it, or one
+   that is missing, stops the job before anything is signed. A failure here stops the release before a tag exists.
+5. **semantic-release:** the real run. It takes the files by the same list, then checks that the next version is still
+   the one just built, that every asset, its SBOM and `SHA256SUMS` are there and nothing else is
+   (`eng/release-assets.mjs`), and that `SHA256SUMS` is the one the attest job signed; anything off stops the release
+   before a tag exists. Then:
    - with the release GitHub App (variable `RELEASE_APP_ID`), it writes the notes into `CHANGELOG.md` and commits it as
      `chore(release): <version> [skip ci]` through the GitHub API, so GitHub signs it (*Verified*); `[skip ci]` keeps it
      from starting CI and another release. **Without the App there is no release commit at all** (never an unverified
@@ -351,8 +354,8 @@ Look at which job of the Release run failed:
 | --- | --- |
 | *Check the commit* | No green CI run for the head of `main`: wait for CI, or fix it, then run the workflow again. *First release* ticked while a `v*` tag exists: run it without. |
 | *Next version*, *build*, *attest* | Nothing was released. **Re-run failed jobs**, or run the workflow again (dry run off). A failed *attest* that is re-run signs the same files again, which is harmless. |
-| *semantic-release*, before the tag | Nothing was released (the log says so). Re-run, or run the workflow again. "The binaries were built as X, but the next version is now Y" means another release happened in between: run the workflow again. |
-| *semantic-release*, after the tag | Rare (a GitHub outage while uploading). semantic-release now counts the tag as released, so a re-run finds nothing to do: finish the GitHub release by hand with the run's artifacts (`gh run download <run id> --pattern 'erikterm-*' --dir dist`, then `gh release create` or `gh release upload` with `dist/*`, a `SHA256SUMS` from `node eng/release-assets.mjs checksums dist` and the bundle from the run's `provenance` artifact), then publish the packages. With [immutable releases](#immutable-releases) on, upload while the release is a draft (`gh release create --draft`, or the draft the run left behind) and publish it last (`gh release edit <tag> --draft=false`): a published release takes no more files. A failed release also opens an issue *The automated release is failing*, closed by the next successful one. |
+| *semantic-release*, before the tag | Nothing was released (the log says so). Re-run, or run the workflow again. "The binaries were built as X, but the next version is now Y" means another release happened in between: run the workflow again. The attestations the *attest* job already made stay in the repository; a new run builds and signs again, and what counts are the files on the release. |
+| *semantic-release*, after the tag | Rare (a GitHub outage while uploading). semantic-release now counts the tag as released, so a re-run finds nothing to do: finish the GitHub release by hand with the run's artifacts (`gh run download <run id> --pattern 'erikterm-*' --dir artifacts`, then `node eng/release-assets.mjs collect <version> artifacts dist`, which fills `dist/` and writes its `SHA256SUMS`; then `gh release create` or `gh release upload` with `dist/*` and the bundle from the run's `provenance` artifact), then publish the packages. With [immutable releases](#immutable-releases) on, upload while the release is a draft (`gh release create --draft`, or the draft the run left behind) and publish it last (`gh release edit <tag> --draft=false`): a published release takes no more files. A failed release also opens an issue *The automated release is failing*, closed by the next successful one. |
 | *packages* | The erikterm release is done. **Actions → Publish packages → Run workflow** (branch `main`) with the version, e.g. `1.2.1`. Every step can run twice. A failed *Signing key* has published nothing; its error says which of [Signing](#signing) is off. "The database is signed" from *Add it to the pacman repository*: `ARCH_SIGNING_KEY` is missing. |
 | *winget* (a warning) | The erikterm release is done. Read the job's log (a token that expired or lacks `public_repo`, a validation error from wingetcreate), fix it, then re-run the *winget* job (the run itself succeeded, so use the job's own re-run button); or submit by hand ([winget](#by-hand)). |
 

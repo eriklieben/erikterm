@@ -9,8 +9,9 @@ public readonly record struct CommandBlock(long PromptLine, long OutputStart, lo
 }
 
 /// <summary>
-/// A command that ran and finished (OSC 133;C, then D): the command line the shell sent with C (null when it sent
-/// none: <see cref="Terminal.CommandText"/> reads it off the screen), its exit status (D's parameter, 0 when absent)
+/// A command that ran and finished (OSC 133;C, then D): the command line the pane's own shell sent with C (null when
+/// it sent none, or when the mark didn't carry the shell's key and so could have come from any output:
+/// <see cref="Terminal.CommandText"/> reads it off the screen), its exit status (D's parameter, 0 when absent)
 /// and how long it ran. <see cref="PromptLine"/> / <see cref="OutputLine"/> are absolute lines (prompt, start of output).
 /// </summary>
 public readonly record struct FinishedCommand(string? CommandLine, int ExitCode, long DurationMs, long PromptLine, long OutputLine)
@@ -40,13 +41,15 @@ internal interface ITerminalLines
 /// prompts and command output again. The terminal decides when marks count (not on the alternate screen) and clears what
 /// belonged to the program when a prompt comes back.
 /// </summary>
-internal sealed class SemanticPrompts(ITerminalLines lines)
+internal sealed class SemanticPrompts(ITerminalLines lines, ShellKey key)
 {
     // ---- OSC 133 semantic prompts -------------------------------------------------------------
 
     private bool _commandRunning;    // C seen since the last A
     private long _commandStartedAt, _commandOutputLine; // CommandClock() and the line at the C mark
-    private string? _runningCommandLine;                // C's cmdline / cmdline_url
+    private int _commandOutputColumn;                   // the column at the C mark
+    private string? _runningCommandLine;                // C's cmdline / cmdline_url, from a mark with the shell's key
+    private bool _runningCommandKeyed;                  // the C mark carried the shell's key
     private bool _runningCommandPrivate, _runningCommandMultiLine;
     private bool _shellSendsCommandLines;               // a C carried a command line: one without means it was held back
 
@@ -54,14 +57,20 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
     public bool CommandRunning => _commandRunning;
 
     /// <summary>
-    /// The running command's line as the shell reported it (C's cmdline / cmdline_url), or null: none running, the shell
-    /// didn't say, or it was private (a leading space) or ran over several lines.
+    /// The running command's line as the pane's own shell reported it (C's cmdline / cmdline_url with the shell's key),
+    /// or null: none running, the shell didn't say, the mark had no key (any output can send one), or it was private
+    /// (a leading space) or ran over several lines.
     /// </summary>
     public string? RunningCommandLine =>
         _commandRunning && !_runningCommandPrivate && !_runningCommandMultiLine ? _runningCommandLine : null;
 
     /// <summary>Absolute line of the latest prompt (OSC 133;A), or -1; reflow moves it with its row.</summary>
     public long PromptLine { get; set; } = -1;
+
+    /// <summary>
+    /// The latest prompt said its shell draws it again after a resize (OSC 133;A;redraw=1, kitty's parameter; zsh does).
+    /// </summary>
+    public bool PromptRedraws { get; private set; }
 
     /// <summary>Commands started so far (OSC 133;C): lets callers tell command output from a prompt redraw.</summary>
     public long CommandsStarted { get; private set; }
@@ -94,7 +103,7 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
     public Func<long> CommandClock { get; set; } = static () => Environment.TickCount64;
 
     /// <summary>
-    /// The command line of a finished command: the one the shell sent, else the text typed after its prompt
+    /// The command line of a finished command: the one the pane's own shell sent, else the text typed after its prompt
     /// (OSC 133;B up to where output began), or "" when that has scrolled out of the history.
     /// </summary>
     public string CommandText(in FinishedCommand command) =>
@@ -108,13 +117,14 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
     /// </summary>
     public bool Mark(ReadOnlySpan<byte> arg, Row row, long line, int x)
     {
-        row.Touch(); // marks are drawn in the gutter
+        row.TouchKeepingSplit(); // marks are drawn in the gutter
         switch ((char)arg[0])
         {
             case 'A':
             case 'N': // "new command" (iTerm2/kitty): a prompt start that also ends any previous command
                 row.Marks |= SemanticMarks.Prompt;
                 PromptLine = line;
+                PromptRedraws = arg.IndexOf(";redraw=1"u8) >= 0;
                 _commandRunning = false;
                 return true;
             case 'P': // prompt continuation (secondary prompts): not a navigation target
@@ -125,14 +135,28 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
                 break;
             case 'C':
                 row.Marks |= SemanticMarks.Output;
-                OnCommandStart(arg, line);
+                OnCommandStart(arg, line, x);
                 break;
             case 'D':
                 row.Marks |= SemanticMarks.End;
-                if (_commandRunning) OnCommandEnd(arg); // not running: e.g. an empty command line, nothing ran
+                if (_commandRunning) OnCommandEnd(arg, line, x); // not running: e.g. an empty command line, nothing ran
                 break;
         }
         return false;
+    }
+
+    private bool _gapDue; // the command that just finished printed something, and no prompt has taken its empty line yet
+
+    /// <summary>
+    /// Whether the prompt's empty line (OSC 7502;gap) is due, and takes it: after a command that printed something, once.
+    /// Without prompt marks the terminal can't tell, so it always is.
+    /// </summary>
+    public bool TakeGap()
+    {
+        if (!HasPromptMarks) return true;
+        bool due = _gapDue;
+        _gapDue = false;
+        return due;
     }
 
     /// <summary>A new program starts (Restart Pane): no command of the old one is running, and its shell may not send command lines.</summary>
@@ -143,30 +167,44 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
         _shellSendsCommandLines = false;
     }
 
-    private void OnCommandStart(ReadOnlySpan<byte> arg, long line)
+    private void OnCommandStart(ReadOnlySpan<byte> arg, long line, int x)
     {
-        _commandRunning = true;
-        CommandsStarted++;
-        _commandStartedAt = CommandClock();
-        _commandOutputLine = line;
-        // The command line itself, so it's known even when a transient prompt redrew away the B mark.
-        _runningCommandLine = CommandLineParam(arg, out bool leadingSpace, out _runningCommandMultiLine);
+        bool keyed = key.InMark(arg);
+        // One command marked twice in the same place: a prompt theme or the shell itself (fish 4) marks it without the
+        // key, and erikterm's script adds the mark that has it. Still one command, and the keyed mark's line is kept:
+        // a mark without the key never replaces it, whoever printed it.
+        bool again = _commandRunning && line == _commandOutputLine && x == _commandOutputColumn;
+        if (again && (!keyed || _runningCommandKeyed)) return;
+        if (!again)
+        {
+            _commandRunning = true;
+            CommandsStarted++;
+            _commandStartedAt = CommandClock();
+            (_commandOutputLine, _commandOutputColumn) = (line, x);
+        }
+        _runningCommandKeyed = keyed;
+        string? sent = CommandLineParam(arg, out bool leadingSpace, out _runningCommandMultiLine);
+        // The command line itself, so it's known even when a transient prompt redrew away the B mark. Only from a mark
+        // with the shell's key: without it the text could come from any output (a file, a remote host), and it is kept,
+        // offered to run again and saved in layouts. Such a mark still marks where output starts.
+        _runningCommandLine = keyed ? sent : null;
         _runningCommandPrivate = leadingSpace
-            || _runningCommandLine is null && (_shellSendsCommandLines || TypedWithLeadingSpace(PromptLine, line));
-        if (_runningCommandLine is not null) _shellSendsCommandLines = true;
+            || sent is null && (_shellSendsCommandLines || TypedWithLeadingSpace(PromptLine, line));
+        if (sent is not null) _shellSendsCommandLines = true;
         if (_runningCommandLine is { } cmd && lines.GetLine(PromptLine) is { } promptRow && (promptRow.Marks & SemanticMarks.Prompt) != 0)
             promptRow.CommandLine = cmd;
     }
 
-    private void OnCommandEnd(ReadOnlySpan<byte> arg)
+    private void OnCommandEnd(ReadOnlySpan<byte> arg, long line, int x)
     {
         _commandRunning = false;
+        _gapDue = line != _commandOutputLine || x > 0; // the cursor is no longer where the output began: it printed something
         int code = ExitCodeParam(arg);
         LastExitCode = code;
         if (lines.GetLine(PromptLine) is { } prompt && (prompt.Marks & SemanticMarks.Prompt) != 0)
         {
             prompt.ExitCode = code;
-            prompt.Touch();
+            prompt.TouchKeepingSplit();
         }
         long duration = Math.Max(0, CommandClock() - _commandStartedAt);
         LastFinishedCommand = new FinishedCommand(_runningCommandLine, code, duration,
@@ -180,15 +218,40 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
     // How long the latest commands ran, by their prompt's row: a row keeps its identity through scrolling and reflow (a
     // re-wrapped line's first row is its old first row), so this needs no line bookkeeping, and rows stay as small as
     // they are. A row recycled for another line has its exit code cleared, which tells a stale entry apart.
-    private readonly (Row? Row, int ExitCode, long DurationMs)[] _durations = new (Row?, int, long)[DurationLogSize];
+    private readonly (Row? Row, int ExitCode, long DurationMs, DateTime EndedUtc)[] _durations = new (Row?, int, long, DateTime)[DurationLogSize];
     private int _durationNext;
     private const int DurationLogSize = 64;
 
+    /// <summary>The time of day, for when a command ended (tests replace it).</summary>
+    public Func<DateTime> WallClock { get; set; } = static () => DateTime.UtcNow;
+
     private void RememberDuration(Row prompt, int exitCode, long durationMs)
     {
-        _durations[_durationNext] = (prompt, exitCode, durationMs);
+        _durations[_durationNext] = (prompt, exitCode, durationMs, WallClock());
         _durationNext = (_durationNext + 1) % DurationLogSize;
     }
+
+    /// <summary>
+    /// When the command entered at the prompt on <paramref name="line"/> ended (UTC), or null when that isn't known: the
+    /// same commands as <see cref="CommandDurationMs"/> knows.
+    /// </summary>
+    public DateTime? CommandEndedUtc(long line)
+    {
+        if (lines.GetLine(line) is not { } row || (row.Marks & SemanticMarks.Prompt) == 0 || row.ExitCode == Row.NoExitCode) return null;
+        for (int k = 1; k <= DurationLogSize; k++)
+        {
+            var (r, code, _, ended) = _durations[(_durationNext - k + DurationLogSize) % DurationLogSize];
+            if (r is null) break;
+            if (ReferenceEquals(r, row)) return code == row.ExitCode ? ended : null;
+        }
+        return null;
+    }
+
+    /// <summary>When the running command started, on <see cref="CommandClock"/>; -1 when none runs.</summary>
+    public long CommandStartedAt => _commandRunning ? _commandStartedAt : -1;
+
+    /// <summary>The absolute line where the running command's output began (the row after the one it was entered on); -1 when none runs.</summary>
+    public long CommandOutputLine => _commandRunning ? _commandOutputLine : -1;
 
     /// <summary>
     /// How long the command entered at the prompt on <paramref name="line"/> ran, in milliseconds, or -1 when that isn't
@@ -199,7 +262,7 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
         if (lines.GetLine(line) is not { } row || (row.Marks & SemanticMarks.Prompt) == 0 || row.ExitCode == Row.NoExitCode) return -1;
         for (int k = 1; k <= DurationLogSize; k++)
         {
-            var (r, code, ms) = _durations[(_durationNext - k + DurationLogSize) % DurationLogSize];
+            var (r, code, ms, _) = _durations[(_durationNext - k + DurationLogSize) % DurationLogSize];
             if (r is null) break;
             if (ReferenceEquals(r, row)) return code == row.ExitCode ? ms : -1;
         }
@@ -210,8 +273,8 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
     private const int MaxPromptRows = 32;
 
     /// <summary>
-    /// The command line entered at the prompt on <paramref name="line"/>: the one the shell sent, else the text typed
-    /// after OSC 133;B, or "". Looks at a few rows past the prompt at most.
+    /// The command line entered at the prompt on <paramref name="line"/>: the one the pane's own shell sent, else the
+    /// text typed after OSC 133;B, or "". Looks at a few rows past the prompt at most.
     /// </summary>
     public string PromptCommandText(long line)
     {
@@ -263,11 +326,12 @@ internal sealed class SemanticPrompts(ITerminalLines lines)
         }
         return null;
 
-        // One line for display: newlines (multi-line commands) and other controls become spaces.
+        // One line for display: newlines (multi-line commands) and other controls become spaces, and characters
+        // that change how the line reads without showing are dropped (CommandLineText).
         static string? Clip(string s)
         {
             if (s.Length > MaxCommandLine) s = s[..MaxCommandLine];
-            s = string.Create(s.Length, s, (dst, src) => { for (int i = 0; i < src.Length; i++) dst[i] = char.IsControl(src[i]) ? ' ' : src[i]; }).Trim();
+            s = CommandLineText.Clean(s);
             return s.Length == 0 ? null : s;
         }
     }

@@ -151,10 +151,18 @@ internal interface IWindowHost : IWindowSurface, IWindowPanes<Pane>, ITabSync, I
     void ForgetPane(Pane pane);
     /// <summary>Takes <paramref name="pane"/> out of the active tab's split (unzooming first), fixing focus and pointer state.</summary>
     void TakePaneOut(Pane pane);
+    /// <summary>Close Pane / Close Tab is about to close this: Reopen Closed Pane keeps it (Windowing/WindowReopen.cs).</summary>
+    void RememberClosed(Pane pane);
+    void RememberClosed(Tab tab);
+    WindowReopen Reopen { get; }
+    /// <summary>A reopened pane joins the open tab's split: in <paramref name="slot"/> when that place still exists, else beside the focused pane; it gets the focus.</summary>
+    void PutPaneBack(Pane pane, LayoutTree<Pane>.Slot? slot);
     Theme PaneOverlayTheme(Pane? pane, long now);
     /// <summary>The environment for a program started again in <paramref name="pane"/>: its own ids, its profile's variables.</summary>
     Dictionary<string, string> PaneEnvironment(Pane pane, string? cwd);
     string[] WithShellIntegration(string[] argv, Dictionary<string, string> env);
+    /// <summary>Puts a new key for a pane's shell in its environment and returns it (Pane.TrustMarkKey).</summary>
+    string AddMarkKey(Dictionary<string, string> env);
     void Wake();
 
     // Tabs becoming the live state
@@ -176,6 +184,8 @@ internal interface IWindowHost : IWindowSurface, IWindowPanes<Pane>, ITabSync, I
     void SendInput(Pane pane, string text);
     void WriteInput(Pane pane, ReadOnlySpan<byte> data);
     void PasteText(Pane pane, string text, bool broadcast);
+    /// <summary>A paste of the clipboard or the primary selection: asks first when several lines would go to a program without bracketed paste.</summary>
+    void PasteClipboard(Pane pane, string text);
     void PassThrough(uint key, ushort mod);
     void Copy(bool toClipboard, bool toPrimary);
     bool WantsMouse(Pane pane);
@@ -195,6 +205,8 @@ internal interface IWindowHost : IWindowSurface, IWindowPanes<Pane>, ITabSync, I
     string[] ShortcutFor(ActionSpec action);
     string? ShortcutText(string action);
     void OpenConfigFile();
+    /// <summary>Opens a file in the editor at a line: a running Neovim when files open there (editor_open), else a new split.</summary>
+    void OpenFileAtLine(string path, int line);
     void ReloadConfiguration();
     /// <summary>Restart erikterm (Keep Shells): into the installed binary, every pane handed over (Upgrade/).</summary>
     void RestartKeepShells();
