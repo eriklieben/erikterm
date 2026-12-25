@@ -312,7 +312,7 @@ public class PromptFolderClickTests
         bool looksEmpty = PromptClick.NothingTyped(pane.Term);
 
         // Act
-        bool handled = links.TryPromptAction(pane, 1, 1);
+        bool handled = links.PromptActionAt(pane, 1, 1);
 
         // Assert: the click is taken, says why, and neither the line nor its Enter goes to the program
         await Assert.That(sleeping).IsTrue();
@@ -333,7 +333,7 @@ public class PromptFolderClickTests
         Show(pane, PromptActions.Uri(PromptActions.KeyFor(pane.Id + 1000), PromptAction.Type("git status", "tip")));
 
         // Act
-        bool handled = links.TryPromptAction(pane, 1, 1);
+        bool handled = links.PromptActionAt(pane, 1, 1);
 
         // Assert
         await Assert.That(handled).IsFalse();
@@ -350,7 +350,7 @@ public class PromptFolderClickTests
         Show(pane, PromptActions.Uri(PromptActions.KeyFor(pane.Id), PromptAction.Type("git status", "tip")));
 
         // Act
-        bool handled = links.TryPromptAction(pane, 1, 1);
+        bool handled = links.PromptActionAt(pane, 1, 1);
 
         // Assert
         await Assert.That(handled).IsTrue();

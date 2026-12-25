@@ -359,9 +359,12 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
     /// types its command at the prompt without running it, so a click never does more than you can read first. False
     /// for any other cell: the click is then an ordinary one.
     /// </summary>
-    public bool TryPromptAction(Pane pane, float x, float y)
+    public bool TryPromptAction(Pane pane, float x, float y) => !CtrlHeld && !ShiftHeld && PromptActionAt(pane, x, y);
+
+    /// <summary><see cref="TryPromptAction"/> for a click without Ctrl or Shift; it asks the keyboard nothing.</summary>
+    internal bool PromptActionAt(Pane pane, float x, float y)
     {
-        if (CtrlHeld || ShiftHeld || LinkUnder(pane, x, y) is not { Smart: null } link) return false;
+        if (LinkUnder(pane, x, y) is not { Smart: null } link) return false;
         if (Prompt.PromptActions.Parse(link.Uri, Prompt.PromptActions.KeyFor(pane.Id)) is not { Clickable: true } action) return false;
         switch (action.Verb)
         {
