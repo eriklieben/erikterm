@@ -138,9 +138,15 @@ internal static unsafe partial class Sdl
     [return: MarshalAs(UnmanagedType.U1)]
     public static partial bool SetHint(string name, string value);
 
-    /// <summary>SDL_CreateWindow (see <see cref="CreateOffscreenWindow"/> for SDL's offscreen video driver).</summary>
-    public static nint CreateWindow(string title, int w, int h, ulong flags) =>
-        IsOffscreenVideo() ? CreateOffscreenWindow(title, 0, 0, 0, w, h, flags) : CreateWindowNative(title, w, h, flags);
+    /// <summary>
+    /// SDL_CreateWindow (see <see cref="CreateOffscreenWindow"/> for SDL's offscreen video driver). The title is cut
+    /// to what a compositor takes, as in <see cref="SetWindowTitle"/>.
+    /// </summary>
+    public static nint CreateWindow(string title, int w, int h, ulong flags)
+    {
+        title = Core.TitleText.Fit(title);
+        return IsOffscreenVideo() ? CreateOffscreenWindow(title, 0, 0, 0, w, h, flags) : CreateWindowNative(title, w, h, flags);
+    }
 
     [LibraryImport(Lib, EntryPoint = "SDL_CreateWindow", StringMarshalling = StringMarshalling.Utf8)]
     private static partial nint CreateWindowNative(string title, int w, int h, ulong flags);
@@ -260,9 +266,21 @@ internal static unsafe partial class Sdl
     [LibraryImport(Lib, EntryPoint = "SDL_GetMouseFocus")]
     public static partial nint GetMouseFocus();
 
+    /// <summary>
+    /// SDL_SetWindowTitle, with the title cut to what a compositor takes (<see cref="Core.TitleText"/>: Wayland ends
+    /// the connection of a client whose message is over 4096 bytes). Every title goes through here, so no caller can
+    /// leave the cut out. Returns the title as it was set.
+    /// </summary>
+    public static string SetWindowTitle(nint window, string title)
+    {
+        title = Core.TitleText.Fit(title);
+        SetWindowTitleNative(window, title);
+        return title;
+    }
+
     [LibraryImport(Lib, EntryPoint = "SDL_SetWindowTitle", StringMarshalling = StringMarshalling.Utf8)]
     [return: MarshalAs(UnmanagedType.U1)]
-    public static partial bool SetWindowTitle(nint window, string title);
+    private static partial bool SetWindowTitleNative(nint window, string title);
 
     /// <summary>SDL_FlashOperation: 0 cancel, 1 briefly, 2 until focused.</summary>
     public const int FLASH_CANCEL = 0, FLASH_BRIEFLY = 1, FLASH_UNTIL_FOCUSED = 2;

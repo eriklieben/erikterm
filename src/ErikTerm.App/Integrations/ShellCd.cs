@@ -34,20 +34,35 @@ internal static class ShellCd
     }
 
     /// <summary>The line to type, or null for a path that can't be typed (control characters: a newline would run what follows it).</summary>
-    public static string? Command(string directory, ShellSyntax shell)
+    public static string? Command(string directory, ShellSyntax shell) => Quoted(directory, shell) is not { } quoted ? null : shell switch
     {
-        if (directory.Length == 0 || directory.Any(Security.PasteSanitizer.IsControl)) return null;
+        ShellSyntax.Fish or ShellSyntax.Nu => "cd " + quoted, // fish's cd takes no "--" reliably
+        ShellSyntax.PowerShell => "Set-Location -LiteralPath " + quoted,
+        ShellSyntax.Cmd => "cd /d " + quoted,
+        _ => "cd -- " + quoted,
+    };
+
+    /// <summary>
+    /// <paramref name="path"/> as one quoted word in the shell's own syntax, or null when it can't be written there.
+    /// Each shell has its own quotes, and what is safe in one ends the word in another, so every path erikterm types
+    /// for a shell (the cd line, dropped files) is quoted here.
+    /// </summary>
+    public static string? Quoted(string path, ShellSyntax shell)
+    {
+        if (path.Length == 0 || path.Any(Security.PasteSanitizer.IsControl)) return null;
         return shell switch
         {
-            // In fish's single quotes \ and ' are the two characters that need escaping; its cd takes no "--" reliably.
-            ShellSyntax.Fish => $"cd '{directory.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("'", "\\'", StringComparison.Ordinal)}'",
-            ShellSyntax.PowerShell => $"Set-Location -LiteralPath '{directory.Replace("'", "''", StringComparison.Ordinal)}'",
-            ShellSyntax.Cmd => directory.Contains('"') ? null : $"cd /d \"{directory}\"",
+            // In fish's single quotes \ and ' are the two characters that need escaping.
+            ShellSyntax.Fish => $"'{path.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("'", "\\'", StringComparison.Ordinal)}'",
+            ShellSyntax.PowerShell => PowerShellQuote.Literal(path),
+            // Nothing escapes a quote in cmd's double quotes, and %NAME% is replaced inside them too, by whatever
+            // the variable holds: with two percent signs the word may not name the path it was written for.
+            ShellSyntax.Cmd => path.Contains('"') || path.Count('%') > 1 ? null : $"\"{path}\"",
             // A raw string has no escapes at all; only its own terminator can't appear inside.
-            ShellSyntax.Nu => directory.Contains("'#", StringComparison.Ordinal)
-                ? $"cd \"{directory.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)}\""
-                : $"cd r#'{directory}'#",
-            _ => $"cd -- '{directory.Replace("'", "'\\''", StringComparison.Ordinal)}'",
+            ShellSyntax.Nu => path.Contains("'#", StringComparison.Ordinal)
+                ? $"\"{path.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)}\""
+                : $"r#'{path}'#",
+            _ => $"'{path.Replace("'", "'\\''", StringComparison.Ordinal)}'",
         };
     }
 }

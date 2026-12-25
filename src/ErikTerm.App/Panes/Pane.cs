@@ -444,8 +444,10 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
         get
         {
             string? uri = Term.WorkingDirectoryUri;
-            if (PaneCwd.FromOsc7(uri) is not { } path || !Directory.Exists(path)) return null;
-            if (Term.IsShellDirectory(uri)) return path;
+            bool fromShell = Term.IsShellDirectory(uri);
+            // Nothing is asked about a network path on Windows unless the pane's own shell reported it (FromOsc7).
+            if (PaneCwd.FromOsc7(uri, fromShell: fromShell) is not { } path || !Directory.Exists(path)) return null;
+            if (fromShell) return path;
             long now = Environment.TickCount64;
             var seen = _believed;
             if (seen is null || !ReferenceEquals(seen.Uri, uri) || now - seen.At >= BelievedForMs)

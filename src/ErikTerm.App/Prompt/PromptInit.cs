@@ -71,8 +71,8 @@ internal static class PromptInit
     /// <summary>'…' for fish: \ and ' escaped with a backslash.</summary>
     internal static string FishQuote(string s) => "'" + s.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("'", "\\'", StringComparison.Ordinal) + "'";
 
-    /// <summary>'…' for PowerShell: a ' inside is doubled.</summary>
-    internal static string PwshQuote(string s) => "'" + s.Replace("'", "''", StringComparison.Ordinal) + "'";
+    /// <summary>'…' for PowerShell: a ' inside is doubled, and so are the typographic quotes it reads as one.</summary>
+    internal static string PwshQuote(string s) => PowerShellQuote.Literal(s);
 
     private const string Zsh = """
         # erikterm prompt for zsh: eval "$(erikterm prompt init zsh)"

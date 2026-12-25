@@ -34,11 +34,14 @@ internal static class PastePrompt
     /// </summary>
     public static bool Asks(string text, bool allBracketed, bool confirm) => confirm && !allBracketed && Lines(text) > 1;
 
-    /// <summary>The lines the paste holds; line breaks at its end don't start another one.</summary>
+    /// <summary>
+    /// The lines the paste holds; line breaks at its end don't start another one. A line break is what the paste
+    /// sends as Enter (<see cref="PasteSanitizer.LineBreakAt"/>), no more and no less.
+    /// </summary>
     public static int Lines(string text)
     {
         var body = Body(text);
-        return body.IsEmpty ? 0 : body.Count('\n') + body.Count('\r') - body.Count("\r\n") + 1;
+        return body.IsEmpty ? 0 : PasteSanitizer.LineBreaks(body) + 1;
     }
 
     /// <param name="who">The pane's program (its foreground process, else its title).</param>
@@ -53,11 +56,18 @@ internal static class PastePrompt
             $"Every line break is sent as Enter. First line: {NotificationText.Clean(FirstLine(text), MaxFirstLine)}");
     }
 
-    /// <summary>The first line with something on it.</summary>
+    /// <summary>The first line with something on it, by the same line breaks as <see cref="Lines"/>.</summary>
     private static string FirstLine(string text)
     {
-        foreach (var line in Body(text).EnumerateLines())
+        var rest = Body(text);
+        while (!rest.IsEmpty)
+        {
+            int end = rest.IndexOfAny('\r', '\n');
+            var line = end < 0 ? rest : rest[..end];
             if (!line.IsWhiteSpace()) return line.Trim().ToString();
+            if (end < 0) break;
+            rest = rest[(end + PasteSanitizer.LineBreakAt(rest, end))..];
+        }
         return "";
     }
 

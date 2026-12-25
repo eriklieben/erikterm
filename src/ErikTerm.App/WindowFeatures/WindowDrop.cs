@@ -101,7 +101,9 @@ internal sealed class WindowDrop(IFeatureWindow window, IPointerWindow pointer, 
             if (uris is not null) paths.AddRange(uris);
             else flat = oneLine;
         }
-        string text = paths.Count > 0 ? ShellQuote.JoinPaths(paths) : flat ?? "";
+        // Quoted for the program in front, as "Go to" does: each shell has its own quotes.
+        string? shell = pane.Pty.ForegroundProcessName ?? (pane.LaunchArgv.Length > 0 ? pane.LaunchArgv[0] : null);
+        string text = paths.Count > 0 ? ShellQuote.JoinPaths(paths, ShellCd.Detect(shell)) : flat ?? "";
         if (text.Length == 0) return;
         if (pane != window.Focused && window.Layout.Contains(pane)) window.Focus(pane);
         input.PasteText(pane, text, broadcast: true);

@@ -106,7 +106,7 @@ internal static class ShellIntegration
 
     /// <summary>The PowerShell code that loads the script: a single-quoted path, and an error in it never stops the shell.</summary>
     internal static string PowerShellLoadCommand(string script) =>
-        "try { . '" + script.Replace("'", "''") + "' } catch {}";
+        "try { . " + PowerShellQuote.Literal(script) + " } catch {}";
 
     /// <summary>
     /// Only login and interactive flags: anything else (-c, a script, --norc, --rcfile, -f …) asks for something specific

@@ -637,11 +637,7 @@ internal sealed unsafe class TermWindow
     /// <summary>The title the compositor has for this window: what tells it from the process's other windows on Hyprland.</summary>
     internal string CompositorTitle => _compositorTitle;
 
-    private void SetCompositorTitle(string title)
-    {
-        _compositorTitle = title;
-        Sdl.SetWindowTitle(_window, title);
-    }
+    private void SetCompositorTitle(string title) => _compositorTitle = Sdl.SetWindowTitle(_window, title); // as set: cut when too long
 
     /// <summary>
     /// A split next to the focused pane. Without a command it runs <paramref name="profile"/> (else the default one), in

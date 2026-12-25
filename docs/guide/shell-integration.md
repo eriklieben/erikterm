@@ -197,7 +197,9 @@ The older `enable_osc52 = true` / `false` still works and means `"allow"` / `"de
 ## Pasting
 
 Pasted text can't press keys for you: escape sequences and control characters other than Tab and Enter are removed
-from every paste (including drag and drop, quick select and `erikterm cli send-text`), and a toast says so.
+from every paste (including drag and drop, quick select and `erikterm cli send-text`), and a toast says so. Enter is
+what a line break becomes: a line feed, a carriage return, or the two together. Nothing else is sent as Enter; the
+Unicode line and paragraph separators (U+2028, U+2029) stay the characters they are.
 
 ```toml
 paste_sanitize = true   # false: don't clean pastes into programs that didn't ask for bracketed paste
