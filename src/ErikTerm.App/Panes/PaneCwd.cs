@@ -72,8 +72,9 @@ internal static class PaneCwd
     /// Directories keeps. So it counts only when it names where the pane's shell (<paramref name="shellCwd"/>) or the
     /// program in front (<paramref name="frontCwd"/>) really is; symbolic links are followed on both sides, since a
     /// shell reports the path it was given. It also counts when there is nothing to compare with: neither directory can
-    /// be read here, or the program in front (<paramref name="frontProgram"/>) runs a shell in a container, whose
-    /// directory is not that program's.
+    /// be read here, or the program in front (<paramref name="frontProgram"/>) is one that puts the user in a shell
+    /// which shares this machine's folders while the program itself stays where it was started
+    /// (<see cref="EntersContainer"/>).
     /// </summary>
     public static bool Believable(string reported, string? shellCwd, string? frontCwd, string? frontProgram, Func<string, string>? physical = null)
     {
@@ -84,12 +85,15 @@ internal static class PaneCwd
         return (shellCwd is not null && SameDirectory(wanted, physical(shellCwd))) || (frontCwd is not null && SameDirectory(wanted, physical(frontCwd)));
     }
 
-    /// <summary>docker, podman, toolbox or distrobox: the shell that reports is inside a container, the program in front is outside it.</summary>
-    internal static bool EntersContainer(string program)
-    {
-        string name = Path.GetFileNameWithoutExtension(program);
-        return Containers.ContainerExec.IsEngine(name) || name is "toolbox" or "distrobox" or "distrobox-enter";
-    }
+    /// <summary>
+    /// toolbox or distrobox: the shell that reports is inside a container that has the user's folders under the same
+    /// names as here, and the program in front is outside it. Not docker or podman by their name alone: in front they
+    /// may just as well be showing a container's log or building an image, whose output isn't a shell's word about
+    /// where the pane is. A shell in a container the window has looked up (WindowFeatures/WindowContainers.cs) doesn't
+    /// come through here: its report is a path in that container, mapped through its mounts (Containers/PaneContainer.cs).
+    /// </summary>
+    internal static bool EntersContainer(string program) =>
+        Path.GetFileNameWithoutExtension(program) is "toolbox" or "distrobox" or "distrobox-enter";
 
     private static bool SameDirectory(string a, string b) =>
         string.Equals(Path.TrimEndingDirectorySeparator(a), Path.TrimEndingDirectorySeparator(b),

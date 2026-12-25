@@ -462,6 +462,16 @@ Once a pane's shell runs in a container, whether you started it this way or type
 - A restored session opens the shell in the container again. If the container is gone, you get a shell on your machine
   instead.
 
+To learn about the container, erikterm asks the `docker` or `podman` on its own `PATH`, whatever path the command in
+the pane was started by, and only for a program that runs under your own account. Of the options before `exec` it uses
+a named context or connection again (`docker --context NAME`, `podman --connection NAME`, `podman --remote`). An exec
+with an option that names a host, a file or a folder (`-H`, `--host`, `--url`, `--config`, `--identity`, `--root`,
+the TLS options) still runs as you typed it, but the pane isn't treated as a container pane. To work on another
+machine's containers, name it in a context (`docker context create`, `podman system connection add`), or set
+`DOCKER_HOST` / `DOCKER_CONTEXT` (podman: `CONTAINER_HOST` / `CONTAINER_CONNECTION`) in the environment erikterm starts
+with. An engine that isn't on `PATH` can be given to `erikterm devcontainer --engine /path/to/docker`; add its folder to
+`PATH` as well if its panes should be recognised.
+
 The palette offers *Dev Container: Open … in Its Container* when the focused pane is in a folder with a dev container
 configuration, and *Rebuild …'s Container*.
 

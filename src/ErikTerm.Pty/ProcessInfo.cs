@@ -112,6 +112,55 @@ public static unsafe class ProcessInfo
     }
 
     /// <summary>
+    /// Whether a process runs under the account erikterm runs under, for what is only done on the word of the user's
+    /// own programs. Linux: the four user ids in <c>/proc/&lt;pid&gt;/status</c> (real, effective, saved, filesystem) are
+    /// all erikterm's own. macOS: the same for proc_bsdinfo's user, real user and saved user; another account's
+    /// process can't be asked there, which counts as no. False when the process is gone or can't be read. Windows:
+    /// not looked at (always true): a process of another account can't be read by <see cref="CommandLine"/> either,
+    /// unless erikterm itself runs elevated.
+    /// </summary>
+    public static bool RunsAsCurrentUser(int pid)
+    {
+        if (pid <= 0) return false;
+        if (OperatingSystem.IsWindows()) return true;
+        if (OperatingSystem.IsMacOS()) return MacUserIds(Environment.ProcessId) is { } own && MacUserIds(pid) is { } other && AllAre(other, own[0]);
+        if (!OperatingSystem.IsLinux()) return false;
+        return OwnLinuxUser.Value is { } self && LinuxUserIds(pid) is { } ids && AllAre(ids, self);
+    }
+
+    /// <summary>erikterm's own effective user id from <c>/proc/self/status</c>, read once; null when it can't be read.</summary>
+    private static readonly Lazy<uint?> OwnLinuxUser = new(() => LinuxUserIds(Environment.ProcessId) is { Length: > 1 } ids ? ids[1] : null);
+
+    private static uint[]? LinuxUserIds(int pid)
+    {
+        try { return ParseStatusUserIds(File.ReadAllText($"/proc/{pid}/status")); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>The user ids of a Linux <c>/proc/&lt;pid&gt;/status</c> text (its <c>Uid:</c> line: real, effective, saved, filesystem), or null when it has no such line.</summary>
+    internal static uint[]? ParseStatusUserIds(string status)
+    {
+        foreach (var line in status.Split('\n'))
+        {
+            if (!line.StartsWith("Uid:", StringComparison.Ordinal)) continue;
+            var fields = line[4..].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            var ids = new uint[fields.Length];
+            for (int i = 0; i < fields.Length; i++)
+                if (!uint.TryParse(fields[i], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out ids[i])) return null;
+            return ids.Length == 4 ? ids : null;
+        }
+        return null;
+    }
+
+    /// <summary>Whether every one of <paramref name="ids"/> is <paramref name="user"/> (and there is at least one).</summary>
+    internal static bool AllAre(ReadOnlySpan<uint> ids, uint user)
+    {
+        if (ids.IsEmpty) return false;
+        foreach (uint id in ids) if (id != user) return false;
+        return true;
+    }
+
+    /// <summary>
     /// Field <paramref name="field"/> (1-based, as in proc(5)) of a Linux <c>/proc/&lt;pid&gt;/stat</c> line, or null.
     /// The name (field 2) is in parentheses and may hold spaces and parentheses, so fields are counted after the last ')'.
     /// </summary>
@@ -257,6 +306,18 @@ public static unsafe class ProcessInfo
     }
 
     private const int MacPidTBsdInfo = 3, MacBsdInfoSize = 136;
+
+    /// <summary>
+    /// macOS: a process's user, real user and saved user (proc_bsdinfo's pbi_uid, pbi_ruid and pbi_svuid, at 20, 28 and
+    /// 36 after the five 32-bit fields <see cref="ParentOf"/> reads the parent from), or null when the system won't
+    /// say, as for a process of another account.
+    /// </summary>
+    private static uint[]? MacUserIds(int pid)
+    {
+        byte* info = stackalloc byte[MacBsdInfoSize];
+        if (Native.proc_pidinfo(pid, MacPidTBsdInfo, 0, info, MacBsdInfoSize) != MacBsdInfoSize) return null;
+        return [*(uint*)(info + 20), *(uint*)(info + 28), *(uint*)(info + 36)];
+    }
 
     /// <summary>/proc/PID/stat's parent pid: the field after the state, which follows the last ')' (a name may hold one).</summary>
     internal static int ParseStatParent(string stat)

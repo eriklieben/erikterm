@@ -5,7 +5,12 @@ namespace ErikTerm.App.Containers;
 /// <summary>
 /// docker or podman, run through <see cref="ToolRunner"/> (argv lists, a timeout, nothing that can prompt): looking a
 /// container up, finding a folder's dev container by its label, starting a stopped one. <see cref="Options"/> are the
-/// global options (another context, host or connection) that go before every subcommand.
+/// global options (another context or connection) that go before every subcommand.
+/// <para>
+/// Which file is run is erikterm's own choice: docker or podman as found on its own PATH (<see cref="Find"/>). What a
+/// pane's program, a session file or a container's labels say never names it. The one exception is the path a user
+/// types after <c>erikterm devcontainer --engine</c> (<see cref="FromCommandLine"/>).
+/// </para>
 /// </summary>
 internal sealed class ContainerEngine(string program, IReadOnlyList<string> options)
 {
@@ -26,27 +31,38 @@ internal sealed class ContainerEngine(string program, IReadOnlyList<string> opti
     }
 
     /// <summary>
-    /// The engine to use: <paramref name="requested"/> (a name or path of docker / podman), else docker, else podman,
-    /// as found on PATH. Null when none is installed, or the request names something else.
+    /// The engine to use: <paramref name="requested"/> (docker or podman), else docker, else podman, as found on
+    /// erikterm's own PATH by its bare name. Null when none is installed, or the request names something else. When
+    /// <paramref name="requested"/> is a path (an older session file may hold one) only its file name counts, to
+    /// tell which engine it is: the path itself is never run.
     /// </summary>
     public static ContainerEngine? Find(string? requested, IReadOnlyList<string>? options = null, Func<string, string?>? find = null)
     {
         find ??= ToolRunner.Find;
         options ??= [];
         if (requested is { Length: > 0 })
-        {
-            if (ContainerExec.EngineName(requested) is not { } name) return null;
-            bool isPath = requested.Contains('/') || requested.Contains('\\');
-            string? path = isPath ? requested : find(name);
-            return path is null || (isPath && !File.Exists(path)) ? null : new ContainerEngine(path, options);
-        }
+            return ContainerExec.EngineName(requested) is { } name && find(name) is { } found ? new ContainerEngine(found, options) : null;
         foreach (var name in (ReadOnlySpan<string>)["docker", "podman"])
             if (find(name) is { } path) return new ContainerEngine(path, options);
         return null;
     }
 
+    /// <summary>
+    /// The engine for <c>erikterm devcontainer --engine</c>: as <see cref="Find"/>, but a path is used as it is when
+    /// its file is named docker or podman and exists. Only for what the user typed on their own command line; the
+    /// window never puts a path there (<see cref="ContainerShellCommand.Build"/>).
+    /// </summary>
+    public static ContainerEngine? FromCommandLine(string? requested, IReadOnlyList<string>? options = null, Func<string, string?>? find = null,
+        Func<string, bool>? exists = null)
+    {
+        if (requested is not { Length: > 0 } || !(requested.Contains('/') || requested.Contains('\\'))) return Find(requested, options, find);
+        return ContainerExec.EngineName(requested) is not null && (exists ?? File.Exists)(requested) ? new ContainerEngine(requested, options ?? []) : null;
+    }
+
     public ContainerInfo? Inspect(string container)
     {
+        // The name is a word of its own in the call: only a plain one goes there, never one the engine could read as an option.
+        if (!ContainerExec.IsPlainName(container)) return null;
         var r = ToolRunner.Run(Argv("inspect", "--type", "container", container), null, TimeoutMs);
         return r.Ok ? ContainerInfo.ParseInspect(r.Stdout) : null;
     }
@@ -79,7 +95,7 @@ internal sealed class ContainerEngine(string program, IReadOnlyList<string> opti
         return ContainerInfo.PickCompose(candidates, cwd);
     }
 
-    public bool Start(string id) => ToolRunner.Run(Argv("start", id), null, 60_000).Ok;
+    public bool Start(string id) => ContainerExec.IsPlainName(id) && ToolRunner.Run(Argv("start", id), null, 60_000).Ok;
 
     /// <summary>
     /// The devcontainer CLI: on PATH, else where npm, pnpm or VS Code (its "Install devcontainer CLI" command) put it,

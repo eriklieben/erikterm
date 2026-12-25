@@ -144,7 +144,8 @@ wrappers do that before any startup file runs, PowerShell after its profile. A `
 its text is dropped; a second `C` at the same position (fish 4 or a prompt theme marks without the key, the script
 adds the keyed one) is the same command. An OSC 7 without the key counts when it names the directory of the pane's
 shell or of the foreground program, symbolic links followed (`PaneCwd.Believable`); it is taken as before when neither
-can be read or the foreground program enters a container. The key crosses an upgrade restart in the handoff file only.
+can be read or the foreground program is toolbox or distrobox. A docker or podman in front doesn't count by its name; a shell in a
+container the window recognised reports a path in that container, which is mapped through its mounts. The key crosses an upgrade restart in the handoff file only.
 
 **`erikterm ssh`.** Hosts that already have the terminfo entry are recorded in `$XDG_STATE_HOME/erikterm/ssh-terminfo`,
 keyed by the output of `ssh -G`. The install runs over a separate connection without a tty or forwarding.

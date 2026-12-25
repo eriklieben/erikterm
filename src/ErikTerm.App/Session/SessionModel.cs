@@ -96,9 +96,9 @@ internal sealed class SessionAgent
 /// <summary>A shell in a container: which engine and container, its dev container folder, the user and the directory inside.</summary>
 internal sealed class SessionContainer
 {
-    /// <summary>docker or podman (a name or a path).</summary>
+    /// <summary>docker or podman, by name. A file from an earlier version may hold a path: only its file name is used, the path is never run.</summary>
     public string Engine { get; set; } = "";
-    /// <summary>Global engine options (another context, host or connection).</summary>
+    /// <summary>Global engine options: a context or connection by name. An entry with any other (an earlier version saved hosts and folders too) isn't restored.</summary>
     public List<string>? EngineOptions { get; set; }
     public string Id { get; set; } = "";
     /// <summary>The host folder of a dev container: finds it again when the id is gone (rebuilt).</summary>
@@ -108,13 +108,14 @@ internal sealed class SessionContainer
 
     /// <summary>
     /// The pane command (<c>erikterm devcontainer shell</c>), or null when the entry can't be used: an engine that isn't
-    /// docker or podman, or a value that couldn't be restored safely (the file may have been edited by hand).
+    /// docker or podman, options that point it at a host, a file or a folder, a container that isn't a plain name or id
+    /// (all three: <see cref="Containers.ContainerShellCommand.Build"/>), or a value that couldn't be restored safely
+    /// (the file may have been edited by hand, or written by an earlier version).
     /// </summary>
     public string[]? Command(string self, bool shellIntegration)
     {
-        if (Containers.ContainerExec.EngineName(Engine) is null || Id.Length == 0) return null;
         var argv = Containers.ContainerShellCommand.Build(self, new Containers.ContainerShellSpec(Engine, EngineOptions ?? [], Id, WorkspaceFolder, User, Workdir), shellIntegration);
-        return RestoreLaunch.IsSafe(argv) && !Id.StartsWith('-') && argv.Skip(1).All(a => a.Length > 0) ? argv : null;
+        return argv is not null && RestoreLaunch.IsSafe(argv) && argv.Skip(1).All(a => a.Length > 0) ? argv : null;
     }
 }
 

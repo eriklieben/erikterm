@@ -375,7 +375,7 @@ internal static class DevcontainerCommand
     private static int Launch(Options o, out string? problem)
     {
         problem = null;
-        if (ContainerEngine.Find(o.Engine, o.EngineOptions) is not { } engine)
+        if (ContainerEngine.FromCommandLine(o.Engine, o.EngineOptions) is not { } engine) // --engine is the user's own word: a path counts
         {
             problem = o.Engine is null ? "neither docker nor podman is on PATH" : $"{o.Engine} isn't on PATH";
             return 127;
