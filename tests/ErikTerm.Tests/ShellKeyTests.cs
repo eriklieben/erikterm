@@ -385,8 +385,8 @@ public class ShellKeyTests
     [Arguments("/home/me/Downloads/x", "/home/me", null, null, false)]       // a file shown with cat
     [Arguments("/home/me/Downloads/x", null, null, null, true)]              // nothing to compare with: as before
     [Arguments("/home/me/project", "/home/me", "/home/me", "toolbox", true)] // a shell in a container: not the program's directory
-    [Arguments("/home/me/project", "/home/me", "/home/me", "podman", true)]
-    [Arguments("/home/me/project", "/home/me", "/home/me", "/usr/bin/docker", true)]
+    [Arguments("/home/me/project", "/home/me", "/home/me", "podman", false)] // by its name alone it may be showing a log
+    [Arguments("/home/me/project", "/home/me", "/home/me", "/usr/bin/docker", false)]
     public async Task AReportWithoutTheKeyHasToFitWhereThePaneIs(string reported, string? shellCwd, string? frontCwd, string? frontProgram, bool expected)
     {
         // Act

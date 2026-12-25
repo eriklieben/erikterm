@@ -37,8 +37,8 @@ internal sealed class PaneContainer(ContainerExecTarget target, ContainerInfo in
     public string ToHostPath(string path) =>
         path.StartsWith('/') && ContainerPaths.ToHost(Info.Mounts, path) is { } host ? host : path;
 
-    /// <summary>The pane command for another shell in this container, starting in <paramref name="workdir"/>.</summary>
-    public string[] ShellCommand(string self, string workdir, bool shellIntegration) =>
+    /// <summary>The pane command for another shell in this container, starting in <paramref name="workdir"/>; null when it can't be built safely (<see cref="ContainerShellCommand.Build"/>).</summary>
+    public string[]? ShellCommand(string self, string workdir, bool shellIntegration) =>
         ContainerShellCommand.Build(self, new ContainerShellSpec(Target.Engine, Target.EngineOptions, Info.Id, Info.LocalFolder, Target.User, workdir), shellIntegration);
 }
 
@@ -49,15 +49,24 @@ internal readonly record struct ContainerShellSpec(string Engine, IReadOnlyList<
 /// The pane command for a shell in a container: <c>erikterm devcontainer shell</c> with the container, its folder (to
 /// find it again after a rebuild), the user and the directory, and <c>--fallback-shell</c> (a host shell when the
 /// container is gone, never a dead pane).
+/// <para>
+/// Every such command the window starts (a split, a new tab, a restored session) is built here, from what a pane's
+/// program showed or a session file holds. So this is where it is made sure that neither decides which file is run or
+/// where the engine connects: the engine goes in by its name (<c>docker</c> or <c>podman</c>, found on PATH by the
+/// command), the options are only those <see cref="ContainerExec.Replayable"/> lets through, and the container is a
+/// plain name or id. Null when that can't be done; the pane then gets the default shell.
+/// </para>
 /// </summary>
 internal static class ContainerShellCommand
 {
-    public static string[] Build(string self, in ContainerShellSpec shell, bool shellIntegration)
+    public static string[]? Build(string self, in ContainerShellSpec shell, bool shellIntegration)
     {
         var (engine, engineOptions, id, workspaceFolder, user, workdir) = shell;
+        if (ContainerExec.EngineName(engine) is not { } name || ContainerExec.Replayable(engineOptions) is not { } options) return null;
+        if (!ContainerExec.IsPlainName(id)) return null;
 
-        var argv = new List<string> { self, "devcontainer", "shell", "--engine", engine };
-        foreach (var o in engineOptions) argv.AddRange(["--engine-option", o]);
+        var argv = new List<string> { self, "devcontainer", "shell", "--engine", name };
+        foreach (var o in options) argv.AddRange(["--engine-option", o]);
         argv.AddRange(["--container", id]);
         if (workspaceFolder is { Length: > 0 } folder) argv.AddRange(["--workspace-folder", folder]);
         if (user is { Length: > 0 }) argv.AddRange(["--user", user]);

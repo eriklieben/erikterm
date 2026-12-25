@@ -15,6 +15,12 @@ namespace ErikTerm.App.WindowFeatures;
 /// host for git status and file links, the session restores the shell in the container, and the tab shows a container
 /// icon (Ui/TabBar.cs). Leaving the container (the exec ends) clears it.
 ///
+/// A program writes its own command line, so reading one is not a reason to run what it names. Only a program under
+/// the user's own account is looked at, the engine asked is the docker or podman on erikterm's own PATH (the command
+/// line only says which of the two), and of its options only a named context or connection is used again
+/// (Containers/ContainerExec.cs). What is kept on the pane and in the session is held to the same rule where it is
+/// turned back into a command (Containers/PaneContainer.cs, ContainerShellCommand).
+///
 /// Runs in the integrations' scan (every 250 ms): the foreground process group is one ioctl per pane, its argv is
 /// read again only when the group changes.
 /// </summary>
@@ -74,7 +80,8 @@ internal sealed class WindowContainers(IFeatureWindow window, IPaneLauncher laun
         if (pgid != w.Pgid) w.UriBefore = pgid == pane.Pty.ProcessId && w.Pgid == -2 ? null : pane.Term.WorkingDirectoryUri;
         w.Pgid = pgid;
         w.CheckedAt = now;
-        string[]? argv = pgid > 0 ? ProcessInfo.CommandLine(pgid) : null;
+        // Only the user's own programs: one under another account (after su, say) doesn't get erikterm to act on its word.
+        string[]? argv = pgid > 0 && ProcessInfo.RunsAsCurrentUser(pgid) ? ProcessInfo.CommandLine(pgid) : null;
         w.Pending = ContainerExec.IsDevcontainerCommand(argv, Environment.ProcessPath);
         if (w.Pending) return;
         if (ContainerExec.Parse(argv) is not { } target) { SetContainer(pane, w, null, null); return; }
@@ -90,9 +97,9 @@ internal sealed class WindowContainers(IFeatureWindow window, IPaneLauncher laun
     {
         int generation = ++w.Generation;
         string? uri = w.UriBefore;
-        // devcontainer exec without --workspace-folder means the folder it was started in.
-        // A compose exec's project is the one whose directory holds where it was started.
-        string? startedIn = target is { ViaDevcontainerCli: true, Container: null, WorkspaceFolder: null } or { ComposeService: not null }
+        // devcontainer exec without --workspace-folder means the folder it was started in, and a folder that isn't a
+        // full path is one below it. A compose exec's project is the one whose directory holds where it was started.
+        string? startedIn = target is { ViaDevcontainerCli: true, Container: null } or { ComposeService: not null }
             ? ProcessInfo.WorkingDirectory(pgid) : null;
         jobs.Run(() => LookUpContainer(target, startedIn), info =>
         {
@@ -108,8 +115,19 @@ internal sealed class WindowContainers(IFeatureWindow window, IPaneLauncher laun
         if (engine is null) return null;
         if (target.Container is { } id) return engine.Inspect(id);
         if (target.ComposeService is { } service) return engine.FindComposeContainer(service, target.ComposeProject, startedIn);
-        string? folder = target.WorkspaceFolder ?? startedIn;
-        return folder is null ? null : engine.FindDevContainer(Path.GetFullPath(folder));
+        return WorkspaceFolder(target.WorkspaceFolder, startedIn) is { } folder ? engine.FindDevContainer(folder) : null;
+    }
+
+    /// <summary>
+    /// The folder a devcontainer exec is for, as a full path: the one it names, read from where the exec was started
+    /// (<paramref name="startedIn"/>) when it isn't a full path, never from erikterm's own directory; else where it
+    /// was started. Null when that can't be told.
+    /// </summary>
+    internal static string? WorkspaceFolder(string? named, string? startedIn)
+    {
+        if (named is not { Length: > 0 }) return startedIn;
+        if (Path.IsPathFullyQualified(named)) return Path.GetFullPath(named);
+        return startedIn is null ? null : Path.GetFullPath(named, startedIn);
     }
 
     private void SetContainer(Pane pane, ContainerWatch w, PaneContainer? container, string? key)
