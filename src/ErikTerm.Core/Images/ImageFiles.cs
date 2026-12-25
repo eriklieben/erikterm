@@ -80,7 +80,8 @@ internal static partial class ImageFiles
 #pragma warning disable S5443 // a string comparison that blocks device paths; no file is created or opened here
         || (path.StartsWith("/dev/", StringComparison.Ordinal) && !path.StartsWith("/dev/shm/", StringComparison.Ordinal))
 #pragma warning restore S5443
-        || path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal); // UNC, \\.\ devices
+        || (path.Length >= 2 && path[0] is '\\' or '/' && path[1] is '\\' or '/') // UNC, \\.\ devices: Windows takes either separator, also mixed
+        || path.StartsWith(@"\??\", StringComparison.Ordinal);
 
     private static bool SizeOk(long fileLength, long offset, ref long size)
     {

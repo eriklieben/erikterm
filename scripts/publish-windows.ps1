@@ -53,9 +53,9 @@ try {
     }
 
     # The console host, from the Windows Terminal release its package was published with.
-    $conptyTag = 'v1.25.2733.0'
-    $conptyVersion = '1.25.260930003'
-    $conptySha256 = '6d6f8b008c655d814c498d8205d4012dcd4d0b6dfc1096461d0a185d1e3caf03'
+    $conptyTag = 'v1.25.3551.0'
+    $conptyVersion = '1.25.261221001'
+    $conptySha256 = '96fed34fb8bc8b48eca8b092ca5a11ea39235938ad92827490a108877dcff237'
     $cache = Join-Path 'deps' "conpty-$conptyVersion"
     if (-not (Test-Path (Join-Path $cache 'runtimes'))) {
         New-Item -ItemType Directory -Force $cache | Out-Null

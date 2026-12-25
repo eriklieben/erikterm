@@ -199,7 +199,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
 
     private void SetProgramTitle(string title)
     {
-        Title = title;
+        Title = TitleText.Fit(title); // a program may send 64 KiB; no reader shows or can pass on that much
         _titleSet = true;
         _titleCommand = _shell.CommandRunning ? _shell.CommandsStarted : 0;
     }

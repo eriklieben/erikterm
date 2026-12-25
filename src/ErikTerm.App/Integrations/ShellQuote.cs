@@ -16,15 +16,20 @@ internal static class ShellQuote
         return "'" + s.Replace("'", @"'\''", StringComparison.Ordinal) + "'";
     }
 
-    /// <summary>Paths quoted and joined by spaces, with a trailing space so the next drop or word doesn't stick to it.</summary>
-    public static string JoinPaths(IEnumerable<string> paths)
+    /// <summary>
+    /// Paths quoted and joined by spaces, with a trailing space so the next drop or word doesn't stick to it. They are
+    /// quoted for <paramref name="shell"/>, the pane's program: a POSIX shell gets a plain word bare, any other shell
+    /// its own quotes (<see cref="ShellCd.Quoted"/>), since POSIX quotes mean something else to PowerShell, cmd and nu.
+    /// </summary>
+    public static string JoinPaths(IEnumerable<string> paths, ShellSyntax shell = ShellSyntax.Posix)
     {
         var sb = new StringBuilder();
         foreach (var p in paths)
         {
             // A newline would run the command, other controls would be stripped from the paste (a different path).
             if (p.Length == 0 || p.Any(Security.PasteSanitizer.IsControl)) continue;
-            sb.Append(Quote(p)).Append(' ');
+            string? word = shell == ShellSyntax.Posix ? Quote(p) : ShellCd.Quoted(p, shell);
+            if (word is not null) sb.Append(word).Append(' '); // null: a path this shell has no way to write
         }
         return sb.ToString();
     }

@@ -1899,8 +1899,8 @@ public class PasteSanitizerTests
         var r = PasteSanitizer.Prepare(text, bracketed: true);
 
         // Assert
-        // U+2028 is a line separator for ReplaceLineEndings: it becomes Enter; nothing else changes.
-        await Assert.That(r.Text).IsEqualTo(Start + "héllo 文字 😀 \u00a0nbsp \u200b zw \r" + End);
+        // U+2028 is a line separator to .NET's text functions, but no line break in a paste (PasteLineBreakTests): nothing changes.
+        await Assert.That(r.Text).IsEqualTo(Start + text + End);
         await Assert.That(r.Removed).IsEqualTo(0);
     }
 

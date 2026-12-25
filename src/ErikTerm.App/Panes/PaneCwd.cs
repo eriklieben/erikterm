@@ -27,8 +27,14 @@ internal static class PaneCwd
     /// path no Windows API accepts, and the report would be dropped as a directory that doesn't exist. Shells report
     /// it that way because the URI form is the same everywhere, so the slash before a drive letter is taken off here.
     /// </para>
+    /// <para>
+    /// On Windows a network or device path (<see cref="NetworkPaths"/>) is null too, before anyone can ask the file
+    /// system about it: Windows answers any question about <c>\\server\share</c> by signing the user in to that
+    /// server, and anything printed in a pane can send a report. Only with <paramref name="fromShell"/>, a report
+    /// that carried the key of the pane's own shell, is such a path taken: that shell is in the folder already.
+    /// </para>
     /// </summary>
-    public static string? FromOsc7(string? uri, Func<string, bool>? isLocalHost = null, bool? windows = null)
+    public static string? FromOsc7(string? uri, Func<string, bool>? isLocalHost = null, bool? windows = null, bool fromShell = false)
     {
         if (uri is null || !uri.StartsWith("file://", StringComparison.Ordinal)) return null;
         int slash = uri.IndexOf('/', 7);
@@ -40,9 +46,10 @@ internal static class PaneCwd
         catch (UriFormatException) { return null; }
         // "/C:/src" -> "C:/src". Only on Windows, and only for a drive letter: a Unix path that happens to start
         // with a letter and a colon is a real directory there, and dropping its leading slash would break it.
-        if ((windows ?? OperatingSystem.IsWindows()) && path.Length >= 3 && path[0] == '/' && path[2] == ':'
-            && char.IsAsciiLetter(path[1]))
+        bool onWindows = windows ?? OperatingSystem.IsWindows();
+        if (onWindows && path.Length >= 3 && path[0] == '/' && path[2] == ':' && char.IsAsciiLetter(path[1]))
             path = path[1..];
+        if (!fromShell && NetworkPaths.IsNetworkOrDevice(path, onWindows)) return null;
         return path.Contains('\0') ? null : path;
     }
 

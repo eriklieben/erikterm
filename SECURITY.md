@@ -34,7 +34,8 @@ erikterm runs the programs you start, as your user. The text it shows comes from
 - **Clipboard (OSC 52).** A program can ask to set the clipboard; erikterm asks you first by default. Programs can
   never read it. [Clipboard from programs](docs/guide/shell-integration.md#clipboard-from-programs).
 - **Pasting.** Escape sequences and control characters other than Tab and Enter are removed from every paste, drag
-  and drop, quick select and `erikterm cli send-text`, so pasted text can't press keys. Several lines from the
+  and drop, quick select and `erikterm cli send-text`, so pasted text can't press keys. Only a line feed, a
+  carriage return or the two together are sent as Enter. Several lines from the
   clipboard into a program that doesn't use bracketed paste, where each line would run as it arrives, are pasted only
   after you confirm. [Pasting](docs/guide/shell-integration.md#pasting).
 - **Links.** Anything can print a link. A link never starts a program, the hover hint always shows the host it leads

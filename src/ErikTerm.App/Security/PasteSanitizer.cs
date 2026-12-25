@@ -16,18 +16,62 @@ internal static class PasteSanitizer
     public readonly record struct Result(string Text, int Removed);
 
     /// <summary>
-    /// Line endings become CR (Enter). Inside a bracketed paste every ESC sequence and every C0/C1 control character
-    /// other than TAB and CR is removed, always; outside one the same happens when <paramref name="sanitize"/> is on
-    /// (paste_sanitize), else the text goes as it is. The result is wrapped in the bracketed-paste markers when
-    /// <paramref name="bracketed"/>.
+    /// Line breaks become CR (Enter), by the rule of <see cref="LineBreakAt"/>. Inside a bracketed paste every ESC
+    /// sequence and every C0/C1 control character other than TAB and CR is removed, always; outside one the same
+    /// happens when <paramref name="sanitize"/> is on (paste_sanitize), else the text goes as it is. The result is
+    /// wrapped in the bracketed-paste markers when <paramref name="bracketed"/>.
     /// </summary>
     public static Result Prepare(string text, bool bracketed, bool sanitize = true)
     {
-        text = text.ReplaceLineEndings("\r");
+        text = EnterForLineBreaks(text);
         int removed = 0;
         if (bracketed || sanitize) (text, removed) = Clean(text);
         if (text.Length == 0) return new Result("", removed);
         return new Result(bracketed ? BracketStart + text + BracketEnd : text, removed);
+    }
+
+    /// <summary>
+    /// The one rule for what a line break in a paste is: the length of the line break that starts at
+    /// <paramref name="i"/> (2 for CR LF, 1 for LF or CR), 0 when none does. Each is sent as one Enter, and the question
+    /// before a paste of several lines counts with the same rule (<see cref="LineBreaks"/>), so it asks about the
+    /// lines that will be sent. Nothing else becomes Enter. .NET's own notion of a line ending also has form feed,
+    /// U+0085, U+2028 and U+2029: the first two are control characters, removed when the paste is cleaned, and the
+    /// other two are characters like any other to the program that gets them.
+    /// </summary>
+    public static int LineBreakAt(ReadOnlySpan<char> text, int i) => text[i] switch
+    {
+        '\r' => i + 1 < text.Length && text[i + 1] == '\n' ? 2 : 1,
+        '\n' => 1,
+        _ => 0,
+    };
+
+    /// <summary>How many line breaks <paramref name="text"/> has: how often pasting it presses Enter.</summary>
+    public static int LineBreaks(ReadOnlySpan<char> text)
+    {
+        int count = 0;
+        for (int i = NextLineBreak(text, 0); i < text.Length; i = NextLineBreak(text, i + LineBreakAt(text, i))) count++;
+        return count;
+    }
+
+    /// <summary><paramref name="text"/> with every line break as one CR.</summary>
+    public static string EnterForLineBreaks(string text)
+    {
+        if (!text.Contains('\n')) return text; // nothing, or CRs only: already what is sent
+        var sb = new StringBuilder(text.Length);
+        int from = 0;
+        for (int i = NextLineBreak(text, 0); i < text.Length; i = NextLineBreak(text, from))
+        {
+            sb.Append(text, from, i - from).Append('\r');
+            from = i + LineBreakAt(text, i);
+        }
+        return sb.Append(text, from, text.Length - from).ToString();
+    }
+
+    /// <summary>The index of the first line break at or after <paramref name="from"/>, or the text's length.</summary>
+    private static int NextLineBreak(ReadOnlySpan<char> text, int from)
+    {
+        int i = text[from..].IndexOfAny('\r', '\n');
+        return i < 0 ? text.Length : from + i;
     }
 
     /// <summary>A control character a paste may carry: TAB and CR (Enter, the normalised line ending).</summary>
