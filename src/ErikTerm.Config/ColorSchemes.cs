@@ -37,6 +37,15 @@ public sealed record ColorScheme(
 }
 
 /// <summary>
+/// <c>color_scheme = { dark = "…", light = "…" }</c>: the scheme for each of the system's two appearances. Where the
+/// config names only one of them, both are that one.
+/// </summary>
+public sealed record SchemePair(ColorScheme Dark, ColorScheme Light)
+{
+    public ColorScheme For(bool light) => light ? Light : Dark;
+}
+
+/// <summary>
 /// The project a built-in scheme's colours come from, for THIRD-PARTY-NOTICES.md and the About screen's Licenses tab.
 /// <paramref name="License"/> is one of <see cref="SchemeLicenses"/>.
 /// </summary>

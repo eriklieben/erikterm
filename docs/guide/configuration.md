@@ -152,6 +152,26 @@ try one, `Enter` keeps it for this session, `Esc` goes back. It includes the bui
 
 [Color schemes](themes/README.md) shows each built-in scheme, where it comes from, its accent and its contrast.
 
+### A scheme for light and one for dark
+
+`color_scheme` can name two schemes, one for when your system is in dark mode and one for light mode:
+
+```toml
+color_scheme = { dark = "Catppuccin Macchiato", light = "Catppuccin Latte" }
+```
+
+- erikterm starts with the one that fits and switches when the system switches, in every window and pane. Programs
+  that asked for it (mode 2031) are told, as after any other change of scheme.
+- With only `dark` or only `light`, that scheme is used for both.
+- `[colors]` goes on top of both schemes.
+- The settings page shows and changes the one in use (started by hand, `erikterm settings` takes
+  `--system-theme light` or `dark` for that, and `dark` without it). A theme picked in Browse Themes lasts until the
+  system switches.
+- Where the mode comes from: the app mode under *Personalization › Colors* on Windows, the appearance on macOS, and
+  the desktop's settings portal on Linux (GNOME, KDE and others that have xdg-desktop-portal). When the system doesn't
+  say, for example on a Linux desktop without the portal or with no preference set, erikterm uses `dark`.
+- A profile's own `color_scheme` is one name.
+
 ### Your own scheme files
 
 erikterm loads wezterm-format scheme files from `~/.config/erikterm/colors/*.toml` (Windows:

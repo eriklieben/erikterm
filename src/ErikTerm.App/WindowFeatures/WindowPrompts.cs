@@ -6,14 +6,24 @@ using ErikTerm.Ui;
 
 namespace ErikTerm.App.WindowFeatures;
 
+/// <summary>What a command's menu and actions hand to other parts of the window: the search bar and the editor.</summary>
+internal interface ICommandBlockTools
+{
+    /// <summary>The search bar, limited to the command's lines (Windowing/WindowSearch.cs).</summary>
+    void SearchInCommand(Pane pane, CommandBlock block);
+    /// <summary>The command's output as a file in the editor, read-only (Vim/WindowVim.cs).</summary>
+    void OpenOutputInEditor(Pane pane, CommandBlock block);
+}
+
 /// <summary>
 /// Shell integration's prompt marks (OSC 133): ScrollToPrompt jumps between prompts, SelectCommandOutput /
 /// CopyCommandOutput select (and copy) a command's output, which the prompt gutter and the context menu offer too
-/// (<see cref="WindowLinks"/>).
+/// (<see cref="WindowLinks"/>), OpenCommandOutputInEditor opens it as a file, and a right click on a command's mark
+/// in the gutter opens that command's menu (<see cref="BlockMenu"/>).
 /// </summary>
-internal sealed class WindowPrompts(IFeatureWindow window, IPaneInput input, Lock gate)
+internal sealed class WindowPrompts(IFeatureWindow window, IPaneInput input, ICommandBlockTools tools, Lock gate)
 {
-    private const string NoMarksDetail = "erikterm integrates zsh, bash and fish by itself (shell_integration); for other shells see the README";
+    public const string NoMarksDetail = "erikterm integrates zsh, bash and fish by itself (shell_integration); for other shells see the README";
 
     /// <summary>Command block whose prompt or output contains the line (not the previous command's).</summary>
     public static CommandBlock? BlockContaining(Terminal t, long line)
@@ -75,24 +85,58 @@ internal sealed class WindowPrompts(IFeatureWindow window, IPaneInput input, Loc
         }
     }
 
-    public void SelectLastCommand(bool copy)
+    /// <summary>
+    /// The command an action without a pointer is about: the one under the selection or, scrolled back, in the middle
+    /// of the view, else the last one that ran. Caller holds the lock.
+    /// </summary>
+    public static CommandBlock? BlockAtFocus(Pane pane)
+    {
+        var t = pane.Term;
+        long at;
+        if (pane.Selection?.Range(t) is var (sl, _, _, _)) at = sl;
+        else at = t.ViewOffset > 0 ? t.ViewTopLine + t.Rows / 2 : t.ScreenTopLine + t.CursorY;
+        return t.CommandAt(at);
+    }
+
+    public void SelectLastCommand(bool copy) => WithBlockAtFocus((pane, b) => SelectBlock(pane, b, copy));
+
+    /// <summary>OpenCommandOutputInEditor: that command's output as a file in the editor.</summary>
+    public void OpenLastOutputInEditor() => WithBlockAtFocus(tools.OpenOutputInEditor);
+
+    private void WithBlockAtFocus(Action<Pane, CommandBlock> run)
     {
         var pane = window.Focused;
         CommandBlock? block;
         bool marks;
         lock (gate)
         {
-            var t = pane.Term;
-            marks = t.HasPromptMarks;
-            // The command under the selection/view if scrolled back, else the last one that ran.
-            long at;
-            if (pane.Selection?.Range(t) is var (sl, _, _, _)) at = sl;
-            else at = t.ViewOffset > 0 ? t.ViewTopLine + t.Rows / 2 : t.ScreenTopLine + t.CursorY;
-            block = t.CommandAt(at);
+            marks = pane.Term.HasPromptMarks;
+            block = BlockAtFocus(pane);
         }
-        if (block is { } b) SelectBlock(pane, b, copy);
+        if (block is { } b) run(pane, b);
         else if (!marks) window.Toast(ToastKind.Info, "No prompts marked yet", NoMarksDetail);
         else window.Toast(ToastKind.Info, "No command output", "The last command didn't print anything");
+    }
+
+    /// <summary>
+    /// The menu of one command (a right click on its mark in the gutter): run it again, copy its command line or its
+    /// output, search in it, open its output in the editor. Run Again types the command at the prompt without pressing
+    /// Enter, as the palette's does, and only while the shell waits at its prompt.
+    /// </summary>
+    public List<ContextMenu.Item> BlockMenu(Pane pane, CommandBlock b)
+    {
+        bool atPrompt;
+        lock (gate) atPrompt = !pane.Term.CommandRunning && !pane.Term.IsAlternateScreen;
+        bool hasCommand = b.Command.Length > 0;
+        return
+        [
+            new("Run Again", Icons.Rerun, null, () => input.PasteText(pane, b.Command, broadcast: true), hasCommand && atPrompt),
+            new("Copy Command", Icons.Copy, null, () => Clipboard.Copy(window, b.Command, "Copied command"), hasCommand),
+            new("Copy Output", ShellIcons.Output, null, () => SelectBlock(pane, b, copy: true)),
+            ContextMenu.Item.Separator,
+            new("Search in This Command…", Icons.Search, null, () => tools.SearchInCommand(pane, b)),
+            new("Open Output in Editor", Icons.Edit, null, () => tools.OpenOutputInEditor(pane, b)),
+        ];
     }
 
     public void SelectBlock(Pane pane, CommandBlock b, bool copy)
@@ -121,6 +165,8 @@ internal sealed class WindowPrompts(IFeatureWindow window, IPaneInput input, Loc
         add("Edit", "Quick Select…", ShellIcons.Zap, "QuickSelect", null);
         add("Edit", "Select Command Output", ShellIcons.Output, "SelectCommandOutput", null);
         add("Edit", "Copy Command Output", ShellIcons.Output, "CopyCommandOutput", null);
+        add("Edit", "Open Command Output in Editor", Icons.Edit, "OpenCommandOutputInEditor", null);
+        add("Search", "Search in Command…", Icons.Search, "SearchInCommand", null);
         add("View", "Scroll to Previous Prompt", Icons.ArrowUp, "ScrollToPrompt(-1)", null);
         add("View", "Scroll to Next Prompt", Icons.ArrowDown, "ScrollToPrompt(1)", null);
     }

@@ -41,9 +41,10 @@ internal sealed class SettingsScreen : ITuiScreen
     private string? _edit; // the text being typed for the selected setting
     private (string Text, bool Error) _status = ("", false);
 
-    public SettingsScreen(ISettingsHost host)
+    /// <param name="systemLight">The system shows light windows: which of color_scheme = { dark, light } is shown and changed.</param>
+    public SettingsScreen(ISettingsHost host, bool systemLight = false)
     {
-        _file = new SettingsFile(host);
+        _file = new SettingsFile(host, systemLight);
     }
 
     public bool Done { get; private set; }
@@ -122,13 +123,13 @@ internal sealed class SettingsScreen : ITuiScreen
     {
         var choices = _file.ChoicesOf(info);
         if (choices.Count == 0) return;
-        string current = _file.ValueText(info);
+        string current = _file.CurrentChoice(info);
         int index = -1;
         for (int i = 0; i < choices.Count; i++)
             if (string.Equals(choices[i], current, StringComparison.OrdinalIgnoreCase)) index = i;
         int first = direction > 0 ? 0 : choices.Count - 1; // from a value that isn't one of the choices
         int next = index < 0 ? first : (index + direction + choices.Count) % choices.Count;
-        Set(info, TomlEditor.Literal(choices[next]));
+        Set(info, _file.ChoiceLiteral(info, choices[next]));
     }
 
     private void StepNumber(SettingInfo info, int direction)

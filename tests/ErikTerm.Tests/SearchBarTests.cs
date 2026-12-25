@@ -682,6 +682,339 @@ public class SearchBarTests
         await Assert.That(h.Bar.Contains(5, 5)).IsFalse();
     }
 
+    // ---- Where the bar sits ---------------------------------------------------------------------------
+
+    /// <summary>Cells of 10 by 20 pixels; the bar over all of rows 0 and 1 at the top, or of rows 4 and 5 at the bottom.</summary>
+    private static readonly ErikTerm.Ui.SearchBarDock.Layout Layout =
+        new(new ErikTerm.Ui.RectF(0, 0, 400, 40), new ErikTerm.Ui.RectF(0, 80, 400, 40), 0, 0, 10, 20);
+
+    [Test]
+    public async Task TheBarMovesToTheBottomWhenTheCurrentMatchIsUnderIt()
+    {
+        // Arrange: the only match is in the first row of a pane with no history above it, so no scrolling can free it
+        using var h = new Harness();
+        h.Bar.SetLayout(in Layout);
+
+        // Act
+        h.Search("bar");
+
+        // Assert
+        await Assert.That(h.Bar.Current!.Value.StartLine).IsEqualTo(h.Term.FirstLine);
+        await Assert.That(h.Bar.AtBottom).IsTrue();
+    }
+
+    [Test]
+    public async Task TheBarStaysAtTheTopOverRowsWithoutTheCurrentMatch()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.Bar.SetLayout(in Layout);
+
+        // Act: "end" is in the third row
+        h.Search("end");
+
+        // Assert
+        await Assert.That(h.Bar.AtBottom).IsFalse();
+    }
+
+    [Test]
+    public async Task TheBarComesBackUpWhenTheCurrentMatchIsUnderItAtTheBottom()
+    {
+        // Arrange: a match in the first row and one in the last; the bar went down for the first
+        using var h = new Harness("top hit\r\n\r\n\r\n\r\n\r\nlow hit");
+        h.Bar.SetLayout(in Layout);
+        h.Search("top");
+        bool wentDown = h.Bar.AtBottom;
+        h.Key('u', Sdl.KMOD_CTRL);
+
+        // Act
+        h.Search("low");
+
+        // Assert
+        await Assert.That(wentDown).IsTrue();
+        await Assert.That(h.Bar.AtBottom).IsFalse();
+    }
+
+    [Test]
+    public async Task SteppingToAMatchUnderTheBarMovesIt()
+    {
+        // Arrange: three matches, the newest (third row) is current
+        using var h = new Harness();
+        h.Bar.SetLayout(in Layout);
+        h.Search("foo");
+        bool before = h.Bar.AtBottom;
+
+        // Act: one older, in the second row
+        h.Bar.Step(-1, 0);
+        h.Update();
+
+        // Assert
+        await Assert.That(before).IsFalse();
+        await Assert.That(h.Bar.AtBottom).IsTrue();
+    }
+
+    [Test]
+    public async Task AMomentAfterTypingTheBarAlsoLeavesAnotherMatchItHides()
+    {
+        // Arrange: the current match is the newest, in the third row; an older one sits under the bar in the first
+        using var h = new Harness("hit one\r\n\r\nhit two\r\n");
+        h.Bar.SetLayout(in Layout);
+        h.Bar.HandleText("hit", 0);
+        h.Bar.Update(h.Term, 0);
+        h.Bar.CompleteScan(h.Term);
+
+        // Act
+        h.Bar.Update(h.Term, 100);
+        bool whileTyping = h.Bar.AtBottom;
+        h.Bar.Update(h.Term, 400);
+
+        // Assert
+        await Assert.That(h.Bar.Current!.Value.StartLine).IsEqualTo(h.Term.FirstLine + 2);
+        await Assert.That(whileTyping).IsFalse();
+        await Assert.That(h.Bar.AtBottom).IsTrue();
+    }
+
+    [Test]
+    public async Task OnceTheViewSettlesOnAMatchTheBarAlsoLeavesAnotherOneItHides()
+    {
+        // Arrange: as above, still within the moment after typing
+        using var h = new Harness("hit one\r\n\r\nhit two\r\n");
+        h.Bar.SetLayout(in Layout);
+        h.Bar.HandleText("hit", 0);
+        h.Bar.Update(h.Term, 0);
+        h.Bar.CompleteScan(h.Term);
+        h.Bar.Update(h.Term, 0);
+        bool before = h.Bar.AtBottom;
+
+        // Act: the scroll to a match has ended (WindowSearch says so)
+        h.Bar.ViewSettled();
+        h.Bar.Update(h.Term, 0);
+
+        // Assert
+        await Assert.That(before).IsFalse();
+        await Assert.That(h.Bar.AtBottom).IsTrue();
+    }
+
+    [Test]
+    public async Task OpenedAgainWithTheLastSearchTheBarLeavesAMatchItHidesAfterAMoment()
+    {
+        // Arrange: searched, closed and opened again, which puts the bar back at the top over the older match
+        using var h = new Harness("hit one\r\n\r\nhit two\r\n");
+        h.Bar.SetLayout(in Layout);
+        h.Search("hit");
+        h.Reopen();
+
+        // Act
+        h.Bar.Update(h.Term, 0);
+        bool atOnce = h.Bar.AtBottom;
+        h.Bar.Update(h.Term, 400);
+
+        // Assert
+        await Assert.That(atOnce).IsFalse();
+        await Assert.That(h.Bar.AtBottom).IsTrue();
+    }
+
+    [Test]
+    public async Task TheCaretWakeComesSoonerWhileTypingRests()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.Bar.HandleText("foo", 0);
+        h.Bar.Update(h.Term, 0);
+
+        // Act
+        int ms = h.Bar.MsUntilCaretChange(100);
+
+        // Assert: 300 ms until the bar looks at what it hides, before the caret's 500
+        await Assert.That(ms).IsEqualTo(300);
+    }
+
+    [Test]
+    public async Task OpeningTheBarAgainPutsItBackAtTheTop()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.Bar.SetLayout(in Layout);
+        h.Search("bar");
+
+        // Act
+        h.Reopen();
+
+        // Assert
+        await Assert.That(h.Bar.AtBottom).IsFalse();
+    }
+
+    // ---- Limited to one command (SearchInCommand) -----------------------------------------------------
+
+    private const string A = "\e]133;A\e\\", B = "\e]133;B\e\\", C = "\e]133;C\e\\", D = "\e]133;D;0\e\\";
+
+    /// <summary>Two commands that each printed "needle", and a prompt: "one" on lines 0 to 2, "two" on lines 3 to 5.</summary>
+    private const string TwoCommands = $"{A}$ {B}one\r\n{C}alpha\r\nneedle 1\r\n{D}{A}$ {B}two\r\n{C}needle 2\r\nneedle 3\r\n{D}{A}$ {B}";
+
+    /// <summary>The bar opened in the first command of <see cref="TwoCommands"/>.</summary>
+    private static Harness InFirstCommand()
+    {
+        var h = new Harness(TwoCommands, rows: 12);
+        h.Bar.Close(0);
+        var block = h.Term.CommandAt(h.Term.FirstLine + 1)!.Value;
+        h.Bar.OpenIn(h.Pane, new SearchScope(block.PromptLine, block.OutputEnd, Follows: false), null, new Theme(), h.Term.ViewTopLine + h.Term.Rows - 1, h.Term.Columns, 0);
+        return h;
+    }
+
+    [Test]
+    public async Task OpenedInACommandOnlyThatCommandIsSearched()
+    {
+        // Arrange
+        using var h = InFirstCommand();
+
+        // Act
+        h.Search("needle");
+
+        // Assert
+        await Assert.That(h.Bar.Engine.Matches.Count).IsEqualTo(1);
+        await Assert.That(h.Bar.Current!.Value.StartLine).IsEqualTo(h.Term.FirstLine + 2);
+        await Assert.That(h.Bar.Scope).IsEqualTo(new SearchScope(h.Term.FirstLine, h.Term.FirstLine + 2, false));
+    }
+
+    [Test]
+    public async Task TheCommandLineItselfIsSearchedToo()
+    {
+        // Arrange
+        using var h = InFirstCommand();
+
+        // Act
+        h.Search("one");
+
+        // Assert
+        await Assert.That(h.Bar.Engine.Matches).IsEquivalentTo([new SearchMatch(h.Term.FirstLine, 2, h.Term.FirstLine, 4)]);
+    }
+
+    [Test]
+    public async Task AltLWidensTheSearchToThePaneAndLimitsItAgain()
+    {
+        // Arrange
+        using var h = InFirstCommand();
+        h.Search("needle");
+
+        // Act
+        var result = h.Key('l', Sdl.KMOD_LALT);
+        h.Update();
+        int widened = h.Bar.Engine.Matches.Count;
+        bool limitedWhileWide = h.Bar.Scope is not null;
+        h.Key('l', Sdl.KMOD_LALT);
+        h.Update();
+
+        // Assert
+        await Assert.That(result).IsEqualTo(SearchKeyResult.Handled);
+        await Assert.That(widened).IsEqualTo(3);
+        await Assert.That(limitedWhileWide).IsFalse();
+        await Assert.That(h.Bar.HasScope).IsTrue();
+        await Assert.That(h.Bar.Engine.Matches.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task AltLIsNotTheBarsKeyWithoutACommand()
+    {
+        // Arrange: opened the usual way
+        using var h = new Harness(TwoCommands, rows: 12);
+
+        // Act
+        var result = h.Key('l', Sdl.KMOD_LALT);
+
+        // Assert
+        await Assert.That(result).IsEqualTo(SearchKeyResult.NotHandled);
+    }
+
+    [Test]
+    public async Task OpeningTheBarTheUsualWaySearchesThePaneAgain()
+    {
+        // Arrange
+        using var h = InFirstCommand();
+        h.Search("needle");
+
+        // Act
+        h.Reopen();
+        h.Update();
+
+        // Assert
+        await Assert.That(h.Bar.HasScope).IsFalse();
+        await Assert.That(h.Bar.Engine.Matches.Count).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task ACommandThatStillRunsIsSearchedAsItPrintsUntilTheNextPrompt()
+    {
+        // Arrange: opened in a command that hasn't ended
+        using var h = new Harness($"{A}$ {B}make\r\n{C}needle 1\r\n", rows: 12);
+        h.Bar.Close(0);
+        h.Bar.OpenIn(h.Pane, new SearchScope(h.Term.FirstLine, h.Term.FirstLine + 1, Follows: true), null, new Theme(), h.Term.ViewTopLine + h.Term.Rows - 1, h.Term.Columns, 0);
+        h.Search("needle");
+        int first = h.Bar.Engine.Matches.Count;
+
+        // Act: more output, then the command ends and another one prints the word too
+        h.Term.Feed(System.Text.Encoding.UTF8.GetBytes("needle 2\r\n"));
+        h.Update();
+        int grown = h.Bar.Engine.Matches.Count;
+        h.Term.Feed(System.Text.Encoding.UTF8.GetBytes($"{D}{A}$ {B}echo needle\r\n{C}needle 3\r\n{D}{A}$ {B}"));
+        h.Update();
+
+        // Assert
+        await Assert.That(first).IsEqualTo(1);
+        await Assert.That(grown).IsEqualTo(2);
+        await Assert.That(h.Bar.Engine.Matches.Count).IsEqualTo(2);
+        await Assert.That(h.Bar.Scope).IsEqualTo(new SearchScope(h.Term.FirstLine, h.Term.FirstLine + 2, false));
+    }
+
+    [Test]
+    public async Task AReflowDropsTheLimitWithItsOldLineNumbers()
+    {
+        // Arrange
+        using var h = InFirstCommand();
+        h.Search("needle");
+
+        // Act
+        h.Bar.OnReflow();
+        h.Update();
+
+        // Assert
+        await Assert.That(h.Bar.HasScope).IsFalse();
+        await Assert.That(h.Bar.Engine.Matches.Count).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task VimsSearchIsNotLimitedToTheCommand()
+    {
+        // Arrange
+        using var h = InFirstCommand();
+        h.Search("needle");
+
+        // Act
+        h.Bar.BeginVim(h.Pane, "needle", new Theme(), 0);
+        h.Bar.Update(h.Term, 0);
+        h.Bar.CompleteScan(h.Term);
+
+        // Assert
+        await Assert.That(h.Bar.Engine.Matches.Count).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task OnlyTheOpenBarsPaneShowsWhatIsSearched()
+    {
+        // Arrange
+        using var h = InFirstCommand();
+        using var other = TestPanes.Spawn();
+
+        // Act
+        var here = h.Bar.ScopeIn(h.Pane);
+        var elsewhere = h.Bar.ScopeIn(other);
+        h.Bar.Close(0);
+
+        // Assert
+        await Assert.That(here).IsNotNull();
+        await Assert.That(elsewhere).IsNull();
+        await Assert.That(h.Bar.ScopeIn(h.Pane)).IsNull();
+    }
+
     [Test]
     public async Task ToggleCaseAndRegexFlipTheModes()
     {

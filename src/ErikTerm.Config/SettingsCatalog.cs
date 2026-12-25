@@ -110,7 +110,7 @@ public static class SettingsCatalog
             "OpenType features. The defaults turn on ligatures, which join -> != === into single glyphs; calt=0, liga=0 turns them off. ss01, zero and the like switch on the font's stylistic sets."),
 
         Choice(Colors, "color_scheme", "Colour scheme", "erik", [],
-            "The 16 terminal colours plus background, text, cursor and selection. Schemes from your colors folder are listed too, and ←/→ shows each one in your panes as you go. The palette's Browse Themes… has the whole catalogue."),
+            "The 16 terminal colours plus background, text, cursor and selection. Schemes from your colors folder are listed too, and ←/→ shows each one in your panes as you go. The palette's Browse Themes… has the whole catalogue. In the file, { dark = \"…\", light = \"…\" } follows the system's dark and light mode; this page then changes the one in use."),
         InFile(Colors, "colors", "Colour overrides",
             "Single colours on top of the scheme: foreground, background, cursor, selection, the 16 ANSI colours. They go in the file under [colors]."),
         Toggle(Colors, "bold_brightens_ansi_colors", "Bold uses bright colours", true,

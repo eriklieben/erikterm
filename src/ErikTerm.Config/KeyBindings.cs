@@ -154,6 +154,7 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["SendString"] = [],
         ["SendAgentNewline"] = null,
         ["Search"] = [],
+        ["SearchInCommand"] = null, // the search bar limited to one command and its output (App/Windowing/WindowSearch.cs)
         ["SearchAllPanes"] = null,
         ["SpawnTab"] = ["", "CurrentPaneDomain", "DefaultDomain"],
         ["NewTabWithProfile"] = [],          // a profile name ("WSL: Ubuntu", "zsh", a [[profile]]); none: pick one
@@ -183,6 +184,7 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["ScrollToPrompt"] = ["-1", "1"],
         ["SelectCommandOutput"] = null,
         ["CopyCommandOutput"] = null,
+        ["OpenCommandOutputInEditor"] = null, // a command's output as a file in the editor, read-only
         ["ShowAbout"] = null,
         ["AgentsOverview"] = null,
         ["AgentUsage"] = null, // agent cost today / last 7 days and usage limits (Ui/AgentUsageOverlay.cs)

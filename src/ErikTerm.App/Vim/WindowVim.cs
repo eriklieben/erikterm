@@ -602,6 +602,20 @@ internal sealed class WindowVim<TPane>(IVimWindow<TPane> window, IVimProcess pro
     }
 
     /// <summary>
+    /// A command's output in the editor, read-only, without vim mode: the OpenCommandOutputInEditor action and the
+    /// command's menu. The same file and the same editor as vim mode's <c>go</c>.
+    /// </summary>
+    public void OpenOutput(TPane pane, ErikTerm.Core.CommandBlock block)
+    {
+        string text;
+        lock (gate) text = pane.Term.GetText(block.OutputStart, 0, block.OutputEnd, int.MaxValue / 2);
+        if (WriteExport(text + "\n", "output") is { } file) OpenReadOnly(file, 1);
+    }
+
+    /// <summary>Stands in for $XDG_RUNTIME_DIR in tests; the folder in it is checked like the real one.</summary>
+    internal string? ExportRoot { get; set; }
+
+    /// <summary>
     /// Writes text for Neovim to a file only you can read (0600), in <see cref="VimFiles.ExportDirectory"/>. Old exports
     /// (over 6 hours) are removed on the way.
     /// </summary>
@@ -609,7 +623,7 @@ internal sealed class WindowVim<TPane>(IVimWindow<TPane> window, IVimProcess pro
     {
         try
         {
-            string dir = VimFiles.ExportDirectory(IpcPaths.Directory(), DateTime.UtcNow);
+            string dir = VimFiles.ExportDirectory(ExportRoot is { } root ? Path.Combine(root, "erikterm") : IpcPaths.Directory(), DateTime.UtcNow);
             string path = Path.Combine(dir, $"{kind}-{Environment.ProcessId}-{DateTime.Now:yyyyMMdd-HHmmss}-{Random.Shared.Next(1000, 9999)}.txt");
             VimFiles.WritePrivate(path, text, overwrite: false);
             return path;
@@ -699,7 +713,7 @@ internal sealed class WindowVim<TPane>(IVimWindow<TPane> window, IVimProcess pro
             process.SetSchemeOverride(scheme);
             window.SchemePreview = null;
             process.ApplySchemeToAllWindows();
-            window.Toast(ToastKind.Success, $"Theme: {scheme.Name}", $"Set color_scheme = \"{scheme.Name}\" in the config to keep it");
+            window.Toast(ToastKind.Success, $"Theme: {scheme.Name}", process.Settings.KeepSchemeHint(scheme.Name));
         });
         return null;
     }

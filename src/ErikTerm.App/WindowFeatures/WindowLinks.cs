@@ -16,12 +16,14 @@ internal interface ILinkWindow : IFeatureWindow, IPointerWindow
     bool OverlayOpen { get; }
     /// <summary>A quick select hint for vim mode was picked (Vim/WindowVim.cs).</summary>
     void VimHintChosen(QuickSelect.Item item, bool yank, bool open);
+    /// <summary>A menu of its own at the pointer (a command's, from its mark in the gutter).</summary>
+    void OpenMenu(List<ContextMenu.Item> items, float x, float y);
 }
 
 /// <summary>
 /// Links and what the shell marks on screen: hover/Ctrl+click on hyperlinks (OSC 8 and detected URLs, and the
-/// smart links of <see cref="WindowEditor"/>), the prompt gutter (a click selects a command's output,
-/// <see cref="WindowPrompts"/>), quick select (labels on everything selectable on screen), and their context-menu
+/// smart links of <see cref="WindowEditor"/>), the prompt gutter (a click selects a command's output, a right click
+/// opens the command's menu, <see cref="WindowPrompts"/>), quick select (labels on everything selectable on screen), and their context-menu
 /// entries. Hooked into TermWindow at a handful of clearly marked call sites; the per-frame ones take what they need.
 /// <para>
 /// A clicked link goes where <see cref="LinkRoute"/> says: a local <c>file:</c> link opens in the editor like a
@@ -486,7 +488,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         links.GutterFade.Set(1, now, anim);
         bool failed = b.ExitCode is not (Row.NoExitCode or 0);
         var th = window.Theme;
-        _linkHint.Show(pane, new LinkHint.Message(failed ? ShellIcons.Error : ShellIcons.Output, described, "Click to select output", failed ? th.Danger : null), true, line - pane.Term.ViewTopLine >= pane.Term.Rows - 2, th, now);
+        _linkHint.Show(pane, new LinkHint.Message(failed ? ShellIcons.Error : ShellIcons.Output, described, "Click to select output · right-click for more", failed ? th.Danger : null), true, line - pane.Term.ViewTopLine >= pane.Term.Rows - 2, th, now);
         return true;
     }
 
@@ -510,9 +512,22 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         return true;
     }
 
+    /// <summary>Mouse-down hook (right button, before pane hit-testing): a right click in the gutter opens that command's menu.</summary>
+    public bool TryGutterMenu(float x, float y, long now)
+    {
+        if (GutterAt(x, y) is not { } g) return false;
+        CommandBlock? block;
+        lock (gate) block = WindowPrompts.BlockContaining(g.Pane.Term, g.Line);
+        if (block is not { } b) return false;
+        window.Focus(g.Pane);
+        _linkHint.Hide(now); // the menu says what can be done now
+        window.OpenMenu(prompts.BlockMenu(g.Pane, b), x, y);
+        return true;
+    }
+
     // ==== Actions ==============================================================================
 
-    /// <summary>Execute hook for QuickSelect, ScrollToPrompt, SelectCommandOutput, CopyCommandOutput.</summary>
+    /// <summary>Execute hook for QuickSelect, ScrollToPrompt, SelectCommandOutput, CopyCommandOutput, OpenCommandOutputInEditor.</summary>
     public void Execute(ActionSpec action, uint key, ushort mod)
     {
         long now = Now;
@@ -525,6 +540,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
                 break;
             case "SelectCommandOutput": prompts.SelectLastCommand(copy: false); break;
             case "CopyCommandOutput": prompts.SelectLastCommand(copy: true); break;
+            case "OpenCommandOutputInEditor": prompts.OpenLastOutputInEditor(); break;
         }
     }
 
@@ -660,7 +676,8 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
 
     /// <summary>
     /// RunScript hook for ERIKTERM_DEBUG_SCRIPT steps: <c>feed:TEXT</c> (C# escapes, \x3b for ';'),
-    /// <c>mouse:COL,ROW</c>, <c>ctrl:1|0</c>, <c>rclick:COL,ROW</c>, <c>gutter:ROW</c>, <c>scroll:N</c>.
+    /// <c>mouse:COL,ROW</c>, <c>ctrl:1|0</c>, <c>rclick:COL,ROW</c>, <c>gutter:ROW</c>, <c>rgutter:ROW</c> (a right
+    /// click in the gutter), <c>scroll:N</c>.
     /// </summary>
     public void RunScriptStep(string kind, string arg, long now)
     {
@@ -693,6 +710,11 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
             case "gutter":
                 var (_, gy) = CellCenter("0," + arg);
                 window.ScriptMouseMove(focused.Target.X - window.Theme.S(4), gy, now);
+                break;
+            case "rgutter":
+                var (_, my2) = CellCenter("0," + arg);
+                window.ScriptMouseMove(focused.Target.X - window.Theme.S(4), my2, now);
+                TryGutterMenu(focused.Target.X - window.Theme.S(4), my2, now);
                 break;
             case "scroll":
                 lock (gate) focused.Term.ScrollView(int.Parse(arg));

@@ -24,7 +24,7 @@ public class WindowLinksTests
         var gate = new Lock();
         var launches = new WindowLaunches(window, window, null!);
         var editor = new WindowEditor(window, jobs, tracks, new WindowGit(window, jobs, tracks, launches), new WindowGitHub(window, jobs, tracks, launches, gate), launches, gate);
-        return new WindowLinks(window, window, new QuickSelect(), editor, new WindowPrompts(window, window, gate), gate);
+        return new WindowLinks(window, window, new QuickSelect(), editor, new WindowPrompts(window, window, window, gate), gate);
     }
 
     /// <summary>The text of an OSC 8 link at the top left of a pane.</summary>
@@ -104,6 +104,58 @@ public class WindowLinksTests
 
         // Assert
         await Assert.That(window.Toasts).Contains((ToastKind.Error, Refused, "Not a link erikterm opens"));
+    }
+
+    /// <summary>"make" printed one line and ended, with the shell back at its prompt (OSC 133 marks).</summary>
+    private const string MakeRan = "\e]133;A\e\\$ \e]133;B\e\\make\r\n\e]133;C\e\\built\r\n\e]133;D;0\e\\\e]133;A\e\\$ \e]133;B\e\\";
+
+    [Test]
+    public async Task A_right_click_on_a_commands_mark_opens_that_commands_menu()
+    {
+        // Arrange: the pane's cells start 20 pixels in, the gutter is the 9 pixels left of them
+        using var window = new FakeFeatureWindow(text: MakeRan);
+        window.Focused.Target = new ErikTerm.Ui.RectI(20, 0, 400, 120);
+        var links = New(window);
+
+        // Act: beside the row with the command's output
+        bool taken = links.TryGutterMenu(15, 30, 0);
+
+        // Assert
+        await Assert.That(taken).IsTrue();
+        await Assert.That(window.Menus.Single().Select(i => i.Label)).Contains("Run Again");
+    }
+
+    [Test]
+    public async Task A_right_click_in_the_gutter_beside_no_command_is_not_taken()
+    {
+        // Arrange: the row of the prompt that waits, which no command belongs to yet
+        using var window = new FakeFeatureWindow(text: MakeRan);
+        window.Focused.Target = new ErikTerm.Ui.RectI(20, 0, 400, 120);
+        var links = New(window);
+
+        // Act
+        bool onThePrompt = links.TryGutterMenu(15, 50, 0);
+        bool inThePane = links.TryGutterMenu(60, 30, 0);
+
+        // Assert
+        await Assert.That(onThePrompt).IsFalse();
+        await Assert.That(inThePane).IsFalse();
+        await Assert.That(window.Menus).IsEmpty();
+    }
+
+    [Test]
+    public async Task The_open_output_action_hands_the_last_command_to_the_editor()
+    {
+        // Arrange
+        using var window = new FakeFeatureWindow(text: MakeRan);
+        var links = New(window);
+
+        // Act
+        links.Execute(new ActionSpec("OpenCommandOutputInEditor", null), 0, 0);
+
+        // Assert
+        await Assert.That(window.BlockTools.Single().Tool).IsEqualTo("editor");
+        await Assert.That(window.BlockTools.Single().Block.Command).IsEqualTo("make");
     }
 
     [Test]

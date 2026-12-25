@@ -291,7 +291,7 @@ public class PromptFolderClickTests
         var gate = new Lock();
         var launches = new WindowLaunches(window, window, null!);
         var editor = new WindowEditor(window, jobs, tracks, new WindowGit(window, jobs, tracks, launches), new WindowGitHub(window, jobs, tracks, launches, gate), launches, gate);
-        return new WindowLinks(window, window, new QuickSelect(), editor, new WindowPrompts(window, window, gate), gate);
+        return new WindowLinks(window, window, new QuickSelect(), editor, new WindowPrompts(window, window, window, gate), gate);
     }
 
     /// <summary>A part of an earlier prompt at the top left of the pane, then an empty prompt as its marks say.</summary>

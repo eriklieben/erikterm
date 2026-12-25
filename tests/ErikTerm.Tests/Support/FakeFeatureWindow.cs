@@ -17,7 +17,7 @@ namespace ErikTerm.Tests;
 /// <see cref="Tab"/> (there is no separate live layout to sync). Dispose it to hang up every pane it made.
 /// </summary>
 internal sealed class FakeFeatureWindow : IRecentWindow, IIpcWindow, ITmuxWindow, IReviewWindow, ILinkWindow, IPaneLauncher, IPaneInput,
-    ITeammateWindow<Pane>, IDisposable
+    ITeammateWindow<Pane>, ICommandBlockTools, IDisposable
 {
     private readonly List<Pane> _owned = [];
     private readonly List<Pane> _visible = [];
@@ -151,7 +151,13 @@ internal sealed class FakeFeatureWindow : IRecentWindow, IIpcWindow, ITmuxWindow
     public void ClosePalette(long now) => Calls.Add("ClosePalette");
     public void OpenPalette(List<Command> commands, CommandPalette.Options options) => Palette = (commands, options);
     public string[] ShortcutFor(ActionSpec action) => [];
-    public void OpenMenu(List<ContextMenu.Item> items, float x, float y) { }
+    /// <summary>The menus opened, latest last.</summary>
+    public readonly List<List<ContextMenu.Item>> Menus = [];
+    public void OpenMenu(List<ContextMenu.Item> items, float x, float y) => Menus.Add(items);
+    /// <summary>What a command's menu or action handed on: "search" or "editor", with the pane and the command.</summary>
+    public readonly List<(string Tool, Pane Pane, CommandBlock Block)> BlockTools = [];
+    public void SearchInCommand(Pane pane, CommandBlock block) => BlockTools.Add(("search", pane, block));
+    public void OpenOutputInEditor(Pane pane, CommandBlock block) => BlockTools.Add(("editor", pane, block));
     public void RequestClose(Pane pane) { }
     public void CopyText(string text, string what) { }
     public string? ShortcutText(string action) => null;

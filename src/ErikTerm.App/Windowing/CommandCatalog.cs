@@ -124,7 +124,9 @@ internal sealed class CommandCatalog(
     {
         if (Environment.ProcessPath is not { } self) return;
         string cwd = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (window.SpawnToolTab([self, "settings", "--config-file", window.ConfigPath], cwd, "Couldn't open the settings") is not { } tab) return;
+        // --system-theme: which of color_scheme = { dark, light } the page shows and changes (the one in use).
+        string[] argv = [self, "settings", "--config-file", window.ConfigPath, "--system-theme", window.Settings.SystemLight ? "light" : "dark"];
+        if (window.SpawnToolTab(argv, cwd, "Couldn't open the settings") is not { } tab) return;
         tab.CustomTitle = "Settings";
         tab.TransientTitle = true; // names this tab's program, not a place to come back to
         window.Redraw();

@@ -13,30 +13,45 @@ namespace ErikTerm.App.SettingsPage;
 internal static class SettingsTool
 {
     public const string Usage = """
-        usage: erikterm settings [--config-file PATH]
+        usage: erikterm settings [--config-file PATH] [--system-theme light|dark]
           every setting with what it does; changes are saved to the config file at once
+          --system-theme: with color_scheme = { dark = "…", light = "…" }, the one the page shows and changes
+                          (erikterm passes the system's; dark when left out)
         """;
 
     public static int Start(string[] args)
     {
         if (args is ["-h" or "--help"]) { Console.WriteLine(Usage); return 0; }
-        string? explicitPath = null;
-        if (args is ["--config-file", var given]) explicitPath = given;
-        else if (args.Length > 0)
+        if (!TryReadArguments(args, out string? explicitPath, out bool systemLight))
         {
             Console.Error.WriteLine($"erikterm settings: unexpected arguments\n{Usage}");
             return 2;
         }
         string path = SettingsLoader.DefaultPath(explicitPath);
-        return TuiHost.Run(console => Run(console, path, console), "settings");
+        return TuiHost.Run(console => Run(console, path, console, systemLight), "settings");
     }
 
-    public static int Run(ITuiTerminal terminal, string path, TuiConsole? console = null)
+    /// <summary>--config-file PATH and --system-theme light|dark, in any order; false for anything else.</summary>
+    internal static bool TryReadArguments(string[] args, out string? configPath, out bool systemLight)
+    {
+        configPath = null;
+        systemLight = false;
+        if (args.Length % 2 != 0) return false;
+        for (int i = 0; i < args.Length; i += 2)
+        {
+            if (args[i] == "--config-file") configPath = args[i + 1];
+            else if (args[i] == "--system-theme" && Host.SystemTheme.Parse(args[i + 1]) is { } light) systemLight = light;
+            else return false;
+        }
+        return true;
+    }
+
+    public static int Run(ITuiTerminal terminal, string path, TuiConsole? console = null, bool systemLight = false)
     {
         var loop = new TuiLoop(terminal);
         console?.CatchSignals(loop.Stop);
         bool inErikterm = Environment.GetEnvironmentVariable("ERIKTERM_PANE") is { Length: > 0 };
-        var screen = new SettingsScreen(new FileHost(path, terminal, loop))
+        var screen = new SettingsScreen(new FileHost(path, terminal, loop), systemLight)
         {
             CardColor = inErikterm ? rgb => terminal.Write(CardOn(rgb)) : null,
         };

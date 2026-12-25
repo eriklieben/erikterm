@@ -49,6 +49,7 @@ public class WindowVimTests
         public ColorScheme? Override;
         public int Applied;
         public readonly List<ConfigOverride> Added = [];
+        public Settings Settings { get; set; } = new();
         public List<ColorScheme> AllSchemes() => [.. ColorSchemes.All];
         public void SetSchemeOverride(ColorScheme scheme) => Override = scheme;
         public void ApplySchemeToAllWindows() => Applied++;
@@ -89,7 +90,8 @@ public class WindowVimTests
         public void ActivateTab(int index) { Calls.Add($"tab:{index}"); ActiveTabIndex = index; }
         public void ClearTabZoom(int tabIndex) => Calls.Add($"clear-zoom:{tabIndex}");
         public void Split(SplitAxis axis, IReadOnlyList<string>? command) => Calls.Add($"split:{axis}");
-        public void SplitRun(string[] argv) => Calls.Add("split-run");
+        public string[]? SplitArgv;
+        public void SplitRun(string[] argv) { Calls.Add("split-run"); SplitArgv = argv; }
         public void ClosePane(FakePane pane) => Calls.Add($"close:{pane.Id}");
         public void RequestClosePane(FakePane pane) => Calls.Add($"request-close:{pane.Id}");
         public void CloseActiveTab(bool force) => Calls.Add($"close-tab:{force}");
@@ -104,7 +106,8 @@ public class WindowVimTests
         public bool FindLinkAt(FakePane pane, long line, int col, out string uri, out SmartLink? smart) { uri = ""; smart = null; return false; }
         public void OpenSmartLink(FakePane pane, SmartLink link) { }
         public void OpenLink(string uri) { }
-        public string? PreferredEditor() => null;
+        public string? Editor;
+        public string? PreferredEditor() => Editor;
         public (FakePane Pane, string Server)? RunningNvim() => null;
         public void RunInBackground(Func<string?> work, Action<string?> then) { }
         public void SetClipboard(string text) => CopiedText = text;
@@ -215,6 +218,33 @@ public class WindowVimTests
             await Assert.That(() => VimFiles.WritePrivate(path, "two", overwrite: false)).Throws<IOException>();
             VimFiles.WritePrivate(path, "two", overwrite: true);
             await Assert.That(File.ReadAllText(path)).IsEqualTo("two");
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    [Test]
+    [RunOn(OS.Linux | OS.MacOs)] // /bin/sh stands in for the editor
+    public async Task ACommandsOutputOpensInTheEditorFromAFileOnlyYouCanRead()
+    {
+        // Arrange: "make" printed two lines; an editor that exists everywhere stands in for $EDITOR
+        var dir = Directory.CreateTempSubdirectory("vim-output-");
+        _a.Term.Feed("\e]133;A\e\\$ \e]133;B\e\\make\r\n\e]133;C\e\\built\r\nok\r\n\e]133;D;0\e\\\e]133;A\e\\$ "u8);
+        var block = _a.Term.CommandAt(_a.Term.FirstLine + 1)!.Value;
+        _window.Editor = "/bin/sh";
+        _sut.ExportRoot = dir.FullName;
+        try
+        {
+            // Act
+            _sut.OpenOutput(_a, block);
+
+            // Assert: the editor gets the file as its last argument
+            string file = _window.SplitArgv![^1];
+            await Assert.That(_window.SplitArgv[0]).IsEqualTo("/bin/sh");
+            await Assert.That(file).StartsWith(Path.Combine(dir.FullName, "erikterm", "exports") + Path.DirectorySeparatorChar);
+            await Assert.That(await File.ReadAllTextAsync(file)).IsEqualTo("built\nok\n");
+            if (OperatingSystem.IsWindows()) return;
+            await Assert.That(File.GetUnixFileMode(file)).IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            await Assert.That(File.GetUnixFileMode(Path.GetDirectoryName(file)!)).IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
         finally { dir.Delete(recursive: true); }
     }

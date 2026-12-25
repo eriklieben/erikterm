@@ -28,7 +28,7 @@ Split a window into panes and tabs, and reach every action from the keyboard. If
 | `Shift+↑` / `Shift+↓` | Previous / next shell prompt (needs [shell integration](shell-integration.md); while a command runs, the key goes to the program) |
 | `Shift+PgUp` / `PgDn` / `Home` / `End` | Scroll back |
 | `Ctrl+Shift+K` | Clear the scrollback (what is on screen stays) |
-| `Ctrl+Shift+F` | Search the scrollback: `Enter`/`↑` older, `Shift+Enter`/`↓` newer, `Alt+C` case, `Alt+R` regex, `Ctrl+U` empties the field, `Esc` closes. Opened again, the bar still holds the last search, selected: `Enter` repeats it, typing replaces it, `→` or `End` keeps it to add to |
+| `Ctrl+Shift+F` | Search the scrollback: `Enter`/`↑` older, `Shift+Enter`/`↓` newer, `Alt+C` case, `Alt+R` regex, `Ctrl+U` empties the field, `Esc` closes. Opened again, the bar still holds the last search, selected: `Enter` repeats it, typing replaces it, `→` or `End` keeps it to add to. The bar moves out of the way of the match you are on ([see below](#the-search-bar)) |
 | `Ctrl+Shift+S` | Search all panes of every tab and window; `Enter` goes to a match |
 | `Ctrl+Shift+X` | [Vim mode](vim-mode.md) |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Font size, per window |
@@ -48,6 +48,22 @@ to the agent and `R` to load the pull request's GitHub comments: see [Reviewing 
 
 *Restart erikterm (Keep Shells)* in the palette (action `RestartKeepShells`, unbound) switches to a newly installed
 version without stopping your shells; see [Sessions](sessions.md#updating-without-losing-your-shells). Linux and macOS.
+
+### The search bar
+
+The bar floats over the top right of the pane. When the match you are on lies under it, the bar moves to the bottom
+right, and back up when the same happens there, so that match always shows, also in the first rows of a pane with
+nothing above them to scroll to. When you stop typing, or after a step to another match, it also moves off any other
+match it hides, if its other place hides none. In a pane too low for two places it stays at the top.
+
+*Search in Command…* in the palette (action `SearchInCommand`, unbound) opens the bar limited to one command: its
+command line and its output. That is the command under the selection or, when you scrolled back, in the middle of
+the pane, else the last one that printed something; a command's [menu](shell-integration.md#a-commands-menu) has it
+too. A lit **In command** chip in the bar and a line in the left margin beside the command show the limit. Click the
+chip or press `Alt+L` to search the whole pane, and again to go back to the command. In a narrow pane the bar has no
+room for the chip; the line in the margin and `Alt+L` are still there. A command that is still running is searched
+as it prints. Needs [shell integration](shell-integration.md); not in vim mode, whose `/` searches the whole pane.
+To give it a key: `"CTRL+SHIFT+ALT+f" = "SearchInCommand"`.
 
 *Help › About erikterm* (palette or right-click menu) shows the version, renderer, fonts, session and third-party
 licenses; `Ctrl+C` copies the diagnostics.

@@ -92,13 +92,13 @@ internal sealed class ActionDispatcher(
                 window.SendInput(window.Focused, sendString);
                 broadcast.Text(sendString); // Windowing/WindowBroadcast.cs
                 break;
-            case "QuickSelect" or "ScrollToPrompt" or "SelectCommandOutput" or "CopyCommandOutput":
+            case "QuickSelect" or "ScrollToPrompt" or "SelectCommandOutput" or "CopyCommandOutput" or "OpenCommandOutputInEditor":
                 window.ExecuteShellAction(action, key, mod); // WindowFeatures/WindowLinks.cs
                 break;
             case "ActivateCopyMode" or "VimMode" or "SwapPane" or "RotatePanes" or "EqualizePanes" or "MovePaneToNewTab" or "MovePaneToEdge" or "PaneLayout":
                 vim.ExecuteAction(action.Name, firstArg, PaneActions.ParseDirection(firstArg)); // Vim/WindowVim.cs
                 break;
-            case "Search" or "SearchAllPanes": search.Execute(action.Name, firstArg); break;
+            case "Search" or "SearchInCommand" or "SearchAllPanes": search.Execute(action.Name, firstArg); break;
             case "BrowseThemes": themes.OpenBrowser(); break; // Windowing/WindowThemes.cs
             default: return false;
         }

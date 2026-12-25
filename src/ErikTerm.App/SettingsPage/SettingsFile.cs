@@ -9,13 +9,18 @@ namespace ErikTerm.App.SettingsPage;
 /// </summary>
 internal sealed class SettingsFile
 {
+    private const string SchemeKey = "color_scheme";
+
     private readonly ISettingsHost _host;
+    private readonly bool _systemLight;
     private readonly Stack<string> _undo = new();
     private TomlTable? _table;
 
-    public SettingsFile(ISettingsHost host)
+    /// <param name="systemLight">The system shows light windows: which of color_scheme = { dark, light } is shown and changed.</param>
+    public SettingsFile(ISettingsHost host, bool systemLight = false)
     {
         _host = host;
+        _systemLight = systemLight;
         Reload();
     }
 
@@ -61,8 +66,41 @@ internal sealed class SettingsFile
         double d => TomlEditor.Literal(d),
         string s => s,
         List<object> list => string.Join(", ", list.Select(item => item as string ?? Convert.ToString(item, CultureInfo.InvariantCulture))),
+        TomlTable when SchemePair(info) is not null => $"{CurrentChoice(info)} ({SystemMode})",
         _ => "set in the file",
     };
+
+    // ---- color_scheme = { dark = "…", light = "…" } ------------------------------------------------------------
+
+    private string SystemMode => _systemLight ? "light" : "dark";
+
+    /// <summary>color_scheme as a scheme per system appearance: its dark and light names (null for one the file leaves out), else null.</summary>
+    private (string? Dark, string? Light)? SchemePair(SettingInfo info) =>
+        info.Key == SchemeKey && FileValue(info) is TomlTable pair ? (NameIn(pair, "dark"), NameIn(pair, "light")) : null;
+
+    private static string? NameIn(TomlTable pair, string mode) => pair.TryGet(mode, out var value, out _) ? value as string : null;
+
+    /// <summary>The choice in force: the value, or of a scheme per system appearance the one for the system's (else the other one).</summary>
+    public string CurrentChoice(SettingInfo info)
+    {
+        if (SchemePair(info) is not { } pair) return ValueText(info);
+        var (inUse, other) = _systemLight ? (pair.Light, pair.Dark) : (pair.Dark, pair.Light);
+        return inUse ?? other ?? info.Default ?? "";
+    }
+
+    /// <summary>
+    /// What the file gets for a chosen value: the value, or for a scheme per system appearance the table with the one
+    /// for the system's appearance changed and the other one as it was.
+    /// </summary>
+    public string ChoiceLiteral(SettingInfo info, string value)
+    {
+        if (SchemePair(info) is not { } pair) return TomlEditor.Literal(value);
+        var (dark, light) = _systemLight ? (pair.Dark, value) : (value, pair.Light);
+        var entries = new List<string>();
+        if (dark is not null) entries.Add($"dark = {TomlEditor.Literal(dark)}");
+        if (light is not null) entries.Add($"light = {TomlEditor.Literal(light)}");
+        return "{ " + string.Join(", ", entries) + " }";
+    }
 
     public bool CurrentBool(SettingInfo info) => FileValue(info) is bool b ? b : info.Default == "true";
 

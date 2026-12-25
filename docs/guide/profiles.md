@@ -90,7 +90,7 @@ hidden = true                        # not offered
 | `command` | What it runs: a list of words as is, or a command line (`"pwsh -NoLogo"`, double quotes group words). A path with spaces that exists may be written as one string. Optional when it changes a found shell. |
 | `cwd` | Where its tabs and splits start (`~` works). Default: where a new tab would start anyway. |
 | `env` | Variables for its panes, on top of `set_environment_variables`. |
-| `color_scheme` | Colors for its panes only; the rest of the window keeps the window's scheme. |
+| `color_scheme` | Colors for its panes only; the rest of the window keeps the window's scheme. One name: a profile doesn't follow the system's dark and light mode. |
 | `icon` | A short text, such as an emoji or a Nerd Font glyph, before the tab's title while one of its panes has focus. |
 | `color` | The color of a tab it opens, like *Set Tab Color…* (a color name or `#rrggbb`). |
 | `hidden` | `true` hides the found shell with this name. |

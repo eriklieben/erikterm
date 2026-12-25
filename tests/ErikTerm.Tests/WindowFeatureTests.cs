@@ -794,7 +794,7 @@ public class WindowPromptsTests
     private static (FakeFeatureWindow Window, WindowPrompts Prompts) New()
     {
         var window = new FakeFeatureWindow();
-        return (window, new WindowPrompts(window, window, new Lock()));
+        return (window, new WindowPrompts(window, window, window, new Lock()));
     }
 
     [Test]
@@ -895,6 +895,116 @@ public class WindowPromptsTests
         await Assert.That(window.Focused.Selection).IsNull();
     }
 
+    /// <summary>A pane where "make" printed two lines and failed, with the shell back at its prompt; the command's block.</summary>
+    private static CommandBlock MakeRan(Pane pane)
+    {
+        Feed(pane.Term, $"{A}$ {B}make\r\n{C}built\r\nfailed\r\n{D(2)}{A}$ {B}");
+        return pane.Term.CommandAt(pane.Term.FirstLine + 1)!.Value;
+    }
+
+    [Test]
+    public async Task ACommandsMenuOffersWhatCanBeDoneWithIt()
+    {
+        // Arrange
+        var (window, prompts) = New();
+        using var _ = window;
+        var block = MakeRan(window.Focused);
+
+        // Act
+        var menu = prompts.BlockMenu(window.Focused, block);
+
+        // Assert
+        await Assert.That(menu.Select(i => i.Label)).IsEquivalentTo(
+            ["Run Again", "Copy Command", "Copy Output", "", "Search in This Command…", "Open Output in Editor"], CollectionOrdering.Matching);
+        await Assert.That(menu.Where(i => !i.IsSeparator).All(i => i.Enabled)).IsTrue();
+    }
+
+    [Test]
+    public async Task RunAgainTypesTheCommandWithoutRunningIt()
+    {
+        // Arrange
+        var (window, prompts) = New();
+        using var _ = window;
+        var pane = window.Focused;
+        var menu = prompts.BlockMenu(pane, MakeRan(pane));
+
+        // Act
+        menu[0].Run!();
+
+        // Assert: pasted at the prompt, Enter is left to you
+        await Assert.That(window.Pastes).IsEquivalentTo([(pane, "make", true)]);
+        await Assert.That(window.Inputs).IsEmpty();
+    }
+
+    [Test]
+    public async Task RunAgainIsOffWhileACommandRuns()
+    {
+        // Arrange: "make" ended, "top" runs
+        var (window, prompts) = New();
+        using var _ = window;
+        var pane = window.Focused;
+        var block = MakeRan(pane);
+        Feed(pane.Term, $"top\r\n{C}");
+
+        // Act
+        var menu = prompts.BlockMenu(pane, block);
+
+        // Assert
+        await Assert.That(menu[0].Label).IsEqualTo("Run Again");
+        await Assert.That(menu[0].Enabled).IsFalse();
+        await Assert.That(menu[1].Enabled).IsTrue();
+    }
+
+    [Test]
+    public async Task TheMenusSearchAndEditorEntriesHandOnItsCommand()
+    {
+        // Arrange
+        var (window, prompts) = New();
+        using var _ = window;
+        var pane = window.Focused;
+        var block = MakeRan(pane);
+        var menu = prompts.BlockMenu(pane, block);
+
+        // Act
+        menu.Single(i => i.Label == "Search in This Command…").Run!();
+        menu.Single(i => i.Label == "Open Output in Editor").Run!();
+
+        // Assert
+        await Assert.That(window.BlockTools).IsEquivalentTo([("search", pane, block), ("editor", pane, block)], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task OpeningTheOutputInTheEditorTakesTheLastCommandThatPrinted()
+    {
+        // Arrange
+        var (window, prompts) = New();
+        using var _ = window;
+        var pane = window.Focused;
+        var block = MakeRan(pane);
+
+        // Act
+        prompts.OpenLastOutputInEditor();
+
+        // Assert
+        await Assert.That(window.BlockTools).IsEquivalentTo([("editor", pane, block)]);
+        await Assert.That(block.Command).IsEqualTo("make");
+    }
+
+    [Test]
+    public async Task OpeningTheOutputInTheEditorWithoutMarksExplains()
+    {
+        // Arrange
+        var (window, prompts) = New();
+        using var _ = window;
+
+        // Act
+        prompts.OpenLastOutputInEditor();
+
+        // Assert
+        await Assert.That(window.Toasts.Single().Title).IsEqualTo("No prompts marked yet");
+        await Assert.That(window.BlockTools).IsEmpty();
+    }
+
     [Test]
     public async Task TheBlockOfALineIsTheCommandItBelongsTo()
     {
@@ -925,7 +1035,7 @@ public class WindowPromptsTests
     }
 
     [Test]
-    public async Task ThePaletteGetsFiveCommands()
+    public async Task ThePaletteGetsThePromptCommands()
     {
         // Arrange
         var added = new List<string>();
@@ -935,7 +1045,9 @@ public class WindowPromptsTests
 
         // Assert
         await Assert.That(added).Contains("Scroll to Previous Prompt=ScrollToPrompt(-1)");
-        await Assert.That(added.Count).IsEqualTo(5);
+        await Assert.That(added).Contains("Search in Command…=SearchInCommand");
+        await Assert.That(added).Contains("Open Command Output in Editor=OpenCommandOutputInEditor");
+        await Assert.That(added.Count).IsEqualTo(7);
     }
 }
 

@@ -8,7 +8,7 @@ namespace ErikTerm.App.Rendering;
 /// <summary>
 /// Link and shell-integration decorations on a pane: the hovered link's underline, prompt markers
 /// in the left gutter (failed commands; every prompt while scrolled back), the command block
-/// under a gutter hover, and the flash after jumping to a prompt. Called by <see cref="PaneRenderer"/>
+/// under a gutter hover, the command a search is limited to, and the flash after jumping to a prompt. Called by <see cref="PaneRenderer"/>
 /// under the terminal lock; allocation-free.
 /// </summary>
 internal static class ShellDecorations
@@ -28,7 +28,8 @@ internal static class ShellDecorations
     private readonly record struct Gutter(float X, float W, float Fade, float Focus);
 
     /// <param name="scrollDy">Smooth-scrolling offset of the rows in pixels (see SmoothScroll).</param>
-    public static void Draw(DrawList dl, Pane pane, RectF rect, Theme th, long now, float scrollDy = 0)
+    /// <param name="searched">The lines the pane's search is limited to (SearchInCommand), or null.</param>
+    public static void Draw(DrawList dl, Pane pane, RectF rect, Theme th, long now, float scrollDy = 0, SearchScope? searched = null)
     {
         var t = pane.Term;
         var links = pane.Links;
@@ -48,8 +49,18 @@ internal static class ShellDecorations
         if (t.IsAlternateScreen || !t.HasPromptMarks) return;
         var (gx, gw) = GutterBar(ox, th);
         var bar = new Gutter(gx, gw, gutter, focus);
+        if (searched is { } scope) DrawSearchedRail(dl, scope, th, in view, in bar); // under the marks: a failed command keeps its red one
         DrawPromptMarks(dl, t, links, th, in view, in bar);
         DrawCommandRail(dl, links, th, in view, in bar);
+    }
+
+    /// <summary>A search limited to one command: an accent rail along that command's lines, so it shows what is searched.</summary>
+    private static void DrawSearchedRail(DrawList dl, SearchScope scope, Theme th, in View v, in Gutter bar)
+    {
+        long first = Math.Max(scope.First, v.ViewTop), last = Math.Min(scope.Follows ? long.MaxValue : scope.Last, v.ViewTop + v.Rows - 1);
+        if (last < first) return;
+        float top = v.Oy + (first - v.ViewTop) * v.Ch + th.S(2), bottom = v.Oy + (last - v.ViewTop + 1) * v.Ch - th.S(2);
+        dl.RoundRect(new RectF(bar.X, top, bar.W, MathF.Max(bar.W, bottom - top)), bar.W / 2, th.Accent, 0.85f * bar.Focus * v.Appear);
     }
 
     /// <summary>Flash of the prompt ScrollToPrompt jumped to.</summary>

@@ -10,9 +10,21 @@ namespace ErikTerm.App.Ui;
 internal enum SearchKeyResult { Handled, NotHandled, Close, Previous, Next }
 
 /// <summary>
+/// The lines a search is limited to (SearchInCommand): one command, from its prompt to the end of its output, absolute
+/// and inclusive. <see cref="Follows"/>: the command was still running, so its output ends where the next prompt
+/// starts, once there is one.
+/// </summary>
+internal readonly record struct SearchScope(long First, long Last, bool Follows);
+
+/// <summary>
 /// Ctrl+Shift+F: a floating find bar in the top-right corner of a pane. Searches the scrollback and
 /// screen as you type (incrementally, a bounded number of rows per frame), highlights every match
 /// and outlines the current one; Enter/↑ goes to older matches, Shift+Enter/↓ to newer ones.
+/// The bar moves to the bottom right while it would lie over the current match (Ui/SearchBarDock.cs).
+/// <para>
+/// SearchInCommand limits the search to one command's lines (<see cref="OpenIn"/>): a third chip shows that and
+/// switches the limit off and on again (Alt+L).
+/// </para>
 /// <para>
 /// Vim mode's / and ? use the same engine and highlights without the bar (<see cref="BeginVim"/>): vim draws its own
 /// prompt, moves its cursor between matches and says which one is current; the highlights stay until :noh.
@@ -20,7 +32,7 @@ internal enum SearchKeyResult { Handled, NotHandled, Close, Previous, Next }
 /// </summary>
 internal sealed class SearchBar : IVimSearch<Pane>
 {
-    private enum Hit { None, Field, Case, Regex, Previous, Next, Close }
+    private enum Hit { None, Field, Case, Regex, Scope, Previous, Next, Close }
 
     public readonly TerminalSearch Engine = new();
     TerminalSearch IVimSearch<Pane>.Engine => Engine;
@@ -46,8 +58,20 @@ internal sealed class SearchBar : IVimSearch<Pane>
     private int _anchorCol;
 
     // Last layout, for hit-testing.
-    private RectF _panel, _caseChip, _regexChip, _prevButton, _nextButton, _closeButton;
+    private RectF _panel, _caseChip, _regexChip, _scopeChip, _prevButton, _nextButton, _closeButton;
     private Hit _hover;
+
+    // Where the bar sits: top right, or bottom right while it would lie over the current match there. Off a match that
+    // isn't the current one it only moves at rest: after the view settled on a match, or a moment after the last typing.
+    private const int TypingRestMs = 400;
+    private bool _atBottom, _viewSettled, _typed;
+    private long _typedAt;
+    private Tween _dock = new(0);
+    private SearchBarDock.Layout _layout;
+
+    // The command the search was opened in (SearchInCommand), and whether the search is limited to it right now.
+    private SearchScope? _scope;
+    private bool _limited;
 
     // Scrollbar markers, rebuilt when the matches or the history size change.
 
@@ -67,14 +91,28 @@ internal sealed class SearchBar : IVimSearch<Pane>
     /// <summary>The whole query is selected: what is typed or pasted next replaces it.</summary>
     public bool QuerySelected => _querySelected;
     public bool IsVisible(long now) => _open || _visible.Value(now) > 0.001f;
-    public bool IsAnimating(long now) => _visible.IsAnimating(now) || _pulse.IsAnimating(now) || (IsActive && !Engine.Complete);
+    public bool IsAnimating(long now) => _visible.IsAnimating(now) || _pulse.IsAnimating(now) || _dock.IsAnimating(now) || (IsActive && !Engine.Complete);
+
+    /// <summary>The bar sits at the bottom right of its pane (it would cover a match at the top).</summary>
+    public bool AtBottom => _atBottom;
+
+    /// <summary>The lines the search is limited to right now, or null: the whole pane.</summary>
+    public SearchScope? Scope => _limited ? _scope : null;
+
+    /// <summary>The bar was opened in one command (the chip that switches the limit shows), limited to it or not.</summary>
+    public bool HasScope => _scope is not null;
+
+    /// <summary>The lines the open bar's search is limited to in <paramref name="pane"/> (a rail in its gutter shows them), or null.</summary>
+    public SearchScope? ScopeIn(Pane pane) => _open && ReferenceEquals(pane, Pane) ? Scope : null;
 
     /// <summary>The caret blinks while open; this is when it next changes.</summary>
     public int MsUntilCaretChange(long now)
     {
         if (!_open) return int.MaxValue;
         int phase = (int)((now - _caretResetAt) % 1060);
-        return phase < 600 ? 600 - phase : 1060 - phase;
+        int caret = phase < 600 ? 600 - phase : 1060 - phase;
+        // Sooner, when typing has just stopped: the bar then looks whether it hides a match (Dock).
+        return _typed ? Math.Min(caret, (int)Math.Max(1, _typedAt + TypingRestMs - now)) : caret;
     }
 
     public SearchMatch? Current => _hasCurrent ? _currentMatch : null;
@@ -99,6 +137,32 @@ internal sealed class SearchBar : IVimSearch<Pane>
         _revealPending = true;
         _seenRevision = -1;
         _hover = Hit.None;
+        _scope = null;
+        _limited = false;
+        _atBottom = false;
+        _viewSettled = false;
+        _typed = _query.Length > 0; // the last search is searched again: as if it had just been typed
+        _typedAt = now;
+        _dock.Snap(0);
+    }
+
+    /// <summary>
+    /// Opens the bar limited to one command's lines (SearchInCommand). The limit can be switched off and on from the
+    /// bar; opening the bar the usual way searches the whole pane again.
+    /// </summary>
+    public void OpenIn(Pane pane, SearchScope scope, string? initialQuery, Theme th, long anchorLine, int anchorCol, long now)
+    {
+        Open(pane, initialQuery, th, anchorLine, anchorCol, now);
+        _scope = scope;
+        _limited = true;
+    }
+
+    /// <summary>Switches the limit to the command off or on again (the chip, Alt+L); nothing without one.</summary>
+    public void ToggleScope(long now)
+    {
+        if (_scope is null) return;
+        _limited = !_limited;
+        _caretResetAt = now;
     }
 
     /// <summary>
@@ -139,6 +203,8 @@ internal sealed class SearchBar : IVimSearch<Pane>
         _revealPending = false;
         _held = false;
         _seenRevision = -1;
+        _scope = null; // its lines were renumbered too, like a selection's
+        _limited = false;
         if (Pane is { } p) { _anchorLine = p.Term.ViewTopLine + p.Term.Rows - 1; _anchorCol = p.Term.Columns; }
     }
 
@@ -177,6 +243,7 @@ internal sealed class SearchBar : IVimSearch<Pane>
     public void CompleteScan(Terminal t, double budgetMs = 60)
     {
         if (!IsActive) return;
+        ApplyScope(t);
         Engine.SetQuery(_vim ? _vimPattern : _query, _vim ? _vimCase : _caseSensitive, _vim || _regex);
         long start = System.Diagnostics.Stopwatch.GetTimestamp();
         while (!Engine.Complete && System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds < budgetMs) Engine.Step(t, 4000);
@@ -221,8 +288,54 @@ internal sealed class SearchBar : IVimSearch<Pane>
             UpdateVim(t);
             return null;
         }
-        if (Engine.SetQuery(_query, _caseSensitive, _regex))
+        var reveal = UpdateMatches(t, now);
+        Dock(t, now);
+        return reveal;
+    }
+
+    /// <summary>
+    /// The engine's limit follows the bar's: the command's lines while limited, else everything (vim's search too).
+    /// True when it changed.
+    /// </summary>
+    private bool ApplyScope(Terminal t)
+    {
+        if (_vim || !_limited || _scope is not { } scope) return Engine.ClearScope();
+        if (scope.Follows && t.PromptLine > scope.First && t.FindPrompt(scope.First, 1) is { } next)
         {
+            // The command has ended: its block stops before the prompt that came after it (looked up this once).
+            scope = scope with { Last = next - 1, Follows = false };
+            _scope = scope;
+        }
+        return Engine.SetScope(scope.First, scope.Follows ? long.MaxValue : scope.Last);
+    }
+
+    /// <summary>Moves the bar to the other place when it lies over a match where it is (Ui/SearchBarDock.cs).</summary>
+    private void Dock(Terminal t, long now)
+    {
+        bool typingRests = _typed && now - _typedAt >= TypingRestMs && Engine.Complete;
+        bool settled = (_viewSettled || typingRests) && _hover == Hit.None; // not from under the pointer for a match that isn't the current one
+        _viewSettled = false;
+        if (typingRests) _typed = false;
+        if (!_open) return;
+        var view = new SearchBarDock.View(t.ViewTopLine, t.Rows, t.Columns);
+        if (!SearchBarDock.ShouldMove(_atBottom, in _layout, in view, Current, Engine, settled)) return;
+        _atBottom = !_atBottom;
+        _dock.Set(_atBottom ? 1 : 0, now, _animMs);
+    }
+
+    /// <summary>The view came to rest on a match (WindowSearch): the bar may move off another match it hides.</summary>
+    public void ViewSettled() => _viewSettled = true;
+
+    /// <summary>Where the bar's two places and the pane's cells are on screen (set when drawn; tests set it directly).</summary>
+    internal void SetLayout(in SearchBarDock.Layout layout) => _layout = layout;
+
+    private SearchMatch? UpdateMatches(Terminal t, long now)
+    {
+        bool rescoped = ApplyScope(t);
+        if (Engine.SetQuery(_query, _caseSensitive, _regex) || rescoped)
+        {
+            _typed = true;
+            _typedAt = now;
             _hasCurrent = false;
             _userPicked = false;
             _revealPending = true;
@@ -252,6 +365,7 @@ internal sealed class SearchBar : IVimSearch<Pane>
     /// <summary>Vim moves its own cursor between matches; just keep scanning.</summary>
     private void UpdateVim(Terminal t)
     {
+        ApplyScope(t);
         Engine.SetQuery(_vimPattern, _vimCase, true);
         ScanForAFrame(t);
         if (_hasCurrent && Engine.IndexOf(_currentMatch) < 0) _hasCurrent = false;
@@ -358,6 +472,7 @@ internal sealed class SearchBar : IVimSearch<Pane>
         {
             case 'c': ToggleCase(now); return SearchKeyResult.Handled;
             case 'r': ToggleRegex(now); return SearchKeyResult.Handled;
+            case 'l' when _scope is not null: ToggleScope(now); return SearchKeyResult.Handled;
             default: return SearchKeyResult.NotHandled;
         }
     }
@@ -399,6 +514,7 @@ internal sealed class SearchBar : IVimSearch<Pane>
         if (!_open || !_panel.Contains(x, y)) return Hit.None;
         if (_caseChip.Contains(x, y)) return Hit.Case;
         if (_regexChip.Contains(x, y)) return Hit.Regex;
+        if (_scope is not null && _scopeChip.Contains(x, y)) return Hit.Scope;
         if (_prevButton.Contains(x, y)) return Hit.Previous;
         if (_nextButton.Contains(x, y)) return Hit.Next;
         if (_closeButton.Contains(x, y)) return Hit.Close;
@@ -422,6 +538,7 @@ internal sealed class SearchBar : IVimSearch<Pane>
             case Hit.None: return null;
             case Hit.Case: ToggleCase(now); return SearchKeyResult.Handled;
             case Hit.Regex: ToggleRegex(now); return SearchKeyResult.Handled;
+            case Hit.Scope: ToggleScope(now); return SearchKeyResult.Handled;
             case Hit.Previous: return SearchKeyResult.Previous;
             case Hit.Next: return SearchKeyResult.Next;
             case Hit.Close: return SearchKeyResult.Close;
@@ -511,8 +628,14 @@ internal sealed class SearchBar : IVimSearch<Pane>
         float h = MathF.Round(px * 2.6f);
         float width = MathF.Round(MathF.Min(th.S(440), pr.W - th.S(24)));
         if (width < th.S(160)) return;
-        float slide = (1 - Ease.OutCubic(v)) * th.S(-10);
-        var panel = new RectF(MathF.Round(pr.Right - th.S(14) - width), MathF.Round(pr.Y + th.S(10) + slide), width, h);
+        // Top right, or bottom right while it would cover a match there: it slides in from the edge it sits at.
+        float left = MathF.Round(pr.Right - th.S(14) - width), top = MathF.Round(pr.Y + th.S(10)), bottom = MathF.Round(pr.Bottom - th.S(10) - h);
+        float air = th.S(4); // around the bar: the current match's outline is a little larger than its cells
+        _layout = new SearchBarDock.Layout(new RectF(left - air, top - air, width + 2 * air, h + 2 * air), new RectF(left - air, bottom - air, width + 2 * air, h + 2 * air),
+            MathF.Round(pr.X), MathF.Round(pr.Y), dl.Fonts.CellWidth, dl.Fonts.CellHeight);
+        float dock = _dock.Value(now);
+        float slide = (1 - Ease.OutCubic(v)) * th.S(-10) * (_atBottom ? -1 : 1);
+        var panel = new RectF(left, MathF.Round(top + (bottom - top) * dock + slide), width, h);
         _panel = panel;
         Widgets.FloatingPanel(dl, th, panel, th.S(12), v);
 
@@ -541,6 +664,14 @@ internal sealed class SearchBar : IVimSearch<Pane>
         right = _regexChip.X - th.S(4);
         _caseChip = Chip(dl, th, Hit.Case, right, panel, v);
         right = _caseChip.X - th.S(10);
+        // Opened in one command: lit while limited to it, a click widens the search and limits it again. A narrow bar
+        // has no room for it next to the query: the rail in the gutter still shows the limit, and Alt+L switches it.
+        _scopeChip = default;
+        if (_scope is not null && panel.W >= th.S(290))
+        {
+            _scopeChip = Chip(dl, th, Hit.Scope, _caseChip.X - th.S(4), panel, v);
+            right = _scopeChip.X - th.S(10);
+        }
 
         // Counter.
         string counter = Counter();
@@ -549,6 +680,7 @@ internal sealed class SearchBar : IVimSearch<Pane>
         else if (_query.Length > 0 && !hasMatches && Engine.Complete) counterRgb = Colors.Mix(th.Danger, th.Muted, 0.35f);
         float counterPx = px * 0.85f;
         float counterW = counter.Length > 0 ? dl.Measure(counter, counterPx) : 0;
+        if (right - counterW < x) counterW = 0; // a narrow bar: no counter rather than one that runs out of the bar
         if (counterW > 0) dl.Text(counter, right - counterW, baseline, counterPx, counterRgb, v);
         right -= counterW + th.S(10);
 
@@ -565,7 +697,7 @@ internal sealed class SearchBar : IVimSearch<Pane>
         dl.PushClip(field);
         if (_querySelected && _open)
             dl.RoundRect(new RectF(x - shift - th.S(2), baseline - m.Ascender, typedW + th.S(4), m.Height), th.S(3), th.Accent, 0.32f * v);
-        if (_query.Length == 0) dl.Text("Find in scrollback", x, baseline, px, th.Muted, v);
+        if (_query.Length == 0) dl.Text(_limited ? "Find in this command" : "Find in scrollback", x, baseline, px, th.Muted, v);
         else dl.Text(_query, x - shift, baseline, px, Engine.Error is null ? th.PanelFg : th.Danger, v);
         if (_open && (now - _caretResetAt) % 1060 < 600)
         {
@@ -595,11 +727,14 @@ internal sealed class SearchBar : IVimSearch<Pane>
         return _counter;
     }
 
-    /// <summary>The regex (".*") or case ("Aa") toggle, right-aligned at <paramref name="right"/> and centred in the bar's height.</summary>
+    /// <summary>
+    /// The regex (".*"), case ("Aa") or command ("In command", "cmd" in a narrow bar) toggle, right-aligned at
+    /// <paramref name="right"/> and centred in the bar's height.
+    /// </summary>
     private RectF Chip(DrawList dl, Theme th, Hit which, float right, RectF bar, float v)
     {
-        string label = which == Hit.Regex ? ".*" : "Aa";
-        bool on = which == Hit.Regex ? _regex : _caseSensitive, hover = _hover == which;
+        string label = which switch { Hit.Regex => ".*", Hit.Case => "Aa", _ => bar.W >= th.S(400) ? "In command" : "cmd" };
+        bool on = which switch { Hit.Regex => _regex, Hit.Case => _caseSensitive, _ => _limited }, hover = _hover == which;
         float px = th.UiPx * 0.95f * 0.82f, top = bar.Y, h = bar.H;
         float tw = dl.Measure(label, px, FontStyle.Bold);
         float ch = MathF.Round(h - th.S(16));

@@ -37,6 +37,9 @@ public sealed class TerminalSearch
     private bool _alt;
     private int _reflow;
 
+    // The lines searched (absolute, inclusive); the whole terminal by default.
+    private long _scopeFirst = long.MinValue, _scopeLast = long.MaxValue;
+
     public TerminalSearch() => _onMatch = Add;
 
     public IReadOnlyList<SearchMatch> Matches => _matches;
@@ -63,6 +66,26 @@ public sealed class TerminalSearch
         Restart();
         return true;
     }
+
+    /// <summary>The search is limited to some lines (<see cref="SetScope"/>).</summary>
+    public bool Scoped => _scopeFirst != long.MinValue || _scopeLast != long.MaxValue;
+
+    /// <summary>
+    /// Limits the search to the lines <paramref name="first"/> to <paramref name="last"/> (absolute, inclusive; a command
+    /// and its output, say). <c>long.MaxValue</c> as the last line leaves the end open, for output that still grows.
+    /// Returns true (and restarts the scan) when the limit changed.
+    /// </summary>
+    public bool SetScope(long first, long last)
+    {
+        if (first == _scopeFirst && last == _scopeLast) return false;
+        _scopeFirst = first;
+        _scopeLast = last;
+        Restart();
+        return true;
+    }
+
+    /// <summary>Searches the whole terminal again; returns true (and restarts the scan) when it was limited.</summary>
+    public bool ClearScope() => SetScope(long.MinValue, long.MaxValue);
 
     /// <summary>Forgets all results; the next <see cref="Step"/> scans from the top.</summary>
     public void Restart()
@@ -104,14 +127,14 @@ public sealed class TerminalSearch
         }
         _screenTop = t.ScreenTopLine;
 
-        // Lines that fell off the top of the scrollback.
-        long first = t.FirstLine;
+        // Lines that fell off the top of the scrollback, and those before the limit.
+        long first = Math.Max(t.FirstLine, _scopeFirst);
         if (_next < first) _next = first;
         int drop = 0;
         while (drop < _matches.Count && _matches[drop].StartLine < first) drop++;
         if (drop > 0) { _matches.RemoveRange(0, drop); Revision++; }
 
-        long end = t.EndLine;
+        long end = _scopeLast < t.EndLine ? _scopeLast + 1 : t.EndLine;
         int scanned = 0;
         while (_next < end && scanned < maxRows)
         {
