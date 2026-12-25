@@ -45,7 +45,7 @@ Install a local build for your user (Linux): `scripts/install-desktop.sh` links 
 Debug: `ERIKTERM_SCREENSHOT=/tmp/f.bmp ERIKTERM_SCREENSHOT_DELAY=1500` saves a rendered frame (`/tmp/f-{window}.bmp`:
 one per window, each that long after it opened; without `{window}` only the first window);
 `ERIKTERM_DEBUG_SCRIPT="action:QuickSelect;wait;key:a"` (or `ERIKTERM_DEBUG_SCRIPT_FILE`, one step per line) runs steps
-every 350 ms (also `mouse:COL,ROW`, `ctrl:1`, `rclick:COL,ROW`, `gutter:ROW`, `scroll:N`, `feed:TEXT` with C# escapes
+every 350 ms (also `mouse:COL,ROW`, `ctrl:1`, `rclick:COL,ROW`, `gutter:ROW`, `rgutter:ROW` (a right click there), `scroll:N`, `feed:TEXT` with C# escapes
 and `\x3b` for `;`, `down:X,Y` / `drag:X,Y` / `up:X,Y` with the button held between them, `mods:shift` / `mods:alt` / `mods:none` for the keys held during the mouse steps that follow, `presstab:N`, `menutab:N`;
 `dragover:COL,ROW`, `drop:COL,ROW:/a.png|/b c.txt`, `dragleave`, `cellclick:COL,ROW`, `ghfake:pending|pass|fail` and
 `inboxfake` (Issues & PRs with made-up GitHub and Azure DevOps items) for the developer-tool integrations; `key:` also takes `space`, `pageup`, `pagedown`, `home` and `end`; `ckey:x` / `cskey:x` for Ctrl+x / Ctrl+Shift+x; `vim:KEYS` feeds vim mode keys in vim
@@ -58,7 +58,9 @@ Steps go to the newest window; window steps: `window:ID`, `new-window`, `close-w
 it may ask first, answer with `key:enter` / `key:escape`), `move-tab:ID` (0 = a new window),
 `drop-on:ID,X,Y` (the next tab dropped outside its window lands there), `shot:PATH` (`{window}`: every window), `sleep:MS`,
 `wait-file:PATH` (the steps pause until PATH exists, at most 2 minutes: the integration scenarios check the window
-there, then create the file; see [Integration scenarios](../../bench/README.md#integration-scenarios)).
+there, then create the file; see [Integration scenarios](../../bench/README.md#integration-scenarios)),
+`system-theme:light` / `system-theme:dark` (as if the system had switched, for `color_scheme = { dark, light }`).
+`ERIKTERM_SYSTEM_THEME=light` (or `dark`) makes erikterm take the system for that instead of asking it.
 Point `XDG_STATE_HOME` at a temporary directory when testing session restore.
 Internal errors are written with their stack trace to `$XDG_STATE_HOME/erikterm/crash-<time>.log` (newest 20 kept;
 About shows the latest). An error in one window's event, tick or frame drops that work and shows *Internal error

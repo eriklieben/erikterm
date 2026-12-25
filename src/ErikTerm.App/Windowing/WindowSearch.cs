@@ -3,6 +3,7 @@ using ErikTerm.App.Panes;
 using ErikTerm.App.Search;
 using ErikTerm.App.Ui;
 using ErikTerm.App.Vim;
+using ErikTerm.App.WindowFeatures;
 using ErikTerm.Core;
 using ErikTerm.Ui;
 
@@ -10,7 +11,8 @@ namespace ErikTerm.App.Windowing;
 
 /// <summary>
 /// Find in the focused pane (the search bar, Ui/SearchBar.cs): opening it, stepping through matches, and the eased
-/// scroll that brings a match (or the live screen) into view. Also the window's half of the search across all panes
+/// scroll that brings a match (or the live screen) into view, and the search limited to one command (SearchInCommand).
+/// Also the window's half of the search across all panes
 /// (<see cref="WindowPaneSearch{TPane}"/>): the panes it offers and showing a hit.
 /// </summary>
 internal sealed class WindowSearch(IWindowHost window, Lock gate, SearchBar bar, WindowVim<Pane> vim, WindowPaneSearch<Pane> paneSearch,
@@ -29,23 +31,61 @@ internal sealed class WindowSearch(IWindowHost window, Lock gate, SearchBar bar,
     /// <summary>A scroll toward a match is under way (the window keeps drawing).</summary>
     public bool IsScrolling => _scrollPane is not null;
 
-    /// <summary>The Search and SearchAllPanes actions.</summary>
+    /// <summary>The Search, SearchInCommand and SearchAllPanes actions.</summary>
     public void Execute(string name, string arg)
     {
         if (name == "SearchAllPanes") paneSearch.Open(Now); // Search/WindowPaneSearch.cs
-        else Open(arg);
+        else if (name == "SearchInCommand") OpenInCommand();
+        else if (!vim.OpenSearchPrompt()) Open(arg, window.Focused, null); // in vim mode, Search is vim's / prompt (Vim/WindowVim.cs)
     }
 
-    private void Open(string arg)
+    /// <summary>
+    /// SearchInCommand: the search bar limited to one command, its command line and its output. Which command is chosen
+    /// as for Copy Command Output: the one under the selection or, scrolled back, in the middle of the view, else the
+    /// last one that ran.
+    /// </summary>
+    private void OpenInCommand()
     {
-        if (vim.OpenSearchPrompt()) return; // in vim mode, Search is vim's / prompt (Vim/WindowVim.cs)
+        var pane = window.Focused;
+        CommandBlock? block;
+        bool marks;
+        lock (gate)
+        {
+            marks = pane.Term.HasPromptMarks;
+            block = WindowPrompts.BlockAtFocus(pane);
+        }
+        if (block is { } b) OpenIn(pane, b);
+        else if (!marks) window.Toast(ToastKind.Info, "No prompts marked yet", WindowPrompts.NoMarksDetail);
+        else window.Toast(ToastKind.Info, "No command output", "The last command didn't print anything");
+    }
+
+    /// <summary>The search bar on <paramref name="pane"/>, limited to <paramref name="block"/> (also from the command's menu).</summary>
+    public void OpenIn(Pane pane, CommandBlock block)
+    {
+        if (pane.Vim is not null)
+        {
+            window.Toast(ToastKind.Info, "Not in vim mode", "Vim's / searches the whole pane"); // its search has no bar to show the limit in
+            return;
+        }
+        SearchScope scope;
+        lock (gate)
+        {
+            // A command that still runs has no end yet: its block grows until the next prompt.
+            var t = pane.Term;
+            bool running = t.CommandRunning && block.PromptLine == t.PromptLine;
+            scope = new SearchScope(block.PromptLine, block.OutputEnd, running);
+        }
+        Open("", pane, scope);
+    }
+
+    private void Open(string arg, Pane focused, SearchScope? scope)
+    {
         long now = Now;
         menu.Close(now);
         palette.Close(now);
         string? initial = null;
         long anchorLine;
         int anchorCol;
-        var focused = window.Focused;
         lock (gate)
         {
             var t = focused.Term;
@@ -55,7 +95,8 @@ internal sealed class WindowSearch(IWindowHost window, Lock gate, SearchBar bar,
             anchorLine = t.ViewTopLine + t.Rows - 1;
             anchorCol = t.Columns;
         }
-        bar.Open(focused, initial, window.Theme, anchorLine, anchorCol, now);
+        if (scope is { } limit) bar.OpenIn(focused, limit, initial, window.Theme, anchorLine, anchorCol, now);
+        else bar.Open(focused, initial, window.Theme, anchorLine, anchorCol, now);
     }
 
     public void Close(bool resetView)
@@ -118,6 +159,7 @@ internal sealed class WindowSearch(IWindowHost window, Lock gate, SearchBar bar,
     private void FinishScroll()
     {
         if (_scrollToBottom && _scrollPane is { } pane) lock (gate) pane.Term.ResetView();
+        else if (ReferenceEquals(_scrollPane, bar.Pane)) bar.ViewSettled(); // on a match: the bar may move off another one it hides
         _scrollPane = null;
         _scrollToBottom = false;
     }
@@ -130,7 +172,9 @@ internal sealed class WindowSearch(IWindowHost window, Lock gate, SearchBar bar,
         if (!window.Layout.Contains(pane)) { bar.Detach(pane); return; }
         if (!bar.IsActive) return;
         SearchMatch? reveal;
+        bool atBottom = bar.AtBottom;
         lock (gate) reveal = bar.Update(pane.Term, now);
+        if (bar.AtBottom != atBottom) window.Redraw(); // the bar moved off a match: show it there, also without animations
         if (reveal is { } m) AnimateViewTo(pane, m);
     }
 

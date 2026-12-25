@@ -43,7 +43,7 @@ namespace ErikTerm.App;
 internal sealed unsafe class TermWindow
     : IWindowHost, ITabSwitcherWindow<Tab>, ITabColorWindow<Tab>, IPaneSearchWindow<Pane>, IVimWindow<Pane>, IAccessibleWindow,
       IAgentWindow<Pane>, IAgentResumeWindow<Pane>, IAgentSessionsWindow, ITeammateWindow<Pane>, IWorktreeWindow<Pane>, INotificationWindow, IOutputAlertWindow, // the feature classes' side: end of this file
-      ILinkWindow, IReviewWindow, IRecentWindow, ITmuxWindow, IIpcWindow, IPaneLauncher, IPaneInput, IScreensaverWindow, IInboxWindow
+      ILinkWindow, ICommandBlockTools, IReviewWindow, IRecentWindow, ITmuxWindow, IIpcWindow, IPaneLauncher, IPaneInput, IScreensaverWindow, IInboxWindow
 #pragma warning restore S6640
 {
     private readonly App _app;
@@ -328,7 +328,7 @@ internal sealed unsafe class TermWindow
         _inbox = new WindowInbox(this, app.Inbox, app.InboxScope);
         _agentTurns = new WindowAgentTurns(this, _jobs, _tracks, _launches, _infoBar, (items, x, y) => _menu.Open(items, x, y, _theme, Now));
         _agents.TurnStarted = _agentTurns.TurnStarted; // snapshot of the files at each turn's start (Agents/WindowAgentTurns.cs)
-        _links = new WindowLinks(this, this, _quickSelect, _editor, new WindowPrompts(this, this, _lock), _lock) { TrustClicked = _gitTrust.AskAgain };
+        _links = new WindowLinks(this, this, _quickSelect, _editor, new WindowPrompts(this, this, this, _lock), _lock) { TrustClicked = _gitTrust.AskAgain };
         _drop = new WindowDrop(this, this, this);
         _osc52 = new WindowOsc52(this, _infoBar, app.ClipboardWrites);
         _pasteConfirm = new WindowPasteConfirm(this, this, _infoBar, _lock);
@@ -1623,6 +1623,7 @@ internal sealed unsafe class TermWindow
         if (_teammates.MouseDown(button, x, y)) return true; // pills: open / park a teammate (Teammates/WindowTeammates.cs)
         if (left && _broadcast.MouseDown(x, y)) return true; // the BROADCAST pill's ✕ (Windowing/WindowBroadcast.cs)
         if (left && _recording.MouseDown(x, y)) return true; // a REC pill stops its recording (Recording/WindowRecording.cs)
+        if (button == Sdl.BUTTON_RIGHT && _links.TryGutterMenu(x, y, now)) return true; // a command's menu, from its mark (WindowFeatures/WindowLinks.cs)
         return left && DividerScrollbarOrGutterDown(x, y, now);
     }
 
@@ -1833,6 +1834,18 @@ internal sealed unsafe class TermWindow
 
     internal void Toast(ToastKind kind, string title, string? detail = null) =>
         _toasts.Show(kind, title, detail, _theme, Now);
+
+    /// <summary>
+    /// The first start's hint (Host/FirstStartHint.cs): the keys for the palette and the settings as they are bound, in a
+    /// toast that stays a while. Only when it is due (no config file, never shown), which is remembered here.
+    /// </summary>
+    internal void ShowFirstStartHint(string preferencesPath)
+    {
+        if (Host.FirstStartHint.Text(_commands.ShortcutText) is not { } text) return; // neither has a key: nothing to say
+        if (!Host.FirstStartHint.Take(_app.ConfigPath, preferencesPath)) return;
+        _toasts.Show(ToastKind.Info, text, _theme, Now, Host.FirstStartHint.ShownMs);
+        _redraw = true;
+    }
 
     private void RebuildTheme()
     {
@@ -2825,6 +2838,9 @@ internal sealed unsafe class TermWindow
     bool ITmuxWindow.TmuxShimAvailable => _app.TmuxShimAvailable;
     bool ILinkWindow.OverlayOpen => OverlayOpen;
     void ILinkWindow.VimHintChosen(QuickSelect.Item item, bool yank, bool open) => VimHintChosen(item, yank, open); // TermWindow.cs
+    void ILinkWindow.OpenMenu(List<ContextMenu.Item> items, float x, float y) => _menu.Open(items, x, y, _theme, Now);
+    void ICommandBlockTools.SearchInCommand(Pane pane, CommandBlock block) => _windowSearch.OpenIn(pane, block); // Windowing/WindowSearch.cs
+    void ICommandBlockTools.OpenOutputInEditor(Pane pane, CommandBlock block) => _vim.OpenOutput(pane, block); // Vim/WindowVim.cs
 
     void IIpcWindow.SetTitleUntilProgramSets(string title)
     {

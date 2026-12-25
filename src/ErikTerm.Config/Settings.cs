@@ -180,6 +180,25 @@ public sealed record Settings
     public IReadOnlyList<string> HarfbuzzFeatures { get; init; } = ["calt=1", "liga=1", "clig=1"];
 
     public ColorScheme Colors { get; init; } = ColorSchemes.Erik;
+    /// <summary>
+    /// <c>color_scheme = { dark = "…", light = "…" }</c>: a scheme for each of the system's appearances, with [colors] on
+    /// top of both. Null: one scheme, whatever the system shows. As read from the file, <see cref="Colors"/> is the dark
+    /// one; <see cref="ForSystem"/> picks.
+    /// </summary>
+    public SchemePair? SystemSchemes { get; init; }
+    /// <summary>The system shows light windows rather than dark ones. Not in the file: <see cref="ForSystem"/> sets it.</summary>
+    public bool SystemLight { get; init; }
+
+    /// <summary>These settings for a system that shows light or dark windows: with <see cref="SystemSchemes"/>, <see cref="Colors"/> is the scheme for that.</summary>
+    public Settings ForSystem(bool light) => this with { SystemLight = light, Colors = SystemSchemes?.For(light) ?? Colors };
+
+    /// <summary>What to tell someone who picked a scheme for now (the palette's themes, :theme): the line that keeps it.</summary>
+    public string KeepSchemeHint(string name)
+    {
+        if (SystemSchemes is null) return $"Set color_scheme = \"{name}\" in the config to keep it";
+        string inUse = SystemLight ? "light" : "dark";
+        return $"Set {inUse} = \"{name}\" in the config's color_scheme to keep it";
+    }
     public bool BoldBrightensAnsiColors { get; init; } = true;
     public double WindowBackgroundOpacity { get; init; } = 1.0;
     public double TextBackgroundOpacity { get; init; } = 1.0;

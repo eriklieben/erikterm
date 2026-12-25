@@ -61,6 +61,13 @@ internal sealed class Toasts
         t.SecondAction = second.Run;
     }
 
+    /// <summary>A toast that stays for <paramref name="ms"/> instead of the usual few seconds (the first start's hint).</summary>
+    public void Show(ToastKind kind, string title, Theme th, long now, int ms)
+    {
+        Show(kind, title, null, th, now);
+        _toasts[^1].Expires = now + ms;
+    }
+
     public void Show(ToastKind kind, string title, string? detail, Theme th, long now)
     {
         // Replace an identical toast instead of stacking duplicates.

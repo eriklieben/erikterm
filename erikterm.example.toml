@@ -25,6 +25,7 @@ harfbuzz_features = ["calt=1", "liga=1", "clig=1"]
 # [metadata] name (else the file name). They are watched like this file. Palette ›
 # Browse Themes… previews them all and can download the iTerm2-Color-Schemes catalogue.
 color_scheme = "erik"
+# color_scheme = { dark = "Catppuccin Macchiato", light = "Catppuccin Latte" }  # follow the system's dark and light mode
 bold_brightens_ansi_colors = true
 # minimum_contrast = 4.5             # text vs. its cell background: 1 = off, 4.5 = WCAG AA, 7 = AAA (colors move toward
                                      # white/black just enough; box drawing, blocks and powerline glyphs are left alone).
@@ -215,7 +216,9 @@ skip_close_confirmation_for_processes_named = ["bash", "sh", "zsh", "fish", "tmu
 #   RestartPane (run the pane's command again; asks first while something runs),
 #   ToggleFullScreen, ToggleTransparency, SendString("..."), QuickSelect, ScrollToPrompt(-1|1),
 #   SendAgentNewline (Shift+Enter: ESC CR to Claude Code while the kitty keyboard protocol is off, else the key as usual),
-#   SelectCommandOutput, CopyCommandOutput, ActivateCopyMode (vim mode, Ctrl+Shift+X; also VimMode),
+#   SelectCommandOutput, CopyCommandOutput, OpenCommandOutputInEditor (a command's output as a file in $EDITOR),
+#   SearchInCommand (the search bar limited to one command and its output),
+#   ActivateCopyMode (vim mode, Ctrl+Shift+X; also VimMode),
 #   SwapPane(Next|Previous), RotatePanes(Clockwise|CounterClockwise), EqualizePanes, MovePaneToNewTab,
 #   MovePaneToEdge(Left|Right|Up|Down), PaneLayout(even-horizontal|even-vertical|main-vertical|main-horizontal|tiled),
 #   ToggleBroadcastInput (or (Selected): the panes you pick), SendSnippet(name), SendToAgent, BrowseThemes,

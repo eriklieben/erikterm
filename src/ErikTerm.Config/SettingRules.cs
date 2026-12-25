@@ -115,14 +115,44 @@ internal static class SettingRules
 
     private static Settings ReadColorScheme(ParseContext c, string key, Settings s)
     {
+        c.Root.TryGet(key, out var raw, out _);
+        if (raw is TomlTable pair) return ReadSchemePair(c, key, pair, s);
         if (c.Reader.String(key) is not { } name) return s;
-        if (ColorSchemes.Find(name, c.CustomSchemes) is { } scheme) return s with { Colors = scheme };
+        return FindScheme(c, c.Reader, key, name) is { } scheme ? s with { Colors = scheme } : s;
+    }
+
+    /// <summary>
+    /// color_scheme = { dark = "…", light = "…" }: a scheme for each of the system's appearances. One of the two is
+    /// enough (it is then used for both), and so is one that names a scheme while the other doesn't.
+    /// </summary>
+    private static Settings ReadSchemePair(ParseContext c, string key, TomlTable table, Settings s)
+    {
+        var reader = new ValueReader(table, c.Path, c.Diagnostics, key + ".");
+        ColorScheme? dark = null, light = null;
+        foreach (string mode in table.Keys)
+        {
+            if (mode == "dark") dark = SchemeAt(c, reader, mode);
+            else if (mode == "light") light = SchemeAt(c, reader, mode);
+            else reader.Warn(mode, "unknown key (expected dark and light)");
+        }
+        if (table.Count == 0) c.Reader.Warn(key, "expected a scheme's name, or { dark = \"…\", light = \"…\" }");
+        if ((dark ?? light) is not { } either) return s;
+        return s with { Colors = dark ?? either, SystemSchemes = new SchemePair(dark ?? either, light ?? either) };
+    }
+
+    private static ColorScheme? SchemeAt(ParseContext c, ValueReader reader, string key) =>
+        reader.String(key) is { } name ? FindScheme(c, reader, key, name) : null;
+
+    /// <summary>The scheme of that name, from the files or built in; an unknown name is reported at <paramref name="key"/> with the names there are.</summary>
+    private static ColorScheme? FindScheme(ParseContext c, ValueReader reader, string key, string name)
+    {
+        if (ColorSchemes.Find(name, c.CustomSchemes) is { } scheme) return scheme;
         string builtIn = string.Join(", ", ColorSchemes.All.Select(scheme => scheme.Name));
         string others = c.CustomSchemes.Count > 0
             ? $"; from files: {string.Join(", ", c.CustomSchemes.Select(scheme => scheme.Name))})"
             : "; more can go in ~/.config/erikterm/colors)";
-        c.Reader.Warn(key, $"unknown color scheme \"{name}\" (built in: {builtIn}{others}");
-        return s;
+        reader.Warn(key, $"unknown color scheme \"{name}\" (built in: {builtIn}{others}");
+        return null;
     }
 
     private static Settings ReadCursorThickness(ParseContext c, string key, Settings s)

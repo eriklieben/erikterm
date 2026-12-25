@@ -220,6 +220,89 @@ public class TerminalSearchTests
         await Assert.That(s.Matches).HasSingleItem();
     }
 
+    [Test]
+    public async Task AScopeLimitsTheSearchToItsLines()
+    {
+        // Arrange: "foo" on lines 0, 2 and 4, the last two in scrollback
+        var t = new Terminal(20, 3, 100);
+        Feed(t, "foo one\r\nbar\r\nfoo two\r\nbaz\r\nlast foo");
+        var s = new TerminalSearch();
+        s.SetQuery("foo", false, false);
+
+        // Act
+        bool changed = s.SetScope(t.FirstLine + 1, t.FirstLine + 3);
+        while (!s.Complete) s.Step(t, 2);
+
+        // Assert
+        await Assert.That(changed).IsTrue();
+        await Assert.That(s.Scoped).IsTrue();
+        await Assert.That(s.Matches).IsEquivalentTo([new SearchMatch(t.FirstLine + 2, 0, t.FirstLine + 2, 2)]);
+    }
+
+    [Test]
+    public async Task ClearingTheScopeSearchesEverythingAgain()
+    {
+        // Arrange
+        var t = new Terminal(20, 3, 100);
+        Feed(t, "foo one\r\nbar\r\nfoo two\r\nbaz\r\nlast foo");
+        var s = Run(t, "foo");
+        s.SetScope(t.FirstLine + 1, t.FirstLine + 3);
+        while (!s.Complete) s.Step(t, 2);
+
+        // Act
+        bool cleared = s.ClearScope(), again = s.ClearScope();
+        while (!s.Complete) s.Step(t, 2);
+
+        // Assert
+        await Assert.That(cleared).IsTrue();
+        await Assert.That(again).IsFalse();
+        await Assert.That(s.Scoped).IsFalse();
+        await Assert.That(s.Matches.Count).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task AScopeWithAnOpenEndTakesInOutputThatComesLater()
+    {
+        // Arrange: limited from line 2 on, with no end
+        var t = new Terminal(20, 3, 100);
+        Feed(t, "foo one\r\nbar\r\nfoo two\r\n");
+        var s = new TerminalSearch();
+        s.SetQuery("foo", false, false);
+        s.SetScope(t.FirstLine + 2, long.MaxValue);
+        while (!s.Complete) s.Step(t, 2);
+        int before = s.Matches.Count;
+
+        // Act
+        Feed(t, "baz\r\nlast foo");
+        s.Step(t);
+
+        // Assert
+        await Assert.That(before).IsEqualTo(1);
+        await Assert.That(s.Matches.Count).IsEqualTo(2);
+        await Assert.That(s.Matches[0].StartLine).IsEqualTo(t.FirstLine + 2);
+    }
+
+    [Test]
+    public async Task TheSameScopeAgainKeepsTheResults()
+    {
+        // Arrange
+        var t = new Terminal(20, 3, 100);
+        Feed(t, "foo one\r\nbar\r\nfoo two");
+        var s = new TerminalSearch();
+        s.SetQuery("foo", false, false);
+        s.SetScope(t.FirstLine, t.FirstLine + 1);
+        while (!s.Complete) s.Step(t, 2);
+        int revision = s.Revision;
+
+        // Act
+        bool changed = s.SetScope(t.FirstLine, t.FirstLine + 1);
+
+        // Assert
+        await Assert.That(changed).IsFalse();
+        await Assert.That(s.Revision).IsEqualTo(revision);
+        await Assert.That(s.Matches).HasSingleItem();
+    }
+
     /// <summary>Matches on rows 0 ("a x"), 1 (two: "x b x") and 3 ("x").</summary>
     private static (Terminal T, TerminalSearch S, long Line0) Navigation()
     {

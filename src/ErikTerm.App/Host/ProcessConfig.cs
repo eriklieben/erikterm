@@ -65,6 +65,8 @@ internal sealed class ProcessConfig : IDisposable
     public string ConfigPath => _configPath;
     /// <summary>A theme chosen from the palette (any window); applies to all windows until the config reloads.</summary>
     public ColorScheme? SchemeOverride { get; set; }
+    /// <summary>The system shows light windows (Host/SystemTheme.cs): which of color_scheme's dark and light is in use.</summary>
+    public bool SystemLight { get; private set; }
     /// <summary><c>--set key=value</c> / <c>--config key=value</c>, re-applied on every reload.</summary>
     public IReadOnlyList<ConfigOverride> Overrides { get; }
     /// <summary>The last reload hit a syntax error and kept the settings it had.</summary>
@@ -102,14 +104,36 @@ internal sealed class ProcessConfig : IDisposable
         Keys = result.Settings.EffectiveKeys().ToDictionary(b => b.Chord, b => b.Action);
         _configured = result.Settings;
         ErikTerm.Core.WordCharacters.Punctuation = _configured.SelectionWordCharacters; // what a double-click takes as a word, in every pane
-        return _overlay?.Apply(_configured) ?? _configured; // e.g. the system's reduce motion, contrast, text size on top
+        return Overlaid();
+    }
+
+    /// <summary>The file's settings with what the system adds: the scheme for its light or dark appearance, then the overlay (reduce motion, contrast, text size).</summary>
+    private Settings Overlaid()
+    {
+        var settings = _configured.ForSystem(SystemLight);
+        return _overlay?.Apply(settings) ?? settings;
     }
 
     /// <summary>The overlay changed its mind (the system's preferences changed): the settings again, from the file's. Returns the ones before.</summary>
     public Settings Reapply()
     {
         var old = Settings;
-        Settings = _overlay?.Apply(_configured) ?? _configured;
+        Settings = Overlaid();
+        return old;
+    }
+
+    /// <summary>
+    /// The system went light or dark. With <c>color_scheme = { dark = "…", light = "…" }</c> the settings now have the
+    /// other scheme and the ones before are returned, for the windows to apply the change; a theme picked in the palette
+    /// gives way, as it does to a reload. Null when nothing changed (one scheme for both, or the same appearance as before).
+    /// </summary>
+    public Settings? SetSystemLight(bool light)
+    {
+        if (light == SystemLight) return null;
+        SystemLight = light;
+        var old = Reapply();
+        if (_configured.SystemSchemes is null) return null; // one scheme, whatever the system shows
+        SchemeOverride = null;
         return old;
     }
 

@@ -36,7 +36,7 @@ internal sealed class WindowThemes(IWindowHost window, ContextMenu menu, Command
             window.SchemeOverride = s;
             window.SchemePreview = null;
             window.ApplySchemeToAllWindows(); // the override is process-wide
-            window.Toast(ToastKind.Success, $"Theme: {s.Name}", $"Set color_scheme = \"{s.Name}\" in the config to keep it");
+            window.Toast(ToastKind.Success, $"Theme: {s.Name}", window.Settings.KeepSchemeHint(s.Name));
         },
     };
 

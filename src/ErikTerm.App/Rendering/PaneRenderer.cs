@@ -114,7 +114,7 @@ internal sealed class PaneRenderer
         if (bell > 0) dl.Rect(rect, theme.Foreground, 0.10f * bell);
 
         dl.PopClip();
-        ShellDecorations.Draw(dl, pane, rect, theme, now, oy - MathF.Round(rect.Y)); // link underline, prompt marks (ShellDecorations.cs)
+        ShellDecorations.Draw(dl, pane, rect, theme, now, oy - MathF.Round(rect.Y), Search?.ScopeIn(pane)); // link underline, prompt marks (ShellDecorations.cs)
     }
 
     /// <summary>window_padding_color = "extend": the room around a pane's cells takes the program's background (PaddingFill.cs).</summary>

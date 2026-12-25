@@ -109,6 +109,7 @@ internal interface IVimWindow<TPane> : IWindowPanes<TPane>, IWindowChrome, IVimC
 internal interface IVimProcess
 {
     Dictionary<KeyChord, ActionSpec> Keys { get; }
+    Settings Settings { get; }
     List<ColorScheme> AllSchemes();
     void SetSchemeOverride(ColorScheme scheme);
     void ApplySchemeToAllWindows();

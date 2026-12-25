@@ -6,6 +6,8 @@ internal interface IDebugScriptOwner : IWindowOwner
     /// <summary>SpawnWindow: a new window (toasts in <paramref name="from"/> when it can't).</summary>
     TermWindow? SpawnWindow(string? cwd, TermWindow? from, string[]? command = null);
     void CloseWindow(TermWindow w);
+    /// <summary>As if the system had gone light or dark (SDL's theme-changed event).</summary>
+    void SystemThemeChanged(bool light);
 }
 
 /// <summary>
@@ -77,7 +79,8 @@ internal sealed class DebugScript(IDebugScriptOwner owner, TabTearOff tearOff)
     /// Runs the next step. Window steps: window:ID (later steps go to that window) · new-window · close-window ·
     /// shot:PATH (a {window} in it: every window) · move-tab:ID (the active tab to window ID; 0 = new) ·
     /// drop-on:ID,X,Y (the next tear-off drop outside its window lands on window ID at X,Y pixels — what the pointer
-    /// entering that window right after the release does on Wayland) · sleep:ms · wait-file:PATH (pause until PATH exists).
+    /// entering that window right after the release does on Wayland) · sleep:ms · wait-file:PATH (pause until PATH exists) ·
+    /// system-theme:light|dark (as if the system had switched, for color_scheme = { dark, light }).
     /// Everything else goes to the window (TermWindow.RunScript).
     /// </summary>
     public void Run(long now)
@@ -99,6 +102,7 @@ internal sealed class DebugScript(IDebugScriptOwner owner, TabTearOff tearOff)
             case "shot": Shot(arg, w); break;
             case "move-tab": MoveTab(w, arg); break;
             case "drop-on": DropOn(arg); break;
+            case "system-theme": owner.SystemThemeChanged(SystemTheme.Parse(arg) ?? false); break;
             default: w.RunScript(kind, arg, now); break;
         }
     }

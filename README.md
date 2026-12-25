@@ -223,6 +223,9 @@ The shipped binary uses no NuGet packages: SDL3, FreeType and HarfBuzz are loade
 
 On macOS, Cmd takes the place of Ctrl+Shift. The [guide](docs/guide/keys.md) lists every key.
 
+The first time erikterm starts, while there is no config file yet, a note in the corner of the window names the keys
+for the command palette and the settings page (`Ctrl+,`). It shows once and goes away by itself.
+
 Settings live in `~/.config/erikterm/erikterm.toml` and apply as soon as you save. Setting names follow wezterm's,
 and [`erikterm.example.toml`](erikterm.example.toml) lists every option.
 

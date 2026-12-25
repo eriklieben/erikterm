@@ -394,6 +394,10 @@ internal static unsafe partial class Sdl
     /// <summary>SDL_PowerState: SDL_POWERSTATE_ON_BATTERY.</summary>
     public const int POWERSTATE_ON_BATTERY = 1;
 
+    /// <summary>SDL_SystemTheme: 0 unknown, 1 light, 2 dark (Host/SystemTheme.cs). Needs the video subsystem.</summary>
+    [LibraryImport(Lib, EntryPoint = "SDL_GetSystemTheme")]
+    public static partial int GetSystemTheme();
+
     [LibraryImport(Lib, EntryPoint = "SDL_GetPowerInfo")]
     public static partial int GetPowerInfo(nint seconds, nint percent);
 

@@ -19,8 +19,11 @@ With it you can:
 - jump between prompts with `Shift+↑` / `Shift+↓` (`ScrollToPrompt(-1|1)`)
 - see failed commands as a red bar in the left margin
 - hover the margin to outline a command's output, and click to select it
+- right-click the margin beside a command for its menu: run it again, copy it or its output, search in it, open its
+  output in your editor (see below)
 - use *Select Command Output* / *Copy Command Output* (palette, context menu) on the command under the cursor or the
   last one that printed something
+- search in one command only with *Search in Command…* (see [The search bar](keys.md#the-search-bar))
 - be [notified](notifications.md) when a command that ran longer than `notify_command_duration` finishes out of sight
 - click in the command you are typing to put the cursor there (see below)
 - see how long a running command has been running, and when a finished one ended (see below)
@@ -112,6 +115,27 @@ beside a finished command says when it ended and how long it took (`dotnet test 
 click_moves_cursor = true   # false: a click on the command line is an ordinary click
 command_timer = true        # false: no running time
 ```
+
+### A command's menu
+
+Right-click the left margin beside a command, on its mark or anywhere along its output, for that command's menu:
+
+| Entry | What it does |
+|---|---|
+| *Run Again* | types the command at the prompt without running it, as *Run again* in the palette does: press `Enter` yourself. Greyed out while a program runs in the pane |
+| *Copy Command* | copies the command line |
+| *Copy Output* | selects and copies what the command printed |
+| *Search in This Command…* | opens the search bar limited to this command (see [The search bar](keys.md#the-search-bar)) |
+| *Open Output in Editor* | opens what the command printed as a file in your editor, read-only |
+
+A click with the left button still selects the output.
+
+*Open Command Output in Editor* in the palette (action `OpenCommandOutputInEditor`, unbound) does the last entry for
+the command under the selection or, when you scrolled back, in the middle of the pane, else the last one that printed
+something. The output goes to the Neovim running in the tab, else to a split with `$VISUAL` / `$EDITOR` (Neovim when
+neither is set), as `go` does in [vim mode](vim-mode.md). The file is written to `$XDG_RUNTIME_DIR/erikterm/exports`
+(the temp directory where that isn't set), readable only by you. Files older than six hours are removed whenever a
+new one is written.
 
 Folding a command's output away isn't offered: erikterm's scrolling, selection, search, links and images all count
 on screen rows being history lines one after another, so hiding some of them would have to be taught to each of

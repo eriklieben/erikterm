@@ -364,7 +364,8 @@ public class PaneFeatureTests
     [Test]
     public async Task Shell_prompts_mark_the_scrollbar_and_jump_between_commands()
     {
-        // Arrange: OSC 133 prompts and a failing command, then the prompt and output actions.
+        // Arrange: OSC 133 prompts and a failing command, then the prompt and output actions, the search in one
+        // command and a command's menu.
         await using var run = AppRun.Start(new Scenario
         {
             Script = $"""
@@ -392,6 +393,16 @@ public class PaneFeatureTests
                 sleep:500
                 shot:search.bmp
                 key:escape
+                action:SearchInCommand
+                type:output 3
+                sleep:500
+                shot:incommand.bmp
+                alt:l
+                key:escape
+                rgutter:3
+                sleep:400
+                shot:menu.bmp
+                key:escape
                 click:995,300
                 sleep:300
                 action:ClearScrollback
@@ -405,10 +416,14 @@ public class PaneFeatureTests
         var marks = await Checks.RenderedAsync(run, "marks.bmp");
         var top = await Checks.RenderedAsync(run, "top.bmp");
         var search = await Checks.RenderedAsync(run, "search.bmp");
+        var inCommand = await Checks.RenderedAsync(run, "incommand.bmp");
+        var menu = await Checks.RenderedAsync(run, "menu.bmp");
 
         // Assert
         await Checks.DifferAsync(marks, top, because: "scrolled to the top");
         await Checks.DifferAsync(top, search, because: "the search bar and its matches");
+        await Checks.DifferAsync(top, inCommand, because: "the search bar limited to the last command");
+        await Checks.DifferAsync(inCommand, menu, because: "the menu of a command, from its mark in the margin");
         await run.WaitForPanesAsync(p => p[0].Int("history_size") == 0); // ClearScrollback emptied it
         run.Release("done");
         await Checks.CleanExitAsync(run);

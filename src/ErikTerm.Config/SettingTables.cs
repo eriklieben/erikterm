@@ -23,7 +23,7 @@ internal static class SettingTables
 
         if (root.TryGet("colors", out var colorsValue, out int colorsLine))
         {
-            if (colorsValue is TomlTable colors) s = s with { Colors = ReadColors(colors, s.Colors, path, diagnostics) };
+            if (colorsValue is TomlTable colors) s = WithColors(s, colors, path, diagnostics);
             else diagnostics.Add($"{ConfigOverrides.Where(path, colorsLine)}: colors: expected a table ([colors])");
         }
         return s;
@@ -131,6 +131,15 @@ internal static class SettingTables
             list.Add(new KeyBinding(chord, action));
         }
         return list;
+    }
+
+    /// <summary>[colors] on top of the scheme; with a scheme per system appearance, on top of both (a problem is reported once).</summary>
+    private static Settings WithColors(Settings s, TomlTable colors, string path, List<string> diagnostics)
+    {
+        var scheme = ReadColors(colors, s.Colors, path, diagnostics);
+        if (s.SystemSchemes is not { } pair) return s with { Colors = scheme };
+        var light = ReferenceEquals(pair.Light, pair.Dark) ? scheme : ReadColors(colors, pair.Light, path, []);
+        return s with { Colors = scheme, SystemSchemes = new SchemePair(scheme, light) };
     }
 
     private static ColorScheme ReadColors(TomlTable t, ColorScheme baseScheme, string path, List<string> diagnostics)

@@ -30,6 +30,8 @@ internal sealed class PreferencesFile
     [JsonPropertyName("agent_profiles")] public Dictionary<string, AgentProfilePreference>? AgentProfiles { get; set; }
     /// <summary>Agent Usage shows automations as cards with their runs (true) or as a list with a sparkline (null/false); its <c>c</c> key.</summary>
     [JsonPropertyName("agent_usage_automation_cards")] public bool? AgentUsageAutomationCards { get; set; }
+    /// <summary>The first start's hint (the keys for the palette and the settings) was shown (Host/FirstStartHint.cs); it comes once.</summary>
+    [JsonPropertyName("first_start_hint_shown")] public bool? FirstStartHintShown { get; set; }
 }
 
 /// <summary>One profile's look in Agent Usage; a null field keeps erikterm's own choice.</summary>

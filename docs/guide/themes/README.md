@@ -10,6 +10,13 @@ erikterm ships 47 built-in color schemes, dark and light. `erik` is the default.
   color_scheme = "Rosé Pine"
   ```
 
+- To follow your system's dark and light mode, name a scheme for each
+  ([details](../configuration.md#a-scheme-for-light-and-one-for-dark)):
+
+  ```toml
+  color_scheme = { dark = "Rosé Pine", light = "Rosé Pine Dawn" }
+  ```
+
 - Or open **Browse Themes…** in the palette. Moving through the list previews each scheme live; `Enter` keeps it for
   this session and `Esc` goes back.
 - Saving the config applies the new scheme to every open window right away.

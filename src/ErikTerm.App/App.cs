@@ -96,11 +96,13 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     private uint _wakeEvent;
     private int _wakePending;
     private bool _quit;
+    private readonly bool _configPathChosen;
 
     /// <param name="configPathChosen">The config path was given (--config-file, $ERIKTERM_CONFIG_FILE): say so when the file isn't there.</param>
     public App(string configPath, string[]? command, IReadOnlyList<ConfigOverride> overrides, bool configPathChosen = false)
     {
         _command = command;
+        _configPathChosen = configPathChosen;
         _accessibility = new AccessibilityWatcher(this);
         _config = new ProcessConfig(configPath, overrides, this, _accessibility, pathChosen: configPathChosen);
         _panes = new ProcessPanes(Windows);
@@ -204,12 +206,14 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             Rendering.FallbackResolver.Shared.Wake = Wake; // fallback fonts are found off-thread; redraw when one arrives
             _tearOff.IsWayland = Sdl.GetCurrentVideoDriver() == "wayland";
             _accessibility.ApplyFirst(); // reduce motion, contrast, text size from the system (Host/AccessibilityWatcher.cs)
+            _config.SetSystemLight(SystemIsLight()); // color_scheme = { dark, light }: the one for the system, before the first window
             _cursors.Create();
             _quitSignals.Register(); // SIGTERM / SIGHUP save the session
             // Control socket for `erikterm cli`; before the first pane spawns. remote_control = "off": none at all.
             if (Settings.RemoteControl != "off") _socket.Start();
 
             OpenFirstWindows(handoff, handedOver, restore, layout, profile);
+            if (!handedOver) ShowFirstStartHint();
             _session.Started = true;
 
             _config.Watch();
@@ -374,6 +378,26 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
         for (int i = 0; i < Windows.Count; i++) Windows[i].Toast(kind, title, detail);
     }
 
+    /// <summary>
+    /// The very first start: the keys for the palette and the settings, once, in the first window (Host/FirstStartHint.cs).
+    /// Not when erikterm was started to run a program (-e) or with a config file named: those starts are someone's set-up.
+    /// </summary>
+    private void ShowFirstStartHint()
+    {
+        if (_command is not null || _configPathChosen || Windows.Count == 0) return;
+        Windows[0].ShowFirstStartHint(PreferencesStore.DefaultPath());
+    }
+
+    private static bool SystemIsLight() =>
+        SystemTheme.IsLight(Sdl.GetSystemTheme(), Environment.GetEnvironmentVariable(SystemTheme.PretendVariable));
+
+    /// <summary>The system went light or dark: color_scheme = { dark, light } follows in every window, as after a reload.</summary>
+    public void SystemThemeChanged(bool light)
+    {
+        if (_config.SetSystemLight(light) is not { } old) return; // one scheme for both, or the appearance it already had
+        for (int i = 0; i < Windows.Count; i++) Windows[i].ApplyReloadedSettings(old);
+    }
+
     /// <summary>A theme picked in the palette: every window's panes take it.</summary>
     internal void ApplySchemeToAllWindows()
     {
@@ -485,7 +509,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     {
         if (ev.Type == _wakeEvent) return;
         if (ev.Type == Sdl.EVENT_QUIT) { _quit = true; return; }
-        if (ev.Type == Sdl.EVENT_SYSTEM_THEME_CHANGED) { _accessibility.RequestRead(now: true); return; }
+        if (ev.Type == Sdl.EVENT_SYSTEM_THEME_CHANGED) { SystemThemeChanged(SystemIsLight()); _accessibility.RequestRead(now: true); return; }
         _tearOff.OnEvent(ref ev); // a pending drop: did the pointer show up in another window?
         if (WindowById(ev.WindowID) is not { CloseRequested: false } w) return; // the ghost popup, a closed window, no window
         bool keep;
