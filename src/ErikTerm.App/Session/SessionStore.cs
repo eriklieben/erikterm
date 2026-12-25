@@ -64,8 +64,7 @@ internal static class SessionStore
     {
         string json = SessionJson.Serialize(file);
         string dir = Path.GetDirectoryName(path)!;
-        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(dir);
-        else Directory.CreateDirectory(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        StateFolder.Ensure(dir);
 
         string tmp = $"{path}.{Environment.ProcessId}.tmp";
         try

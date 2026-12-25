@@ -140,10 +140,10 @@ internal sealed class AutomationStore(string path)
             var file = Load();
             file.Automations[name] = record;
             string? dir = System.IO.Path.GetDirectoryName(Path);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            if (!string.IsNullOrEmpty(dir)) StateFolder.Ensure(dir);
             string temp = Path + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(file, AutomationJsonContext.Default.AutomationStateFile));
-            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            using (var writer = new StreamWriter(Private(temp, FileMode.Create)))
+                writer.Write(JsonSerializer.Serialize(file, AutomationJsonContext.Default.AutomationStateFile));
             File.Move(temp, Path, overwrite: true);
             return true;
         }
@@ -160,12 +160,14 @@ internal sealed class AutomationStore(string path)
     /// </summary>
     public bool Claim(string name, long slot, long now)
     {
-        string dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path) ?? ".", "automation-claims");
+        string? state = System.IO.Path.GetDirectoryName(Path);
+        string dir = System.IO.Path.Combine(state ?? ".", "automation-claims");
         try
         {
-            Directory.CreateDirectory(dir);
+            if (string.IsNullOrEmpty(state)) StateFolder.Ensure(dir); // a bare file name: no state folder to make first
+            else StateFolder.Ensure(state, "automation-claims");
             PruneClaims(dir, now);
-            new FileStream(System.IO.Path.Combine(dir, $"{name}-{slot}"), FileMode.CreateNew, FileAccess.Write).Dispose(); // created empty: the file is the claim
+            Private(System.IO.Path.Combine(dir, $"{name}-{slot}"), FileMode.CreateNew).Dispose(); // created empty: the file is the claim
             return true;
         }
         catch (IOException) when (File.Exists(System.IO.Path.Combine(dir, $"{name}-{slot}")))
@@ -177,6 +179,17 @@ internal sealed class AutomationStore(string path)
             Console.Error.WriteLine($"erikterm: can't claim the run of {name}: {ex.Message}");
             return true;
         }
+    }
+
+    /// <summary>
+    /// The file opened for writing, created for its owner only (0600): restricting it after it was created would
+    /// leave a moment in which others could open it.
+    /// </summary>
+    private static FileStream Private(string path, FileMode mode)
+    {
+        var options = new FileStreamOptions { Mode = mode, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        return new FileStream(path, options);
     }
 
     private static void PruneClaims(string dir, long now)

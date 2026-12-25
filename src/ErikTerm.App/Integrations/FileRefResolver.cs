@@ -78,7 +78,7 @@ internal static class FileRefResolver
     /// <summary>
     /// A non-empty regular file outside /proc, /sys and /dev (devices, FIFOs and sockets report a size of 0, and an
     /// editor opening a FIFO would hang). Follows symlinks. Never asks about a network path on Windows
-    /// (<see cref="NetworkPaths"/>), nor follows a link that points straight at one.
+    /// (<see cref="NetworkPaths"/>), nor about a path that a link, at the file or at a folder above it, leads to one.
     /// </summary>
     public static bool IsRegularFile(string path)
     {
@@ -86,6 +86,7 @@ internal static class FileRefResolver
         if (IsVirtual(path) || NetworkPaths.IsNetworkOrDevice(path, windows)) return false;
         try
         {
+            if (NetworkPaths.LeadsToNetwork(path, LinkTargetOf, windows)) return false;
             var info = new FileInfo(path);
             if (!info.Exists) return false;
             if (info.LinkTarget is { } link)
@@ -98,6 +99,13 @@ internal static class FileRefResolver
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return false; }
     }
+
+    /// <summary>
+    /// What <paramref name="path"/> points to when it is itself a link (a symbolic link or a junction), read from the
+    /// link without following it; null when it is none or isn't there. What can't be read throws, and the file then
+    /// doesn't count as one.
+    /// </summary>
+    private static string? LinkTargetOf(string path) => new FileInfo(path).LinkTarget;
 
     private static bool IsVirtual(string path) =>
         path.StartsWith("/proc/", StringComparison.Ordinal) || path.StartsWith("/sys/", StringComparison.Ordinal)

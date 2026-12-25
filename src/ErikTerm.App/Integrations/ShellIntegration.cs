@@ -181,6 +181,7 @@ internal static class ShellIntegration
 
             string baseDir = Path.Combine(stateDir, BaseDirName);
             string root = Path.Combine(baseDir, VersionTag(contents));
+            StateFolder.Ensure(stateDir); // the first pane of a new installation makes the state folder here
             EnsurePrivateDirectory(baseDir);
             EnsurePrivateDirectory(root);
             for (int i = 0; i < Files.Length; i++)

@@ -45,6 +45,8 @@ erikterm runs the programs you start, as your user. The text it shows comes from
   shell is, and anything printed can send the same sequences. erikterm keeps a command line (Recent Commands, a saved
   layout) only when the report carries the key it gave the pane's own shell, and uses a reported directory only with
   that key or when it is where the pane really is. *Run again* never runs a line that wasn't shown in full.
+  A report without the key still decides what is shown: a command's output can make up its own exit status and the
+  command text in hints and notifications. Nothing of that is run, typed or stored.
   [Your shell's key](docs/guide/shell-integration.md#your-shells-key).
 - **Git in folders you didn't choose.** erikterm runs git on its own wherever a pane is, and a repository's
   configuration can name programs for git to run. Its own git runs no hook, file system monitor, signature checker
@@ -56,16 +58,27 @@ erikterm runs the programs you start, as your user. The text it shows comes from
   printed could make erikterm read your local files. When on, only regular, non-empty files are read.
   [Supported protocols](docs/guide/images.md#supported-protocols).
 - **Control socket.** `erikterm cli` and the tmux emulation talk to a socket that is mode 0600, in a 0700 directory
-  that must be owned by you and must not be a symlink. Anything that reaches it can start programs as you, close
-  panes and list them. Reading a pane, typing into one and sending text to a coding agent ask you first, unless the
-  request comes from that pane itself, a pane it opened or its agent team (`remote_control = "ask"`, the default;
-  `"full"` never asks). So keep the socket out of sandboxes and containers that shouldn't be able to start programs
-  outside them. [Who may read and type into a pane](docs/guide/scripting.md#who-may-read-and-type-into-a-pane),
-  [Control socket](docs/development/README.md#how-things-work-inside).
+  that must be owned by you and must not be a symlink. Anything that reaches it can start programs as you (in a new
+  pane, a split, or in place of the program a pane runs), close panes and list them. Reading a pane, typing into one
+  and sending text to a coding agent ask you first, unless the request comes from that pane itself, a pane it opened
+  or its agent team (`remote_control = "ask"`, the default; `"full"` never asks). So keep the socket out of sandboxes
+  and containers that shouldn't be able to start programs outside them. [Who may read and type into a
+  pane](docs/guide/scripting.md#who-may-read-and-type-into-a-pane), [Control
+  socket](docs/development/README.md#how-things-work-inside).
+- **The prompt's socket.** The prompt's clickable parts carry a key per pane, given only to a shell that runs in
+  that pane. A shell asks a socket for its prompt only when the socket is your own, in a folder that is yours alone
+  (Linux, macOS).
+- **Dev containers and ssh.** `erikterm devcontainer` runs the devcontainer CLI for a folder only after you answered
+  yes to a question that lists what the folder's configuration does on your machine (a command outside the
+  container, folders from outside the project, engine options and rights). The list covers the configuration file
+  only: the image, a Dockerfile, a compose file and features can ask for more, so answer yes only for a project you
+  trust. The answer is kept per folder until those parts change. `erikterm ssh` and `erikterm devcontainer` remove
+  the pane's shell key from their environment before they start any program.
 - **Files erikterm writes.** The session, command history, crash logs, review comments, recordings and the exports
   vim mode opens in an editor are created for your user alone (mode 0600 on Linux and macOS; on Windows they get
-  their folder's permissions, like any file there). Temporary working copies go into a folder of their own that only
-  you can open.
+  their folder's permissions, like any file there), and so is the state folder they are in (mode 0700), whichever
+  part of erikterm makes it first. Temporary working copies go into a folder of their own that only you can open.
+  The merge tool writes a resolved file only inside the work tree, never where a linked folder leads.
 - **Notifications.** Text from programs is escaped and length-capped, and desktop notifications are rate-limited.
   [How things work inside](docs/development/README.md#how-things-work-inside).
 - **Theme catalogue.** Downloaded with a shallow HTTPS clone with hooks, redirects and symlinks off, size caps, and a
@@ -110,5 +123,17 @@ check a hash.
   `allow_kitty_file_transmission = true` and a folder in `git_trusted_folders` switch a protection off on purpose.
 - **A repository you trusted.** After *Trust*, in a folder of `git_trusted_folders`, or once you ran git in it
   yourself, erikterm's git runs what the repository's configuration names, as your own git does there.
+- **Git variables erikterm was started with.** `GIT_DIR`, `GIT_WORK_TREE` and the like in erikterm's own environment
+  reach the git it starts, as they reach every program started from there. A repository or a program in a pane
+  can't set them; don't start erikterm from a shell that has them (inside a git hook, say).
+- **The pane's key, seen by programs in the pane.** The key that marks a shell's reports is in the pane's
+  environment until an integration script takes it out, and stays there where none runs (a shell erikterm has no
+  script for, `shell_integration` off). A shell's trace (`set -x`) prints it, and a recording of the pane then holds
+  it. Text that is only printed can't learn it.
+- **A file type the system opener runs that erikterm doesn't know.** With `editor_open = "system"` or `"none"` a
+  file link goes to the system's opener unless its type is on erikterm's list of types that start a program. That
+  list can't know every type a machine has a program registered for (a script type tied to an interpreter, say).
+  On Windows, how the file manager reads such a path when it has a comma in it has not been tried. With the
+  default, `editor_open = "nvim"`, a file opens in your editor instead.
 
 Found a way around one of the protections above? Please report it as described above.

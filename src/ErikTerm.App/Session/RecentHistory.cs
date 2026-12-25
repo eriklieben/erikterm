@@ -166,8 +166,7 @@ internal sealed class RecentHistory
         var file = new RecentFile { Commands = [.. _commands], Directories = [.. _directories] };
         string json = JsonSerializer.Serialize(file, RecentJsonContext.Default.RecentFile);
         string dir = Path.GetDirectoryName(path)!;
-        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(dir);
-        else Directory.CreateDirectory(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        StateFolder.Ensure(dir);
         string tmp = $"{path}.{Environment.ProcessId}.tmp";
         try
         {

@@ -55,6 +55,11 @@ public sealed record ReviewSnapshot
     public bool LinkedWorktree { get; init; }
     /// <summary>A merge or rebase in progress, in words, or null.</summary>
     public string? Operation { get; init; }
+    /// <summary>
+    /// Why the work tree was left out (the repository's git configuration isn't trusted), with what to do about it;
+    /// null when it was compared. <see cref="WithUncommitted"/> then holds the committed files only.
+    /// </summary>
+    public string? WorkTreeNote { get; init; }
     /// <summary>Why <see cref="State"/> isn't Ok, in words.</summary>
     public string Problem { get; init; } = "";
     /// <summary>

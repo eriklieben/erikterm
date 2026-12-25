@@ -8,7 +8,10 @@ namespace ErikTerm.App;
 /// about where it goes, so the hint is the only place to see that, and a target can be made to look like another one:
 /// <list type="bullet">
 /// <item>a long one cut at the end shows only its start, which the sender picks: here the middle is cut, and the scheme
-/// and the host are always there;</item>
+/// and the host are always there. Of a host too long to show, the end stays whole: the name that was registered and
+/// the top-level domain, which is who the link goes to (<see cref="RegisteredEnd"/>);</item>
+/// <item>a port can be written with any number of zeros in front, which would fill the room the name needs: it is
+/// shown as the number it is;</item>
 /// <item><c>https://bank.example@other.example/</c> goes to other.example, the part before the <c>@</c> being a user
 /// name: the host comes first and the user name follows as <c>(user: …)</c>;</item>
 /// <item>a host with letters from another script can look like a well-known name: it is shown the way it goes over
@@ -55,8 +58,9 @@ internal readonly record struct LinkDisplay(string Scheme, string Host, string R
 
     /// <summary>
     /// The target in at most <paramref name="maxWidth"/> of what <paramref name="measure"/> counts (pixels for the hint,
-    /// characters for a toast). The path loses its middle first, and a host too long by itself keeps its end, where the
-    /// name that was registered is.
+    /// characters for a toast). The path loses its middle first. A host too long by itself keeps its end whole
+    /// (<see cref="RegisteredEnd"/>, with the port) and loses what is in front of that; only when the end alone is too
+    /// long is it cut too, from the front.
     /// </summary>
     public string Fit(float maxWidth, Func<string, float> measure)
     {
@@ -67,8 +71,62 @@ internal readonly record struct LinkDisplay(string Scheme, string Host, string R
 
         float room = maxWidth - measure(Scheme) - measure(note);
         float hostWidth = measure(Host);
-        if (hostWidth > room) return Scheme + Middle(Host, room - (rest.Length > 0 ? measure(Ellipsis) : 0), measure, 0.25f) + (rest.Length > 0 ? Ellipsis : "") + note;
-        return Scheme + Host + Middle(rest, room - hostWidth, measure, 0.5f) + note;
+        if (hostWidth <= room) return Scheme + Host + Middle(rest, room - hostWidth, measure, 0.5f) + note;
+
+        string more = rest.Length > 0 ? Ellipsis : "";
+        room -= measure(more);
+        int end = RegisteredEnd(Host);
+        string front = Host[..end], kept = Host[end..];
+        float left = room - measure(kept);
+        string host = front.Length > 0 && left >= measure(Ellipsis)
+            ? Middle(front, left, measure, 0.5f) + kept
+            : Middle(Host, room, measure, 0f); // the end alone is too long: as much of it as there is room for
+        return Scheme + host + more + note;
+    }
+
+    /// <summary>
+    /// Where the part of <paramref name="host"/> (a name with its port) starts that says who the link goes to: its
+    /// last three labels and the port. A name is registered right below a public suffix, which is one label
+    /// (<c>example.com</c>) or two (<c>example.co.uk</c>), so three labels hold the registered name wherever it is, and
+    /// for a host given by a provider (<c>name.github.io</c>) the name that tells one from another as well. The list of
+    /// public suffixes isn't consulted: one label more than needed costs a few characters and hides nothing. 0 for a
+    /// host of three labels or fewer, and for an address in brackets.
+    /// </summary>
+    internal static int RegisteredEnd(string host)
+    {
+        const int Labels = 3;
+        if (host.StartsWith('[')) return 0;
+        int at = PortStart(host);
+        if (at > 0 && host[at - 1] == '.') at--; // the dot a full name may end in closes no label
+        for (int i = 0; i < Labels && at > 0; i++) at = host.LastIndexOf('.', at - 1);
+        return at + 1;
+    }
+
+    /// <summary>The index of the colon in front of the port, or the length of <paramref name="host"/> when it names none; a colon inside brackets belongs to the address.</summary>
+    private static int PortStart(string host)
+    {
+        int colon = host.LastIndexOf(':');
+        return colon > host.LastIndexOf(']') ? colon : host.Length;
+    }
+
+    /// <summary>
+    /// <paramref name="host"/> with its port as the number it is: zeros in front of it mean nothing to the program
+    /// that connects, and there can be any number of them. A port that is not a number of at most five digits is no
+    /// port a program connects to; it stays, cut in the middle when it is long, to be seen.
+    /// </summary>
+    private static string PlainPort(string host)
+    {
+        const int MaxPort = 5, MaxOdd = 12;
+        int colon = PortStart(host);
+        if (colon >= host.Length - 1) return host;
+        string port = host[(colon + 1)..];
+        if (port.All(char.IsAsciiDigit))
+        {
+            port = port.TrimStart('0');
+            if (port.Length == 0) port = "0";
+            if (port.Length <= MaxPort) return string.Concat(host.AsSpan(0, colon + 1), port);
+        }
+        return string.Concat(host.AsSpan(0, colon + 1), Middle(port, MaxOdd, static s => s.Length, 0.5f));
     }
 
     /// <summary><see cref="Fit"/> by characters, for a toast's line.</summary>
@@ -116,18 +174,18 @@ internal readonly record struct LinkDisplay(string Scheme, string Host, string R
     }
 
     /// <summary>
-    /// The host and port as they go over the wire: percent escapes decoded, lower case, and every label with a
-    /// character outside ASCII as <c>xn--</c> and its Punycode. The ideographic full stops browsers take for a dot
-    /// separate labels too.
+    /// The host and port as they go over the wire: percent escapes decoded, lower case, the port without zeros in
+    /// front (<see cref="PlainPort"/>), and every label with a character outside ASCII as <c>xn--</c> and its Punycode.
+    /// The ideographic full stops browsers take for a dot separate labels too.
     /// </summary>
     private static string AsciiHost(string hostPort)
     {
         string host = Uri.UnescapeDataString(hostPort).ToLowerInvariant().Replace('\u3002', '.').Replace('\uFF0E', '.').Replace('\uFF61', '.');
-        if (Ascii.IsValid(host)) return Visible(host);
+        if (Ascii.IsValid(host)) return PlainPort(Visible(host));
         var labels = host.Split('.');
         for (int i = 0; i < labels.Length; i++)
             if (!Ascii.IsValid(labels[i])) labels[i] = "xn--" + Punycode(labels[i]);
-        return Visible(string.Join('.', labels));
+        return PlainPort(Visible(string.Join('.', labels)));
     }
 
     /// <summary>

@@ -17,12 +17,16 @@ internal static class ProgramFiles
         ".msc", ".msi", ".msp", ".mst", ".scr", ".pif", ".lnk", ".url", ".cpl", ".hta", ".reg", ".inf", ".scf", ".jar",
         ".appref-ms", ".application", ".appx", ".appxbundle", ".msix", ".msixbundle", ".gadget", ".settingcontent-ms",
         ".library-ms", ".search-ms", ".diagcab", ".xbap", ".sys", ".dll", ".ocx",
+        // Not programs by name, but opening one installs or runs something: compiled help, an app installer, a site shortcut, an Excel add-in, a theme.
+        ".chm", ".appinstaller", ".website", ".xll", ".theme", ".themepack",
     ];
 
     private static readonly string[] MacExtensions =
     [
         ".app", ".command", ".tool", ".terminal", ".pkg", ".mpkg", ".workflow", ".action", ".scpt", ".scptd",
         ".applescript", ".jar", ".dmg", ".prefpane", ".webloc", ".inetloc", ".fileloc",
+        // Opening one installs it: a configuration profile, a screen saver.
+        ".mobileconfig", ".saver",
     ];
 
     private static readonly string[] LinuxExtensions =

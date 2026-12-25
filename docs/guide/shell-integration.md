@@ -52,7 +52,8 @@ command's output work as before, but:
   ignored, and a split opens in the real directory.
 
 That is what happens in a shell you start inside your shell (`bash`, `sudo -s`, `nix develop`), inside tmux, over
-`ssh` and in a container: those shells don't have the key, and `erikterm ssh` never passes it on. It is also what
+`ssh` and in a container: those shells don't have the key, and `erikterm ssh` and `erikterm devcontainer` never pass
+it on to anything they start. It is also what
 happens with a copy of the scripts from before the key existed: replace a copy you source by hand with the current
 one. For another shell, your own integration can send the key the same way: `OSC 133 ; C ; key=$ERIKTERM_MARK_KEY ;
 cmdline_url=…` and `OSC 7 ; file://host/path ; key=$ERIKTERM_MARK_KEY`, then unset the variable.
@@ -98,7 +99,8 @@ sticky_command_header = true   # false: never show it
 **A click moves the cursor.** While you type a command at a prompt, a plain click on it puts the shell's cursor on the
 character you clicked: erikterm knows where the prompt ends and sends the arrow keys the distance takes. A click past
 the end goes to the end. It works across the rows of a command that wraps, not while a program takes the mouse, and
-the click that gives a pane the focus only does that. Dragging still selects.
+the click that gives a pane the focus only does that. Dragging still selects. One click moves the cursor by at most
+512 characters; a click further away is an ordinary click.
 
 **How long it has been running.** A command that has run for two seconds shows a clock and its time (`0:42`) at the
 right end of the row it was entered on, counting up; when that row has scrolled out of view, at the right end of the
@@ -168,10 +170,11 @@ Anything can print a link: a program, a file you `cat`, a remote host over `ssh`
   A toast says why instead. This holds for `editor_open = "system"` too.
 - **Hover shows the real target** of `https` and `file` links, so text that looks like a prompt can't hide where a
   link goes. The hint starts with the scheme and the host the link leads to, and a target too long for the pane loses
-  its middle, not its end. A name before an `@` (`https://bank.example@other.example/`) is not the host: the hint
-  shows `https://other.example/  (user: bank.example)`. A host with letters from another script is shown the way it
-  goes over the wire (`xn--…`), and characters that show nothing or reorder text as `%XX`. The *Opening link* toast
-  names the target the same way.
+  its middle, not its end. Of a host too long to show, the end stays whole: the registered name and what follows it. A
+  port is shown without zeros in front. A name before an `@` (`https://bank.example@other.example/`) is not the host:
+  the hint shows `https://other.example/  (user: bank.example)`. A host with letters from another script is shown the
+  way it goes over the wire (`xn--…`), and characters that show nothing or reorder text as `%XX`. The *Opening link*
+  toast names the target the same way.
 - **A file name with a control character is not a file link.** A `file://` link whose path holds one (written as
   `%1b`, for example) is not opened, and such a file is never opened in the running Neovim by typing its name.
 - **Network paths (Windows).** A path that names a server (`\\server\share\…`, `//server/share/…`,

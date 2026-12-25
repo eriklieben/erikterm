@@ -203,6 +203,10 @@ internal sealed class MergeHost : IMergeHost
 
     public string? Save(MergeEntry entry, byte[]? content, bool stage)
     {
+        // In repository mode the path comes from the index, and the folders on the way to it are whatever the work
+        // tree holds now. git itself writes no file beyond a link, and neither does a save here.
+        if (_root is not null && _mergedPath is null && LinkOnTheWay(_root, entry.Path) is { } link)
+            return $"Didn't write {entry.Path}: {link} is a link or leads out of this work tree; resolve it with git";
         string target = TargetPath(entry);
         try
         {
@@ -222,16 +226,53 @@ internal sealed class MergeHost : IMergeHost
         return null;
     }
 
-    /// <summary>Same-directory temp file then rename, so a failure never leaves a half-written file; the file's mode carries over.</summary>
-    private static void WriteAtomic(string target, byte[] content)
+    /// <summary>
+    /// The first part of <paramref name="path"/> (a file of the work tree, as git names it: relative, with slashes)
+    /// that a save must not pass: a folder on the way that is a link (a symbolic link or a junction), or a part that
+    /// isn't a name in the work tree at all (<c>..</c>, a full path). Null when every folder down to the file is a
+    /// real one or isn't there yet. The file itself may be anything: a save replaces it, it doesn't follow it.
+    /// </summary>
+    internal static string? LinkOnTheWay(string root, string path) => LinkOnTheWay(root, path, static folder => new DirectoryInfo(folder).LinkTarget is not null);
+
+    /// <summary><see cref="LinkOnTheWay(string, string)"/> with the question "is this folder a link" given, for a test.</summary>
+    internal static string? LinkOnTheWay(string root, string path, Func<string, bool> isLink)
+    {
+        string[] parts = path.Split('/');
+        string folder = root, shown = "";
+        for (int i = 0; i < parts.Length; i++)
+        {
+            string part = parts[i];
+            if (part is "" or "." or ".." || part.Contains(Path.DirectorySeparatorChar) || Path.IsPathRooted(part)) return path;
+            if (i == parts.Length - 1) break;
+            folder = Path.Combine(folder, part);
+            shown = shown.Length == 0 ? part : shown + "/" + part;
+            if (isLink(folder)) return shown;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Same-directory temp file then rename, so a failure never leaves a half-written file; the file's mode carries
+    /// over. The temp file has a name nobody can know beforehand and is created only if nothing is there, so the
+    /// content never goes through a file or link somebody else put in the folder.
+    /// </summary>
+    internal static void WriteAtomic(string target, byte[] content)
     {
         string dir = Path.GetDirectoryName(target) ?? ".";
         Directory.CreateDirectory(dir);
-        string temp = Path.Combine(dir, $".{Path.GetFileName(target)}.erikterm-{Environment.ProcessId}");
+        string temp = Path.Combine(dir, $".{Path.GetFileName(target)}.erikterm-{Path.GetRandomFileName()}");
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+        // Never open to more people than the file it replaces, also while the content goes in; the exact mode follows.
+        UnixFileMode? mode = null;
+        if (!OperatingSystem.IsWindows() && File.Exists(target))
+        {
+            mode = File.GetUnixFileMode(target);
+            options.UnixCreateMode = mode & Permissions;
+        }
         try
         {
-            File.WriteAllBytes(temp, content);
-            if (!OperatingSystem.IsWindows() && File.Exists(target)) File.SetUnixFileMode(temp, File.GetUnixFileMode(target));
+            using (var stream = new FileStream(temp, options)) stream.Write(content);
+            if (!OperatingSystem.IsWindows() && mode is { } exact) File.SetUnixFileMode(temp, exact);
             File.Move(temp, target, overwrite: true);
         }
         finally
@@ -239,6 +280,10 @@ internal sealed class MergeHost : IMergeHost
             try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { /* a stray temp file does no harm */ }
         }
     }
+
+    /// <summary>The read, write and execute bits: what a file can be created with.</summary>
+    private const UnixFileMode Permissions = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupWrite
+        | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
 
     public string? EditExternally(MergeEntry entry, string text, int line)
     {
