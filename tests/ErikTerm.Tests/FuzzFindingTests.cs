@@ -112,16 +112,17 @@ public class FuzzFindingTests
     }
 
     [Test]
-    public async Task Sixel_declared_at_the_pixel_limit_allocates_only_for_what_is_painted()
+    public async Task Sixel_declared_larger_than_painted_allocates_only_for_what_is_painted()
     {
         // Act
-        var (image, canvasPixels, _) = DecodeSixel("\"1;1;4096;4096#1;2;100;0;0#1~");
+        // The limit for these few bytes: a picture may have ImageLimits.MaxPixelsPerEncodedByte pixels for each (ImageSizeProportionTests).
+        var (image, canvasPixels, _) = DecodeSixel("\"1;1;600;600#1;2;100;0;0#1~");
 
         // Assert: the declared size is the image (transparent where unpainted), but the canvas is one band one pixel wide
         await Assert.That(image).IsNotNull();
-        await Assert.That((image!.Width, image.Height)).IsEqualTo((4096, 4096));
+        await Assert.That((image!.Width, image.Height)).IsEqualTo((600, 600));
         await Assert.That(image.Rgba.AsSpan(0, 4).ToArray()).IsEquivalentTo(new byte[] { 255, 0, 0, 255 }, CollectionOrdering.Matching);
-        await Assert.That(image.Rgba[4 * 4096 * 6 + 3]).IsEqualTo((byte)0);
+        await Assert.That(image.Rgba[4 * 600 * 6 + 3]).IsEqualTo((byte)0);
         await Assert.That(canvasPixels).IsEqualTo(6);
     }
 
@@ -160,7 +161,8 @@ public class FuzzFindingTests
         // A tall declared image, painted wide enough that doubling its width no longer fits, then one column more at a time.
 
         // Arrange
-        string sixel = "\"1;1;8;4096" + new string('-', 4000 / 6) + "!4000~" + new string('~', 96);
+        // The line breaks (ignored in sixel data) make it long enough for an image of this size (ImageLimits.MaxPixelsPerEncodedByte).
+        string sixel = "\"1;1;8;4096" + new string('\n', 300) + new string('-', 4000 / 6) + "!4000~" + new string('~', 96);
 
         // Act
         var (image, canvasPixels, allocated) = DecodeSixel(sixel);
@@ -280,7 +282,8 @@ public class FuzzFindingTests
         // Assert
         await Assert.That(image.Width).IsEqualTo(2);
         await Assert.That(image.Height).IsEqualTo(1);
-        await Assert.That(image.Rgba).IsEquivalentTo(new byte[] { 255, 255, 255, 255, 0, 0, 0, 255 }, CollectionOrdering.Matching);
+        // The second pixel is one the data never reached: it stays transparent.
+        await Assert.That(image.Rgba).IsEquivalentTo(new byte[] { 255, 255, 255, 255, 0, 0, 0, 0 }, CollectionOrdering.Matching);
         await Assert.That(allocated).IsLessThan(1L << 20).Because("the frame's 49 MB of indices were held before painting");
     }
 

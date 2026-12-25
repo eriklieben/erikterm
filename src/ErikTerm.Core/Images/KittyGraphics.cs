@@ -259,8 +259,11 @@ internal sealed class KittyGraphics(ImageStore images, IImageGrid grid, Terminal
         DecodedImage decoded;
         try
         {
+            // What arrived, before it is inflated: the size of the picture is held against that.
+            int arrived = data.Length;
+            if (bpp != 0 && (long)c.Width * c.Height > ImageLimits.MaxPixelsFor(arrived)) throw new KittyException("ENODATA:insufficient image data");
             if (c.Compression == 'z') data = Inflate(data, bpp == 0 ? ImageLimits.MaxEncodedBytes : need);
-            decoded = bpp == 0 ? ImageDecoder.Decode(data) : RawPixels(c, data, bpp, need);
+            decoded = bpp == 0 ? ImageDecoder.Decode(data, arrived) : RawPixels(c, data, bpp, need);
         }
         // What a file held is nobody's business but its owner's: "too short", "not a PNG", "bad zlib data" would tell
         // a program which files exist and roughly what is in them, so a file that gave no image is just unreadable.
