@@ -168,7 +168,8 @@ public sealed class Pty : IDisposable
 
     /// <summary>
     /// Whether process <paramref name="pid"/> is the program this pane was started for: the pane's own process, or on
-    /// Windows, for one of erikterm's own tools (which start through cmd.exe), the erikterm that cmd runs.
+    /// Windows, for one of erikterm's own tools (which start through cmd.exe), the erikterm that cmd started first
+    /// (WindowsProcessTree.cs, OwnTool): not any later process that names that cmd as its parent.
     /// </summary>
     public bool IsStartedProgram(int pid) =>
         pid > 0 && (pid == ProcessId || (OperatingSystem.IsWindows() && _backend is WindowsPty windows && windows.RunsOwnTool(pid)));
