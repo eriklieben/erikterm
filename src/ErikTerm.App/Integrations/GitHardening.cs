@@ -38,15 +38,16 @@ internal enum GitPermissions
 /// <item><c>core.fsmonitor=</c>: no file system monitor program.</item>
 /// <item><c>core.hooksPath</c> at the null device: no hooks from a hooks folder (git status writing the index back would run post-index-change).</item>
 /// <item><c>hook.EVENT.enabled=false</c> for every hook event: no hooks named in the configuration either, which the
-/// hooks folder has no say over. git knows this switch from 2.55; a git before that ignores it, and where such a git
-/// has hooks in its configuration (2.54, <see cref="ConfigHooksStayOff"/>) <see cref="GitTrust"/> shows the branch only instead.</item>
+/// hooks folder has no say over. git knows this switch from 2.55; a git before that ignores it. Either way a repository
+/// that names a hook in its configuration shows the branch only until it is trusted (<see cref="GitTrust"/>).</item>
 /// <item><c>log.showSignature=false</c>: git log doesn't start the configured signature checker.</item>
 /// <item><c>merge.renormalize=false</c>: a merge (git merge-tree) doesn't pass the files through the content filters.</item>
 /// <item><c>diff.ignoreSubmodules=dirty</c>, and <c>--ignore-submodules=dirty</c> as an argument of status and diff
 /// (a submodule's own <c>ignore</c> setting outranks the first, not the second): git isn't run inside submodules.</item>
 /// <item><c>GIT_NO_LAZY_FETCH=1</c>: an object missing from a partial clone isn't fetched (which runs the remote's programs).</item>
 /// </list>
-/// Content filters have no such switch: <see cref="GitTrust"/> decides whether git may read the work tree at all.
+/// Content filters, merge drivers and whatever else a configuration can name have no such switch: <see cref="GitTrust"/>
+/// decides whether git may read the work tree at all, from a list of the settings known to be harmless.
 /// </summary>
 internal static class GitHardening
 {
@@ -163,20 +164,6 @@ internal static class GitHardening
             else return i;
         }
         return -1;
-    }
-
-    /// <summary>
-    /// True when no hook named in the configuration can run under <see cref="Options(GitPermissions, bool)"/> with the
-    /// git that printed <paramref name="versionOutput"/> (<c>git version 2.55.0</c>): from 2.55 git knows
-    /// <c>hook.EVENT.enabled</c>, and before 2.54 it has no such hooks. False for 2.54, which has the hooks and not
-    /// the switch, for 2.53 (builds on the way to 2.54 carry that number), and for a version that can't be read.
-    /// </summary>
-    internal static bool ConfigHooksStayOff(string versionOutput)
-    {
-        string[] words = versionOutput.Trim().Split(' ');
-        string[] parts = (words.Length >= 3 ? words[2] : "").Split('.');
-        if (parts.Length < 2 || !int.TryParse(parts[0], out int major) || !int.TryParse(parts[1], out int minor)) return false;
-        return major != 2 || minor is < 53 or >= 55;
     }
 
     /// <summary>The environment that goes with <see cref="Options"/>.</summary>

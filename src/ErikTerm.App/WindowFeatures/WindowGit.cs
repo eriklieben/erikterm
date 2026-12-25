@@ -10,8 +10,8 @@ namespace ErikTerm.App.WindowFeatures;
 /// the focused pane). Directories that aren't work trees (or bare repositories) show nothing; a status that takes
 /// longer than 1.5 s (a huge repository) hides the badge and backs off for two minutes. The repository is the one whose
 /// <c>.git</c> is found from the directory upwards (<see cref="Prompt.GitHead"/>), never a folder that only looks like a git
-/// directory, and one whose configuration names a content filter of its own shows its branch only, read from its
-/// files (<see cref="GitTrust"/>). The badge and pill that show
+/// directory, and one whose own configuration is neither plain nor trusted shows its branch only, read from its
+/// files (<see cref="GitTrust"/>; <see cref="WindowGitTrust"/> asks about it). The badge and pill that show
 /// it are <see cref="WindowIntegrations"/>'s. Also commits (<c>git show</c> in a split) and the palette's Git entries.
 /// </summary>
 internal sealed class WindowGit(IFeatureWindow window, BackgroundJobs jobs, PaneTracks tracks, WindowLaunches launches)
@@ -22,6 +22,8 @@ internal sealed class WindowGit(IFeatureWindow window, BackgroundJobs jobs, Pane
         public bool TimedOut, Failed, RemotesFetched;
         public string? Root, Slug;
         public ErikTerm.App.Integrations.Ci.CiRemote? Ci;
+        /// <summary>How the repository stands with erikterm's own git (<see cref="GitTrust"/>): what the question, the pill's menu and the palette go by.</summary>
+        public GitTrustState? Trust;
     }
 
     private readonly Dictionary<string, RepoInfo> _repos = new(StringComparer.Ordinal);
@@ -80,6 +82,7 @@ internal sealed class WindowGit(IFeatureWindow window, BackgroundJobs jobs, Pane
         var result = new GitJobResult();
         if (Prompt.GitHead.Find(cwd) is not { } head) return result; // no work tree here: nothing to show, and nothing for git to discover on its own
         var read = GitTrust.WorkTree(head);
+        result.Trust = read.Trust;
         if (read.Blocked is { } why) return BranchOnly(result, head, why, remotes);
         var st = ToolRunner.Run(["git", "-C", head.Root, "status", "--porcelain=v2", "--branch"], null, GitTimeoutMs, git: read.Allow);
         if (st.TimedOut) { result.TimedOut = true; return result; }
@@ -137,6 +140,7 @@ internal sealed class WindowGit(IFeatureWindow window, BackgroundJobs jobs, Pane
     {
         bool changed = !Equals(repo.Status, r.Status); // a timeout clears it: hide rather than show stale counts
         repo.Status = r.Status;
+        repo.Trust = r.Trust;
         if (r.RemotesFetched)
         {
             changed |= repo.Root != r.Root || repo.Slug != r.Slug || repo.Ci != r.Ci;

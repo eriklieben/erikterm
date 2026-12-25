@@ -10,7 +10,7 @@ internal sealed partial class PromptBuilder
     private const string BranchIcon = " ", Onto = " onto ";
 
     /// <summary>
-    /// The git block: [worktree] [upstream host] HEAD [↑↓≡≢] [+staged ●modified ?untracked !conflicts] [✓✗○] [· main −12]
+    /// The git block: [worktree] [upstream host] HEAD [↑↓≡≢ or the status-off mark] [+staged ●modified ?untracked !conflicts] [✓✗○] [· main −12]
     /// [stash] [merged] [worktrees]. HEAD is the branch (its middle left out past branch_max_length), a tag or commit when
     /// detached, or the operation in progress. The counts are the ones the pane's git pill shows. The block's colour
     /// follows the state: red with conflicts, yellow with changes, red behind its upstream, green ahead, blue otherwise;
@@ -48,11 +48,23 @@ internal sealed partial class PromptBuilder
         bool plainBranch = !g.Detached && (!o.ShowState || facts.State.Op == GitOperation.None);
         runs.Add(new SegmentRun(sb.ToString()) { Action = plainBranch ? PromptAction.Type("git switch ", $"Branch {g.Branch}: types git switch") : null });
         if (st is not null && o.ShowStatus) BranchStatus(runs, st);
+        if (g.Limited is { } why) Part(runs, nerd ? StatusOffIcon : StatusOffMark, StatusOff(why));
         dirty = st is not null && Changes(runs, st, o);
         if (o.ShowCi && !g.Detached && ci?.Get(head.Root, g.Branch) is { } mark) Part(runs, CiGlyph(mark).ToString(), PromptAction.Say(ChecksTip(mark)));
         Surroundings(runs, g, facts, o, nerd);
         return runs;
     }
+
+    /// <summary>The mark where the counts would be, when erikterm didn't run git status here: a lock, or without Nerd Font glyphs a crossed circle.</summary>
+    private const string StatusOffIcon = "\uf023", StatusOffMark = "⊘";
+
+    /// <summary>
+    /// What the mark says and does. For a configuration that isn't trusted, a click inside erikterm brings the
+    /// question back on the window's bar; it types nothing. In another terminal the mark is only a mark.
+    /// </summary>
+    private static PromptAction StatusOff(string why) => why == Integrations.GitTrust.UntrustedReason
+        ? PromptAction.Trust("No git status: this repository's git configuration isn't trusted")
+        : PromptAction.Say("No git status: " + why);
 
     /// <summary>How the pull request's checks stand, for the hint.</summary>
     private static string ChecksTip(PromptCiMark mark) => mark switch

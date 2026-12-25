@@ -10,6 +10,8 @@ internal sealed class RepoInfo
     public required string Cwd;
     public RefreshState State;
     public GitStatus? Status;
+    /// <summary>How the repository stands with erikterm's own git, from the last status job (WindowGitTrust.cs); null before the first.</summary>
+    public GitTrustState? Trust;
     public string? Root, Slug;   // work tree root; "owner/repo" of its GitHub remote
     public ErikTerm.App.Integrations.Ci.CiRemote? Ci; // where its PRs and builds are (GitHub or Azure DevOps)
     public long RemotesAt;

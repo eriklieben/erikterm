@@ -155,6 +155,7 @@ internal sealed unsafe class TermWindow
     private readonly WindowRepoPlans _repoPlans;
     private readonly WindowContainers _containers;
     private readonly WindowIntegrations _integrations;
+    private readonly WindowGitTrust _gitTrust; // "trust this repository's git configuration?" (WindowFeatures/WindowGitTrust.cs)
     private readonly WindowReview _review;
     private readonly WindowInbox _inbox; // Issues & PRs
     private readonly WindowAgentTurns _agentTurns;
@@ -322,11 +323,12 @@ internal sealed unsafe class TermWindow
         _github.FedElsewhere = _ci.FeedsBadge;
         _github.SendFailures = _ci.SendAction;
         _integrations = new WindowIntegrations(this, scan, _github, _ci, gitOps, _containers, _editor);
+        _gitTrust = new WindowGitTrust(this, _infoBar, scan, _lock) { OpenMenu = (items, x, y) => _menu.Open(items, x, y, _theme, Now), PillAt = _integrations.PillAt };
         _review = new WindowReview(this, _jobs, _tracks, gitOps, _launches, _lock);
         _inbox = new WindowInbox(this, app.Inbox, app.InboxScope);
         _agentTurns = new WindowAgentTurns(this, _jobs, _tracks, _launches, _infoBar, (items, x, y) => _menu.Open(items, x, y, _theme, Now));
         _agents.TurnStarted = _agentTurns.TurnStarted; // snapshot of the files at each turn's start (Agents/WindowAgentTurns.cs)
-        _links = new WindowLinks(this, this, _quickSelect, _editor, new WindowPrompts(this, this, _lock), _lock);
+        _links = new WindowLinks(this, this, _quickSelect, _editor, new WindowPrompts(this, this, _lock), _lock) { TrustClicked = _gitTrust.AskAgain };
         _drop = new WindowDrop(this, this, this);
         _osc52 = new WindowOsc52(this, _infoBar, app.ClipboardWrites);
         _pasteConfirm = new WindowPasteConfirm(this, this, _infoBar, _lock);
@@ -1615,6 +1617,7 @@ internal sealed unsafe class TermWindow
         bool left = button == Sdl.BUTTON_LEFT;
         if (left && (_notifications.BarsMouseDown(x, y) || _agentResume.MouseDown(x, y))) return true; // the info and notification bars, then the pill
         if (AgentBoxMouseDown(button, x, y)) return true;
+        if (button == Sdl.BUTTON_RIGHT && _gitTrust.PillMenu(x, y)) return true; // a git pill: trust its repository, or stop (WindowFeatures/WindowGitTrust.cs)
         if (left && _exitHold.MouseDown(x, y)) return true; // Windowing/ExitHoldFlow.cs
         if (_chrome.MouseDown(button, clicks, x, y, now)) return true; // Chrome/WindowChrome.cs
         if (_teammates.MouseDown(button, x, y)) return true; // pills: open / park a teammate (Teammates/WindowTeammates.cs)
@@ -2305,6 +2308,7 @@ internal sealed unsafe class TermWindow
         _notifications.AddCommands(list); // Notifications…, desktop notifications on/off
         _outputAlerts.AddCommands(list, _commands.ShortcutFor); // Pause / Resume Output Alerts, Alert When This Pane Prints…
         _integrations.AddCommands(list); // Git: …, GitHub: … for the focused pane
+        _gitTrust.AddCommands(list); // Git: Trust This Repository, Stop Trusting This Repository
         _worktrees.AddCommands(list); // New Agent Worktree…, Git: Worktrees…, Finish, Clean Up (Worktrees/WindowWorktrees.cs)
         _review.AddCommands(list); // Git: Compare with main
         _inbox.AddCommands(list); // Issues & PRs… (WindowFeatures/WindowInbox.cs)
@@ -2734,6 +2738,7 @@ internal sealed unsafe class TermWindow
     private void TickIntegrations(long now)
     {
         _integrations.Tick(now, _settings, _focused, _windowFocused, _tabCtl.Shown, _links.MouseX, _links.MouseY);
+        _gitTrust.Tick(now); // the question about a repository whose git configuration isn't plain
         _drop.Tick(now, _layout);
     }
 
@@ -2855,7 +2860,10 @@ internal sealed unsafe class TermWindow
     void IPointerWindow.PointerCursor() => SetCursor(_cursorPointer);
     void IPointerWindow.DefaultCursor() => SetCursor(_cursorDefault);
     void IPointerWindow.TextCursor() => SetCursor(_cursorText);
-    void IPointerWindow.OpenContextMenu(float x, float y, long now) => _commands.OpenContextMenu(x, y, now);
+    void IPointerWindow.OpenContextMenu(float x, float y, long now)
+    {
+        if (!_gitTrust.PillMenu(x, y)) _commands.OpenContextMenu(x, y, now); // on a git pill: the pill's menu, as a right click there gives
+    }
 
     (int Col, int Row) IPointerWindow.CellAt(Pane pane, float x, float y)
     {

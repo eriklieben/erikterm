@@ -78,6 +78,7 @@ internal sealed class ProcessConfig : IDisposable
         Settings = Load(initial: true);
         // The folders where erikterm's own git may run what a repository configures: always the settings of now, also after a reload.
         Integrations.GitTrust.Folders = () => Settings.GitTrustedFolders;
+        Integrations.GitTrust.AfterCommand = () => Settings.GitTrustAfterCommand;
     }
 
     private Settings Load(bool initial = false)

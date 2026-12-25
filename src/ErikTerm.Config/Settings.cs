@@ -381,6 +381,12 @@ public sealed record Settings
     /// submodule's configuration (<see cref="TrustedFolders"/>). Elsewhere such a repository shows its branch only.
     /// </summary>
     public IReadOnlyList<string> GitTrustedFolders { get; init; } = [];
+    /// <summary>
+    /// git_trust_after_command: a repository in which you ran a git command yourself, at the prompt of a pane's own
+    /// shell, counts as trusted from then on: erikterm running git there adds nothing to what you did. Off: only
+    /// git_trusted_folders and your answer to the question count.
+    /// </summary>
+    public bool GitTrustAfterCommand { get; init; } = true;
     /// <summary>The branch's pull request and CI checks via the GitHub CLI (gh), when it is installed and logged in.</summary>
     public bool GithubStatus { get; init; } = true;
     /// <summary>An Azure DevOps branch's pull request, pipelines and policies in the corner box, via az (azure-devops extension) when logged in.</summary>

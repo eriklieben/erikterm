@@ -625,8 +625,11 @@ can only list, run, enable, disable and show them. The agent runs with the same 
 as when you start it from the form: an automation can't answer its permission prompts, so set them up in the agent
 itself if it should work unattended. A run's branch and worktree stay until you finish or clean them up, unless `cleanup` removed a run that changed nothing. `on_change` pushes only the run's own branch, and only after a
 run that ended on its own and that you didn't take over, without running the repository's hooks (unless
-`on_change_hooks`; the hooks of your own git configuration always run), and not at all in a repository whose own configuration names a content filter erikterm doesn't
-know ([`git_trusted_folders`](developer-tools.md#what-erikterms-own-git-never-runs)). A trigger starts at most
+`on_change_hooks`; the hooks of your own git configuration always run). Nobody is there to ask during a run, so it
+commits only in a repository whose own git configuration is plain or that you trusted beforehand (a signing program
+or an ssh command the repository names is reason enough not to), and only when the run's worktree is still the one
+git made for it; otherwise nothing is committed and the run's log and notification say why
+([Repositories erikterm asks about](developer-tools.md#repositories-erikterm-asks-about)). A trigger starts at most
 `max_triggered_day` runs a day.
 
 ## Worktrees

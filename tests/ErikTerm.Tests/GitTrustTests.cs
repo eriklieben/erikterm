@@ -9,7 +9,7 @@ using ErikTerm.Ui;
 
 namespace ErikTerm.Tests;
 
-/// <summary>Which filter and merge driver commands erikterm lets git run, and what it reads from <c>git config</c>'s output.</summary>
+/// <summary>Which filter and merge driver commands count as plain, and what a trusted folder and a setting that isn't plain do to the status.</summary>
 public class GitTrustRuleTests
 {
     [Test]
@@ -27,7 +27,7 @@ public class GitTrustRuleTests
     {
         // Arrange
         // Act
-        bool known = GitTrust.IsWellKnownFilter(command);
+        bool known = GitConfigAllowList.IsWellKnownFilter(command);
 
         // Assert
         await Assert.That(known).IsTrue();
@@ -49,26 +49,24 @@ public class GitTrustRuleTests
     {
         // Arrange
         // Act
-        bool known = GitTrust.IsWellKnownFilter(command);
+        bool known = GitConfigAllowList.IsWellKnownFilter(command);
 
         // Assert
         await Assert.That(known).IsFalse();
     }
 
     [Test]
-    public async Task Config_output_names_the_first_filter_and_merge_driver_that_are_programs()
+    public async Task Config_output_names_the_filters_and_merge_drivers_that_are_programs()
     {
         // Arrange: key LF value NUL, as git config -z prints it; a key without a value has no LF
         string output = "filter.lfs.clean\ngit-lfs clean -- %f\0filter.lfs.process\ngit-lfs filter-process\0filter.strip.clean\nnbstripout\0"
             + "filter.empty.clean\0merge.ours.driver\ntrue\0merge.pack.driver\nnpx npm-merge-driver merge %A %O %B %P\0";
 
         // Act
-        var programs = GitTrust.Parse(output);
+        var notPlain = GitTrust.Listed(output).Where(setting => !GitConfigAllowList.IsPlain(setting)).Select(setting => setting.Key).ToList();
 
         // Assert
-        await Assert.That(programs.Filter).IsEqualTo("strip");
-        await Assert.That(programs.MergeDriver).IsEqualTo("pack");
-        await Assert.That(programs.Unreadable).IsFalse();
+        await Assert.That(notPlain).IsEquivalentTo(new[] { "filter.strip.clean", "merge.pack.driver" });
     }
 
     [Test]
@@ -78,10 +76,10 @@ public class GitTrustRuleTests
         string output = "filter.lfs.clean\ngit-lfs clean -- %f\0filter.git-crypt.clean\n\"git-crypt\" clean\0merge.ours.driver\ntrue\0";
 
         // Act
-        var programs = GitTrust.Parse(output);
+        var notPlain = GitTrust.Listed(output).Where(setting => !GitConfigAllowList.IsPlain(setting)).ToList();
 
         // Assert
-        await Assert.That(programs).IsEqualTo(GitConfigPrograms.None);
+        await Assert.That(notPlain).IsEmpty();
     }
 
     [Test]
@@ -93,7 +91,7 @@ public class GitTrustRuleTests
         int asked = 0;
 
         // Act
-        var read = GitTrust.WorkTree(head, [TrustedFolders.Normalize(work)!], _ => { asked++; return new GitConfigPrograms("strip", null, false); });
+        var read = GitTrust.WorkTree(head, head.Root, GitTrustTesting.Sources([TrustedFolders.Normalize(work)!], _ => { asked++; return GitTrustTesting.NotPlain(null, GitTrustTesting.Filter); }));
 
         // Assert
         await Assert.That(read.Blocked).IsNull();
@@ -102,16 +100,17 @@ public class GitTrustRuleTests
     }
 
     [Test]
-    [Arguments("strip", false, GitTrust.FilterReason)]
-    [Arguments(null, true, GitTrust.UnreadableReason)]
-    [Arguments(null, false, null)]
-    public async Task Elsewhere_a_filter_of_the_repository_s_own_stops_the_status(string? filter, bool unreadable, string? expected)
+    [Arguments(true, false, GitTrust.UntrustedReason)]
+    [Arguments(false, true, GitTrust.UnreadableReason)]
+    [Arguments(false, false, null)]
+    public async Task Elsewhere_a_filter_of_the_repository_s_own_stops_the_status(bool filter, bool unreadable, string? expected)
     {
         // Arrange
         var head = new GitHead("/home/u/Downloads/x", "/home/u/Downloads/x/.git", "/home/u/Downloads/x/.git", "main", false, 1);
+        var found = new GitConfigFindings(filter ? [GitTrustTesting.Filter] : [], unreadable);
 
         // Act
-        var read = GitTrust.WorkTree(head, ["/home/u/src/work"], _ => new GitConfigPrograms(filter, null, unreadable));
+        var read = GitTrust.WorkTree(head, head.Root, GitTrustTesting.Sources(["/home/u/src/work"], _ => found));
 
         // Assert
         await Assert.That(read.Blocked).IsEqualTo(expected);
@@ -130,18 +129,20 @@ public class GitTrustConfigTests
         return repo;
     }
 
-    private static GitConfigPrograms Programs(TempRepo repo, out int gitRuns)
+    /// <summary>What the repository's configuration holds, and how often git had to list a config file for it.</summary>
+    private static GitConfigFindings Findings(TempRepo repo, out int gitRuns)
     {
         int runs = 0;
-        var programs = GitTrust.Programs(GitHead.Find(repo.Dir)!, (head, worktree) =>
+        var findings = GitTrust.Findings(GitHead.Find(repo.Dir)!, repo.Dir, file =>
         {
             runs++;
-            return ToolRunner.Run(["git", "-C", head.Root, "config", worktree ? "--worktree" : "--local", "--includes", "-z", "--get-regexp",
-                @"^(filter\..*\.(clean|process)|merge\..*\.driver)$"], null, 5000);
-        });
+            return ToolRunner.Run(["git", "config", "--file", file, "--no-includes", "--list", "-z"], null, 5000);
+        }, argv => ToolRunner.Run(argv, null, 5000));
         gitRuns = runs;
-        return programs;
+        return findings;
     }
+
+    private static string[] Keys(GitConfigFindings findings) => [.. findings.NotPlain.Select(setting => setting.Key)];
 
     [Test]
     public async Task An_ordinary_repository_is_cleared_from_its_config_s_text_without_running_git()
@@ -151,10 +152,11 @@ public class GitTrustConfigTests
         repo.Git("config", "branch.main.merge", "refs/heads/main"); // "merge" as a key is not a merge section
 
         // Act
-        var programs = Programs(repo, out int gitRuns);
+        var findings = Findings(repo, out int gitRuns);
 
         // Assert
-        await Assert.That(programs).IsEqualTo(GitConfigPrograms.None);
+        await Assert.That(findings.NotPlain).IsEmpty();
+        await Assert.That(findings.Unreadable).IsFalse();
         await Assert.That(gitRuns).IsEqualTo(0);
     }
 
@@ -170,13 +172,13 @@ public class GitTrustConfigTests
         repo.Write("b.txt", "new\n");
 
         // Act
-        var programs = Programs(repo, out int gitRuns);
+        var findings = Findings(repo, out int gitRuns);
         var prompt = PromptGit.Run(GitHead.Find(repo.Dir)!, 5000);
         var pill = WindowGit.RunGit(repo.Dir, remotes: false);
 
-        // Assert
-        await Assert.That(programs).IsEqualTo(GitConfigPrograms.None);
-        await Assert.That(gitRuns).IsEqualTo(1);
+        // Assert: read from the file's text, which is in the form git config writes
+        await Assert.That(findings.NotPlain).IsEmpty();
+        await Assert.That(gitRuns).IsEqualTo(0);
         await Assert.That(prompt!.Limited).IsNull();
         await Assert.That(prompt.Status!.Working.Untracked).IsEqualTo(1);
         await Assert.That(pill.Status!.Untracked).IsEqualTo(1);
@@ -186,26 +188,32 @@ public class GitTrustConfigTests
     [Test]
     public async Task The_answer_is_kept_until_the_config_file_changes()
     {
-        // Arrange
+        // Arrange: git is asked where the repository is once per answer that is worked out
         using var repo = Committed();
         repo.Git("config", "filter.lfs.clean", "git-lfs clean -- %f");
-        Programs(repo, out int first);
+        var head = GitHead.Find(repo.Dir)!;
+        int located = 0;
+        ToolResult Git(string[] argv) { located++; return ToolRunner.Run(argv, null, 5000); }
+        ToolResult List(string file) => ToolRunner.Run(["git", "config", "--file", file, "--no-includes", "--list", "-z"], null, 5000);
+        GitTrust.Findings(head, repo.Dir, List, Git);
+        int first = located;
 
         // Act
-        var again = Programs(repo, out int second);
+        var again = GitTrust.Findings(head, repo.Dir, List, Git);
+        int second = located;
         repo.Git("config", "filter.strip.clean", "nbstripout");
-        var changed = Programs(repo, out int third);
+        var changed = GitTrust.Findings(head, repo.Dir, List, Git);
 
         // Assert
         await Assert.That(first).IsEqualTo(1);
-        await Assert.That(again.Filter).IsNull();
-        await Assert.That(second).IsEqualTo(0);
-        await Assert.That(third).IsEqualTo(1);
-        await Assert.That(changed.Filter).IsEqualTo("strip");
+        await Assert.That(again.NotPlain).IsEmpty();
+        await Assert.That(second).IsEqualTo(1);
+        await Assert.That(located).IsEqualTo(2);
+        await Assert.That(Keys(changed)).IsEquivalentTo(new[] { "filter.strip.clean" });
     }
 
     [Test]
-    public async Task A_filter_in_an_included_file_is_found()
+    public async Task A_file_the_config_includes_is_not_looked_into_and_the_include_itself_is_not_plain()
     {
         // Arrange
         using var repo = Committed();
@@ -213,10 +221,12 @@ public class GitTrustConfigTests
         repo.Git("config", "include.path", "extra.config");
 
         // Act
-        var programs = Programs(repo, out _);
+        var findings = Findings(repo, out _);
+        var read = GitTrust.WorkTree(GitHead.Find(repo.Dir)!);
 
         // Assert
-        await Assert.That(programs.Filter).IsEqualTo("hidden");
+        await Assert.That(Keys(findings)).IsEquivalentTo(new[] { "include.path" });
+        await Assert.That(read.Blocked).IsEqualTo(GitTrust.UntrustedReason);
     }
 
     [Test]
@@ -228,11 +238,10 @@ public class GitTrustConfigTests
         repo.Git("config", "--worktree", "filter.mine.clean", "./clean.sh");
 
         // Act
-        var programs = Programs(repo, out int gitRuns);
+        var findings = Findings(repo, out _);
 
         // Assert
-        await Assert.That(programs.Filter).IsEqualTo("mine");
-        await Assert.That(gitRuns).IsEqualTo(2);
+        await Assert.That(Keys(findings)).IsEquivalentTo(new[] { "filter.mine.clean" });
     }
 
     [Test]
@@ -243,11 +252,11 @@ public class GitTrustConfigTests
         File.AppendAllText(Path.Combine(repo.Dir, ".git", "config"), "[filter \"x\"\n\tclean = broken section header\n");
 
         // Act
-        var programs = Programs(repo, out _);
-        var read = GitTrust.WorkTree(GitHead.Find(repo.Dir)!, [], _ => programs);
+        var findings = Findings(repo, out _);
+        var read = GitTrust.WorkTree(GitHead.Find(repo.Dir)!, repo.Dir, GitTrustTesting.Sources([], _ => findings));
 
-        // Assert
-        await Assert.That(programs.Unreadable).IsTrue();
+        // Assert: git can't even say where the repository is with such a file
+        await Assert.That(findings.Unreadable).IsTrue();
         await Assert.That(read.Blocked).IsEqualTo(GitTrust.UnreadableReason);
     }
 
@@ -257,13 +266,13 @@ public class GitTrustConfigTests
         // Arrange
         using var tmp = new PromptTempDir();
         string trusted = Path.Combine(tmp.Path, "work"), config = tmp.File("erikterm.toml", $"font_size = 12\ngit_trusted_folders = [\"{trusted.Replace("\\", "\\\\")}\", \"relative\"]\n");
-        var folders = GitTrust.FromConfigFile(config);
+        var settings = GitTrust.FromConfigFile(config);
 
         // Act
-        var first = folders();
+        var first = settings().Folders;
         File.WriteAllText(config, "font_size = 12\n");
         File.SetLastWriteTimeUtc(config, DateTime.UtcNow.AddSeconds(5));
-        var second = folders();
+        var second = settings().Folders;
 
         // Assert
         await Assert.That(first).IsEquivalentTo(new[] { trusted });
@@ -272,8 +281,9 @@ public class GitTrustConfigTests
 }
 
 /// <summary>
-/// A repository whose own configuration names a content filter or a merge driver: every git erikterm runs on its own
-/// leaves it alone and shows the branch only. Each test then runs plain git once, to show the trap was live.
+/// A repository whose own configuration names a content filter or a merge driver, and that nobody trusted: every git
+/// erikterm runs on its own leaves it alone and shows the branch only. Each test then runs plain git once, to show the
+/// trap was live.
 /// </summary>
 [RunOn(OS.Linux | OS.MacOs)] // the traps are shell commands
 public class GitTrustTrapTests
@@ -308,7 +318,7 @@ public class GitTrustTrapTests
         // Assert
         await Assert.That(info!.Branch).IsEqualTo("main");
         await Assert.That(info.Status).IsNull();
-        await Assert.That(info.Limited).IsEqualTo(GitTrust.FilterReason);
+        await Assert.That(info.Limited).IsEqualTo(GitTrust.UntrustedReason);
         await Assert.That(local!.Status).IsNull();
         await Assert.That(ranForErikterm).IsFalse();
         await Assert.That(trap.Ran).IsTrue();
@@ -327,10 +337,10 @@ public class GitTrustTrapTests
 
         // Assert
         await Assert.That(pill.Status!.Branch).IsEqualTo("main");
-        await Assert.That(pill.Status.Limited).IsEqualTo(GitTrust.FilterReason);
+        await Assert.That(pill.Status.Limited).IsEqualTo(GitTrust.UntrustedReason);
         await Assert.That(pill.Status.Changes).IsEqualTo(0);
         await Assert.That(pill.Root).IsNotNull();
-        await Assert.That(badge!.LimitedText).IsEqualTo("no status: custom git filter");
+        await Assert.That(badge!.LimitedText).IsEqualTo("no status: git configuration not trusted");
         await Assert.That(trap.Ran).IsFalse();
     }
 
@@ -349,16 +359,16 @@ public class GitTrustTrapTests
         var overlap = WorktreeChangedFiles.Read(repo.Dir, oid, null);
         string? tree = AgentTurnGit.WorkTreeTree(repo.Dir);
         bool? quiet = AutomationGit.IsQuiet(repo.Dir, "main");
-        var publish = AutomationGit.Publish(repo.Dir, "main", "title", "body", draftPr: false);
+        var publish = AutomationGit.Publish(repo.Dir, repo.Dir, "main", "title", "body", draftPr: false);
 
         // Assert
-        await Assert.That(row.Limited).IsEqualTo(GitTrust.FilterReason);
+        await Assert.That(row.Limited).IsEqualTo(GitTrust.UntrustedReason);
         await Assert.That(changes).IsNull();
         await Assert.That(WorktreeManagerGit.StatusProblem(repo.Dir)).Contains("git_trusted_folders");
         await Assert.That(overlap).IsNull();
         await Assert.That(tree).IsNull();
         await Assert.That(quiet).IsNull();
-        await Assert.That(publish.Error).Contains(GitTrust.FilterReason);
+        await Assert.That(publish.Error).Contains(GitTrust.UntrustedReason);
         await Assert.That(trap.Ran).IsFalse();
     }
 
@@ -387,7 +397,7 @@ public class GitTrustTrapTests
 
         // Assert
         await Assert.That(prediction.Known).IsFalse();
-        await Assert.That(prediction.Note).Contains(GitTrust.MergeDriverReason);
+        await Assert.That(prediction.Note).Contains(GitTrust.UntrustedReason);
         await Assert.That(ranForErikterm).IsFalse();
         await Assert.That(trap.Ran).IsTrue();
     }
@@ -410,7 +420,7 @@ public class GitTrustTrapTests
         var prediction = WorktreeManagerGit.Predict(bare, oid, oid, hasWriteTree: true);
 
         // Assert
-        await Assert.That(problem).IsEqualTo(GitTrust.MergeDriverReason);
+        await Assert.That(problem).IsEqualTo(GitTrust.UntrustedReason);
         await Assert.That(prediction.Known).IsFalse();
         await Assert.That(trap.Ran).IsFalse();
     }

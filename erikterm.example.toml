@@ -167,8 +167,10 @@ notify_command_duration = 10         # seconds: a shell command (OSC 133) that r
 
 # --- Developer tools -----------------------------------------------------------
 git_status = true                    # branch, ↑ahead ↓behind and change counts on tabs/panes (git status in the background)
-# git_trusted_folders = ["~/src/work"]   # default none. erikterm's own git never runs a program a repository's configuration names; a repository
-                                       # with a content filter other than git-lfs / git-crypt, or with git-lfs extensions of its own, shows its branch only. Folders listed here (and below them) get the full status.
+# git_trusted_folders = ["~/src/work"]   # default none. A repository whose own git configuration holds more than plain settings (a content filter other than
+                                       # git-lfs / git-crypt, an ssh command, an include) shows its branch only, and erikterm asks once whether to trust it.
+                                       # Folders listed here (and below them) get the full status without the question, also in the prompt in another terminal.
+git_trust_after_command = true       # a repository where you typed a git command yourself (status, diff, commit, pull, …) counts as trusted, without the question
 github_status = true                 # the branch's PR + CI checks via `gh` (when installed and logged in)
 git_worktree_dir = "../{repo}.worktrees/{name}"   # New Agent Worktree (Ctrl+Shift+G): where worktrees go; relative to the main worktree's root
 worktree_open_in = "tab"                          # New Agent Worktree: "tab" or "split" (next to the focused pane); Alt+Enter the other one

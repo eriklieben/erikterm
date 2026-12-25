@@ -16,8 +16,12 @@ internal static class GitUnderTest
     /// <summary>Hooks can be named in the configuration (<c>hook.NAME.command</c>): git 2.54 and later.</summary>
     public static bool HasConfigHooks => AtLeast(2, 54);
 
-    /// <summary>Such hooks don't run under erikterm's options: a git with the switch per event (2.55 and later), or one without such hooks.</summary>
-    public static bool ConfigHooksStayOff => GitHardening.ConfigHooksStayOff(Version.Value);
+    /// <summary>
+    /// Such hooks don't run under erikterm's options: a git with the switch per event (<c>hook.EVENT.enabled</c>, 2.55
+    /// and later), or one without such hooks. Not 2.54, which has the hooks and not the switch, nor 2.53 (builds on
+    /// the way to 2.54 carry that number).
+    /// </summary>
+    public static bool ConfigHooksStayOff => !AtLeast(2, 53) || AtLeast(2, 55);
 
     private static bool AtLeast(int major, int minor)
     {
@@ -178,88 +182,63 @@ public class GitKnownGapsRuleTests
     }
 
     [Test]
-    [Arguments("git version 2.55.0", true)] // the switch per event
-    [Arguments("git version 2.98.0\n", true)]
-    [Arguments("git version 3.0.1", true)]
-    [Arguments("git version 2.55.1.windows.1", true)]
-    [Arguments("git version 2.52.0", true)] // no hooks in the configuration at all
-    [Arguments("git version 2.39.5 (Apple Git-154)", true)]
-    [Arguments("git version 1.9.5", true)]
-    [Arguments("git version 2.54.0", false)] // such hooks, and no switch
-    [Arguments("git version 2.54.0.windows.2", false)]
-    [Arguments("git version 2.53.0.412.gabcdef0", false)] // a build on the way to 2.54
-    [Arguments("git version", false)]
-    [Arguments("", false)]
-    public async Task Hooks_named_in_the_configuration_stay_off_except_with_the_git_that_has_them_and_no_switch(string version, bool expected)
-    {
-        // Arrange
-        // Act
-        bool off = GitHardening.ConfigHooksStayOff(version);
-
-        // Assert
-        await Assert.That(off).IsEqualTo(expected);
-    }
-
-    [Test]
     public async Task Config_output_names_a_smudge_filter_a_hook_and_what_git_lfs_is_told_to_run()
     {
         // Arrange: key LF value NUL, as git config -z prints it
         string smudge = "filter.lfs.smudge\ngit-lfs smudge -- %f\0filter.unpack.smudge\n./tools/unpack\0";
-        string hook = "hook.lint.command\n./tools/lint\0hook.empty.command\n\0";
+        string hook = "hook.lint.command\n./tools/lint\0hook.lint.event\npre-commit\0";
         string lfs = "filter.lfs.clean\ngit-lfs clean -- %f\0lfs.repositoryformatversion\n0\0lfs.extension.pack.priority\n0\0lfs.extension.pack.clean\n./tools/pack %f\0";
+        static string[] NotPlain(string output) => [.. GitTrust.Listed(output).Where(setting => !GitConfigAllowList.IsPlain(setting)).Select(setting => setting.Key)];
 
         // Act
-        var fromSmudge = GitTrust.Parse(smudge);
-        var fromHook = GitTrust.Parse(hook);
-        var fromLfs = GitTrust.Parse(lfs);
+        string[] fromSmudge = NotPlain(smudge), fromHook = NotPlain(hook), fromLfs = NotPlain(lfs);
 
         // Assert
-        await Assert.That(fromSmudge.Filter).IsEqualTo("unpack");
-        await Assert.That(fromHook.Hook).IsEqualTo("lint");
-        await Assert.That(fromHook.Filter).IsNull();
-        await Assert.That(fromLfs.Filter).IsEqualTo("lfs.extension.pack");
-        await Assert.That(fromLfs.Hook).IsNull();
+        await Assert.That(fromSmudge).IsEquivalentTo(new[] { "filter.unpack.smudge" });
+        await Assert.That(fromHook).IsEquivalentTo(new[] { "hook.lint.command", "hook.lint.event" });
+        await Assert.That(fromLfs).IsEquivalentTo(new[] { "lfs.extension.pack.priority", "lfs.extension.pack.clean" });
     }
 
     [Test]
-    [Arguments("lfs.extension.pack.clean", "./pack %f", "lfs.extension.pack")]
-    [Arguments("lfs.extension.pack.smudge", "cat", "lfs.extension.pack")]
-    [Arguments("lfs.Extension.Pack.clean", "./pack %f", "lfs.extension.pack")] // git-lfs reads its keys without regard to case
-    [Arguments("lfs.customtransfer.s3.path", "/opt/agent", "lfs.customtransfer.s3")]
-    [Arguments("lfs.customtransfer.s3.args", "--fast", "lfs.customtransfer.s3")]
-    [Arguments("lfs.standalonetransferagent", "s3", "lfs.standalonetransferagent")]
-    [Arguments("lfs.https://example.invalid/x.standalonetransferagent", "s3", "lfs.https://example.invalid/x.standalonetransferagent")]
-    [Arguments("lfs.standalonetransferagent", "lfs-standalone-file", null)] // git-lfs's own adapter for file:// remotes
-    [Arguments("lfs.extension.pack.priority", "0", null)]
-    [Arguments("lfs.extension.pack.clean", "", null)]
-    [Arguments("lfs.customtransfer.s3.concurrent", "true", null)]
-    [Arguments("lfs.url", "https://example.invalid/lfs", null)]
-    [Arguments("lfs.https://example.invalid/lfs.access", "basic", null)]
-    [Arguments("lfs.repositoryformatversion", "0", null)]
-    public async Task A_git_lfs_key_counts_as_a_program_when_git_lfs_would_run_what_it_names(string key, string value, string? expected)
+    [Arguments("lfs.extension.pack.clean", "./pack %f", false)]
+    [Arguments("lfs.extension.pack.smudge", "cat", false)]
+    [Arguments("lfs.Extension.Pack.clean", "./pack %f", false)] // git-lfs reads its keys without regard to case
+    [Arguments("lfs.extension.pack.priority", "0", false)]
+    [Arguments("lfs.customtransfer.s3.path", "/opt/agent", false)]
+    [Arguments("lfs.customtransfer.s3.args", "--fast", false)]
+    [Arguments("lfs.customtransfer.s3.concurrent", "true", false)]
+    [Arguments("lfs.standalonetransferagent", "s3", false)]
+    [Arguments("lfs.https://example.invalid/x.standalonetransferagent", "s3", false)]
+    [Arguments("lfs.storage", "/somewhere/else", false)] // where git-lfs writes what it cleans: a folder outside the repository
+    [Arguments("lfs.url", "https://example.invalid/lfs", true)]
+    [Arguments("lfs.https://example.invalid/lfs.access", "basic", true)]
+    [Arguments("lfs.https://example.invalid/lfs.locksverify", "true", true)]
+    [Arguments("lfs.repositoryformatversion", "0", true)]
+    public async Task Of_git_lfs_only_the_settings_that_make_it_run_or_write_nothing_else_are_plain(string key, string value, bool expected)
     {
         // Arrange
+        var setting = GitSetting.FromListEntry(key + "\n" + value)!;
+
         // Act
-        string? program = GitTrust.LfsProgram(key, value);
+        bool plain = GitConfigAllowList.IsPlain(setting);
 
         // Assert
-        await Assert.That(program).IsEqualTo(expected);
+        await Assert.That(plain).IsEqualTo(expected);
     }
 
     [Test]
-    [Arguments(false, GitTrust.HookReason)] // git 2.54: hooks in the configuration, and no switch for them
-    [Arguments(true, null)]
-    public async Task A_hook_in_the_repository_s_configuration_stops_the_status_only_where_git_cannot_switch_it_off(bool switchedOff, string? expected)
+    public async Task A_hook_in_the_repository_s_configuration_stops_the_status_whatever_the_git()
     {
         // Arrange
         string root = Path.Combine(Path.GetTempPath(), "Downloads", "x"), gitDir = Path.Combine(root, ".git");
         var head = new GitHead(root, gitDir, gitDir, "main", false, 1);
+        var found = new GitConfigFindings([new GitSetting("hook", "lint", "command", "./tools/lint")], false, Hook: "lint");
 
         // Act
-        var read = GitTrust.WorkTree(head, [], _ => new GitConfigPrograms(null, null, false, Hook: "lint"), () => switchedOff);
+        var read = GitTrust.WorkTree(head, head.Root, GitTrustTesting.Sources([], _ => found));
 
         // Assert
-        await Assert.That(read.Blocked).IsEqualTo(expected);
+        await Assert.That(read.Blocked).IsEqualTo(GitTrust.UntrustedReason);
         await Assert.That(read.Allow).IsEqualTo(GitPermissions.None);
     }
 
@@ -435,23 +414,23 @@ public class GitKnownGapsRepositoryTests
             if (argv.Contains("--git-common-dir")) located++; // the question where the repository is
             return Git(argv);
         }
-        ToolResult Config(string from, bool worktree) { configRuns++; return Answer(""); }
+        ToolResult Config(string file) { configRuns++; return Answer(""); }
 
         // Act
-        var first = GitTrust.Programs(head, repo.Dir, Config, CountingGit);
+        var first = GitTrust.Findings(head, repo.Dir, Config, CountingGit);
         int afterFirst = located;
-        var second = GitTrust.Programs(GitHead.Find(repo.Dir)!, repo.Dir, Config, CountingGit);
+        var second = GitTrust.Findings(GitHead.Find(repo.Dir)!, repo.Dir, Config, CountingGit);
         int afterSecond = located;
         repo.Git("config", "branch.main.description", "something new in the config");
-        GitTrust.Programs(GitHead.Find(repo.Dir)!, repo.Dir, Config, CountingGit);
+        GitTrust.Findings(GitHead.Find(repo.Dir)!, repo.Dir, Config, CountingGit);
 
         // Assert
-        await Assert.That(first).IsEqualTo(GitConfigPrograms.None);
-        await Assert.That(second).IsEqualTo(GitConfigPrograms.None);
+        await Assert.That(first.NotPlain).IsEmpty();
+        await Assert.That(second.NotPlain).IsEmpty();
         await Assert.That(afterFirst).IsEqualTo(1);
         await Assert.That(afterSecond).IsEqualTo(1);
         await Assert.That(located).IsEqualTo(2);
-        await Assert.That(configRuns).IsEqualTo(0); // no filter, merge, hook or lfs section, no include: the text shows it
+        await Assert.That(configRuns).IsEqualTo(0); // the file is in the form git config writes: its text is read here
     }
 
     [Test]
@@ -495,8 +474,8 @@ public class GitKnownGapsRepositoryTests
 
         // Act
         string[]? files = GitTrust.ConfigFiles(head, here.Dir, NamesTheOther);
-        var programs = GitTrust.Programs(head, here.Dir, (_, _) => { configRuns++; return Answer(""); }, NamesTheOther);
-        var read = GitTrust.WorkTree(head, [], _ => programs);
+        var programs = GitTrust.Findings(head, here.Dir, _ => { configRuns++; return Answer(""); }, NamesTheOther);
+        var read = GitTrust.WorkTree(head, here.Dir, GitTrustTesting.Sources([], _ => programs));
 
         // Assert
         await Assert.That(files).IsNull();
@@ -535,13 +514,14 @@ public class GitKnownGapsRepositoryTests
         ToolResult Flaky(string[] argv) => answers ? Git(argv) : new ToolResult(-1, "", "", TimedOut: true, null);
 
         // Act
-        var first = GitTrust.Programs(head, repo.Dir, (_, _) => Answer(""), Flaky);
+        var first = GitTrust.Findings(head, repo.Dir, _ => Answer(""), Flaky);
         answers = true;
-        var second = GitTrust.Programs(head, repo.Dir, (_, _) => Answer(""), Flaky);
+        var second = GitTrust.Findings(head, repo.Dir, _ => Answer(""), Flaky);
 
         // Assert
         await Assert.That(first.Unreadable).IsTrue();
-        await Assert.That(second).IsEqualTo(GitConfigPrograms.None);
+        await Assert.That(second.Unreadable).IsFalse();
+        await Assert.That(second.NotPlain).IsEmpty();
     }
 
     [Test]
@@ -589,7 +569,7 @@ public class GitKnownGapsRepositoryTests
     }
 
     [Test]
-    public async Task With_an_include_the_answer_is_asked_for_again_because_the_branch_decides_what_applies()
+    public async Task An_include_is_not_plain_whichever_branch_decides_what_it_pulls_in()
     {
         // Arrange: the filter is in a file that only counts on the branch "feature"; the config file itself never changes
         using var repo = Committed();
@@ -598,17 +578,14 @@ public class GitKnownGapsRepositoryTests
         File.AppendAllText(Path.Combine(repo.Dir, ".git", "config"), "[includeIf \"onbranch:feature\"]\n\tpath = extra.config\n");
 
         // Act
-        var onMain = GitTrust.Programs(GitHead.Find(repo.Dir)!);
-        var onMainAgain = GitTrust.Programs(GitHead.Find(repo.Dir)!);
+        var onMain = GitTrust.WorkTree(GitHead.Find(repo.Dir)!);
         repo.Git("switch", "-q", "feature");
-        var onFeature = GitTrust.Programs(GitHead.Find(repo.Dir)!);
-        var read = GitTrust.WorkTree(GitHead.Find(repo.Dir)!);
+        var onFeature = GitTrust.WorkTree(GitHead.Find(repo.Dir)!);
 
-        // Assert
-        await Assert.That(onMain.Filter).IsNull();
-        await Assert.That(onMainAgain.Filter).IsNull();
-        await Assert.That(onFeature.Filter).IsEqualTo("hidden");
-        await Assert.That(read.Blocked).IsEqualTo(GitTrust.FilterReason);
+        // Assert: the include is what isn't plain, on either branch
+        await Assert.That(onMain.Blocked).IsEqualTo(GitTrust.UntrustedReason);
+        await Assert.That(onMain.Trust!.Settings.Select(setting => setting.Key)).IsEquivalentTo(new[] { "includeif.onbranch:feature.path" });
+        await Assert.That(onFeature.Blocked).IsEqualTo(GitTrust.UntrustedReason);
     }
 
     [Test]
@@ -634,8 +611,8 @@ public class GitKnownGapsRepositoryTests
 
         // Assert
         await Assert.That(prompt!.Status).IsNull();
-        await Assert.That(prompt.Limited).IsEqualTo(GitTrust.FilterReason);
-        await Assert.That(pill.Status!.Limited).IsEqualTo(GitTrust.FilterReason);
+        await Assert.That(prompt.Limited).IsEqualTo(GitTrust.UntrustedReason);
+        await Assert.That(pill.Status!.Limited).IsEqualTo(GitTrust.UntrustedReason);
         await Assert.That(withoutExtension.Blocked).IsNull();
     }
 
@@ -650,7 +627,7 @@ public class GitKnownGapsRepositoryTests
         var read = GitTrust.WorkTree(GitHead.Find(repo.Dir)!);
 
         // Assert
-        await Assert.That(read.Blocked).IsEqualTo(GitTrust.FilterReason);
+        await Assert.That(read.Blocked).IsEqualTo(GitTrust.UntrustedReason);
     }
 
     [Test]
@@ -715,19 +692,25 @@ public class GitKnownGapsTrapTests
         ConfigHook(repo, trap, "post-index-change", "reference-transaction", "pre-auto-gc");
         GitTrap.Extracted(repo);
 
-        // Act
+        // Act: as found, then once the user trusted the repository, then plain git
         var info = PromptGit.Run(GitHead.Find(repo.Dir)!, 10_000);
         var pill = WindowGit.RunGit(repo.Dir, remotes: false);
         bool ranForErikterm = trap.Ran;
+        GitTrustTesting.Trust(repo.Dir);
+        var trusted = PromptGit.Run(GitHead.Find(repo.Dir)!, 10_000);
+        bool ranWhenTrusted = trap.Ran;
         GitTrap.Extracted(repo, year: 2002); // other times again, so that plain git has an index to refresh too
         GitTrap.Plain(repo.Dir, "status");
 
-        // Assert: the full status, except with the git that has such hooks and no switch for them (2.54): there the branch only
+        // Assert: the branch only until it is trusted. Then the full status, and still no hook where git has the switch
+        // for them (not 2.54, which has such hooks and no switch).
         await Assert.That(ranForErikterm).IsFalse();
+        await Assert.That(info!.Limited).IsEqualTo(GitTrust.UntrustedReason);
+        await Assert.That(info.Status).IsNull();
+        await Assert.That(pill.Status!.Limited).IsEqualTo(GitTrust.UntrustedReason);
+        await Assert.That(trusted!.Status).IsNotNull();
+        await Assert.That(ranWhenTrusted).IsEqualTo(!GitUnderTest.ConfigHooksStayOff);
         await Assert.That(trap.Ran).IsEqualTo(GitUnderTest.HasConfigHooks);
-        await Assert.That(info!.Limited).IsEqualTo(GitUnderTest.ConfigHooksStayOff ? null : GitTrust.HookReason);
-        await Assert.That(info.Status is not null).IsEqualTo(GitUnderTest.ConfigHooksStayOff);
-        await Assert.That(pill.Status!.Limited).IsEqualTo(GitUnderTest.ConfigHooksStayOff ? null : GitTrust.HookReason);
     }
 
     [Test]
@@ -740,15 +723,20 @@ public class GitKnownGapsTrapTests
         repo.Write("new.txt", "by the agent\n");
         string refDir = AgentTurnGit.PaneRefDir(Environment.ProcessId, 7);
 
-        // Act
+        // Act: as found, then once the user trusted the repository, then plain git
+        var untrusted = AgentTurnGit.Take(repo.Dir, refDir, 1);
+        bool ranForErikterm = trap.Ran;
+        GitTrustTesting.Trust(repo.Dir);
         var snapshot = AgentTurnGit.Take(repo.Dir, refDir, 1);
         if (snapshot is not null) AgentTurnGit.Prune(snapshot.Root, refDir, []);
-        bool ranForErikterm = trap.Ran;
+        bool ranWhenTrusted = trap.Ran;
         GitTrap.Plain(repo.Dir, "update-ref", "refs/heads/plain", "HEAD");
 
         // Assert
+        await Assert.That(untrusted).IsNull();
         await Assert.That(ranForErikterm).IsFalse();
-        await Assert.That(snapshot is not null).IsEqualTo(GitUnderTest.ConfigHooksStayOff);
+        await Assert.That(snapshot).IsNotNull();
+        await Assert.That(ranWhenTrusted).IsEqualTo(!GitUnderTest.ConfigHooksStayOff);
         await Assert.That(trap.Ran).IsEqualTo(GitUnderTest.HasConfigHooks);
     }
 
@@ -766,15 +754,20 @@ public class GitKnownGapsTrapTests
         ConfigHook(repo, trap, "post-index-change", "prepare-commit-msg", "post-commit", "reference-transaction", "pre-push");
         repo.Write("a.txt", "edited by the agent\n");
 
-        // Act
-        var publish = AutomationGit.Publish(repo.Dir, "auto/deps", "deps: bump", "body", draftPr: false, hooks: false, ownHooks: null);
+        // Act: as found (nobody is there to ask), then once the user trusted the repository, then plain git
+        var refused = AutomationGit.Publish(repo.Dir, "auto/deps", "deps: bump", "body", draftPr: false, hooks: false, ownHooks: null);
         bool ranForErikterm = trap.Ran;
+        GitTrustTesting.Trust(repo.Dir);
+        var publish = AutomationGit.Publish(repo.Dir, "auto/deps", "deps: bump", "body", draftPr: false, hooks: false, ownHooks: null);
+        bool ranWhenTrusted = trap.Ran;
         GitTrap.Plain(repo.Dir, "update-ref", "refs/heads/plain", "HEAD");
 
-        // Assert: published where git can keep the hook from running, refused where it can't
+        // Assert: not committed until the repository is trusted; then published, and no hook where git has the switch for them
+        await Assert.That(refused.Published).IsNull();
+        await Assert.That(refused.Error).Contains(GitTrust.UntrustedReason);
         await Assert.That(ranForErikterm).IsFalse();
-        await Assert.That(publish.Published).IsEqualTo(GitUnderTest.ConfigHooksStayOff ? "pushed" : null);
-        if (!GitUnderTest.ConfigHooksStayOff) await Assert.That(publish.Error).Contains(GitTrust.HookReason);
+        await Assert.That(publish.Published).IsEqualTo("pushed");
+        await Assert.That(ranWhenTrusted).IsEqualTo(!GitUnderTest.ConfigHooksStayOff);
         await Assert.That(trap.Ran).IsEqualTo(GitUnderTest.HasConfigHooks);
     }
 
@@ -824,8 +817,8 @@ public class GitKnownGapsTrapTests
         GitTrap.Plain(sub, "status");
 
         // Assert
-        await Assert.That(info!.Limited).IsEqualTo(GitTrust.FilterReason);
-        await Assert.That(pill.Status!.Limited).IsEqualTo(GitTrust.FilterReason);
+        await Assert.That(info!.Limited).IsEqualTo(GitTrust.UntrustedReason);
+        await Assert.That(pill.Status!.Limited).IsEqualTo(GitTrust.UntrustedReason);
         await Assert.That(ranForErikterm).IsFalse();
         await Assert.That(trap.Ran).IsTrue();
     }
@@ -857,7 +850,7 @@ public class GitKnownGapsTrapTests
 
         // Assert
         await Assert.That(head!.CommonDir).IsEqualTo(real);
-        await Assert.That(info!.Limited).IsEqualTo(GitTrust.FilterReason);
+        await Assert.That(info!.Limited).IsEqualTo(GitTrust.UntrustedReason);
         await Assert.That(ranForErikterm).IsFalse();
         await Assert.That(trap.Ran).IsTrue();
     }
@@ -883,7 +876,7 @@ public class GitKnownGapsTrapTests
 
         // Assert
         await Assert.That(head!.GitDir).IsEqualTo(real);
-        await Assert.That(info!.Limited).IsEqualTo(GitTrust.FilterReason);
+        await Assert.That(info!.Limited).IsEqualTo(GitTrust.UntrustedReason);
         await Assert.That(ranForErikterm).IsFalse();
         await Assert.That(trap.Ran).IsTrue();
     }
@@ -943,16 +936,19 @@ public class GitKnownGapsTrapTests
         string main = repo.Git("rev-parse", "main").Trim(), feature = repo.Git("rev-parse", "feature").Trim();
         trap.Reset();
 
-        // Act
-        var prediction = WorktreeManagerGit.Predict(repo.Dir, main, feature, hasWriteTree: true);
+        // Act: as found, then once the user trusted the repository, then plain git
+        var untrusted = WorktreeManagerGit.Predict(repo.Dir, main, feature, hasWriteTree: true);
         var status = GitTrust.WorkTree(GitHead.Find(repo.Dir)!);
+        GitTrustTesting.Trust(repo.Dir);
+        var prediction = WorktreeManagerGit.Predict(repo.Dir, main, feature, hasWriteTree: true);
         bool ranForErikterm = trap.Ran;
         GitTrap.Plain(repo.Dir, "merge-tree", "--write-tree", main, feature);
 
-        // Assert: the prediction still works, and the status is off because of the smudge filter
+        // Assert: no prediction and no status until it is trusted; then the prediction works, and still passes no file through the filter
+        await Assert.That(untrusted.Known).IsFalse();
+        await Assert.That(status.Blocked).IsEqualTo(GitTrust.UntrustedReason);
         await Assert.That(prediction.Known).IsTrue();
         await Assert.That(prediction.Clean).IsTrue();
-        await Assert.That(status.Blocked).IsEqualTo(GitTrust.FilterReason);
         await Assert.That(ranForErikterm).IsFalse();
         await Assert.That(trap.Ran).IsTrue();
     }

@@ -4,40 +4,83 @@ using ErikTerm.Config;
 
 namespace ErikTerm.App.Integrations;
 
+/// <summary>How a repository stands with erikterm's own git.</summary>
+internal enum GitTrustKind
+{
+    /// <summary>Its own configuration holds only settings known to be harmless (<see cref="GitConfigAllowList"/>).</summary>
+    Plain,
+    /// <summary>It is in a folder of <c>git_trusted_folders</c>.</summary>
+    Folder,
+    /// <summary>The user answered the question with "trust".</summary>
+    Answered,
+    /// <summary>The user ran git there themselves (<c>git_trust_after_command</c>).</summary>
+    Used,
+    /// <summary>Its configuration is not plain and nobody has answered yet: the branch only, and the question.</summary>
+    Asks,
+    /// <summary>The user answered "keep branch only".</summary>
+    Declined,
+    /// <summary>Nothing is known about its configuration (git didn't say where the repository is, or couldn't read it).</summary>
+    Unknown,
+}
+
+/// <summary>
+/// A repository's standing, for the places that show or change it (the question on the info bar, the pill's menu,
+/// the palette).
+/// </summary>
+/// <param name="Repository">What its answer is kept under (<see cref="GitTrustStore.Key"/>); null when that isn't known.</param>
+/// <param name="Settings">The settings of its own configuration that are not on the allow-list, in the files' order.</param>
+internal sealed record GitTrustState(GitTrustKind Kind, string? Repository, IReadOnlyList<GitSetting> Settings)
+{
+    public static readonly GitTrustState Unknown = new(GitTrustKind.Unknown, null, []);
+    public static readonly GitTrustState Folder = new(GitTrustKind.Folder, null, []);
+}
+
 /// <summary>
 /// Whether erikterm's own git may read a work tree (<see cref="Blocked"/> null), and with what (<see cref="Allow"/>);
 /// else why not, in a few words for the place that shows the status.
 /// </summary>
-internal readonly record struct GitRead(string? Blocked, GitPermissions Allow)
+internal readonly record struct GitRead(string? Blocked, GitPermissions Allow, GitTrustState? Trust = null)
 {
     public bool Ok => Blocked is null;
 }
 
-/// <summary>The programs a repository's own configuration names for git to run on its files.</summary>
-/// <param name="Filter">
-/// The first content filter that isn't a well-known one in its standard form ("nbstripout"), or the first program
-/// git-lfs is told to run beside its own ("lfs.extension.NAME"); null: none.
-/// </param>
-/// <param name="MergeDriver">The first merge driver that is a program; null: none.</param>
+/// <summary>What a repository's own configuration holds, as far as the trust decision goes.</summary>
+/// <param name="NotPlain">The settings that are not on the allow-list.</param>
 /// <param name="Unreadable">git couldn't say where the repository is or list its configuration, so nothing is known about it.</param>
 /// <param name="Hook">The first hook the configuration names a command for (<c>hook.NAME.command</c>); null: none.</param>
-internal sealed record GitConfigPrograms(string? Filter, string? MergeDriver, bool Unreadable, string? Hook = null)
+/// <param name="Repository">The repository the configuration is of (<see cref="GitTrustStore.Key"/> of the shared git directory, as git named it).</param>
+internal sealed record GitConfigFindings(IReadOnlyList<GitSetting> NotPlain, bool Unreadable, string? Hook = null, string? Repository = null)
 {
-    public static readonly GitConfigPrograms None = new(null, null, false);
+    public static readonly GitConfigFindings None = new([], false);
+    public static readonly GitConfigFindings Unknown = new([], Unreadable: true);
 }
 
+/// <summary><c>git_trusted_folders</c> and <c>git_trust_after_command</c> as a config file gives them.</summary>
+internal sealed record GitTrustFileSettings(IReadOnlyList<string> Folders, bool AfterCommand)
+{
+    public static readonly GitTrustFileSettings Defaults = new([], true);
+}
+
+/// <summary>What the trust decision is made from; the process's own (<see cref="GitTrust.Current"/>), or a test's.</summary>
+/// <param name="Folders"><c>git_trusted_folders</c>.</param>
+/// <param name="AfterCommand"><c>git_trust_after_command</c>: a repository the user ran git in counts as trusted.</param>
+/// <param name="Findings">What the repository's own configuration holds, for a git started in the given folder.</param>
+internal sealed record GitTrustSources(IReadOnlyList<string> Folders, bool AfterCommand, GitTrustStore Store, Func<GitHead, string, GitConfigFindings> Findings);
+
 /// <summary>
-/// The decision <see cref="GitHardening"/>'s switches can't make: git runs a repository's content filters
-/// (<c>filter.NAME.clean</c>, <c>filter.NAME.smudge</c>, <c>filter.NAME.process</c>) whenever it reads a file again,
-/// which <c>git status</c>, <c>git diff</c> and <c>git add</c> do, and its merge drivers (<c>merge.NAME.driver</c>) in
-/// <c>git merge-tree</c>. Nothing turns them off, and blanking them would make a repository that uses git-lfs or
-/// git-crypt look modified. So before erikterm runs such a command on its own it asks what the repository's own
-/// configuration defines (its config and config.worktree with what they include; reading configuration runs nothing).
-/// Only well-known filters in their standard form (git-lfs, git-crypt): go on. Anything else: the caller shows the
-/// branch only, unless the folder is in <c>git_trusted_folders</c>. The same for what a well-known filter would start
-/// in turn (the programs git-lfs takes from <c>lfs.extension.*</c> and its transfer agents), and, with a git that
-/// can't switch them off (<see cref="HooksSwitchedOff"/>), for a hook the configuration names. Your own global and
-/// system configuration is yours, and isn't looked at.
+/// The decision <see cref="GitHardening"/>'s switches can't make. git runs programs that a repository's own
+/// configuration names: content filters whenever it reads a file again (which <c>git status</c>, <c>git diff</c> and
+/// <c>git add</c> do), merge drivers in <c>git merge-tree</c>, a signing program in a commit, and more with every
+/// release. Most can't be switched off, and blanking them would make a repository that uses git-lfs look modified. So
+/// before erikterm runs such a command on its own it reads what the repository's own configuration holds (its config
+/// and config.worktree; your global and system configuration is yours, and isn't looked at):
+/// <list type="bullet">
+/// <item>Only settings known to be harmless (<see cref="GitConfigAllowList"/>): go on, with nothing asked.</item>
+/// <item>Anything else: the caller shows the branch only, and the window asks once whether to trust the repository
+/// (WindowFeatures/WindowGitTrust.cs). Trusted are a folder under <c>git_trusted_folders</c>, a repository the user
+/// said yes for, and one they ran git in themselves (<c>git_trust_after_command</c>); the last two are kept in
+/// <see cref="GitTrustStore"/>.</item>
+/// </list>
 /// <para>
 /// Which configuration that is, git says itself (<see cref="ConfigFiles"/>): erikterm also works out where the
 /// repository is (<see cref="GitHead"/>), and if the two ever disagreed, the files read here would be one
@@ -47,24 +90,32 @@ internal sealed record GitConfigPrograms(string? Filter, string? MergeDriver, bo
 internal static class GitTrust
 {
     /// <summary>Why a repository shows its branch only, for the pill and the dialogs.</summary>
-    public const string FilterReason = "custom git filter", UnreadableReason = "git config unreadable", MergeDriverReason = "custom merge driver";
-    /// <summary>The repository's own configuration names a hook, and the git in use has no switch that keeps it from running.</summary>
+    public const string UntrustedReason = "git configuration not trusted", UnreadableReason = "git config unreadable";
+    /// <summary>The repository's own configuration names a hook, where the user's own hooks are to run and no others.</summary>
     public const string HookReason = "custom git hook";
     /// <summary>The directory isn't in a work tree at all (a worktree whose folder is gone): nothing to trust, git has nothing to say.</summary>
     public const string NoWorkTreeReason = "not a work tree";
 
+    /// <summary>The setting that trusts a repository the user ran git in themselves; on unless the config file turns it off.</summary>
+    public const string AfterCommandKey = "git_trust_after_command";
+
     /// <summary><paramref name="blocked"/> with what the user can do about it, for a dialog or a notification.</summary>
-    public static string Explain(string blocked) =>
-        blocked == NoWorkTreeReason ? blocked : $"{blocked}; list the folder in git_trusted_folders if the repository is yours";
+    public static string Explain(string blocked) => blocked switch
+    {
+        NoWorkTreeReason => blocked,
+        UntrustedReason => $"{blocked}; trust the repository from the command palette (Git: Trust This Repository) or list its folder in git_trusted_folders",
+        _ => $"{blocked}; list the folder in git_trusted_folders if the repository is yours",
+    };
 
     private const int ConfigTimeoutMs = 3000;
-    private const string Wanted = @"^(filter\..*\.(clean|smudge|process)|merge\..*\.driver|hook\..*\.command|lfs\..*)$";
 
-    private static Func<IReadOnlyList<string>> s_folders = FromConfigFile(SettingsLoader.DefaultPath());
+    private static readonly Func<GitTrustFileSettings> s_usualFile = FromConfigFile(SettingsLoader.DefaultPath());
+    private static Func<IReadOnlyList<string>> s_folders = () => s_usualFile().Folders;
+    private static Func<bool> s_afterCommand = () => s_usualFile().AfterCommand;
 
     /// <summary>
     /// Where <c>git_trusted_folders</c> comes from in this process: the config file in its usual place until the main
-    /// process sets its loaded settings, or <c>erikterm prompt</c> the file it was given (<see cref="FromConfigFile"/>).
+    /// process sets its loaded settings, or <c>erikterm prompt</c> the file it was given (<see cref="UseConfigFile"/>).
     /// </summary>
     public static Func<IReadOnlyList<string>> Folders
     {
@@ -72,122 +123,145 @@ internal static class GitTrust
         set => Volatile.Write(ref s_folders, value);
     }
 
-    public static bool IsTrusted(string root) => TrustedFolders.Contains(Folders(), root, OperatingSystem.IsWindows());
+    /// <summary>Where <c>git_trust_after_command</c> comes from in this process, as <see cref="Folders"/>.</summary>
+    public static Func<bool> AfterCommand
+    {
+        get => Volatile.Read(ref s_afterCommand);
+        set => Volatile.Write(ref s_afterCommand, value);
+    }
+
+    /// <summary>
+    /// Both settings from the config file at <paramref name="path"/>, read again when the file changed: for the
+    /// processes that don't load the whole configuration (<c>erikterm prompt</c>, the prompt service).
+    /// </summary>
+    public static void UseConfigFile(string path)
+    {
+        var read = FromConfigFile(path);
+        Folders = () => read().Folders;
+        AfterCommand = () => read().AfterCommand;
+    }
+
+    /// <summary>What this process decides from.</summary>
+    public static GitTrustSources Current => new(Folders(), AfterCommand(), GitTrustStore.Default, Findings);
 
     /// <summary>For the work tree of <paramref name="head"/>, with git started in its top directory: may erikterm's own status, diff or add read its files?</summary>
-    public static GitRead WorkTree(GitHead head) => WorkTree(head, Folders(), h => Programs(h, h.Root));
+    public static GitRead WorkTree(GitHead head) => WorkTree(head, head.Root, Current);
 
     /// <summary>
     /// For the work tree <paramref name="directory"/> is in, with git started in that directory; a directory that isn't
     /// in one is refused (git would have nothing to say).
     /// </summary>
     public static GitRead WorkTree(string directory) =>
-        GitHead.Find(directory) is { } head ? WorkTree(head, Folders(), h => Programs(h, directory)) : new GitRead(NoWorkTreeReason, GitPermissions.None);
+        GitHead.Find(directory) is { } head ? WorkTree(head, directory, Current) : new GitRead(NoWorkTreeReason, GitPermissions.None, GitTrustState.Unknown);
 
-    internal static GitRead WorkTree(GitHead head, IReadOnlyList<string> trusted, Func<GitHead, GitConfigPrograms> programs, Func<bool>? hooksSwitchedOff = null)
+    internal static GitRead WorkTree(GitHead head, string from, GitTrustSources sources)
     {
         // A trusted folder is the user's own: git there may also look inside submodules, with their configuration.
-        if (TrustedFolders.Contains(trusted, head.Root, OperatingSystem.IsWindows())) return new GitRead(null, GitPermissions.Submodules);
-        var found = programs(head);
-        if (found.Unreadable) return new GitRead(UnreadableReason, GitPermissions.None);
-        if (found.Filter is not null) return new GitRead(FilterReason, GitPermissions.None);
-        // Every command that reads the work tree can fire a hook (git status writes the index back).
-        bool hookWouldRun = found.Hook is not null && !(hooksSwitchedOff ?? HooksSwitchedOff)();
-        return new GitRead(hookWouldRun ? HookReason : null, GitPermissions.None);
+        if (TrustedFolders.Contains(sources.Folders, head.Root, OperatingSystem.IsWindows())) return new GitRead(null, GitPermissions.Submodules, GitTrustState.Folder);
+        var found = sources.Findings(head, from);
+        if (found.Unreadable) return new GitRead(UnreadableReason, GitPermissions.None, GitTrustState.Unknown);
+        if (found.NotPlain.Count == 0) return new GitRead(null, GitPermissions.None, new GitTrustState(GitTrustKind.Plain, found.Repository, []));
+        // Only now the answers: an ordinary repository never gets as far as their file.
+        var kind = (found.Repository is { } repository ? sources.Store.Lookup(repository) : null) switch
+        {
+            GitTrustAnswer.Trusted => GitTrustKind.Answered,
+            GitTrustAnswer.Used when sources.AfterCommand => GitTrustKind.Used,
+            GitTrustAnswer.Declined => GitTrustKind.Declined,
+            _ => GitTrustKind.Asks,
+        };
+        bool trusted = kind is GitTrustKind.Answered or GitTrustKind.Used;
+        return new GitRead(trusted ? null : UntrustedReason, GitPermissions.None, new GitTrustState(kind, found.Repository, found.NotPlain));
     }
 
-    /// <summary>For <c>git merge-tree</c> in the repository <paramref name="directory"/> is in: null when no merge driver would run, else why not.</summary>
+    /// <summary>
+    /// For <c>git merge-tree</c> in the repository <paramref name="directory"/> is in, which runs its merge drivers:
+    /// null when its configuration is plain or trusted, else why not.
+    /// </summary>
     public static string? MergeProblem(string directory)
     {
         // The main root of a "bare repository plus worktrees" layout has no .git to find: its own config is the one that counts.
         var head = GitHead.Find(directory) ?? (GitHardening.GitDir(directory).Length > 0 ? new GitHead(directory, directory, directory, "", false, 0) : null);
         if (head is null) return null; // no repository git would use from here: merge-tree fails on its own
-        if (IsTrusted(head.Root)) return null;
-        var found = Programs(head, directory);
-        if (found.Unreadable) return UnreadableReason;
-        return found.MergeDriver is null ? null : MergeDriverReason;
+        return WorkTree(head, directory, Current).Blocked;
     }
 
     /// <summary>
     /// For a git command in <paramref name="directory"/> that is to run the user's own hooks and no others
     /// (<see cref="GitPermissions.OwnHooks"/>): null when the repository's own configuration names no hook, else why
-    /// not. A trusted folder is asked too: whose hooks an unattended commit runs is the automation's setting to make.
+    /// not. A trusted repository is asked too: whose hooks an unattended commit runs is the automation's setting to make.
     /// </summary>
     public static string? HookProblem(string directory)
     {
         if (GitHead.Find(directory) is not { } head) return NoWorkTreeReason;
-        var found = Programs(head, directory);
+        var found = Findings(head, directory);
         if (found.Unreadable) return UnreadableReason;
         return found.Hook is null ? null : HookReason;
     }
 
-    /// <summary>0: not asked yet; 1: with this git no hook named in the configuration runs; 2: one could.</summary>
-    private static int s_hooksOff;
-
     /// <summary>
-    /// True when the git on PATH runs no hook named in the configuration under <see cref="GitHardening"/>'s options
-    /// (<see cref="GitHardening.ConfigHooksStayOff"/>; its version is asked once). git 2.54 has such hooks and no
-    /// switch for them: there a repository that names one shows its branch only. A git that didn't answer counts as
-    /// that one, and is asked again.
+    /// The repository <paramref name="directory"/> is in, as its answer is kept (<see cref="GitTrustStore.Key"/>), once
+    /// git has confirmed that it is the one git itself uses from there; null when there is none or git says otherwise.
+    /// Starts git: call it off the UI thread.
     /// </summary>
-    internal static bool HooksSwitchedOff()
-    {
-        int known = Volatile.Read(ref s_hooksOff);
-        if (known != 0) return known == 1;
-        var version = ToolRunner.Run(["git", "version"], null, ConfigTimeoutMs);
-        if (!version.Ok) return false;
-        bool off = GitHardening.ConfigHooksStayOff(version.Stdout);
-        Volatile.Write(ref s_hooksOff, off ? 1 : 2);
-        return off;
-    }
+    public static string? Repository(string directory) => GitHead.Find(directory) is { } head ? Findings(head, directory).Repository : null;
 
-    // ---- What the configuration defines --------------------------------------------------------------------------
+    // ---- What the configuration holds ----------------------------------------------------------------------------
 
-    /// <param name="ConfigStamp">The size and time of <paramref name="Files"/> when the answer was read.</param>
+    /// <param name="Bytes">The bytes of <paramref name="Files"/> when the answer was read (null: no such file).</param>
     /// <param name="Files">The repository's config and config.worktree, where git said they are.</param>
-    /// <param name="Includes">
-    /// The configuration includes other files. Which of them apply can depend on the branch
-    /// (<c>includeIf "onbranch:…"</c>) and on files that aren't looked at here, so the answer is asked for again each time.
-    /// </param>
-    private sealed record Known(long ConfigStamp, GitConfigPrograms Found, string[] Files, bool Includes);
+    private sealed record Known(byte[]?[] Bytes, GitConfigFindings Found, string[] Files);
 
     private const int MaxKnown = 256;
     private static readonly ConcurrentDictionary<string, Known> Cache = new(StringComparer.Ordinal);
-    private static readonly GitConfigPrograms Unknown = new(null, null, Unreadable: true);
-
-    /// <summary><see cref="Programs(GitHead, string)"/> for git started in the work tree's top directory.</summary>
-    public static GitConfigPrograms Programs(GitHead head) => Programs(head, head.Root);
 
     /// <summary>
-    /// What the repository's own configuration defines for a git started in <paramref name="from"/>, kept per
-    /// repository until one of its config files changes in size or time. Once per repository git is asked where it
-    /// is (<see cref="ConfigFiles"/>); after that most repositories never get as far as git again: their config has no
-    /// filter, merge, hook or lfs section and includes nothing, which the file's text shows.
+    /// What the repository's own configuration holds for a git started in <paramref name="from"/>, kept per repository
+    /// while its two config files read the same, byte for byte. Once per repository git is asked where it is
+    /// (<see cref="ConfigFiles"/>); after that most repositories never get as far as git again: their config is in the
+    /// plain form <see cref="GitConfigText"/> reads.
     /// </summary>
-    public static GitConfigPrograms Programs(GitHead head, string from) =>
-        ToolRunner.ProgramPath("git") is null ? GitConfigPrograms.None : Programs(head, from, RunConfig, RunGit); // no git: nothing can run, and each caller says so itself
+    public static GitConfigFindings Findings(GitHead head, string from) =>
+        ToolRunner.ProgramPath("git") is null ? GitConfigFindings.None : Findings(head, from, RunList, RunGit); // no git: nothing can run, and each caller says so itself
 
-    /// <summary>For tests: with <paramref name="config"/> in place of the <c>git config</c> question.</summary>
-    internal static GitConfigPrograms Programs(GitHead head, Func<GitHead, bool, ToolResult> config) =>
-        Programs(head, head.Root, (_, worktree) => config(head, worktree), RunGit);
-
-    internal static GitConfigPrograms Programs(GitHead head, string from, Func<string, bool, ToolResult> config, Func<string[], ToolResult> git)
+    /// <param name="list">Lists one config file's settings (<c>git config --file FILE --list -z</c>), for a file this process doesn't read itself.</param>
+    /// <param name="git">Runs git, for the question where the repository is.</param>
+    internal static GitConfigFindings Findings(GitHead head, string from, Func<string, ToolResult> list, Func<string[], ToolResult> git)
     {
         string key = from + "\n" + head.GitDir + "\n" + head.CommonDir;
-        string[]? files = null;
-        if (Cache.TryGetValue(key, out var known) && known.ConfigStamp == Stamp(known.Files))
-        {
-            if (!known.Includes) return known.Found;
-            files = known.Files;
-        }
-        files ??= ConfigFiles(head, from, git);
-        if (files is null) return Unknown; // not kept: a git that didn't answer this time is asked again
-        long stamp = Stamp(files);
-        var (programs, includes, answered) = Read(from, files, config);
-        if (!answered) return programs;
+        if (Cache.TryGetValue(key, out var known) && Contents(known.Files) is { } now && Same(now, known.Bytes)) return known.Found;
+        if (ConfigFiles(head, from, git) is not { } files) return GitConfigFindings.Unknown; // not kept: a git that didn't answer this time is asked again
+        var contents = Contents(files);
+        var (found, keep) = Read(head, files, contents, list);
+        // Kept only when the files still read as they did: an answer git gave about a file that changed meanwhile isn't about these bytes.
+        if (!keep || contents is null || Contents(files) is not { } after || !Same(after, contents)) return found;
         if (Cache.Count >= MaxKnown) Cache.Clear();
-        Cache[key] = new Known(stamp, programs, files, includes);
-        return programs;
+        Cache[key] = new Known(contents, found, files);
+        return found;
+    }
+
+    /// <summary>
+    /// The bytes of each of <paramref name="files"/> (null for one that isn't there); null when one is there and can't
+    /// be read this way (too big, not a regular file), which is then left to git each time.
+    /// </summary>
+    private static byte[]?[]? Contents(string[] files)
+    {
+        var contents = new byte[]?[files.Length];
+        for (int i = 0; i < files.Length; i++)
+        {
+            contents[i] = SmallFile.ReadBytes(files[i]);
+            if (contents[i] is null && Path.Exists(files[i])) return null;
+        }
+        return contents;
+    }
+
+    private static bool Same(byte[]?[] a, byte[]?[] b)
+    {
+        for (int i = 0; i < a.Length; i++)
+        {
+            if ((a[i] is null) != (b[i] is null)) return false;
+            if (a[i] is { } bytes && !bytes.AsSpan().SequenceEqual(b[i])) return false;
+        }
+        return true;
     }
 
     /// <summary>
@@ -241,187 +315,122 @@ internal static class GitTrust
             ? path
             : null;
 
-    private static long Stamp(string[] files)
+    /// <summary>
+    /// What <paramref name="files"/> hold, and whether the answer may be kept (one git didn't give in time isn't). A
+    /// file in the plain form is read here; any other is listed by git, which reads it as it will when it runs.
+    /// </summary>
+    private static (GitConfigFindings Found, bool Keep) Read(GitHead head, string[] files, byte[]?[]? contents, Func<string, ToolResult> list)
     {
-        long h = 17;
-        foreach (string file in files)
+        var notPlain = new List<GitSetting>();
+        string? hook = null;
+        for (int i = 0; i < files.Length; i++)
         {
-            long length = -1, ticks = 0;
-            try
+            byte[]? bytes = contents?[i];
+            if (bytes is null && !Path.Exists(files[i])) continue;
+            if (SettingsOf(files[i], bytes, list, out bool answered) is not { } settings) return (GitConfigFindings.Unknown, answered);
+            foreach (var setting in settings)
             {
-                var info = new FileInfo(file);
-                if (info.Exists) (length, ticks) = (info.Length, info.LastWriteTimeUtc.Ticks);
+                hook ??= HookNamed(setting);
+                if (!GitConfigAllowList.IsPlain(setting, path => IsWorkTreeOf(head, path))) notPlain.Add(setting);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { /* counts as not there */ }
-            h = unchecked((h * 31 + length) * 31 + ticks);
         }
-        return h;
+        return (new GitConfigFindings(notPlain, false, hook, GitTrustStore.Key(Path.GetDirectoryName(files[0])!)), true);
     }
-
-    /// <summary>What <paramref name="files"/> define, whether they include other files, and whether git answered (an answer it didn't give isn't kept).</summary>
-    private static (GitConfigPrograms Found, bool Includes, bool Answered) Read(string from, string[] files, Func<string, bool, ToolResult> config)
-    {
-        bool programs = false, includes = false;
-        foreach (string file in files)
-        {
-            var (mayDefine, mayInclude) = Scan(file);
-            programs |= mayDefine;
-            includes |= mayInclude;
-        }
-        if (!programs && !includes) return (GitConfigPrograms.None, false, true);
-        var found = GitConfigPrograms.None;
-        // --worktree only where there is a config.worktree: without one it reads the same file as --local.
-        foreach (bool worktree in File.Exists(files[1]) ? new[] { false, true } : [false])
-        {
-            var r = config(from, worktree);
-            if (r.ExitCode == 1 && !r.TimedOut && r.StartError is null) continue; // no such key
-            if (!r.Ok) return (Unknown, includes, !r.TimedOut && r.StartError is null);
-            found = Merge(found, Parse(r.Stdout));
-        }
-        return (found, includes, true);
-    }
-
-    private static GitConfigPrograms Merge(GitConfigPrograms a, GitConfigPrograms b) =>
-        new(a.Filter ?? b.Filter, a.MergeDriver ?? b.MergeDriver, a.Unreadable || b.Unreadable, a.Hook ?? b.Hook);
 
     /// <summary>
-    /// False when the file's text rules a program out: no <c>[filter</c>, <c>[merge</c>, <c>[hook</c> or <c>[lfs</c>
-    /// section and no include (which pulls in a file this doesn't see). A file that is there but can't be read this
-    /// way (too big, not a regular file) is left to git.
+    /// One config file's settings: read here from <paramref name="bytes"/> when the file is in the plain form, else
+    /// listed by git. Null when git couldn't list them; <paramref name="answered"/> then says whether it answered at all.
     /// </summary>
-    internal static bool MayDefinePrograms(string file) => Scan(file) is not (false, false);
-
-    private static readonly string[] ProgramSections = ["[filter", "[merge", "[hook", "[lfs"];
-
-    /// <summary>Whether the config file's text may define a program (one of <see cref="ProgramSections"/>), and whether it may include another file.</summary>
-    private static (bool Programs, bool Includes) Scan(string file)
+    private static List<GitSetting>? SettingsOf(string file, byte[]? bytes, Func<string, ToolResult> list, out bool answered)
     {
-        if (!Path.Exists(file)) return (false, false);
-        if (SmallFile.ReadText(file) is not { } text) return (true, true);
-        return (ProgramSections.Any(section => text.Contains(section, StringComparison.OrdinalIgnoreCase)), text.Contains("include", StringComparison.OrdinalIgnoreCase));
+        answered = true;
+        if (bytes is not null && GitConfigText.Parse(bytes) is { } read) return read;
+        var listed = list(file);
+        if (listed.Ok) return Listed(listed.Stdout);
+        answered = !listed.TimedOut && listed.StartError is null;
+        return null;
+    }
+
+    /// <summary>The name of the hook <paramref name="setting"/> gives a command to (<c>hook.NAME.command</c>); null for any other setting.</summary>
+    private static string? HookNamed(GitSetting setting) =>
+        setting is { Section: "hook", Variable: "command", Subsection: { } name } && setting.Value.Trim().Length > 0 ? name : null;
+
+    /// <summary><c>git config --list -z</c> output: <c>key LF value NUL</c> per setting (a key without a value has no LF).</summary>
+    internal static List<GitSetting> Listed(string output)
+    {
+        var settings = new List<GitSetting>();
+        foreach (string entry in output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            // A key git printed that has no section or no variable can't be judged: it counts as a setting that isn't plain.
+            settings.Add(GitSetting.FromListEntry(entry) ?? new GitSetting("", null, entry, ""));
+        }
+        return settings;
+    }
+
+    /// <summary>
+    /// True when <paramref name="path"/>, as <c>core.worktree</c> gives it (relative to the git directory), is the
+    /// folder <paramref name="head"/> was found from: what a submodule's git directory says about its own checkout.
+    /// Any other folder would have git read, and stage, files that aren't the repository's.
+    /// </summary>
+    private static bool IsWorkTreeOf(GitHead head, string path)
+    {
+        try
+        {
+            if (path.Length == 0) return false;
+            return SamePath(PromptPaths.RealPath(Path.GetFullPath(path, Path.GetFullPath(head.GitDir))), PromptPaths.RealPath(Path.GetFullPath(head.Root)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
     }
 
     private static ToolResult RunGit(string[] argv) => ToolRunner.Run(argv, null, ConfigTimeoutMs);
 
-    private static ToolResult RunConfig(string from, bool worktree) =>
-        ToolRunner.Run(["git", "-C", from, .. GitHardening.GitDir(from), "config", worktree ? "--worktree" : "--local", "--includes", "-z", "--get-regexp", Wanted],
-            null, ConfigTimeoutMs);
+    /// <summary>The settings of one file and no other: nothing it includes, and not the repository's or the user's configuration around it.</summary>
+    private static ToolResult RunList(string file) =>
+        ToolRunner.Run(["git", "config", "--file", file, "--no-includes", "--list", "-z"], null, ConfigTimeoutMs);
 
-    /// <summary><c>git config -z --get-regexp</c> output: <c>key LF value NUL</c> per entry (a key without a value has no LF).</summary>
-    internal static GitConfigPrograms Parse(string output)
-    {
-        string? filter = null, driver = null, hook = null;
-        foreach (string entry in output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
-        {
-            int newline = entry.IndexOf('\n');
-            string key = newline < 0 ? entry : entry[..newline], value = newline < 0 ? "" : entry[(newline + 1)..];
-            if (key.StartsWith("lfs.", StringComparison.Ordinal))
-            {
-                if (LfsProgram(key, value) is { } program) filter ??= program;
-                continue;
-            }
-            int dot = key.IndexOf('.'), last = key.LastIndexOf('.');
-            if (dot < 0 || last <= dot) continue;
-            string name = key[(dot + 1)..last];
-            if (key.StartsWith("filter.", StringComparison.Ordinal))
-            {
-                if (!IsWellKnownFilter(value)) filter ??= name;
-            }
-            else if (key.StartsWith("merge.", StringComparison.Ordinal))
-            {
-                if (!IsHarmlessDriver(value)) driver ??= name;
-            }
-            else if (key.StartsWith("hook.", StringComparison.Ordinal) && value.Trim().Length > 0) hook ??= name;
-        }
-        return new GitConfigPrograms(filter, driver, false, hook);
-    }
+    // ---- The settings outside the main process --------------------------------------------------------------------
 
     /// <summary>
-    /// The setting group of a git-lfs key that names a program for git-lfs to run ("lfs.extension.NAME"), or null for
-    /// any other key. git-lfs in its standard form passes as a filter, and then reads these from the same
-    /// configuration: an extension's clean and smudge commands, a custom transfer agent's path and arguments, and the
-    /// agent that transfers without asking the server (its own <c>lfs-standalone-file</c> is none of the repository's).
-    /// git-lfs reads its keys without regard to case.
+    /// The two settings read from the config file at <paramref name="path"/>, again when the file changed. Only asked
+    /// when a repository's answer depends on them.
     /// </summary>
-    internal static string? LfsProgram(string key, string value)
-    {
-        if (value.Trim().Length == 0) return null;
-        string lower = key.ToLowerInvariant();
-        int last = lower.LastIndexOf('.');
-        string setting = lower[(last + 1)..], group = lower[..last];
-        if (setting == "standalonetransferagent") return value.Trim() == "lfs-standalone-file" ? null : lower;
-        if (group.StartsWith("lfs.extension.", StringComparison.Ordinal)) return setting is "clean" or "smudge" ? group : null;
-        if (group.StartsWith("lfs.customtransfer.", StringComparison.Ordinal)) return setting is "path" or "args" ? group : null;
-        return null;
-    }
-
-    private static readonly string[] LfsCommands =
-    [
-        "git-lfs clean -- %f", "git-lfs smudge -- %f", "git-lfs filter-process",
-        "git-lfs smudge --skip -- %f", "git-lfs filter-process --skip", // git lfs install --skip-smudge
-    ];
-
-    /// <summary>
-    /// A filter command erikterm lets git run: none at all, git-lfs as <c>git lfs install</c> writes it, or git-crypt
-    /// as <c>git-crypt unlock</c> writes it (<c>"git-crypt" clean</c>, with <c>--key-name=NAME</c> for a named key). The
-    /// program is a bare name, so it comes from your PATH and never from the repository's folder.
-    /// </summary>
-    internal static bool IsWellKnownFilter(string command)
-    {
-        string text = command.Trim();
-        if (text.Length == 0 || Array.IndexOf(LfsCommands, text) >= 0) return true;
-        const string Crypt = "git-crypt", Quoted = "\"git-crypt\"";
-        string rest;
-        if (text.StartsWith(Quoted + " ", StringComparison.Ordinal)) rest = text[(Quoted.Length + 1)..];
-        else if (text.StartsWith(Crypt + " ", StringComparison.Ordinal)) rest = text[(Crypt.Length + 1)..];
-        else return false;
-        int space = rest.IndexOf(' ');
-        string verb = space < 0 ? rest : rest[..space];
-        if (verb is not ("clean" or "smudge" or "diff")) return false;
-        if (space < 0) return true;
-        const string KeyName = "--key-name=";
-        string option = rest[(space + 1)..];
-        return option.StartsWith(KeyName, StringComparison.Ordinal) && option.Length > KeyName.Length
-            && option.AsSpan(KeyName.Length).IndexOfAnyExcept("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") < 0;
-    }
-
-    /// <summary>No driver, or <c>true</c> (the "keep ours" recipe from git's own documentation).</summary>
-    private static bool IsHarmlessDriver(string command) => command.Trim() is "" or "true";
-
-    // ---- git_trusted_folders outside the main process -------------------------------------------------------------
-
-    /// <summary>
-    /// <c>git_trusted_folders</c> read from the config file at <paramref name="path"/>, again when the file changed: for
-    /// the processes that don't load the whole configuration (<c>erikterm prompt</c>, the prompt service). Only asked
-    /// when a repository's answer depends on it.
-    /// </summary>
-    public static Func<IReadOnlyList<string>> FromConfigFile(string path)
+    public static Func<GitTrustFileSettings> FromConfigFile(string path)
     {
         var gate = new Lock();
         DateTime read = DateTime.MinValue;
-        IReadOnlyList<string> folders = [];
+        var settings = GitTrustFileSettings.Defaults;
         return () =>
         {
             DateTime changed;
             try { changed = File.GetLastWriteTimeUtc(path); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return []; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return GitTrustFileSettings.Defaults; }
             lock (gate)
             {
-                if (changed == read) return folders;
-                (folders, read) = (ReadTrustedFolders(path), changed);
-                return folders;
+                if (changed == read) return settings;
+                (settings, read) = (ReadSettings(path), changed);
+                return settings;
             }
         };
     }
 
-    internal static IReadOnlyList<string> ReadTrustedFolders(string path)
+    internal static GitTrustFileSettings ReadSettings(string path)
     {
         try
         {
-            if (SmallFile.ReadText(path) is not { } text || !text.Contains(TrustedFolders.Key, StringComparison.Ordinal)) return [];
-            if (!Toml.Parse(text).TryGet(TrustedFolders.Key, out var value, out _) || value is not List<object> entries) return [];
-            return [.. entries.OfType<string>().Select(TrustedFolders.Normalize).OfType<string>()];
+            if (SmallFile.ReadText(path) is not { } text) return GitTrustFileSettings.Defaults;
+            bool folders = text.Contains(TrustedFolders.Key, StringComparison.Ordinal), afterCommand = text.Contains(AfterCommandKey, StringComparison.Ordinal);
+            if (!folders && !afterCommand) return GitTrustFileSettings.Defaults;
+            var toml = Toml.Parse(text);
+            IReadOnlyList<string> trusted = toml.TryGet(TrustedFolders.Key, out var value, out _) && value is List<object> entries
+                ? [.. entries.OfType<string>().Select(TrustedFolders.Normalize).OfType<string>()]
+                : [];
+            return new GitTrustFileSettings(trusted, !toml.TryGet(AfterCommandKey, out var flag, out _) || flag is not false);
         }
-        catch (TomlException) { return []; }
+        catch (TomlException) { return GitTrustFileSettings.Defaults; }
     }
+
+    internal static IReadOnlyList<string> ReadTrustedFolders(string path) => ReadSettings(path).Folders;
 }

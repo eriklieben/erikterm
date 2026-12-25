@@ -320,6 +320,14 @@ internal sealed class WindowIntegrations(
         }
     }
 
+    /// <summary>The pane whose repo pill is under the point, as it was drawn last; null when none is.</summary>
+    public Pane? PillAt(float x, float y)
+    {
+        foreach (var (id, rect) in _pillRects)
+            if (rect.Contains(x, y)) return window.FindPane(id);
+        return null;
+    }
+
     /// <summary>
     /// Where the repo pill's top goes: <paramref name="usual"/> (the pane's corner), or just below the prompt being typed
     /// at (<paramref name="prompt"/>: its screen rows) when the pill would lie over those rows. The prompt's first row
