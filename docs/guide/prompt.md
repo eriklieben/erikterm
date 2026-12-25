@@ -284,7 +284,7 @@ click does the obvious thing:
 
 | Part | Click |
 |---|---|
-| a folder of the path | goes there (`cd`); only while nothing is typed yet |
+| a folder of the path | goes there (`cd`); only while nothing is typed yet and the shell itself is in front |
 | the last folder | copies the path |
 | the branch | types `git switch ` |
 | `↑2` / `↓1` | types `git push` / `git pull` |
@@ -296,12 +296,16 @@ click does the obvious thing:
 | the duration, a version, the checks | nothing: the hint says when the command ended, where the version comes from, how the checks stand |
 
 Commands are typed, not run, the way *Run again* does it: a click never does more than you can read first. Going to
-a folder is the exception.
+a folder is the exception, so it asks for more: with `ssh`, a REPL or any other program in front of the shell, a click
+on a folder of an older prompt says "Not while a program is running" and types nothing, as *Go to folder* does.
 
-The parts are hyperlinks (OSC 8) with a scheme of erikterm's own, signed with a key that is random for each run of
-erikterm. Text a program prints can't forge one: without the key it is a link to a scheme nothing opens. Other
-terminals, the prompt service outside erikterm and a shell inside tmux don't get them. `actions = false` turns them
-off.
+The parts are hyperlinks (OSC 8) with a scheme of erikterm's own, signed with a key that belongs to the pane and is
+new for each run of erikterm. Text a program prints can't forge one: without the pane's key it is a link to a scheme
+nothing opens, and a link drawn for one pane does nothing in another. erikterm puts the key only into a prompt it
+draws for a shell that runs in one of its own panes; it goes by the process that asks, not by what the request says.
+So these get the same prompt without the links: other terminals, the prompt service outside erikterm, a shell inside
+tmux or a container, a shell of another user in the pane (`sudo -s`), and any program that asks erikterm's socket for
+a prompt from outside its panes. `actions = false` turns them off.
 
 ## Presets and caps
 
@@ -494,11 +498,21 @@ user that answers prompts only, with the same caching as erikterm itself.
 - It starts by itself: the first prompt that finds none draws the prompt the slow way (`erikterm prompt print`) and
   starts the service for the prompts after it.
 - Its socket is `prompt-<id>.sock` in erikterm's runtime folder (`$XDG_RUNTIME_DIR/erikterm` on Linux, a folder only
-  you can open). On Linux and macOS it answers only processes of the same user, and zsh and `erikterm prompt print`
-  only ask a socket that is your own.
+  you can open). On Linux and macOS it answers only processes of the same user.
 - It follows changes to `[prompt]` in the config file, and leaves after 30 minutes without a prompt.
 - After an update it answers once more and leaves; the next prompt starts the new version.
 - zsh and PowerShell 7 ask it over its socket; bash and fish run `erikterm prompt print`, which asks it.
+
+**Which socket a prompt asks.** On Linux and macOS a prompt asks a socket, erikterm's or the service's, only when the
+socket is your own (the socket itself, not a link to one) and sits in a folder that is yours alone: a real folder,
+owned by you, closed to everyone else. That is how erikterm makes these folders, and it matters where there is no
+`$XDG_RUNTIME_DIR` and the folder is under the shared temp directory. zsh checks this itself before each prompt, and
+`erikterm prompt print` checks it for bash, fish and Windows PowerShell 5.1. PowerShell 7 asks who owns the socket and
+its folder when it first uses a socket and again when the folder was replaced, since asking takes it milliseconds;
+before every prompt it checks only that the socket is there and is not a link. On Windows the folder is inside your
+own profile (`%LOCALAPPDATA%\erikterm`) and only a link is refused. A socket that fails the check is not asked: the
+prompt is drawn by `erikterm prompt print` instead, a few milliseconds slower and otherwise the same. A root shell in
+a pane (`sudo -s`) is such a case: the socket belongs to you, not to root, so root's prompt is drawn by root.
 
 When the service can't start, `erikterm prompt print` does it all itself. It runs `git status --porcelain=v2 --branch
 --show-stash` and `git diff --numstat HEAD` side by side, for at most 300 ms. Past that it shows only the branch, read

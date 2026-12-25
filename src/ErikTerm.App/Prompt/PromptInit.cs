@@ -109,6 +109,19 @@ internal static class PromptInit
           __erikterm_prompt_facts="{\"elevated\":$f[1],\"ssh\":$f[2],\"container\":$f[3],\"codespaces\":$f[4],\"erikterm\":$f[5],\"user\":\"$user\",\"host\":\"$host\",\"os\":@OS@}"
         }
 
+        # Whether the socket $1 may be asked: itself a socket of this user (not a link to one), in a real folder of this
+        # user with nothing for group or others, which is how erikterm makes and checks it. The runtime folder can be
+        # under a shared temp directory, where anyone could have made that name first; what answers there would get this
+        # shell's folder and PATH and write its prompt. Tests of the shell itself: nothing is started.
+        __erikterm_prompt_sock_ok() {
+          emulate -L zsh
+          [[ -n $1 && ! -L $1 && -S $1 && -O $1 ]] || return 1
+          local dir=${1:h}
+          [[ ! -L $dir && -d $dir && -O $dir ]] || return 1
+          local -a private=( ${dir}(N/f:go-rwx:) )
+          (( $#private ))
+        }
+
         # Lets go of the connection kept open for a redraw.
         __erikterm_prompt_close() {
           [[ -n $__erikterm_prompt_fd ]] || return 0
@@ -165,12 +178,12 @@ internal static class PromptInit
         # The prompt for exit status $1, duration $2 (ms) and first $3 (true or false) at the terminal's width now, in
         # __erikterm_prompt_out.
         __erikterm_prompt_fetch() {
-          local ret=$1 ms=$2 first=$3 sock='' tried=0 qcwd qpath REPLY
+          local ret=$1 ms=$2 first=$3 sock='' tried=0 inside=0 qcwd qpath REPLY
           __erikterm_prompt_out=''
           # Inside erikterm its socket, elsewhere the prompt service: asked from here, no process started.
-          if [[ -S $ERIKTERM_SOCKET ]]; then
-            sock=$ERIKTERM_SOCKET
-          elif [[ -S $__erikterm_prompt_service && -O $__erikterm_prompt_service ]]; then
+          if __erikterm_prompt_sock_ok "$ERIKTERM_SOCKET"; then
+            sock=$ERIKTERM_SOCKET inside=1
+          elif __erikterm_prompt_sock_ok "$__erikterm_prompt_service"; then
             sock=$__erikterm_prompt_service
           fi
           if [[ -n $sock ]] && (( ${+builtins[zsocket]} && ${+builtins[sysread]} )); then
@@ -185,7 +198,7 @@ internal static class PromptInit
             (( tried )) && opts+=(--local)
             [[ $first == true ]] && opts+=(--first)
             # Outside erikterm: this prompt drawn by erikterm prompt print, which starts the service for the next ones.
-            if [[ -n $__erikterm_prompt_service && ! -S $ERIKTERM_SOCKET ]] && (( __erikterm_prompt_tries++ < 3 )); then
+            if [[ -n $__erikterm_prompt_service ]] && (( ! inside && __erikterm_prompt_tries++ < 3 )); then
               opts+=(--serve $__erikterm_prompt_service)
             fi
             __erikterm_prompt_out=$("$__erikterm_prompt_exe" prompt print "${opts[@]}" 2>/dev/null)
@@ -314,6 +327,16 @@ internal static class PromptInit
         __erikterm_prompt_wtpwd=''
         __erikterm_prompt_wtdir=''
 
+        # Whether this shell runs inside erikterm with its socket there: itself a socket of this user (not a link to one)
+        # in a real folder of this user. Only decides whether the prompt service is used; erikterm prompt print makes the
+        # connection and checks the socket and its folder in full (bash can't read a folder's mode without a process).
+        __erikterm_prompt_inside() {
+          local s=$ERIKTERM_SOCKET d
+          [[ -n $s && ! -L $s && -S $s && -O $s ]] || return 1
+          d=${s%/*}
+          [[ ! -L $d && -d $d && -O $d ]]
+        }
+
         __erikterm_prompt_precmd() {
           local ret=$? ms=-1 now out left
           if [[ -n $__erikterm_prompt_t0 ]]; then
@@ -329,7 +352,7 @@ internal static class PromptInit
           (( __erikterm_prompt_first )) && opts+=(--first)
           __erikterm_prompt_first=0
           # Outside erikterm: asks the prompt service (started the first time it isn't there), no git run here.
-          if [[ -n $__erikterm_prompt_service && ! -S $ERIKTERM_SOCKET ]]; then
+          if [[ -n $__erikterm_prompt_service ]] && ! __erikterm_prompt_inside; then
             opts+=(--serve "$__erikterm_prompt_service")
           fi
           out=$("$__erikterm_prompt_exe" prompt print "${opts[@]}" 2>/dev/null)
@@ -383,6 +406,16 @@ internal static class PromptInit
         # fish 4.1+: after Enter fish draws the prompt once more with --final-rendering (the transient prompt).
         set -g fish_transient_prompt 1
 
+        # Whether this shell runs inside erikterm with its socket there: itself a socket of this user (not a link to one)
+        # in a real folder of this user. Only decides whether the prompt service is used; erikterm prompt print makes the
+        # connection and checks the socket and its folder in full.
+        function __erikterm_prompt_inside
+            set -l s "$ERIKTERM_SOCKET"
+            test -n "$s"; and not test -L "$s"; and test -S "$s"; and test -O "$s"; or return 1
+            set -l d (string replace -r '/[^/]*$' '' -- "$s")
+            not test -L "$d"; and test -d "$d"; and test -O "$d"
+        end
+
         function __erikterm_prompt_postexec --on-event fish_postexec
             set -g __erikterm_prompt_ms $CMD_DURATION
         end
@@ -407,7 +440,7 @@ internal static class PromptInit
             test "$__erikterm_prompt_first" = 1; and set -a opts --first
             set -g __erikterm_prompt_first 0
             # Outside erikterm: asks the prompt service (started the first time it isn't there), no git run here.
-            if test -n "$__erikterm_prompt_service"; and not test -S "$ERIKTERM_SOCKET"
+            if test -n "$__erikterm_prompt_service"; and not __erikterm_prompt_inside
                 set -a opts --serve $__erikterm_prompt_service
             end
             set -l out ($__erikterm_prompt_exe prompt print $opts 2>/dev/null | string collect --no-trim-newlines)
@@ -474,6 +507,32 @@ internal static class PromptInit
             ',"erikterm":', ($env:TERM_PROGRAM -eq 'erikterm').ToString().ToLowerInvariant(),
             ',"user":"', (__ErikTermPromptJson ([Environment]::UserName)), '","host":"', (__ErikTermPromptJson ([Environment]::MachineName)),
             '","os":@OS@}')
+
+        # Whether the socket $path may be asked. Linux and macOS: itself a socket of this user (not a link to one) in a real
+        # folder of this user with nothing for group or others, which is how erikterm makes and checks it; the runtime
+        # folder can be under a shared temp directory, where anyone could have made that name first. Who owns a file takes
+        # a cmdlet to ask (milliseconds), so that is asked when a socket is first used and again when its folder is
+        # another one than it was (its creation time); in between, only that the socket is there and is no link. Windows
+        # has no quick way to ask for an owner and keeps the folder in the user's own profile: there only a link is
+        # refused. A socket that fails is left to erikterm prompt print, which checks the same.
+        $global:__ErikTermPromptSockSeen = @{}
+        function global:__ErikTermPromptSockOk([string]$path) {
+            if (-not $path -or -not [IO.File]::Exists($path)) { return $false }
+            try {
+                if ($null -ne [IO.FileInfo]::new($path).LinkTarget) { return $false }
+                if ([IO.Path]::DirectorySeparatorChar -eq '\') { return $true }
+                $dir = [IO.Path]::GetDirectoryName($path)
+                $made = [IO.Directory]::GetCreationTimeUtc($dir).Ticks
+                if ($global:__ErikTermPromptSockSeen[$path] -eq $made) { return $true }
+                $s = Get-Item -LiteralPath $path -Force
+                $d = Get-Item -LiteralPath $dir -Force
+                $me = [Environment]::UserName
+                if ("$($s.UnixStat.ItemType)" -ne 'Socket' -or $s.User -cne $me) { return $false }
+                if ("$($d.UnixStat.ItemType)" -ne 'Directory' -or $d.User -cne $me -or -not "$($d.UnixMode)".EndsWith('------')) { return $false }
+                $global:__ErikTermPromptSockSeen[$path] = $made
+                return $true
+            } catch { return $false }
+        }
 
         # Lets go of the connection kept open for a redraw.
         function global:__ErikTermPromptClose {
@@ -648,8 +707,8 @@ internal static class PromptInit
             $first = $global:__ErikTermPromptFirst
             $global:__ErikTermPromptFirst = $false
             # Inside erikterm its socket, elsewhere the prompt service: asked from here, no process started.
-            $inside = $env:ERIKTERM_SOCKET -and [IO.File]::Exists($env:ERIKTERM_SOCKET)
-            $sock = if ($inside) { $env:ERIKTERM_SOCKET } elseif ($global:__ErikTermPromptService -and [IO.File]::Exists($global:__ErikTermPromptService)) { $global:__ErikTermPromptService } else { $null }
+            $inside = __ErikTermPromptSockOk $env:ERIKTERM_SOCKET
+            $sock = if ($inside) { $env:ERIKTERM_SOCKET } elseif (__ErikTermPromptSockOk $global:__ErikTermPromptService) { $global:__ErikTermPromptService } else { $null }
             $out = $null
             if ($sock -and $global:__ErikTermPromptSockets) {
                 $request = '{"command":"prompt","shell_prompt":{"shell":"pwsh","raw":true,"redraw":true,"first":' + "$first".ToLowerInvariant() +

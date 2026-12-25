@@ -13,8 +13,16 @@ namespace ErikTerm.App.Ipc;
 /// <param name="settings">The current settings, for the prompt and status line answered off the main thread (null: none).</param>
 internal sealed class ControlSocket(Action wake, Func<ErikTerm.Config.Settings>? settings = null)
 {
-    private readonly Prompt.PromptService? _prompts = settings is null ? null : new Prompt.PromptService(settings, actionKey: Prompt.PromptActions.Key);
+    private readonly Prompt.PromptService? _prompts = settings is null ? null : new Prompt.PromptService(settings, paneKey: PaneKeyOf);
     private readonly TmuxShimDirectory _tmuxShim = new();
+
+    /// <summary>
+    /// The pane a prompt's caller runs in, with that pane's key for the prompt's links; null for a caller outside the
+    /// panes, whose prompt gets none. Asked on the socket's thread, so of the panes' own list (Panes/LivePanes.cs).
+    /// </summary>
+    private static Prompt.PromptService.PaneKey? PaneKeyOf(int pid) =>
+        Panes.LivePanes.OfProcess(pid) is { } pane ? new(pane.Id, Prompt.PromptActions.KeyFor(pane.Id)) : null;
+
     private IpcServer? _server;
     private RequestQueue<IpcRequest, IpcResponse>? _queue;
     private string? _socket;

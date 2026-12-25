@@ -197,6 +197,7 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
         AttentionBellCount = term.BellCount;
         Scroll = new SmoothScroll(term);
         SeenReflowCount = term.ReflowCount;
+        LivePanes.Add(this); // found by its processes from any thread (the prompt's caller)
     }
 
     /// <summary>Scrollback rows compacted per idle step (a few hundred microseconds under the lock).</summary>
@@ -506,6 +507,7 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
 
     public void Dispose()
     {
+        LivePanes.Remove(this);
         Recorder?.Stop(2000); // finish the file before the process may exit (the writer only has to drain its queue)
         Recorder = null;
         Pty.Hangup();

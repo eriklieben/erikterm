@@ -13,6 +13,13 @@ internal sealed record PromptInput(PromptShell Shell, string Cwd, int Exit, long
     /// <summary>Where the shell runs; nothing known when it didn't say.</summary>
     public PromptFacts Facts { get; init; } = new();
 
+    /// <summary>
+    /// The key of the pane the asking shell runs in (<see cref="PromptActions.KeyFor"/>), or null: with it (and a shell
+    /// whose terminal is erikterm) the prompt's parts carry what they say and do when pointed at and clicked in that
+    /// pane. Null for a shell that isn't in one of this erikterm's panes, and in the prompt service outside erikterm.
+    /// </summary>
+    public string? ActionKey { get; init; }
+
     public static PromptShell ParseShell(string? name) => name?.Trim().ToLowerInvariant() switch
     {
         "zsh" => PromptShell.Zsh,
@@ -89,12 +96,6 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
 
     private readonly IGitSource _git = git;
 
-    /// <summary>
-    /// The key this erikterm's windows honour, or null: with it (and a shell whose terminal is erikterm) the prompt's
-    /// parts carry what they say and do when pointed at and clicked (<see cref="PromptActions"/>).
-    /// </summary>
-    public string? ActionKey { get; init; }
-
     // ---- The prompt ----------------------------------------------------------------------------------------------
 
     /// <summary>
@@ -110,7 +111,7 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
         var left = all.Where(x => x.Align == SegmentAlign.Left).ToList();
         var right = all.Where(x => x.Align == SegmentAlign.Right).ToList();
         var look = new PromptLook(s.Preset, s.Caps, s.NerdGlyphs, Soft: s.Fill == BlockFill.Soft && input.Facts.Erikterm);
-        string? key = s.Actions && input.Facts.Erikterm ? ActionKey : null;
+        string? key = s.Actions && input.Facts.Erikterm ? input.ActionKey : null;
         var line = new AnsiLine(input.Shell) { ActionKey = key };
         bool gap = s.BlankLine && !input.First;
         if (gap && !(s.BlankLineAfterOutput && input.Facts.Erikterm)) line.NewLine();

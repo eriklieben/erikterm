@@ -23,6 +23,9 @@ namespace ErikTerm.App.Prompt;
 /// </summary>
 internal sealed class PromptService
 {
+    /// <summary>A pane (Pane.Id) and the key the links of its prompt carry.</summary>
+    internal readonly record struct PaneKey(int Pane, string ActionKey);
+
     /// <summary>How long a prompt waits for git after .git changed (a commit, checkout, add) before answering without it.</summary>
     public const int GitWaitMs = 60;
 
@@ -46,27 +49,35 @@ internal sealed class PromptService
     /// <summary>Draws from the cache as it is, without starting a git run: the redraw.</summary>
     private readonly PromptBuilder _again;
 
-    /// <param name="actionKey">
-    /// The running instance: the key its windows honour (<see cref="PromptActions.Key"/>), so the prompt's parts can be
-    /// pointed at and clicked. Null in the prompt service outside erikterm, whose prompts no erikterm window acts on.
-    /// </param>
-    public PromptService(Func<Settings> settings, CachedGitSource? git = null, IPromptCiSource? ci = null, string? actionKey = null)
+    /// <summary>
+    /// The running instance: the pane the process with this pid runs in and the key that pane honours
+    /// (<see cref="PromptActions.KeyFor"/>), or null when it runs in none. The prompt of a shell in a pane then carries
+    /// that pane's key, so its parts can be pointed at and clicked there; any other caller gets the same prompt
+    /// without links. Null in the prompt service outside erikterm, whose prompts no erikterm window acts on.
+    /// </summary>
+    private readonly Func<int, PaneKey?>? _paneKey;
+
+    public PromptService(Func<Settings> settings, CachedGitSource? git = null, IPromptCiSource? ci = null, Func<int, PaneKey?>? paneKey = null)
     {
         _settings = settings;
+        _paneKey = paneKey;
         _git = git ?? new CachedGitSource(GitWaitMs);
         ci ??= PromptCiBoard.Shared;
-        _builder = new PromptBuilder(_git, Environment.GetEnvironmentVariable, ci) { ActionKey = actionKey };
-        _again = new PromptBuilder(_git.Peek, Environment.GetEnvironmentVariable, ci) { ActionKey = actionKey };
+        _builder = new PromptBuilder(_git, Environment.GetEnvironmentVariable, ci);
+        _again = new PromptBuilder(_git.Peek, Environment.GetEnvironmentVariable, ci);
     }
 
     public IpcResponse Prompt(IpcRequest r)
     {
         if (r.ShellPrompt is not { Cwd.Length: > 0 } query) return IpcResponse.Failure("prompt needs the shell's folder (cwd)");
-        var input = PromptInput.From(query, DateTime.Now);
         var settings = _settings().Prompt;
+        // Who asks is what the system says about the connection (IpcRequest.FromPid), never what the request says.
+        // Looked up only for a prompt that would carry links: a caller outside the panes costs a walk up its parents.
+        var pane = settings.Actions && query.Facts is { Erikterm: true } ? _paneKey?.Invoke(r.FromPid) : null;
+        var input = PromptInput.From(query, DateTime.Now) with { ActionKey = pane?.ActionKey };
         if (!query.Raw) return new IpcResponse { Ok = true, Output = _builder.Prompt(input, settings) };
         if (!query.Redraw) return new IpcResponse { Ok = true, RawOutput = _builder.Prompt(input, settings) };
-        string key = Key(query, settings);
+        string key = Key(query, settings, pane?.Pane ?? 0);
         long stamp = GitHead.Find(input.Cwd)?.Stamp ?? 0;
         if (Reusable(key, settings, stamp) is { } shown)
             return new IpcResponse { Ok = true, RawOutput = shown.Text + AnswerEnd, RawFollowUp = CheckAsync(input, settings, key, shown), RawUpdates = Follow(input, settings, key, shown.Text) };
@@ -75,12 +86,15 @@ internal sealed class PromptService
         return new IpcResponse { Ok = true, RawOutput = text + AnswerEnd, RawFollowUp = RedrawAsync(input, settings, key, text), RawUpdates = Follow(input, settings, key, text) };
     }
 
-    /// <summary>What the answer depends on besides the folder's files: the request (a duration too short to show as none).</summary>
-    private static string Key(PromptQuery q, PromptSettings s)
+    /// <summary>
+    /// What the answer depends on besides the folder's files: the request (a duration too short to show as none) and the
+    /// pane it is for (0: none), whose key its links carry.
+    /// </summary>
+    private static string Key(PromptQuery q, PromptSettings s, int pane)
     {
         long ms = q.DurationMs is { } d && d >= s.DurationMinMs ? d : -1;
         var f = q.Facts ?? new PromptFacts();
-        return string.Join('\u001f', q.Shell, q.Cwd, q.Path, q.Width, q.Exit ?? 0, ms, q.First, f.Elevated, f.Ssh, f.Container, f.Codespaces, f.User, f.Host, f.Os, f.Erikterm);
+        return string.Join('\u001f', q.Shell, q.Cwd, q.Path, q.Width, q.Exit ?? 0, ms, q.First, f.Elevated, f.Ssh, f.Container, f.Codespaces, f.User, f.Host, f.Os, f.Erikterm, pane);
     }
 
     /// <summary>The answer sent before for <paramref name="key"/>, when it may be sent again (see the class).</summary>
