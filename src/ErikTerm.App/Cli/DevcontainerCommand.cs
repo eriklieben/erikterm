@@ -244,9 +244,13 @@ internal static class DevcontainerCommand
         if (lines.Count > 200) lines.RemoveRange(0, lines.Count - 200);
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
+            StateFolder.Ensure(Path.GetDirectoryName(cachePath)!);
             string tmp = $"{cachePath}.{Environment.ProcessId}.tmp";
-            File.WriteAllText(tmp, string.Concat(lines.Select(l => l + "\n")));
+            // For its user only, like the rest of the state folder: the lines name containers, users and home folders.
+            var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write, Share = FileShare.None };
+            if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using (var writer = new StreamWriter(tmp, new UTF8Encoding(false), options))
+                foreach (var line in lines) writer.Write(line + "\n");
             File.Move(tmp, cachePath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* not cached: the next shell sets up again */ }
