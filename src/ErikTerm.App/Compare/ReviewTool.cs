@@ -171,7 +171,12 @@ internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null, Revie
     {
         if (GitTool.TopLevel(cwd) is not { } root) return ReviewSnapshot.Failed(ReviewState.NotARepository, $"Not in a git repository: {cwd}");
 
-        if (turn is not null) return LoadTurn(root, turn);
+        // Comparing the work tree with anything has git read its files again, through the content filters the
+        // repository's configuration names. So that part is for a repository whose configuration is plain or trusted,
+        // like erikterm's own status; what is committed is compared anywhere (commit against commit runs none).
+        string? workTreeOff = WorkTreeOff(GitTrust.WorkTree(root).Blocked);
+        if (turn is not null)
+            return workTreeOff is null ? LoadTurn(root, turn) : ReviewSnapshot.Failed(ReviewState.UnknownBase, workTreeOff);
         if (pullRequest is not null) return LoadPullRequest(root, pullRequest, baseOverride);
 
         var head = Git(root, RevParse, Verify, Quiet, "HEAD" + AsCommit);
@@ -195,10 +200,14 @@ internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null, Revie
 
         var committed = Diff(root, baseCommon, headOid);
         var (operation, unmerged) = Operation(root);
-        var tracked = Diff(root, baseCommon).Select(f => unmerged.Contains(f.Path) ? f with { Change = ReviewChange.Unmerged } : f).ToList();
-        var untracked = Untracked(root);
-        var uncommittedPaths = UncommittedPaths(root, untracked);
-        var withUncommitted = ReviewRules.MergeUncommitted(tracked, untracked, uncommittedPaths);
+        IReadOnlyList<ReviewFile> withUncommitted = committed;
+        if (workTreeOff is null)
+        {
+            var tracked = Diff(root, baseCommon).Select(f => unmerged.Contains(f.Path) ? f with { Change = ReviewChange.Unmerged } : f).ToList();
+            var untracked = Untracked(root);
+            var uncommittedPaths = UncommittedPaths(root, untracked);
+            withUncommitted = ReviewRules.MergeUncommitted(tracked, untracked, uncommittedPaths);
+        }
 
         string? remoteBase = ReviewRules.RemoteBaseOf(@base, Exists);
         int behind = remoteBase is null ? 0 : BehindCount(root, @base, remoteBase);
@@ -222,8 +231,16 @@ internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null, Revie
             HasOrigin = Git(root, "remote", "get-url", "origin").Ok,
             LinkedWorktree = IsLinked(root),
             Operation = operation,
+            WorkTreeNote = workTreeOff,
         };
     }
+
+    /// <summary>
+    /// What the review says where it leaves the work tree out: <paramref name="blocked"/> (why erikterm's own git may
+    /// not read it, <see cref="GitTrust.WorkTree(string)"/>) with what to do about it, in the words the other places
+    /// use (<see cref="GitTrust.Explain"/>). Null when nothing is in the way.
+    /// </summary>
+    internal static string? WorkTreeOff(string? blocked) => blocked is null ? null : $"Uncommitted changes not shown: {GitTrust.Explain(blocked)}";
 
     /// <summary>
     /// The working tree against a turn's snapshot (Agents/AgentTurnGit.cs): every file it changed, added or deleted,
@@ -396,11 +413,16 @@ internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null, Revie
         return (left, right);
     }
 
-    /// <summary>A blob as text. <paramref name="filters"/> applies the work tree's conversions, so a comparison with it isn't all line endings.</summary>
+    /// <summary>
+    /// A blob as text. <paramref name="filters"/> applies the work tree's conversions, so a comparison with it isn't
+    /// all line endings. Those conversions include the content filters the repository's configuration names, which are
+    /// programs: they run only in a repository whose configuration is plain or trusted (<see cref="GitTrust"/>), like
+    /// erikterm's own status. In any other the blob is read as it is stored.
+    /// </summary>
     private static CompareSide ReadRevision(string root, string rev, string path, string label, bool filters)
     {
         string spec = $"{rev}:{path}";
-        var r = filters ? GitTool.Run(root, ["cat-file", "--filters", spec], allow: GitPermissions.LazyFetch) : GitTool.Show(root, spec);
+        var r = GitTool.Run(root, RevisionArguments(spec, filters, () => GitTrust.WorkTree(root).Ok), allow: GitPermissions.LazyFetch);
         if (r.ExitCode == -2) return new CompareSide(path, label, TextDocument.TooLarge(TextDocument.MaxBytes + 1));
         if (r.Ok) return new CompareSide(path, label, TextDocument.Decode(r.Stdout));
         if (r.ExitCode == -1) return CompareSide.Failed(path, "git is not available");
@@ -409,6 +431,14 @@ internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null, Revie
             return new CompareSide(path, label, TextDocument.Empty, Absent: true);
         return CompareSide.Failed(path, FirstLine(r.Stderr) ?? "couldn't read it from git");
     }
+
+    /// <summary>
+    /// The git arguments that print the blob <paramref name="spec"/> names: through the work tree's conversions when
+    /// <paramref name="filters"/> are asked for and <paramref name="trusted"/> says the repository's may run (only
+    /// asked then), else as stored (<see cref="GitTool.Show"/>'s arguments: git show runs no filter).
+    /// </summary>
+    internal static string[] RevisionArguments(string spec, bool filters, Func<bool> trusted) =>
+        filters && trusted() ? ["cat-file", "--filters", spec] : ["show", "--no-textconv", EndOfOptions, spec];
 
     private static CompareSide ReadWorkTree(string root, string path)
     {
@@ -447,6 +477,8 @@ internal sealed class GitReviewSource(string cwd, ReviewTurn? turn = null, Revie
         if (snapshot.MergeBase == snapshot.BaseOid || snapshot.MergeBase == snapshot.HeadOid) return new ConflictPrediction(true, true, null, [], null); // one contains the other
         var version = GitTool.Run(snapshot.Root, "version");
         if (!version.Ok || !GitVersion.SupportsWriteTree(version.Text)) return ConflictPrediction.Unknown("Conflict prediction needs git 2.38 or later");
+        // merge-tree runs the repository's merge drivers on the files it merges: as the tab's conflict warning, only where the configuration is plain or trusted.
+        if (GitTrust.MergeProblem(snapshot.Root) is { } why) return ConflictPrediction.Unknown($"Not predicted: {GitTrust.Explain(why)}");
 
         string objects = Path.GetFullPath(Text(Git(snapshot.Root, RevParse, "--git-path", "objects")).Trim(), snapshot.Root);
         var quarantine = Directory.CreateTempSubdirectory("etreview");

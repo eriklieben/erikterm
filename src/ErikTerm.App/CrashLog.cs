@@ -29,7 +29,7 @@ internal static class CrashLog
         try
         {
             string dir = Directory(stateHome);
-            System.IO.Directory.CreateDirectory(dir);
+            StateFolder.Ensure(dir);
             var time = now ?? DateTime.Now;
             string path = Path.Combine(dir, $"crash-{time:yyyyMMdd-HHmmss-fff}.log");
             string text =

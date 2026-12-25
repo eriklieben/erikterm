@@ -56,7 +56,7 @@ internal sealed class AutomationLog(string path)
         try
         {
             string? dir = System.IO.Path.GetDirectoryName(Path);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            if (!string.IsNullOrEmpty(dir)) StateFolder.Ensure(dir);
             using (var writer = new StreamWriter(Private(Path, FileMode.Append)))
                 writer.Write(JsonSerializer.Serialize(entry, AutomationLogJsonContext.Default.AutomationLogEntry) + "\n");
             if (new FileInfo(Path).Length > MaxBytes) Trim();

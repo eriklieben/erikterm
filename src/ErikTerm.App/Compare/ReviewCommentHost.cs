@@ -137,8 +137,9 @@ internal sealed class ReviewCommentHost(
 
     private void WriteAtomically(string path, string json)
     {
-        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(_directory);
-        else Directory.CreateDirectory(_directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        // Its usual place is a folder in the state folder, which this may be the first to make.
+        if (stateDirectory is null && Path.GetDirectoryName(_directory) is { Length: > 0 } state) StateFolder.Ensure(state);
+        StateFolder.Ensure(_directory);
         string temporary = $"{path}.{Environment.ProcessId}.tmp";
         var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write, Share = FileShare.None };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;

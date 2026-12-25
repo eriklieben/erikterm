@@ -75,7 +75,8 @@ That covers an ordinary repository, which gets its full status with nothing aske
 not, makes the repository one erikterm asks about: an `include`, `core.sshCommand`, `core.pager`, a filter such as
 nbstripout, `lfs.storage`, a credential helper, a URL rewrite. There the badge and the prompt show the branch only,
 the pill says *no status: git configuration not trusted*, the conflict warning is off, agent turns aren't recorded,
-and the info bar asks once:
+the review compares what is committed and leaves uncommitted changes out (its note line says so), and the info bar
+asks once:
 
 ```text
 ⚠ Trust this repository?  filter.strip.clean → tools/strip-secrets.sh and 2 more in its git config.   [Trust] [Show all] [Keep branch only]

@@ -648,6 +648,7 @@ public sealed class ReviewScreen : ITuiScreen, IReviewCommentView
     private string? NoteParts(ReviewSnapshot s)
     {
         var parts = new List<string>();
+        if (s.WorkTreeNote is { } workTreeOff) parts.Add(workTreeOff); // first: the line is cut at the pane's width
         if (s.PullRequest is { } pr) parts.Add($"{pr.Label} as fetched from {pr.Remote} into {pr.Ref}  (F fetches it again)");
         if (ReviewRules.BehindNote(s.Base, s.BehindCount) is { } behind)
             parts.Add($"{behind}  (F fetch{(s.RemoteBase is { } r ? $", b compare with {r}" : "")})");

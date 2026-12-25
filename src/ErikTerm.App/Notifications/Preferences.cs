@@ -84,8 +84,7 @@ internal static class PreferencesStore
     internal static void EnsureDirectory(string path)
     {
         string dir = Path.GetDirectoryName(path)!;
-        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(dir);
-        else Directory.CreateDirectory(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        StateFolder.Create(dir); // not Ensure: this also writes next to an agent's settings, a folder that isn't erikterm's to close
     }
 
     /// <summary>The content in a temporary file (0600) next to <paramref name="path"/>, renamed over the old one.</summary>
