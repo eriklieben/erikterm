@@ -21,14 +21,6 @@ public sealed class Scrollback
     public int Uncompacted => _uncompacted;
     private int _uncompacted;
 
-    /// <summary>The oldest row not compacted yet (see <see cref="Uncompacted"/>), which then counts as looked at.</summary>
-    private Row TakeUncompacted()
-    {
-        Row row = Peek(Count - _uncompacted);
-        _uncompacted--;
-        return row;
-    }
-
     /// <summary>Packed rows were read and should be packed again by the next compaction. A hint for other threads.</summary>
     public bool HasRowsToRepack => _hasUnpackedRows || _repackNext < _repackEnd;
     private bool _hasUnpackedRows;
@@ -71,13 +63,24 @@ public sealed class Scrollback
         long first = Dropped;
         _repackNext = Math.Max(_repackNext, first);
         _repackEnd = Math.Min(_repackEnd, first + Count);
-        if (_repackNext < _repackEnd)
+        while (_repackNext < _repackEnd)
         {
+            int run = BlankRunAt(_repackNext);
+            if (run >= 0) { _repackNext = _blankRuns[run].To; continue; } // never written: nothing to pack
             repacked = !_repackIsLarge;
-            return Peek((int)(_repackNext++ - first));
+            return _ring[Slot(_repackNext++)];
         }
         repacked = false;
-        return _uncompacted > 0 ? TakeUncompacted() : null;
+        if (_uncompacted == 0) return null;
+        long line = first + Count - _uncompacted;
+        int unwritten = BlankRunAt(line);
+        if (unwritten >= 0)
+        {
+            ReleaseUnwritten(line, Math.Min(_blankRuns[unwritten].To, line + MaxReleasedAtOnce));
+            return null; // the caller sees rows remain and comes back
+        }
+        _uncompacted--;
+        return _ring[Slot(line)];
     }
 
     private Row Unpacked(Row row, int index)
@@ -85,16 +88,33 @@ public sealed class Scrollback
         if (row.IsPacked)
         {
             row.Unpack();
-            _hasUnpackedRows = true;
-            long line = Dropped + index;
-            _readFrom = Math.Min(_readFrom, line);
-            _readTo = Math.Max(_readTo, line + 1);
+            CompactAgain(Dropped + index);
         }
         return row;
     }
 
+    /// <summary>The row at <paramref name="line"/> holds whole cells again: the next compaction looks at it.</summary>
+    private void CompactAgain(long line)
+    {
+        _hasUnpackedRows = true;
+        _readFrom = Math.Min(_readFrom, line);
+        _readTo = Math.Max(_readTo, line + 1);
+    }
+
+    private int Slot(long line) => (int)((_start + (line - Dropped)) % _ring.Length);
+
     /// <summary>A row that may be packed, for looking at what is kept beside its cells: links, marks, its identity.</summary>
-    public Row Peek(int index) => _ring[(_start + index) % _ring.Length];
+    public Row Peek(int index)
+    {
+        int slot = (_start + index) % _ring.Length;
+        return _blankRuns.Count == 0 ? _ring[slot] : Written(slot, Dropped + index);
+    }
+
+    /// <summary>
+    /// <see cref="Peek"/> without writing a row of a blank run (<see cref="PushBlankRows"/>): null for such a row, which
+    /// has no links, marks or text. For a walk over everything kept that only looks for those.
+    /// </summary>
+    internal Row? PeekWritten(int index) => BlankRunAt(Dropped + index) >= 0 ? null : _ring[(_start + index) % _ring.Length];
 
     private void SetUncompacted(int n) => _uncompacted = Math.Clamp(n, 0, Count);
 
@@ -111,7 +131,6 @@ public sealed class Scrollback
     public Row? Push(Row row)
     {
         if (_ring.Length == 0) { Dropped++; return row; }
-        Pushed++;
         if (Count < _ring.Length)
         {
             int slot = (_start + Count) % _ring.Length;
@@ -120,55 +139,120 @@ public sealed class Scrollback
             Count++;
             _uncompacted++; // ≤ Count
             if (spare is not null) _spareRows--;
+            if (Count == _ring.Length) _spareRows = 0; // no free slot is left to hold one
             return spare;
         }
-        Row evicted = _ring[_start];
+        Row? evicted = _ring[_start]; // null for a row of a blank run that was never written, in a slot that was empty
         Dropped++;
         _ring[_start] = row;
         _start = (_start + 1) % _ring.Length;
         if (_uncompacted < Count) _uncompacted++;
+        if (_blankRuns.Count > 0 && _blankRuns[0].To <= Dropped) _blankRuns.RemoveAt(0);
         return evicted;
     }
 
-    /// <summary>Rows ever appended by <see cref="Push"/>. With <see cref="Epoch"/>, tells which rows are newer than a moment the caller remembers.</summary>
-    internal long Pushed { get; private set; }
+    // ---- Blank rows nobody has looked at yet ------------------------------------------------------
+    // A program can ask for thousands of blank rows with a few bytes (an image placement taller than everything
+    // kept). They are counted and numbered at once, and a row is only made blank when someone reads it: the work then
+    // follows what is read (a screenful when the user scrolls there), not the number the program wrote.
 
-    /// <summary>Bumped by every change to the rows other than <see cref="Push"/>: a row taken back, a reflow, a new capacity, a clear.</summary>
-    internal int Epoch { get; private set; }
+    /// <summary>Lines [From, To) are blank rows in <see cref="Bg"/>, <see cref="Columns"/> wide, that weren't written into their slots yet.</summary>
+    private readonly record struct BlankRun(long From, long To, uint Bg, int Columns);
+
+    /// <summary>Ascending and apart from each other. A run's first lines may have been dropped off the top since.</summary>
+    private readonly List<BlankRun> _blankRuns = [];
+
+    /// <summary>Slots let go in one step of the compaction, for the rows of a blank run (a store of null each).</summary>
+    private const int MaxReleasedAtOnce = 4096;
+
+    /// <summary>Rows of blank runs written so far because they were read (tests, diagnostics).</summary>
+    internal long BlankRowsWritten { get; private set; }
 
     /// <summary>
-    /// Counts <paramref name="count"/> more rows as pushed and dropped again without moving any: what pushing that
-    /// many blank rows does to a full scrollback that holds only blank rows (<see cref="Terminal"/>'s line feeds past
-    /// an image placement taller than everything kept). The rows stay as they are; the line numbers move on.
+    /// Appends <paramref name="count"/> blank rows in <paramref name="bg"/>, <paramref name="columns"/> wide, as that
+    /// many calls of <see cref="Push"/> with a cleared row would, in time that doesn't depend on the count. The rows
+    /// they evict stay in their slots until a blank row is read there (it is written over them) or the compaction
+    /// lets them go.
     /// </summary>
-    internal void DropBlankRows(long count) => Dropped += count;
-
-    /// <summary>
-    /// Makes the newest <paramref name="count"/> rows blank in <paramref name="bg"/> and <paramref name="columns"/>
-    /// wide, as rows that scrolled off a blank screen are. They count as not compacted yet, like rows just pushed.
-    /// </summary>
-    internal void BlankNewest(int count, uint bg, int columns)
+    internal void PushBlankRows(long count, uint bg, int columns)
     {
-        count = Math.Min(count, Count);
-        for (int i = Count - count; i < Count; i++)
+        if (count <= 0) return;
+        if (_ring.Length == 0) { Dropped += count; return; }
+        long first = Dropped + Count; // the line of the first new row
+        long filled = Math.Min(count, _ring.Length - Count), evicted = count - filled;
+        Count += (int)filled;
+        Dropped += evicted;
+        _start = (int)((_start + evicted) % _ring.Length);
+        _spareRows = Math.Min(_spareRows, _ring.Length - Count); // some may be under the new rows now; a few too many is harmless
+        _uncompacted = (int)Math.Min(Count, _uncompacted + count);
+        int gone = 0;
+        while (gone < _blankRuns.Count && _blankRuns[gone].To <= Dropped) gone++;
+        _blankRuns.RemoveRange(0, gone);
+        long from = Math.Max(first, Dropped), to = first + count;
+        if (_blankRuns.Count > 0 && _blankRuns[^1] is var last && last.To == from && last.Bg == bg && last.Columns == columns)
+            _blankRuns[^1] = last with { To = to };
+        else _blankRuns.Add(new BlankRun(from, to, bg, columns));
+    }
+
+    /// <summary>The index of the blank run that holds <paramref name="line"/>, or -1 when that row was written.</summary>
+    private int BlankRunAt(long line)
+    {
+        int low = 0, high = _blankRuns.Count - 1;
+        while (low <= high)
         {
-            Row row = Peek(i);
-            if (row.IsPacked || row.Cells.Length != columns) row.SetCells(new Cell[columns], columns); // packed or trimmed meanwhile
-            row.Clear(bg);
+            int mid = (low + high) >>> 1;
+            var run = _blankRuns[mid];
+            if (line < run.From) high = mid - 1;
+            else if (line >= run.To) low = mid + 1;
+            else return mid;
         }
-        SetUncompacted(Math.Max(_uncompacted, count));
+        return -1;
+    }
+
+    /// <summary>The row in <paramref name="slot"/>, made blank first when it is a row of a blank run that nobody read yet.</summary>
+    private Row Written(int slot, long line)
+    {
+        int at = BlankRunAt(line);
+        if (at < 0) return _ring[slot];
+        var run = _blankRuns[at];
+        Row? row = _ring[slot]; // what the slot held before, if anything: reused
+        if (row is null) _ring[slot] = row = new Row(run.Columns);
+        else if (row.IsPacked || row.IsTrimmed || row.Cells.Length != run.Columns) row.SetCells(new Cell[run.Columns], run.Columns);
+        row.Clear(run.Bg);
+        row.ReleaseEmptySideTables();
+        BlankRowsWritten++;
+        CompactAgain(line); // a whole row of cells: trimmed again when there is time
+
+        if (run.To - run.From == 1) _blankRuns.RemoveAt(at);
+        else if (line == run.From) _blankRuns[at] = run with { From = line + 1 };
+        else if (line == run.To - 1) _blankRuns[at] = run with { To = line };
+        else
+        {
+            _blankRuns[at] = run with { To = line };
+            _blankRuns.Insert(at + 1, run with { From = line + 1 });
+        }
+        return row;
+    }
+
+    /// <summary>
+    /// Lets go of what the slots of the unwritten rows [<paramref name="from"/>, <paramref name="to"/>) still hold (the
+    /// rows that were there before), and counts them as looked at: they are the newest rows not compacted yet.
+    /// </summary>
+    private void ReleaseUnwritten(long from, long to)
+    {
+        to = Math.Min(to, Dropped + Count);
+        for (long line = from; line < to; line++) _ring[Slot(line)] = null!;
+        _uncompacted -= (int)(to - from);
     }
 
     /// <summary>Removes and returns the newest row (used when the screen grows taller).</summary>
     public Row? PopNewest()
     {
         if (Count == 0) return null;
-        Epoch++;
+        Row row = Peek(Count - 1);
         Count--;
         SetUncompacted(_uncompacted - 1);
-        int i = (_start + Count) % _ring.Length;
-        Row row = _ring[i];
-        _ring[i] = null!;
+        _ring[(_start + Count) % _ring.Length] = null!;
         row.Unpack(); // it leaves the ring for the screen
         return row;
     }
@@ -197,7 +281,7 @@ public sealed class Scrollback
     /// </summary>
     public void Reset(List<Row> rows, int count)
     {
-        Epoch++;
+        _blankRuns.Clear();
         Array.Clear(_ring);
         _start = 0;
         _spareRows = 0;
@@ -220,10 +304,10 @@ public sealed class Scrollback
     {
         capacity = Math.Max(0, capacity);
         if (capacity == _ring.Length) return;
-        Epoch++;
         int keep = Math.Min(Count, capacity);
         var ring = new Row[capacity];
-        for (int i = 0; i < keep; i++) ring[i] = Peek(Count - keep + i);
+        for (int i = 0; i < keep; i++) ring[i] = Peek(Count - keep + i); // writes the rows of blank runs that stay
+        _blankRuns.Clear();
         Dropped += Count - keep;
         _ring = ring;
         _start = 0;
@@ -234,7 +318,7 @@ public sealed class Scrollback
 
     public void Clear()
     {
-        Epoch++;
+        _blankRuns.Clear();
         Dropped += Count;
         Array.Clear(_ring);
         _start = 0;
@@ -246,19 +330,30 @@ public sealed class Scrollback
     /// <summary>
     /// Empties the scrollback but leaves its full-width pinned rows in their slots, for <see cref="Push"/> to reuse. Their
     /// arrays only go back to the system in a full GC, so without this a flood after a clear would pay for a second
-    /// scrollback on top of the first. Other rows are let go as usual.
+    /// scrollback on top of the first. Other rows are let go as usual. The slots of blank rows that were never written
+    /// (<see cref="PushBlankRows"/>) aren't looked at one by one: what they hold stays for <see cref="Push"/> as well,
+    /// and they all count as spare.
     /// </summary>
     public void ClearKeepingPinnedRows()
     {
-        Epoch++;
-        Dropped += Count;
-        for (int i = 0; i < Count; i++)
+        long first = Dropped;
+        int nextRun = 0, i = 0;
+        while (i < Count)
         {
-            int slot = (_start + i) % _ring.Length;
+            if (nextRun < _blankRuns.Count && first + i >= _blankRuns[nextRun].From)
+            {
+                int end = (int)(Math.Min(_blankRuns[nextRun++].To, first + Count) - first);
+                if (end > i) _spareRows += end - i;
+                i = Math.Max(i, end);
+                continue;
+            }
+            int slot = (_start + i++) % _ring.Length;
             Row row = _ring[slot];
             if (row.CellsPinned && !row.IsTrimmed) _spareRows++;
             else _ring[slot] = null!;
         }
+        _blankRuns.Clear();
+        Dropped += Count;
         Count = 0;
         SetUncompacted(0);
     }

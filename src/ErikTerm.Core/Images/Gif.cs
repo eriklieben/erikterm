@@ -9,8 +9,12 @@ public static class Gif
     public static bool IsGif(ReadOnlySpan<byte> data) =>
         data.Length >= 6 && (data[..6].SequenceEqual("GIF87a"u8) || data[..6].SequenceEqual("GIF89a"u8));
 
-    public static DecodedImage Decode(ReadOnlySpan<byte> d)
+    public static DecodedImage Decode(ReadOnlySpan<byte> d) => Decode(d, d.Length);
+
+    /// <summary>Decodes a GIF of which <paramref name="encodedBytes"/> bytes arrived (fewer than <paramref name="d"/> holds when the file itself was sent compressed).</summary>
+    public static DecodedImage Decode(ReadOnlySpan<byte> d, long encodedBytes)
     {
+        encodedBytes = Math.Min(encodedBytes, d.Length);
         if (!IsGif(d) || d.Length < 13) throw new ImageDecodeException("not a GIF");
         int sw = d[6] | d[7] << 8, sh = d[8] | d[9] << 8;
         int flags = d[10];
@@ -26,7 +30,7 @@ public static class Gif
                 if (pos >= d.Length) break;
                 pos = ReadExtension(d, pos, ref transparent);
             }
-            else if (b == 0x2C) return DecodeFrame(d, pos, sw, sh, global, transparent); // image descriptor
+            else if (b == 0x2C) return DecodeFrame(d, pos, new Screen(sw, sh, encodedBytes), global, transparent); // image descriptor
             else if (b == 0x3B) break; // trailer
             else throw new ImageDecodeException("bad GIF block");
         }
@@ -53,12 +57,16 @@ public static class Gif
 
     private readonly record struct Frame(int X, int Y, int Width, int Height, bool Interlaced);
 
+    /// <summary>The logical screen as the header declares it (0 for a side: taken from the frame), and the bytes that arrived for the file.</summary>
+    private readonly record struct Screen(int Width, int Height, long EncodedBytes);
+
     /// <summary>The RGBA canvas of the logical screen the frame is painted onto.</summary>
     private readonly record struct Canvas(byte[] Rgba, int Width, int Height);
 
     /// <summary>Decodes the frame whose descriptor starts at <paramref name="pos"/> onto a canvas of the logical screen size.</summary>
-    private static DecodedImage DecodeFrame(ReadOnlySpan<byte> d, int pos, int sw, int sh, byte[]? global, int transparent)
+    private static DecodedImage DecodeFrame(ReadOnlySpan<byte> d, int pos, Screen screen, byte[]? global, int transparent)
     {
+        int sw = screen.Width, sh = screen.Height;
         if (pos + 9 > d.Length) throw new ImageDecodeException("truncated GIF");
         int fx = d[pos] | d[pos + 1] << 8, fy = d[pos + 2] | d[pos + 3] << 8;
         int fw = d[pos + 4] | d[pos + 5] << 8, fh = d[pos + 6] | d[pos + 7] << 8;
@@ -67,7 +75,7 @@ public static class Gif
         byte[]? table = (f & 0x80) != 0 ? ReadColorTable(d, ref pos, f) : global;
         if (table is null) throw new ImageDecodeException("GIF without a color table");
         if (sw == 0 || sh == 0) { sw = fx + fw; sh = fy + fh; }
-        if (sw <= 0 || sh <= 0 || (long)sw * sh > ImageLimits.MaxPixels) throw new ImageDecodeException("GIF size out of range");
+        ImageLimits.CheckSize(sw, sh, screen.EncodedBytes); // the canvas is the logical screen; the frame only decides how many indices are read
         if ((long)fw * fh > ImageLimits.MaxPixels) throw new ImageDecodeException("GIF frame size out of range");
         if (pos >= d.Length) throw new ImageDecodeException("truncated GIF");
         int minCode = d[pos++];
@@ -76,7 +84,7 @@ public static class Gif
         var rgba = new byte[sw * sh * 4];
         var painter = new FramePainter(new Frame(fx, fy, fw, fh, (f & 0x40) != 0), table, transparent, new Canvas(rgba, sw, sh));
         Lzw(GatherSubBlocks(d, pos), minCode, painter);
-        painter.Finish();
+        painter.Flush();
         return new DecodedImage(sw, sh, rgba);
     }
 
@@ -113,31 +121,32 @@ public static class Gif
             if (_x == _indices.Length) NextRow();
         }
 
-        /// <summary>The stream ended early: the pixels it didn't reach get index 0, as in a frame of zeros.</summary>
-        public void Finish()
+        /// <summary>
+        /// The stream ended: the start of a row it left unfinished is painted. The pixels it never reached stay as the
+        /// canvas was, transparent; the work follows the data, not the size the frame declares.
+        /// </summary>
+        public void Flush()
         {
-            if (Full) return;
-            _indices.AsSpan(_x).Clear();
-            NextRow();
-            _indices.AsSpan().Clear();
-            while (!Full) NextRow();
+            if (Full || _x == 0) return;
+            PaintRow(_row, _x);
+            _x = 0;
         }
 
         private void NextRow()
         {
-            PaintRow(_row);
+            PaintRow(_row, _indices.Length);
             _x = 0;
             if (!frame.Interlaced) Full = ++_row >= frame.Height;
             else Full = !NextInterlacedRow(ref _row, ref _pass, frame.Height);
         }
 
-        /// <summary>Paints the indices as frame row <paramref name="y"/>, clipped to the canvas.</summary>
-        private void PaintRow(int y)
+        /// <summary>Paints the first <paramref name="count"/> indices as frame row <paramref name="y"/>, clipped to the canvas.</summary>
+        private void PaintRow(int y, int count)
         {
             int py = frame.Y + y;
             if (py >= canvas.Height) return;
             byte[] rgba = canvas.Rgba;
-            int visible = Math.Min(frame.Width, canvas.Width - frame.X);
+            int visible = Math.Min(count, canvas.Width - frame.X);
             for (int x = 0; x < visible; x++)
             {
                 int ci = _indices[x];

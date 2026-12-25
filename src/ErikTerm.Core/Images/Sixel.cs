@@ -43,7 +43,9 @@ public static class Sixel
         DefaultPalette.CopyTo(palette);
         for (int r = 16; r < MaxRegisters; r++) palette[r] = DefaultPalette[r % 16];
 
-        var canvas = new Canvas(palette, Math.Clamp(maxPixels, 0, MaxPixels));
+        // Raster attributes and repeat counts make an image as large as they say for a few bytes: the same proportion
+        // between pixels and data as for every other format decides how large this one may get.
+        var canvas = new Canvas(palette, Math.Min(Math.Clamp(maxPixels, 0, MaxPixels), ImageLimits.MaxPixelsFor(data.Length)));
         try
         {
             Draw(data, canvas);

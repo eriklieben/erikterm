@@ -10,13 +10,20 @@ public static class ImageDecoder
     /// Any failure inside a decoder (a bug a crafted file reaches: an overflow, an index out of range, an allocation
     /// that fails) also comes out as an <see cref="ImageDecodeException"/>, so it can never escape a terminal's Feed.
     /// </summary>
-    public static DecodedImage Decode(ReadOnlySpan<byte> file)
+    public static DecodedImage Decode(ReadOnlySpan<byte> file) => Decode(file, file.Length);
+
+    /// <summary>
+    /// <see cref="Decode(ReadOnlySpan{byte})"/> for a file of which <paramref name="encodedBytes"/> bytes arrived: fewer
+    /// than <paramref name="file"/> holds when the file itself was sent compressed. The size of the picture is held
+    /// against those (<see cref="ImageLimits.CheckSize"/>): a file inflated from a few bytes is still a few bytes.
+    /// </summary>
+    public static DecodedImage Decode(ReadOnlySpan<byte> file, long encodedBytes)
     {
         try
         {
-            if (Png.IsPng(file)) return Png.Decode(file);
-            if (Gif.IsGif(file)) return Gif.Decode(file);
-            if (Jpeg.IsJpeg(file)) return Jpeg.Decode(file);
+            if (Png.IsPng(file)) return Png.Decode(file, encodedBytes);
+            if (Gif.IsGif(file)) return Gif.Decode(file, encodedBytes);
+            if (Jpeg.IsJpeg(file)) return Jpeg.Decode(file, encodedBytes);
         }
         catch (ImageDecodeException) { throw; }
         catch (Exception e) when (e is not ThreadInterruptedException) { throw new ImageDecodeException("corrupt image"); }

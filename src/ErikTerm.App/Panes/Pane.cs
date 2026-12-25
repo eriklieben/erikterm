@@ -299,12 +299,21 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
             {
                 try
                 {
+                    bool more;
                     lock (gate)
                     {
                         // A copy into its queue (its own thread writes the file). Under the lock, so a recording that
                         // starts with a snapshot of the screen gets exactly the output that comes after it.
                         Recorder?.Output(buffer.AsSpan(0, n));
-                        Term.Feed(buffer.AsSpan(0, n));
+                        more = Term.FeedInPieces(buffer.AsSpan(0, n));
+                    }
+                    // Output held for a synchronized update can be megabytes: a read's worth per hold of the lock,
+                    // so the window draws and takes input in between as it does between reads.
+                    while (more)
+                    {
+                        wake();
+                        Thread.Yield();
+                        lock (gate) more = Term.ReleaseHeldOutput();
                     }
                     Alerts?.Feed(buffer.AsSpan(0, n), Environment.TickCount64, Term.IsAlternateScreen); // completed lines only, outside the lock
                     noteOutput();

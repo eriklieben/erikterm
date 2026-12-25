@@ -30,7 +30,7 @@ into `ImageDecodeException`), so a bug the wrapper would hide still shows. A fin
   that, the free space left by thousands of large images fragments until one well within the limits no longer fits;
 - **timeout**: one input running for more than 10 seconds.
 
-The seeds in [fuzz/seeds](../../fuzz/seeds) are tiny valid samples (under 3 KB together) made for this: the images are
+The seeds in [fuzz/seeds](../../fuzz/seeds) are tiny samples (under 4 KB together), valid ones and ones the decoders must refuse, made for this: the images are
 generated (the JPEGs with ImageMagick, `-strip`, so no metadata), the escape sequences and TOML written by hand.
 
 Not fuzzed: the app's own parsers of text a program chooses (`FileUrl`, `LinkDisplay`, `PasteSanitizer`,

@@ -252,6 +252,9 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     /// <summary>Scrollback storage arrays that had to be allocated rather than recycled (tests, diagnostics).</summary>
     internal long CellPoolMisses => _cellPool.Misses;
 
+    /// <summary>Blank scrollback rows of tall image placements that were written because they were read (tests, diagnostics).</summary>
+    internal long BlankRowsWritten => _scrollback.BlankRowsWritten;
+
     /// <summary>
     /// Scrollback rows wait to be compacted (<see cref="CompactScrollback"/>). Safe to read without the lock (a hint:
     /// lets an idle reader thread skip taking it).
@@ -309,18 +312,46 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     public const int SynchronizedOutputTimeoutMs = 150;
     public const int SynchronizedOutputMaxHeld = 8 << 20;
 
-    /// <summary>Whether output is waiting for the end of a synchronized update.</summary>
+    /// <summary>Held output is released this many bytes at a time: what one read of a pane's output is at most.</summary>
+    public const int SynchronizedOutputPiece = 64 * 1024;
+
+    /// <summary>
+    /// How long an update that ended as it should may take to apply in one go when it is larger than
+    /// <see cref="SynchronizedOutputPiece"/>: half a frame at 60 Hz. What is left then follows in pieces.
+    /// </summary>
+    public const int SynchronizedOutputWholeMs = 8;
+
+    /// <summary>Whether output is waiting: for the end of a synchronized update, or to be parsed piece by piece after one.</summary>
     public bool HoldsSynchronizedOutput => _sync.Holds;
 
     /// <summary>
     /// Feeds program output. Between DEC 2026's begin and end sequences it is held back, not parsed, so the grid
-    /// always shows the last complete update (see <see cref="SynchronizedOutputGate"/>).
+    /// always shows the last complete update (see <see cref="SynchronizedOutputGate"/>). Everything that is due is
+    /// parsed in this call, however much was held: a caller that holds a lock the window draws with uses
+    /// <see cref="FeedInPieces"/>.
     /// </summary>
     public void Feed(ReadOnlySpan<byte> data) => _sync.Feed(data, Environment.TickCount64);
 
     internal void Feed(ReadOnlySpan<byte> data, long now) => _sync.Feed(data, now);
 
-    /// <summary>Parses held output whose update has taken too long. True when it did (the caller holds the terminal's lock).</summary>
+    /// <summary>
+    /// <see cref="Feed(ReadOnlySpan{byte})"/> for a caller that can give up its lock: held output that is due is
+    /// parsed <see cref="SynchronizedOutputPiece"/> bytes at a time. True when some is left: call
+    /// <see cref="ReleaseHeldOutput"/> until it returns false, letting go of the lock between the calls, so that megabytes
+    /// of held output never keep the window from drawing or taking input for longer than one read does.
+    /// </summary>
+    public bool FeedInPieces(ReadOnlySpan<byte> data) => _sync.Feed(data, Environment.TickCount64, inPieces: true);
+
+    internal bool FeedInPieces(ReadOnlySpan<byte> data, long now) => _sync.Feed(data, now, inPieces: true);
+
+    /// <summary>Parses the next piece of held output that is being released; true when more is left (see <see cref="FeedInPieces(ReadOnlySpan{byte})"/>).</summary>
+    public bool ReleaseHeldOutput() => _sync.ReleasePiece();
+
+    /// <summary>
+    /// Gives up on held output whose update has taken too long and parses a piece of it, or the next piece of a
+    /// release under way. True when it parsed something (the caller holds the terminal's lock, and calls again while
+    /// <see cref="HoldsSynchronizedOutput"/>).
+    /// </summary>
     public bool ReleaseExpiredSynchronizedOutput(long now) => _sync.ReleaseExpired(now);
 
     void ISynchronizedOutputTarget.Parse(ReadOnlySpan<byte> data)
@@ -364,7 +395,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
 
     IEnumerable<Row?> ILinkedRows.AllRows()
     {
-        for (int i = 0; i < _scrollback.Count; i++) yield return _scrollback.Peek(i);
+        for (int i = 0; i < _scrollback.Count; i++) yield return _scrollback.PeekWritten(i);
         foreach (var row in _main) yield return row;
         foreach (var row in _alt) yield return row;
     }
@@ -901,17 +932,10 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     /// </summary>
     private bool TryJoinCluster(int cp, byte props)
     {
-        int px = _pendingWrap ? _x : _x - 1;
+        int px = ClusterCellBeforeCursor();
+        if (px < 0) return false;
         var row = _lines[_y];
-        var cells = row.Cells;
-        if ((uint)px >= (uint)cells.Length) return false;
-        if ((cells[px].Flags & CellAttributes.WideTrail) != 0)
-        {
-            if (px == 0) return false;
-            px--;
-        }
-        ref var c = ref cells[px];
-        if (c.Rune == 0) return false;
+        ref var c = ref row.Cells[px];
 
         if ((props & CharWidth.WidthMask) != 0 && !ContinuesCluster(row, px, props)) return false;
 
@@ -920,6 +944,20 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         if (emojiPresentation && (c.Flags & CellAttributes.WideLead) == 0 && CharWidth.IsEmoji(c.Rune))
             WidenCell(row, px);
         return true;
+    }
+
+    /// <summary>The column of the character before the cursor on its row, which a code point may join; -1 when there is none.</summary>
+    private int ClusterCellBeforeCursor()
+    {
+        int px = _pendingWrap ? _x : _x - 1;
+        var cells = _lines[_y].Cells;
+        if ((uint)px >= (uint)cells.Length) return -1;
+        if ((cells[px].Flags & CellAttributes.WideTrail) != 0)
+        {
+            if (px == 0) return -1;
+            px--;
+        }
+        return cells[px].Rune == 0 ? -1 : px;
     }
 
     /// <summary>Whether a code point with a width of its own (<paramref name="props"/>) continues the cluster in the cell at <paramref name="px"/>.</summary>
@@ -1428,21 +1466,11 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     internal int LineFeedsThatShow => 2 * _rows + _scrollback.Capacity;
 
     /// <summary>
-    /// The scrollback as <see cref="LineFeeds"/> last left it: full, every row blank in <see cref="BlankHistory.Bg"/>.
-    /// Still true of all but the rows pushed since, for as long as nothing else changed the scrollback
-    /// (<see cref="Scrollback.Epoch"/>).
-    /// </summary>
-    private readonly record struct BlankHistory(bool Known, int Epoch, long Pushed, uint Bg);
-
-    private BlankHistory _blankHistory;
-
-    /// <summary>
-    /// <paramref name="count"/> line feeds, for a count a program chose (the rows of an image placement). Up to
-    /// <see cref="LineFeedsThatShow"/> they are simply fed. More than that leaves nothing of what was there: the
-    /// region and the scrollback end up blank, and only the line numbers say how far it scrolled. That state is made
-    /// directly, so the work follows what the program printed since the last time and not the count: a few bytes
-    /// asking for tens of thousands of rows, again and again, would otherwise keep the lock the window draws with
-    /// for seconds. The result is the same as feeding every line.
+    /// <paramref name="count"/> line feeds, for a count a program chose (the rows of an image placement). The work
+    /// follows the screen, never the count: a few bytes asking for thousands of rows, again and again, would
+    /// otherwise keep the lock the window draws with for seconds. Once the region has scrolled out, every further
+    /// line feed only pushes one more blank row into the scrollback, and those are pushed as one block
+    /// (<see cref="Scrollback.PushBlankRows"/>). The result is the same as feeding every line.
     /// </summary>
     private void LineFeeds(int count)
     {
@@ -1450,41 +1478,25 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         // at the top of the main screen. Anywhere else two screens of line feeds bring the cursor to the last line and
         // scroll the region blank, and more of them change nothing.
         bool intoHistory = !_altActive && _top == 0 && _y <= _bottom && _scrollback.Capacity > 0;
-        int shown = intoHistory ? LineFeedsThatShow : 2 * _rows;
-        if (count <= shown || !intoHistory)
+        if (!intoHistory)
         {
-            for (int i = Math.Min(count, shown); i > 0; i--) Index();
+            for (int i = Math.Min(count, 2 * _rows); i > 0; i--) Index();
             return;
         }
-        long scrolls = count - (_bottom - _y); // the cursor first moves down to the last line of the region
-        _y = _bottom;
-        scrolls -= FlushHistory();
-        for (int y = _top; y <= _bottom; y++) _lines[y].Clear(_bg);
-        if (_images.HasPlacements) _placements.ScrollUp(_altActive, ScreenTopLine, _rows, _top, _bottom, (int)scrolls, toScrollback: true);
-        _scrollback.DropBlankRows(scrolls);
-        if (ViewOffset > 0) ViewOffset = _scrollback.Count;
-        Volatile.Write(ref _linesScrolled, _linesScrolled + _bottom - _top + 1);
-        _blankHistory = new BlankHistory(true, _scrollback.Epoch, _scrollback.Pushed, _bg);
-    }
-
-    /// <summary>
-    /// Leaves the scrollback full of rows that are blank in the current background, as scrolling the region out and a
-    /// scrollback's worth of blank rows after it would. Returns how many scrolls it really did: when the scrollback is
-    /// known to be blank but for the rows pushed since (<see cref="_blankHistory"/>), none, and only those rows are
-    /// cleared; else all of them, once.
-    /// </summary>
-    private int FlushHistory()
-    {
-        var known = _blankHistory;
-        long stale = _scrollback.Pushed - known.Pushed;
-        if (known.Known && known.Epoch == _scrollback.Epoch && known.Bg == _bg && stale < _scrollback.Capacity)
+        int down = Math.Min(count, _bottom - _y); // the cursor first moves down to the last line of the region
+        _y += down;
+        count -= down;
+        int region = _bottom + 1;
+        if (count <= region)
         {
-            _scrollback.BlankNewest((int)stale, _bg, _cols);
-            return 0;
+            for (int i = 0; i < count; i++) Index();
+            return;
         }
-        int scrolls = _bottom - _top + 1 + _scrollback.Capacity;
-        for (int i = 0; i < scrolls; i++) ScrollUpRegion(_top, _bottom, 1, allowScrollback: true);
-        return scrolls;
+        ScrollUpRegion(_top, _bottom, region, allowScrollback: true); // what the region showed, then it is blank
+        int blank = count - region;
+        if (_images.HasPlacements) _placements.ScrollUp(_altActive, ScreenTopLine, _rows, _top, _bottom, blank, toScrollback: true);
+        _scrollback.PushBlankRows(blank, _bg, _cols);
+        if (ViewOffset > 0) ViewOffset = (int)Math.Min((long)ViewOffset + blank, _scrollback.Count);
     }
 
     private void ReverseIndex()
@@ -1684,11 +1696,108 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         _pendingWrap = false;
     }
 
+    /// <summary>
+    /// REP: the last printed character <paramref name="n"/> more times, at most a screenful. A few bytes ask for
+    /// thousands of cells, so the run is written a row at a time (<see cref="PrintRun"/>), not a character at a time;
+    /// the result is the same. A character that cannot be written that way, because each one may join the one before
+    /// it (the two halves of a flag, a skin tone after a hand), is repeated one by one, and at most a row's worth.
+    /// </summary>
     private void Repeat(int n)
     {
         if (_lastPrinted < 0x20) return;
         n = Math.Min(n, _cols * _rows);
-        for (int i = 0; i < n; i++) Print(_lastPrinted);
+        // Without auto-wrap the cursor stops at the last column, and every character after that lands on the same cell.
+        if (!_autoWrap) n = Math.Min(n, _cols);
+        for (int single = 0; n > 0; n--)
+        {
+            // Asked again after each single one: the first can settle what the rest are (the line-drawing set maps
+            // a character once; a pictograph after a joiner completes that cluster and the next starts a cell).
+            int width = _autoWrap ? RunWidth(_lastPrinted) : 0;
+            if (width != 0)
+            {
+                PrintRun(_lastPrinted, width, n);
+                return;
+            }
+            if (++single > _cols) return;
+            Print(_lastPrinted);
+        }
+    }
+
+    /// <summary>
+    /// The width (1 or 2) of a character that, printed again and again from here, gets a cell of its own every time;
+    /// 0 when it may not: the line-drawing set maps it, it would join the cell before the cursor, or it joins a cell
+    /// of its own kind (a regional indicator).
+    /// </summary>
+    private int RunWidth(int cp)
+    {
+        if (cp < 0x300) return MappedByLineDrawing(cp) ? 0 : 1;
+        byte props = CharWidth.Props(cp);
+        int width = props & CharWidth.WidthMask;
+        if (width is not (1 or 2)) return 0;
+        return (props & JoinCandidate) != 0 && JoinsWhenRepeated(props) ? 0 : width;
+    }
+
+    private bool MappedByLineDrawing(int cp) => cp is >= 0x5F and <= 0x7E && (_useG1 ? _g1Graphics : _g0Graphics);
+
+    /// <summary>Whether a character that can join (<paramref name="props"/>) would join the cell before the cursor now, or a cell of its own kind after that.</summary>
+    private bool JoinsWhenRepeated(byte props)
+    {
+        bool modifier = (props & CharWidth.EmojiModifier) != 0, modifierBase = (props & CharWidth.EmojiModifierBase) != 0;
+        if ((props & CharWidth.RegionalIndicator) != 0 || (modifier && modifierBase)) return true;
+        int before = ClusterCellBeforeCursor();
+        return before >= 0 && ContinuesCluster(_lines[_y], before, props);
+    }
+
+    /// <summary>
+    /// Prints <paramref name="cp"/> (of <paramref name="width"/> 1 or 2, see <see cref="RunWidth"/>)
+    /// <paramref name="count"/> times with auto-wrap on, as <see cref="Print"/> would one by one, a row's part at a time.
+    /// </summary>
+    private void PrintRun(int cp, int width, int count)
+    {
+        Cell lead = new() { Rune = cp, Fg = _fg, Bg = _bg, Flags = _attr | (width == 2 ? CellAttributes.WideLead : 0) };
+        Cell trail = new() { Fg = _fg, Bg = _bg, Flags = _attr | CellAttributes.WideTrail };
+        while (count > 0)
+        {
+            if (_pendingWrap) WrapToNextLine();
+            if (width == 2 && _x == _cols - 1 && !WrapWideCharacter()) return;
+
+            int n = Math.Min((_cols - _x) / width, count);
+            WriteRun(lead, trail, n, width);
+            count -= n;
+            _x += n * width;
+            if (_x >= _cols)
+            {
+                _x = _cols - 1;
+                _pendingWrap = true;
+            }
+        }
+    }
+
+    /// <summary>Writes <paramref name="n"/> characters that fit on the cursor's row at the cursor: one cell each, or a lead and a trail.</summary>
+    private void WriteRun(in Cell lead, in Cell trail, int n, int width)
+    {
+        int span = n * width, end = _x + span;
+        var row = _lines[_y];
+        var cells = row.Cells;
+        if (_insertMode) InsertChars(span); // what is there moves right, as it does for each character
+        else
+        {
+            row.Touch();
+            FixWideAt(cells, _x);
+        }
+        if (width == 1) cells.AsSpan(_x, n).Fill(lead);
+        else
+        {
+            for (int i = 0; i < n; i++)
+            {
+                cells[_x + 2 * i] = lead;
+                cells[_x + 2 * i + 1] = trail;
+            }
+        }
+        // Written over: the run may have replaced the first half of a wide character whose second half lies just past it.
+        if (!_insertMode && end < _cols && (cells[end].Flags & CellAttributes.WideTrail) != 0) cells[end] = Cell.Blank(cells[end].Bg);
+        TagLink(row, _x, span); // OSC 8
+        ApplyUnderlineColor(row, _x, span);
     }
 
     private void ScreenAlignment()

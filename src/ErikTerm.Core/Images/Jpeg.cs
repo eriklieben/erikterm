@@ -102,26 +102,44 @@ public static class Jpeg
     public static DecodedImage Decode(ReadOnlySpan<byte> data) => Decode(data, applyExifOrientation: true);
 
     /// <summary>Decodes to RGBA; with <paramref name="applyExifOrientation"/> the EXIF orientation is applied.</summary>
-    public static DecodedImage Decode(ReadOnlySpan<byte> data, bool applyExifOrientation) => NewDecoder(data).Run(applyExifOrientation);
+    public static DecodedImage Decode(ReadOnlySpan<byte> data, bool applyExifOrientation) => NewDecoder(data, data.Length).Run(applyExifOrientation);
+
+    /// <summary>Decodes a JPEG of which <paramref name="encodedBytes"/> bytes arrived (fewer than <paramref name="data"/> holds when the file itself was sent compressed).</summary>
+    public static DecodedImage Decode(ReadOnlySpan<byte> data, long encodedBytes) => NewDecoder(data, encodedBytes).Run(applyOrientation: true);
 
     /// <summary>
     /// <see cref="Decode(ReadOnlySpan{byte})"/>, also counting the MCUs its scans went through, decoded or skipped: the
     /// decoder's work, which tests check instead of the time it took (a damaged file must not make it go through
     /// padding as if it were data).
     /// </summary>
-    internal static DecodedImage Decode(ReadOnlySpan<byte> data, out long mcusScanned)
+    internal static DecodedImage Decode(ReadOnlySpan<byte> data, out long mcusScanned) => Decode(data, out mcusScanned, out _);
+
+    /// <summary>Also counts the 8×8 blocks the output stage transformed: none for the rows of blocks the data never reached.</summary>
+    internal static DecodedImage Decode(ReadOnlySpan<byte> data, out long mcusScanned, out long blocksTransformed)
     {
-        var decoder = NewDecoder(data);
-        var image = decoder.Run(applyOrientation: true);
-        mcusScanned = decoder.McusScanned;
-        return image;
+        var decoder = NewDecoder(data, data.Length);
+        try { return decoder.Run(applyOrientation: true); }
+        finally
+        {
+            mcusScanned = decoder.McusScanned;
+            blocksTransformed = decoder.BlocksTransformed;
+        }
     }
 
-    private static Decoder NewDecoder(ReadOnlySpan<byte> data)
+    /// <summary>
+    /// Most pixels a JPEG may have for every byte of it, far below <see cref="ImageLimits.MaxPixelsPerEncodedByte"/>
+    /// because the format cannot be denser and a pixel costs this decoder the most (coefficients, planes and the
+    /// result). Every 8×8 block of a component takes at least one bit in a scan: 512 pixels a byte for a gray
+    /// picture, at most 910 with the most lopsided sampling factors. A single-colour 4K picture has about 250.
+    /// A file cut off before a tenth or so of its data is therefore refused, not shown as a gray box.
+    /// </summary>
+    internal const int MaxPixelsPerByte = 1024;
+
+    private static Decoder NewDecoder(ReadOnlySpan<byte> data, long encodedBytes)
     {
         if (!IsJpeg(data)) throw new ImageDecodeException("not a JPEG");
         if (data.Length > ImageLimits.MaxEncodedBytes) throw new ImageDecodeException("JPEG too large");
-        return new Decoder(data.ToArray());
+        return new Decoder(data.ToArray(), Math.Min(encodedBytes, data.Length));
     }
 
     private static bool IsFrameMarker(int m) => m is >= 0xC0 and <= 0xCF and not (0xC4 or 0xC8 or 0xCC);
@@ -219,6 +237,7 @@ public static class Jpeg
         public int Id, H, V, Tq;
         public int BlocksPerLine, BlocksPerColumn; // blocks covering the component's own extent
         public int BlocksW, BlocksH;               // allocated blocks (whole MCUs)
+        public int BlockRowsScanned;               // rows of blocks a scan got to; the rows below hold no coefficients
         public short[] Coefs = [];
         public int[]? Quant;
         public int Pred;
@@ -227,7 +246,7 @@ public static class Jpeg
 
     private enum ScanMode { Sequential, DcFirst, DcRefine, AcFirst, AcRefine }
 
-    private sealed class Decoder(byte[] d)
+    private sealed class Decoder(byte[] d, long encodedBytes)
     {
         private int pos;
         // Entropy-coded segment bit reader: bits are left-aligned in buf.
@@ -250,6 +269,9 @@ public static class Jpeg
 
         /// <summary>MCUs the scans went through, decoded or skipped (see <see cref="Jpeg.Decode(ReadOnlySpan{byte}, out long)"/>).</summary>
         public long McusScanned { get; private set; }
+
+        /// <summary>Blocks the output stage ran the inverse transform on.</summary>
+        public long BlocksTransformed { get; private set; }
 
         public DecodedImage Run(bool applyOrientation)
         {
@@ -371,9 +393,7 @@ public static class Jpeg
             if (s[0] != 8) throw new ImageDecodeException($"unsupported JPEG precision ({s[0]} bits)");
             int h = s[1] << 8 | s[2], w = s[3] << 8 | s[4], n = s[5];
             if (h == 0) throw new ImageDecodeException("unsupported JPEG (height defined by DNL)");
-            if (w == 0) throw new ImageDecodeException("JPEG has no pixels");
-            if ((ulong)w * (ulong)h > ImageLimits.MaxPixels || w > ImageLimits.MaxDimension || h > ImageLimits.MaxDimension)
-                throw new ImageDecodeException($"JPEG too large ({w}x{h})");
+            ImageLimits.CheckSize(w, h, encodedBytes, MaxPixelsPerByte); // before the coefficients are allocated by this size
             if (n is not (1 or 3 or 4)) throw new ImageDecodeException($"unsupported JPEG component count ({n})");
             if (s.Length < 6 + 3 * n) throw new ImageDecodeException("bad JPEG frame header");
             var cs = ReadFrameComponents(s, n);
@@ -517,6 +537,9 @@ public static class Jpeg
                 }
                 DecodeMcu(sc, mx, my, mode);
             }
+            // Where the scan stopped: the rows of blocks below were never written, and the output doesn't transform them.
+            if (total > 0)
+                foreach (var c in sc) c.BlockRowsScanned = Math.Max(c.BlockRowsScanned, (my + 1) * (sc.Length == 1 ? 1 : c.V));
         }
 
         /// <summary>MCUs in a scan and how many of them make up a row (non-interleaved scans use the component's own blocks).</summary>
@@ -896,7 +919,11 @@ public static class Jpeg
             var planes = new byte[n][];
             var strides = new int[n];
             int* ws = stackalloc int[64];
-            for (int i = 0; i < n; i++) planes[i] = ReconstructPlane(cs[i], ws, out strides[i]);
+            for (int i = 0; i < n; i++)
+            {
+                planes[i] = ReconstructPlane(cs[i], ws, out strides[i]);
+                BlocksTransformed += (long)Math.Min(cs[i].BlockRowsScanned, cs[i].BlocksPerColumn) * cs[i].BlocksPerLine;
+            }
             var xmaps = ColumnMaps(cs, w);
 
             var rgba = GC.AllocateUninitializedArray<byte>(w * h * 4); // every pixel is written
@@ -907,7 +934,10 @@ public static class Jpeg
             return new DecodedImage(w, h, rgba);
         }
 
-        /// <summary>Runs the IDCT over every block of a component and frees its coefficients.</summary>
+        /// <summary>
+        /// Runs the IDCT over the blocks of a component and frees its coefficients. Rows of blocks no scan got to (the
+        /// data ended first) are filled with what a block of zeros gives, mid-gray, without a transform each.
+        /// </summary>
 #pragma warning disable S6640 // pointer loops over every 8x8 block, without a bounds check per sample
         private static unsafe byte[] ReconstructPlane(Component c, int* ws, out int stride)
 #pragma warning restore S6640
@@ -916,12 +946,14 @@ public static class Jpeg
             stride = s;
             var plane = GC.AllocateUninitializedArray<byte>(s * c.BlocksPerColumn * 8); // every block is written
             var q = c.Quant ?? new int[64];
+            int scanned = Math.Min(c.BlockRowsScanned, c.BlocksPerColumn);
             fixed (short* coefs = c.Coefs)
             fixed (int* qp = q)
             fixed (byte* pp = plane)
-                for (int by = 0; by < c.BlocksPerColumn; by++)
+                for (int by = 0; by < scanned; by++)
                     for (int bx = 0; bx < c.BlocksPerLine; bx++)
                         Idct(coefs + (by * c.BlocksW + bx) * 64, qp, ws, pp + by * 8 * s + bx * 8, s);
+            plane.AsSpan(scanned * 8 * s).Fill(128);
             c.Coefs = []; // release coefficient memory early
             return plane;
         }
