@@ -25,9 +25,15 @@ internal static class DevcontainerCommand
                erikterm devcontainer up [--rebuild] [options]
 
         A shell in a folder's dev container, with erikterm's terminfo and shell integration set up inside, so new
-        splits and tabs open in the container too. The folder is the nearest one up with a .devcontainer/devcontainer.json
-        (else the git repository you're in). A stopped container is started; when there is none, `devcontainer up`
-        makes it (that needs the devcontainer CLI: npm install -g @devcontainers/cli). `up` always runs it first.
+        splits and tabs open in the container too. The folder is the nearest one with a .devcontainer/devcontainer.json,
+        from where you are up to the git repository's root (else that root). A stopped container is started; when
+        there is none, `devcontainer up` makes it (that needs the devcontainer CLI: npm install -g @devcontainers/cli).
+        `up` always runs it first.
+
+        A build follows the folder's own configuration, which can run a command on this machine and give the container
+        folders of it. So before the first build for a folder erikterm shows what its configuration would do here and
+        asks; a yes is remembered for the folder until those parts change ($XDG_STATE_HOME/erikterm/devcontainer-trust).
+        Without a terminal to ask in, nothing is built unless --trust is given.
 
           --workspace-folder DIR   the folder the dev container is for
           --container ID|NAME      use this container instead of looking one up
@@ -36,6 +42,7 @@ internal static class DevcontainerCommand
           --user USER              default: the container's remoteUser
           --workdir DIR            where the shell starts inside (default: where you are, else the workspace folder)
           --rebuild                with up: remove the existing container and build it again
+          --trust                  build without the question (for scripts, once you have read the configuration)
           --no-shell-integration   don't load erikterm's shell integration inside
         """;
 
@@ -47,6 +54,7 @@ internal static class DevcontainerCommand
     public sealed record Options(
         Mode Mode,
         bool Rebuild,
+        bool Trust,
         string? WorkspaceFolder,
         string? Container,
         string? Engine,
@@ -63,7 +71,7 @@ internal static class DevcontainerCommand
         var mode = Mode.Shell;
         int i = 0;
         if (args.Count > 0 && args[0] is "shell" or "up") { mode = args[0] == "up" ? Mode.Up : Mode.Shell; i = 1; }
-        var o = new Options(mode, Rebuild: false, WorkspaceFolder: null, Container: null, Engine: null, EngineOptions: [], User: null,
+        var o = new Options(mode, Rebuild: false, Trust: false, WorkspaceFolder: null, Container: null, Engine: null, EngineOptions: [], User: null,
             Workdir: null, ShellIntegration: true, FallbackShell: false, Command: [], Error: null);
         while (i < args.Count)
         {
@@ -83,6 +91,7 @@ internal static class DevcontainerCommand
         {
             case "-h" or "--help": return o with { Mode = Mode.Help };
             case "--rebuild": return o with { Rebuild = true };
+            case "--trust": return o with { Trust = true };
             case "--no-shell-integration": return o with { ShellIntegration = false };
             case "--fallback-shell": return o with { FallbackShell = true }; // erikterm's own panes: a host shell instead of a dead pane
             case "--workspace-folder" or "--container" or "--engine" or "--engine-option" or "--user" or "--workdir":
@@ -363,6 +372,7 @@ internal static class DevcontainerCommand
 
     public static int Run(IReadOnlyList<string> args)
     {
+        PaneKey.DropFromThisProcess(); // before anything is started: the engine, the devcontainer CLI, a fallback shell
         var o = Parse(args);
         if (o.Mode == Mode.Help) { Console.WriteLine(Usage); return 0; }
         if (o.Error is { } error) { Console.Error.WriteLine($"erikterm devcontainer: {error}\n\n{Usage}"); return 2; }
@@ -439,10 +449,40 @@ internal static class DevcontainerCommand
         if (!exists && !ContainerEngine.HasDevcontainerConfig(folder)) return $"no dev container for {folder}, and no .devcontainer/devcontainer.json there";
         if (ContainerEngine.FindDevcontainerCli() is not { } cli)
             return $"no dev container for {folder} yet; making one needs the devcontainer CLI (npm install -g @devcontainers/cli)";
+        if (Consent(o, folder, Console.In, Console.Error, !Console.IsInputRedirected && !Console.IsErrorRedirected) is { } refused) return refused;
         List<string> up = [cli, "up", "--workspace-folder", folder, "--docker-path", engine.Program];
         if (o.Rebuild) up.Add("--remove-existing-container");
         return RunVisible(up) is int code and not 0 ? $"devcontainer up failed (exit {code})" : null;
     }
+
+    /// <summary>
+    /// The user's word before <c>devcontainer up</c> runs for <paramref name="folder"/>, which is the one place the
+    /// folder's configuration takes effect on this machine: null to go on, else why nothing is built. Asked once per
+    /// folder (<see cref="DevcontainerReview"/>, <see cref="DevcontainerTrustStore"/>); <paramref name="terminal"/> says
+    /// whether there is someone to ask.
+    /// </summary>
+    internal static string? Consent(Options o, string folder, TextReader input, TextWriter output, bool terminal, DevcontainerTrustStore? store = null)
+    {
+        store ??= new DevcontainerTrustStore(DevcontainerTrustStore.DefaultPath());
+        var review = DevcontainerReview.Read(folder);
+        string key = DevcontainerTrustStore.Key(folder);
+        switch (DevcontainerReview.Decide(o.Trust, store.Remembered(key) == review.Fingerprint, terminal))
+        {
+            case DevcontainerReview.Decision.Build: return null;
+            case DevcontainerReview.Decision.Refuse:
+                output.WriteLine(review.Question(folder));
+                return NotAsked;
+            default:
+                output.Write(review.Question(folder));
+                output.Flush();
+                if (!DevcontainerReview.IsYes(input.ReadLine())) return NotBuilt;
+                store.Remember(key, review.Fingerprint);
+                return null;
+        }
+    }
+
+    internal const string NotBuilt = "not built: you did not answer yes";
+    internal const string NotAsked = "not built: there is no terminal to ask in. Run it in a terminal, or add --trust once you have read the configuration";
 
     /// <summary>Copies the payload in and runs <see cref="SetupScript"/>; without the copy the shell still starts (TERM falls back).</summary>
     private static Setup SetUp(ContainerEngine engine, ContainerInfo c, string? user, List<(string Path, byte[] Content)> files, string tag, string stateDir)

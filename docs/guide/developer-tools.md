@@ -504,8 +504,11 @@ erikterm devcontainer up --rebuild         # build it again first
 erikterm devcontainer -- dotnet test       # run one command in it
 ```
 
-The folder is the nearest one up with a `.devcontainer/devcontainer.json` (else the git repository). erikterm finds
-the container by the label the devcontainer CLI and VS Code put on it, starts it when it's stopped, and creates it with
+The folder is the nearest one with a `.devcontainer/devcontainer.json`, from where you are up to the root of the git
+repository (else that root). The search stops there: a configuration in a folder above the repository isn't used, and
+outside a repository only the folder you are in counts. For another folder, name it with `--workspace-folder`.
+erikterm finds the container by the label the devcontainer CLI and VS Code put on it, starts it when it's stopped, and
+creates it with
 `devcontainer up` when there is none yet (that needs the [devcontainer CLI](https://github.com/devcontainers/cli):
 `npm install -g @devcontainers/cli`). The shell runs as the container's `remoteUser`, in the directory you were in when
 a bind mount holds it. Options: `--workspace-folder`, `--container`, `--engine docker|podman` (default: docker, else
@@ -513,9 +516,39 @@ podman), `--user`, `--workdir`; `erikterm devcontainer --help` lists them all. O
 `devcontainer.cmd` through `cmd.exe`: it starts the `node.exe` and script that launcher would, as it does for
 [npm-installed agents](coding-agents.md#npm-installed-agents-on-windows), so a folder like `R&D` arrives unchanged.
 
+### Before a container is built
+
+`devcontainer up` does what the folder's configuration says, and some of that happens on your machine, not in the
+container: a command to run first (`initializeCommand`), folders of your machine to give the container (`mounts`),
+options and rights for docker or podman (`runArgs`, `privileged`). So before erikterm builds a folder's container for
+the first time, it shows what it found and asks, as editors ask whether you trust a folder:
+
+```text
+erikterm devcontainer: building the container for /home/you/project follows that folder's own configuration:
+    /home/you/project/.devcontainer/devcontainer.json
+On this machine it would:
+  - run a command on this machine, outside the container: make setup
+  - give the container folders or files of this machine from outside the project: ${localEnv:HOME}/.ssh
+  - start the container with extra options: --privileged
+The image it names can ask for folders and rights as well, which erikterm cannot see.
+Build it only if you trust what is in this folder. Build and start the container? [y/N]
+```
+
+- Only `y` or `yes` builds. Anything else builds nothing, and you are asked again next time.
+- A yes is remembered for the folder, in `$XDG_STATE_HOME/erikterm/devcontainer-trust` (default `~/.local/state`;
+  Windows: `%LOCALAPPDATA%\erikterm`). You are asked again when the listed parts or the image change; other edits to the
+  configuration don't ask. Delete the folder's line there to be asked again.
+- The list also names what erikterm doesn't read: a compose file, and features, which can ask for folders and rights of
+  their own. It is a reading aid. The image can add mounts and rights through its own labels, so the question comes
+  even when the list is empty; read the configuration of a project you don't know.
+- Without a terminal to ask in (a script, a pipe) nothing is built. `--trust` builds without the question, for scripts,
+  once you have read the configuration; it doesn't store an answer.
+- A container that exists already is started and entered without a question: nothing is built then. A split, a new
+  tab or a restored session in a container never builds either.
+
 The first time a container is used, erikterm copies its shell integration and terminfo entry into
-`/tmp/erikterm-…` there (with `docker cp` / `podman cp`, so the image needs nothing extra) and compiles the entry with
-`tic`. Without `tic` in the image, `TERM` is `xterm-256color`.
+`/usr/local/share/erikterm-…` there (with `docker cp` / `podman cp`, so the image needs nothing extra) and compiles
+the entry with `tic`. Without `tic` in the image, `TERM` is `xterm-256color`.
 
 Once a pane's shell runs in a container, whether you started it this way or typed `docker exec -it …`,
 `podman exec -it …`, `docker compose exec …` / `podman compose exec …` (or `docker-compose` / `podman-compose`) or
@@ -539,7 +572,9 @@ with. An engine that isn't on `PATH` can be given to `erikterm devcontainer --en
 `PATH` as well if its panes should be recognised.
 
 The palette offers *Dev Container: Open … in Its Container* when the focused pane is in a folder with a dev container
-configuration, and *Rebuild …'s Container*.
+configuration, and *Rebuild …'s Container*. Both open a tab that runs `erikterm devcontainer`, so the
+[question before a build](#before-a-container-is-built) is asked in that tab; when you don't answer yes, the tab becomes
+a shell on your machine.
 
 ## Drag and drop
 

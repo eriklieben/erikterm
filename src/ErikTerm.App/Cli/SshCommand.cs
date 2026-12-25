@@ -66,24 +66,38 @@ internal static class SshCommand
     /// <summary>The command line split into ssh's options (with their arguments), the destination and the remote command.</summary>
     public sealed record Arguments(List<string> Options, string? Destination, List<string> Command);
 
+    /// <summary>
+    /// Reads the command line as ssh does: options, the destination, then options again (<c>ssh host -p 2222</c> is the
+    /// same as <c>ssh -p 2222 host</c>), and from the first word after those that isn't an option, the remote command.
+    /// After <c>--</c> before the destination ssh reads no more options: what follows the destination is the command.
+    /// The connections erikterm makes before the real one have to go where that one goes, so every option counts.
+    /// </summary>
     public static Arguments Split(IReadOnlyList<string> args)
     {
         var options = new List<string>();
         int i = 0;
+        bool ended = TakeOptions(args, ref i, options);
+        string? destination = i < args.Count ? args[i++] : null;
+        if (!ended) TakeOptions(args, ref i, options);
+        var command = i < args.Count ? args.Skip(i).ToList() : [];
+        return new Arguments(options, destination, command);
+    }
+
+    /// <summary>The options from <paramref name="i"/> on, up to a word that isn't one; <c>--</c> ends them and is passed over (true then).</summary>
+    private static bool TakeOptions(IReadOnlyList<string> args, ref int i, List<string> options)
+    {
         while (i < args.Count)
         {
             string a = args[i];
-            if (a == "--") { i++; break; }
-            if (a.Length < 2 || a[0] != '-') break;
+            if (a == "--") { i++; return true; }
+            if (a.Length < 2 || a[0] != '-') return false;
             options.Add(a);
             // -vp 22, -p22, -oFoo=bar: an option letter that takes an argument ends the cluster; its argument is the
             // rest of the word or the next one.
             TakeClusterArgument(a, args, ref i, options);
             i++;
         }
-        string? destination = i < args.Count ? args[i] : null;
-        var command = i + 1 < args.Count ? args.Skip(i + 1).ToList() : [];
-        return new Arguments(options, destination, command);
+        return false;
     }
 
     private static void TakeClusterArgument(string a, IReadOnlyList<string> args, ref int i, List<string> options)
@@ -311,6 +325,7 @@ internal static class SshCommand
 
     public static int Run(IReadOnlyList<string> args)
     {
+        PaneKey.DropFromThisProcess(); // before anything is started: the lookup, the install connection and ssh itself
         if (args is ["-h" or "--help"]) { Console.WriteLine(Usage); return 0; }
         string? ssh = Integrations.ToolRunner.Find(OperatingSystem.IsWindows() ? "ssh.exe" : "ssh");
         if (ssh is null) { Console.Error.WriteLine("erikterm ssh: ssh isn't on PATH"); return 127; }
@@ -334,6 +349,8 @@ internal static class SshCommand
     /// ssh's environment: this process's (<paramref name="current"/>) with the plan's TERM, and without the pane's shell
     /// key. That key is for this machine's shell only: ssh sends no variable unless told to (SendEnv), and the
     /// integration scripts take the key out of the environment, but from here it never gets as far as ssh.
+    /// <see cref="Run"/> has taken it out of this process already (<see cref="PaneKey"/>), which covers the two
+    /// connections before this one; here it is left out once more for whoever builds an environment another way.
     /// </summary>
     internal static Dictionary<string, string> SshEnvironment(System.Collections.IDictionary current, string? term)
     {

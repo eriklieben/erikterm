@@ -726,6 +726,7 @@ public class ContainerTests
         string root = TempDir();
         string deep = Path.Combine(root, "src", "lib");
         Directory.CreateDirectory(deep);
+        Directory.CreateDirectory(Path.Combine(root, ".git")); // the search goes up to the repository's root, not past it
         Directory.CreateDirectory(Path.Combine(root, ".devcontainer"));
         File.WriteAllText(Path.Combine(root, ".devcontainer", "devcontainer.json"), "{}");
 
