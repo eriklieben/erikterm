@@ -607,7 +607,7 @@ public partial class PromptProjectStateTests
 
         // Assert
         await Assert.That((info?.Branch, info?.DefaultBranch, info?.BehindDefault)).IsEqualTo(("main", (string?)null, 0));
-        await Assert.That(none).IsNull();
+        await Assert.That((none?.Status, none?.Limited)).IsEqualTo(((GitStatusInfo?)null, ErikTerm.App.Integrations.GitTrust.UnreadableReason)); // git finds no repository there: nothing is run
         await Assert.That((branchOnly?.Branch, branchOnly?.Status)).IsEqualTo(("main", (GitStatusInfo?)null));
     }
 

@@ -6,9 +6,9 @@ namespace ErikTerm.App.Automations;
 /// <summary>
 /// The git a run's cleanup needs (off the main thread): whether it changed anything, removing its worktree and branch,
 /// and on_change. All of it runs unattended in a tree an agent just edited, so nothing that tree or its repository
-/// names runs: none of the repository's hooks (unless the automation sets on_change_hooks; the hooks of the user's own
-/// git configuration do run for the commit and push), and no git status or git add where a content filter of the
-/// repository's own would run (<see cref="GitTrust"/>).
+/// names runs: none of the repository's hooks, in its hooks folder or named in its configuration (unless the automation
+/// sets on_change_hooks; the hooks folder of the user's own git configuration does run for the commit and push), and no
+/// git status or git add where a content filter of the repository's own would run (<see cref="GitTrust"/>).
 /// </summary>
 internal static class AutomationGit
 {
@@ -76,9 +76,12 @@ internal static class AutomationGit
         if (WorktreeLauncher.BranchProblem(branch) is not null) return new AutomationPublish(null, $"{branch} isn't a branch name");
         var read = GitTrust.WorkTree(worktree);
         if (read.Blocked is { } blocked) return new AutomationPublish(null, $"not committed: {GitTrust.Explain(blocked)}");
+        // The user's own hooks are to run and the repository's are not: git has no way to run the one without the other
+        // when the repository's configuration names a hook itself, so then nothing is committed.
+        if (!hooks && ownHooks is not null && GitTrust.HookProblem(worktree) is { } hook) return new AutomationPublish(null, $"not committed: {OwnHooksProblem(hook)}");
         if (CommitChanges(worktree, title, hooks, ownHooks, read.Allow) is { } problem) return new AutomationPublish(null, problem);
         // A push from a partial clone may have to fetch an object it left out.
-        var push = ToolRunner.Run(PushCommand(worktree, branch, hooks, ownHooks), null, 180_000, git: Allow(hooks) | GitPermissions.LazyFetch);
+        var push = ToolRunner.Run(PushCommand(worktree, branch, hooks, ownHooks), null, 180_000, git: Allow(hooks, ownHooks) | GitPermissions.LazyFetch);
         if (!push.Ok) return new AutomationPublish(null, Why(push, "git push failed"));
         return draftPr ? OpenPullRequest(worktree, branch, title, body) : new AutomationPublish("pushed", null);
     }
@@ -91,7 +94,7 @@ internal static class AutomationGit
         if (status.Stdout.Trim().Length == 0) return null;
         var add = ToolRunner.Run(["git", "-C", worktree, "add", "-A"], null, TimeoutMs, git: read);
         if (!add.Ok) return Why(add, "git add failed");
-        var commit = ToolRunner.Run(CommitCommand(worktree, title, hooks, ownHooks), null, 120_000, git: Allow(hooks));
+        var commit = ToolRunner.Run(CommitCommand(worktree, title, hooks, ownHooks), null, 120_000, git: Allow(hooks, ownHooks));
         if (commit.Ok) return null;
         return SigningFailed(commit) ? SigningHint : Why(commit, "git commit failed");
     }
@@ -108,7 +111,21 @@ internal static class AutomationGit
         return new AutomationPublish(url ?? "pushed", null);
     }
 
-    private static GitPermissions Allow(bool hooks) => hooks ? GitPermissions.Hooks : GitPermissions.None;
+    /// <summary>
+    /// Which hooks on_change's commit and push may run: the repository's with <paramref name="hooks"/>; else the
+    /// user's own when they have a hooks folder (<paramref name="ownHooks"/>); else none, of any kind.
+    /// </summary>
+    internal static GitPermissions Allow(bool hooks, string? ownHooks)
+    {
+        if (hooks) return GitPermissions.Hooks;
+        return ownHooks is null ? GitPermissions.None : GitPermissions.OwnHooks;
+    }
+
+    /// <summary>Why on_change can't run the user's own hooks alone (<paramref name="why"/> from <see cref="GitTrust.HookProblem"/>), with what to do about it.</summary>
+    internal static string OwnHooksProblem(string why) =>
+        why == GitTrust.HookReason
+            ? "the repository's configuration names a git hook of its own, which would run beside the hooks of your git configuration; set on_change_hooks = true if the repository's hooks may run"
+            : why;
 
     /// <summary>
     /// The options that decide which hooks on_change's commit and push run. With <paramref name="hooks"/>: none, git
