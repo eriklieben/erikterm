@@ -46,8 +46,10 @@ internal static class PaneAccessRules
     /// still runs it (<paramref name="paneProcess"/>, <paramref name="running"/>), the system names it as the
     /// connection's other end (<paramref name="peer"/>), and the connection was accepted after it started
     /// (<paramref name="connectedAt"/>), so it isn't one an earlier process with the same id left open. On Windows
-    /// the review runs under the pane's cmd.exe, so there the other end is the erikterm that cmd started
-    /// (<paramref name="peerIsItsTool"/>, Pty.IsStartedProgram).
+    /// the review runs under the pane's cmd.exe, so there the other end is the one erikterm that cmd started first,
+    /// remembered from the moment the pane was made (<paramref name="peerIsItsTool"/>, Pty.IsStartedProgram). There the
+    /// rule is as tight as the system allows and no tighter: a program running as the same user, at the same
+    /// integrity level, can change what the user's other programs do (docs/guide/scripting.md).
     /// </summary>
     public static bool IsOwnReview(ReviewLaunch? launch, int paneProcess, bool running, int peer, long connectedAt, bool peerIsItsTool = false) =>
         launch is { ProcessId: > 0 } started && running && peer > 0 && (peer == started.ProcessId || peerIsItsTool)

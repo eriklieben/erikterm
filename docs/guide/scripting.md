@@ -80,6 +80,15 @@ read and type into other panes, until erikterm restarts.
 start in a pane is asked about like any other program in that pane, and so is a review whose agent runs in another
 erikterm.
 
+**How far the question goes on Windows.** On Linux and macOS erikterm takes a caller for its own review only when
+the system names the very process erikterm started. On Windows that review runs under a `cmd.exe` in its tab, so
+erikterm takes the first program that `cmd.exe` started, remembers it from the moment the tab opens, and treats
+nothing that appears under it later as the review. That is as far as it can go there: on Windows a program running
+as you, at the same integrity level, can read and change the memory of your other programs, erikterm and its review
+included, whatever erikterm does. So on Windows the question of `remote_control = "ask"` is a check on programs that
+behave and on programs that are restricted (a sandbox, a lower integrity level, another account). It is not a wall
+against a program running as you that sets out to get around it.
+
 **Agents using other panes.** To let a coding agent (Claude Code, Codex, Copilot…) read and type into any pane
 without asking, for example an agent that runs commands for you in a pane next to it, turn on
 **Allow Agents to Use Other Panes** in the command palette, for the running erikterm, or set
