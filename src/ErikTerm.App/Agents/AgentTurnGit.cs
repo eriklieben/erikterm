@@ -17,7 +17,8 @@ internal sealed record TurnUndoResult(int Restored, int Deleted, string? Error);
 /// the user's index, branches and commits stay as they are, and nothing is signed or committed. The tree is held by a
 /// ref under <see cref="RefRoot"/> so git gc keeps it (a ref may name a tree; log and gc are fine with that). Every
 /// call runs git as an argv and blocks: call it off the UI thread. Hashing the work tree runs the repository's content
-/// filters, so a repository that configures one of its own gets no snapshots (<see cref="Integrations.GitTrust"/>).
+/// filters, so a repository whose own configuration is neither plain nor trusted gets no snapshots
+/// (<see cref="Integrations.GitTrust"/>).
 /// </summary>
 internal static class AgentTurnGit
 {

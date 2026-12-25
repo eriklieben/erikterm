@@ -5,11 +5,15 @@ namespace ErikTerm.App.Prompt;
 /// <summary>
 /// What a part of the prompt does when it is pointed at or clicked inside erikterm: <see cref="Verb"/> is "cd" (go to
 /// the folder <see cref="Arg"/>), "type" (type <see cref="Arg"/> at the prompt, without running it), "copy" (copy
-/// <see cref="Arg"/>) or "tip" (nothing: only <see cref="Tip"/> shows).
+/// <see cref="Arg"/>), "trust" (show the question about the pane's repository on the window's bar again; nothing goes
+/// to the shell) or "tip" (nothing: only <see cref="Tip"/> shows).
 /// </summary>
 internal readonly record struct PromptAction(string Verb, string Arg, string Tip)
 {
-    public bool Clickable => Verb is "cd" or "type" or "copy";
+    public bool Clickable => Verb is "cd" or "type" or "copy" or TrustVerb;
+
+    /// <summary>The verb of the mark that stands where the git counts would be (Prompt/PromptBuilder.Git.cs).</summary>
+    public const string TrustVerb = "trust";
 
     /// <summary>What a click does, for the hint beside the tip.</summary>
     public string Hint => Verb switch
@@ -17,12 +21,14 @@ internal readonly record struct PromptAction(string Verb, string Arg, string Tip
         "cd" => "Click to go there",
         "type" => "Click to type it",
         "copy" => "Click to copy",
+        TrustVerb => "Click to decide",
         _ => "",
     };
 
     public static PromptAction Cd(string folder, string tip) => new("cd", folder, tip);
     public static PromptAction Type(string text, string tip) => new("type", text, tip);
     public static PromptAction Copy(string text, string tip) => new("copy", text, tip);
+    public static PromptAction Trust(string tip) => new(TrustVerb, "", tip);
     public static PromptAction Say(string tip) => new("tip", "", tip);
 }
 
@@ -69,7 +75,7 @@ internal static class PromptActions
                 case "tip": tip = value; break;
             }
         }
-        if (verb is not ("cd" or "type" or "copy" or "tip")) return null;
+        if (verb is not ("cd" or "type" or "copy" or "tip" or PromptAction.TrustVerb)) return null;
         // Nothing a click types or copies may hold a line break or another control character: a line break runs what was
         // typed, at once in a shell without bracketed paste.
         return arg.AsSpan().ContainsAnyInRange('\0', '\u001f') || arg.Contains('\u007f') ? null : new PromptAction(verb, arg, tip);

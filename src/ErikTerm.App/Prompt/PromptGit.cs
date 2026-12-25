@@ -106,8 +106,8 @@ internal sealed record GitStatusInfo
 internal sealed record GitPromptInfo(string Branch, bool Detached, GitStatusInfo? Status, int Added, int Deleted)
 {
     /// <summary>
-    /// Why only the branch is known, when that is erikterm's own choice: git wasn't run, because it would have run a
-    /// program the repository's configuration names (<see cref="GitTrust"/>). Null otherwise.
+    /// Why only the branch is known, when that is erikterm's own choice: git wasn't run, because the repository's
+    /// configuration is neither plain nor trusted (<see cref="GitTrust"/>). Null otherwise.
     /// </summary>
     public string? Limited { get; init; }
     /// <summary>origin's default branch ("main"), when the branch isn't it; null otherwise or when unknown.</summary>
@@ -132,7 +132,7 @@ internal interface IGitSource
 /// <c>--no-optional-locks</c>: it writes the refreshed index back, so a checkout or build doesn't leave every later run
 /// slow. Writing the index would run the repository's post-index-change hook: no hook runs, nor its fsmonitor
 /// program, nor a fetch for a missing object (<see cref="GitHardening"/>, as for every git erikterm starts). A repository
-/// whose configuration defines a content filter of its own gets no git at all, only the branch (<see cref="GitTrust"/>).
+/// whose own configuration is neither plain nor trusted gets no git at all, only the branch (<see cref="GitTrust"/>).
 /// git before 2.35 has no --show-stash: then the stash is counted from its reflog.
 /// </summary>
 internal static class PromptGit
@@ -234,6 +234,8 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
     {
         public GitPromptInfo? Info;
         public long InfoStamp;
+        /// <summary>The trust answers' count when git was asked (<see cref="GitTrustStore.Epoch"/>): an answer since may have turned the status on or off.</summary>
+        public int InfoEpoch;
         public Task? Running;
         public bool Again;
         public long UsedAt;
@@ -253,7 +255,7 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
         lock (e)
         {
             e.UsedAt = Environment.TickCount64;
-            current = e.Info is not null && e.InfoStamp == head.Stamp;
+            current = e.Info is not null && e.InfoStamp == head.Stamp && e.InfoEpoch == GitTrustStore.Epoch;
             running = Refresh(e, head, current ? StartDelayMs : 0);
         }
         if (!current) running.Wait(waitMs);
@@ -285,6 +287,8 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
         lock (e)
         {
             if (e.Info is null) return GitPromptInfo.BranchOnly(head);
+            // "Branch only" from before an answer to the trust question says nothing now: the run that is under way will.
+            if (e.InfoEpoch != GitTrustStore.Epoch && e.Info.Limited is not null) return GitPromptInfo.BranchOnly(head);
             if (e.InfoStamp == head.Stamp || e.Info.Branch == head.Branch) return e.Info;
             return GitPromptInfo.BranchOnly(head); // another branch since: no counts rather than the old branch's
         }
@@ -316,10 +320,11 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
         while (true)
         {
             long stamp = head.Stamp;
+            int epoch = GitTrustStore.Epoch;
             var info = _run(head, gitTimeoutMs);
             lock (e)
             {
-                if (info is not null) (e.Info, e.InfoStamp) = (info, stamp);
+                if (info is not null) (e.Info, e.InfoStamp, e.InfoEpoch) = (info, stamp, epoch);
                 if (!e.Again) return;
                 e.Again = false;
             }

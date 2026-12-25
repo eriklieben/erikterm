@@ -40,7 +40,7 @@ internal sealed partial class PromptServer : IDisposable
         _stamp = stamp ?? (() => PromptInitCache.ExeStamp(Environment.ProcessPath));
         _startStamp = _stamp();
         _config = new ConfigWatch(configFile, env);
-        Integrations.GitTrust.Folders = Integrations.GitTrust.FromConfigFile(PromptCli.ConfigPath(configFile, env)); // git_trusted_folders of the same file as [prompt]
+        Integrations.GitTrust.UseConfigFile(PromptCli.ConfigPath(configFile, env)); // git_trusted_folders and git_trust_after_command of the same file as [prompt]
         _service = new PromptService(_config.Current);
     }
 

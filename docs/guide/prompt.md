@@ -504,11 +504,14 @@ When the service can't start, `erikterm prompt print` does it all itself. It run
 --show-stash` and `git diff --numstat HEAD` side by side, for at most 300 ms. Past that it shows only the branch, read
 from `.git/HEAD`.
 
-The prompt also shows the branch only in a repository whose own configuration names a content filter that isn't
-git-lfs or git-crypt, because `git status` would run that program: see
-[What erikterm's own git never runs](developer-tools.md#what-erikterms-own-git-never-runs) and `git_trusted_folders`.
-Outside those folders a submodule with uncommitted changes inside doesn't count as a change (one on another commit
-does), because looking inside would run git with the submodule's own configuration.
+The prompt also shows the branch only in a repository whose own configuration holds more than plain settings (a
+content filter that isn't git-lfs or git-crypt, an ssh command, an include) and that you haven't trusted, because
+`git status` could run what it names. A small lock (`⊘` without Nerd Font glyphs) stands where the counts would be.
+Inside erikterm, pointing at it says why and a click brings the question back on the window's bar; the click types
+nothing. In another terminal there is nobody to ask: list the folder in `git_trusted_folders` to get the full status
+there. See [Repositories erikterm asks about](developer-tools.md#repositories-erikterm-asks-about).
+Outside `git_trusted_folders` a submodule with uncommitted changes inside doesn't count as a change (one on another
+commit does), because looking inside would run git with the submodule's own configuration.
 The project files the prompt reads (`global.json`, `package.json`, `.nvmrc`, project files) count only when they
 are ordinary files of at most 1 MB.
 

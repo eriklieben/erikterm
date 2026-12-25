@@ -360,6 +360,7 @@ internal static class SettingRules
         ("alert", ReadAlerts),
         ("git_status", Flag((s, v) => s with { GitStatus = v })),
         (TrustedFolders.Key, ReadGitTrustedFolders),
+        ("git_trust_after_command", Flag((s, v) => s with { GitTrustAfterCommand = v })),
         ("github_status", Flag((s, v) => s with { GithubStatus = v })),
         ("azure_devops_status", Flag((s, v) => s with { AzureDevopsStatus = v })),
         ("pr_watch_fix_rounds", Whole(0, 10, (s, v) => s with { PrWatchFixRounds = v })),

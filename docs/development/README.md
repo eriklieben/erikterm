@@ -189,8 +189,9 @@ whose content changed. Built-in prompt arguments: `-- PROMPT` for claude and cod
 **Git and GitHub.** Every git erikterm starts itself goes through `ToolRunner` or `GitTool`, which put
 `GitHardening`'s options first (no hooks, no fsmonitor, no signature check, no lazy fetch, no git inside submodules,
 `safe.bareRepository=explicit`); a call site passes a `GitPermissions` flag only for what the user asked for, with a comment
-that says why. Before a status, diff, add or merge-tree of its own, `GitTrust` checks the repository's configuration
-for content filters and merge drivers, and the caller shows the branch only when there is one it doesn't know. Files a
+that says why. Before a status, diff, add or merge-tree of its own, `GitTrust` reads the repository's own configuration
+and goes on only when every setting is on `GitConfigAllowList` (or the repository is trusted: `git_trusted_folders`, an answer or a typed git
+command kept in `GitTrustStore`); otherwise the caller shows the branch only and `WindowGitTrust` asks once. Files a
 folder supplies are read with `SmallFile` (regular files, at most 1 MB). `git status --porcelain=v2` runs at most
 every 2 seconds (10 seconds for the focused pane), with `GIT_OPTIONAL_LOCKS=0` and a 1.5-second cutoff. `gh` refreshes every 3 minutes, every minute while checks run, and
 backs off on errors and rate limits. Review uses `git diff <base>...HEAD -M` and `git merge-tree`. Finish and Clean Up

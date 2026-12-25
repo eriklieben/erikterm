@@ -350,10 +350,14 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         return true;
     }
 
+    /// <summary>A click on the prompt's mark for "no git status: configuration not trusted": the window asks about the pane's repository.</summary>
+    public Action<Pane>? TrustClicked { get; init; }
+
     /// <summary>
     /// A plain click on a part of erikterm's own prompt (Prompt/PromptActions.cs): a folder of the path goes there, the
-    /// last one copies the path, and the rest types its command at the prompt without running it, so a click never does
-    /// more than you can read first. False for any other cell: the click is then an ordinary one.
+    /// last one copies the path, the mark where the git counts would be asks about the repository's trust, and the rest
+    /// types its command at the prompt without running it, so a click never does more than you can read first. False
+    /// for any other cell: the click is then an ordinary one.
     /// </summary>
     public bool TryPromptAction(Pane pane, float x, float y)
     {
@@ -361,6 +365,9 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
         if (Prompt.PromptActions.Parse(link.Uri, Prompt.PromptActions.Key) is not { Clickable: true } action) return false;
         switch (action.Verb)
         {
+            case Prompt.PromptAction.TrustVerb:
+                TrustClicked?.Invoke(pane); // the question on the window's bar; nothing goes to the shell
+                break;
             case "copy":
                 Sdl.SetClipboardText(action.Arg);
                 window.Toast(ToastKind.Success, "Copied the path", action.Arg);
