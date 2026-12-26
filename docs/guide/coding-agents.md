@@ -292,10 +292,10 @@ for the session the pane runs. It reads only what was written since the last tim
 while the agent works, less often otherwise. The message content is skipped, never kept.
 
 - **Claude Code** records tokens per model, not cost. erikterm splits the session's cost from the status line over its
-  models in proportion to what each model's tokens cost at Anthropic's list prices, so the shares add up to the
-  session's cost. Without the status line, the list price itself is shown. A day's *By model* splits what was spent that
-  day in proportion to what each model grew by. A model the price table doesn't know is
-  priced as the current Opus.
+  models in proportion to what each model's tokens cost at Anthropic's list prices (cache reads, and 5-minute and
+  1-hour cache writes, each at their own), so the shares add up to the session's cost. Without the status line, the
+  list price itself is shown. A day's *By model* splits what was spent that day in proportion to what each model grew
+  by. A model the price table doesn't know is priced as the current Opus.
 - **GitHub Copilot CLI** records each model call's AI credits, so each model's estimated cost comes straight from
   there (*MAI Code 2 Flash · ~$0.05*).
 
@@ -389,7 +389,7 @@ repository.
 |---|---|
 | **Prompt** | What to do. Empty just opens the agent. `#123` starts from an [issue or pull request](#from-an-issue-or-pull-request). |
 | **Agent** | Claude Code, GitHub Copilot, Codex, or a `[worktree_agents.NAME]`, if on `PATH`. `Tab` cycles. |
-| **Model** | *default* (no flag: the agent's own choice) or one of the agent's `models`. `Tab` or `←` / `→` cycle it while the row has the focus. Claude Code offers sonnet, opus and haiku; GitHub Copilot auto, claude-sonnet-5.5, claude-opus-5.5, gpt-6.2-sol and gemini-4-neon. Hidden when the agent has none. |
+| **Model** | *default* (no flag: the agent's own choice) or one of the agent's `models`. `Tab` or `←` / `→` cycle it while the row has the focus. Claude Code offers sonnet, opus and haiku; GitHub Copilot auto, claude-sonnet-5.6, claude-opus-5.6, claude-sonnet-5.5, claude-opus-5.5, gpt-6.3-astra, gpt-6.2-sol and gemini-4-neon. Hidden when the agent has none. |
 | **Effort** | *default* or one of the agent's `efforts`, the same way. Claude Code offers low, medium, high, xhigh and max (`--effort`); GitHub Copilot low, medium, high and xhigh (`--reasoning-effort`; which ones work depends on the model). Hidden when the agent has none. |
 | **Arguments** | Extra arguments for this launch (`--model "x y"`). The label turns yellow with a warning when they bypass permission checks. |
 | **Branch** | Made from the prompt, or a name like `floating-boat-lift-a23fd`. |

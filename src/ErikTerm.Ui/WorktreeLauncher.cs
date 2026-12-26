@@ -73,8 +73,8 @@ public static class WorktreeLauncher
         },
         new("copilot", "GitHub Copilot", "copilot", [], ["--interactive=" + PromptPlaceholder])
         {
-            // A short list from "copilot help config", which lists many more; models = [...] replaces it.
-            Models = ["auto", "claude-sonnet-5.5", "claude-opus-5.5", "gpt-6.2-sol", "gemini-4-neon"],
+            // A short list of the models GitHub documents for the Copilot CLI ("copilot help config" lists more); models = [...] replaces it.
+            Models = ["auto", "claude-sonnet-5.6", "claude-opus-5.6", "claude-sonnet-5.5", "claude-opus-5.5", "gpt-6.3-astra", "gpt-6.2-sol", "gemini-4-neon"],
             ModelFlag = "--model",
             Efforts = ["low", "medium", "high", "xhigh"],
             EffortFlag = "--reasoning-effort",

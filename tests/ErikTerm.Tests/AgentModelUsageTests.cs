@@ -366,6 +366,44 @@ public class AgentModelUsageTests : IDisposable
     }
 
     [Test]
+    [Arguments("claude-opus-5-6", 0.20)]
+    [Arguments("claude-opus-5-6[1m]", 0.20)]
+    [Arguments("claude-opus-5-5", 0.20)]
+    [Arguments("claude-opus-5", 0.50)]
+    [Arguments("claude-sonnet-5-6", 0.10)]
+    [Arguments("claude-sonnet-5-5", 0.10)]
+    [Arguments("claude-sonnet-5", 0.20)]
+    public async Task A_point_versions_cache_reads_have_their_own_price(string model, double cacheRead)
+    {
+        // Act
+        var price = ClaudePrices.For(model);
+
+        // Assert
+        await Assert.That(price.CacheRead).IsEqualTo(cacheRead);
+    }
+
+    [Test]
+    [Arguments("{\"ephemeral_5m_input_tokens\":400000,\"ephemeral_1h_input_tokens\":600000}", 600_000L, 0.4 * 5 + 0.6 * 8)]
+    [Arguments("{\"ephemeral_1h_input_tokens\":9000000}", 1_000_000L, 8.0)] // never more than all the writes
+    [Arguments("{}", 0L, 5.0)]
+    [Arguments("null", 0L, 5.0)]
+    [Arguments("[1]", 0L, 5.0)]
+    public async Task An_hours_cache_writes_cost_more_than_five_minutes(string cacheCreation, long hour, double usd)
+    {
+        // Arrange
+        string file = Write("t.jsonl", "{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"model\":\"claude-opus-5-6\",\"usage\":{\"input_tokens\":0,"
+            + "\"cache_creation\":" + cacheCreation + ",\"cache_creation_input_tokens\":1000000,\"output_tokens\":0}}}");
+        var usage = new ModelUsageReader(AgentSessionFiles.ClaudeAgent).Refresh([file]);
+
+        // Act
+        var costs = ModelCosts.Of(AgentSessionFiles.ClaudeAgent, usage, sessionTotalUsd: null);
+
+        // Assert
+        await Assert.That(Of(usage, "claude-opus-5-6").Tokens).IsEqualTo(new ModelTokens(0, 0, 1_000_000, 0) { CacheWrite1h = hour });
+        await Assert.That(costs[0].CostUsd!.Value).IsEqualTo(usd).Within(1e-9);
+    }
+
+    [Test]
     public async Task The_session_total_is_split_over_the_models_by_list_price_and_adds_up()
     {
         // Arrange: a million output tokens: $20 on Opus 5.5, $0.50 on Haiku 5.5

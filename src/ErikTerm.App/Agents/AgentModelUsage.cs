@@ -8,11 +8,14 @@ namespace ErikTerm.App.Agents;
 /// <summary>Tokens one model used: fresh input, output, input written to the prompt cache and input read from it.</summary>
 internal readonly record struct ModelTokens(long Input, long Output, long CacheWrite, long CacheRead)
 {
+    /// <summary>The part of <see cref="CacheWrite"/> kept for an hour instead of 5 minutes, which costs more (Claude Code).</summary>
+    public long CacheWrite1h { get; init; }
+
     public static ModelTokens operator +(ModelTokens a, ModelTokens b) =>
-        new(a.Input + b.Input, a.Output + b.Output, a.CacheWrite + b.CacheWrite, a.CacheRead + b.CacheRead);
+        new(a.Input + b.Input, a.Output + b.Output, a.CacheWrite + b.CacheWrite, a.CacheRead + b.CacheRead) { CacheWrite1h = a.CacheWrite1h + b.CacheWrite1h };
 
     public static ModelTokens operator -(ModelTokens a, ModelTokens b) =>
-        new(a.Input - b.Input, a.Output - b.Output, a.CacheWrite - b.CacheWrite, a.CacheRead - b.CacheRead);
+        new(a.Input - b.Input, a.Output - b.Output, a.CacheWrite - b.CacheWrite, a.CacheRead - b.CacheRead) { CacheWrite1h = a.CacheWrite1h - b.CacheWrite1h };
 
     public long Total => Input + Output + CacheWrite + CacheRead;
 }
@@ -63,7 +66,8 @@ internal sealed record ModelUsageSnapshot(IReadOnlyList<ModelTally> Models, stri
 /// Reads the model usage records out of the agents' JSON lines files, one line at a time:
 /// <list type="bullet">
 /// <item>Claude Code: an <c>assistant</c> record's <c>message.id</c>, <c>message.model</c> and <c>message.usage</c>
-/// (<c>input_tokens</c>, <c>output_tokens</c>, <c>cache_creation_input_tokens</c>, <c>cache_read_input_tokens</c>). One
+/// (<c>input_tokens</c>, <c>output_tokens</c>, <c>cache_creation_input_tokens</c>, <c>cache_read_input_tokens</c>, and
+/// <c>cache_creation.ephemeral_1h_input_tokens</c>, the 1-hour part of the cache writes). One
 /// API response can be split over several records with the same message id: <see cref="ModelUsageReader"/> counts each id
 /// once. The message content is skipped by the JSON reader without being turned into strings. <c>&lt;synthetic&gt;</c>
 /// (a message Claude Code made up itself) isn't a model.</item>
@@ -140,16 +144,35 @@ internal static class ModelUsageLines
             reader.Skip();
             return (default, false);
         }
-        long input = 0, output = 0, write = 0, read = 0;
+        long input = 0, output = 0, write = 0, read = 0, hour = 0;
         while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
         {
             if (reader.ValueTextEquals("input_tokens"u8)) input = NextCount(ref reader);
             else if (reader.ValueTextEquals("output_tokens"u8)) output = NextCount(ref reader);
             else if (reader.ValueTextEquals("cache_creation_input_tokens"u8)) write = NextCount(ref reader);
             else if (reader.ValueTextEquals("cache_read_input_tokens"u8)) read = NextCount(ref reader);
+            else if (reader.ValueTextEquals("cache_creation"u8)) hour = ReadHourWrites(ref reader);
             else SkipValue(ref reader);
         }
-        return (new ModelTokens(input, output, write, read), true);
+        return (new ModelTokens(input, output, write, read) { CacheWrite1h = Math.Min(hour, write) }, true);
+    }
+
+    /// <summary>The 1-hour cache writes of a usage's <c>cache_creation</c> object; 0 when it isn't an object or doesn't say.</summary>
+    private static long ReadHourWrites(ref Utf8JsonReader reader)
+    {
+        reader.Read();
+        if (reader.TokenType != JsonTokenType.StartObject)
+        {
+            reader.Skip();
+            return 0;
+        }
+        long hour = 0;
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            if (reader.ValueTextEquals("ephemeral_1h_input_tokens"u8)) hour = NextCount(ref reader);
+            else SkipValue(ref reader);
+        }
+        return hour;
     }
 
     private static string? NextString(ref Utf8JsonReader reader)
@@ -577,26 +600,29 @@ internal sealed class AgentModelUsageCatalog(IReadOnlyList<string> claudeHomes, 
 /// <summary>Claude list prices in dollars per million tokens: input, output, a prompt-cache write (5 minutes) and a cache read.</summary>
 internal readonly record struct ClaudePrice(double Input, double Output, double CacheWrite, double CacheRead)
 {
+    /// <summary>A prompt-cache write kept for an hour: twice the input price, for every model.</summary>
+    public double CacheWrite1h => Input * 2;
+
     /// <summary>What <paramref name="t"/> costs at these prices.</summary>
-    public double Cost(ModelTokens t) => (t.Input * Input + t.Output * Output + t.CacheWrite * CacheWrite + t.CacheRead * CacheRead) / 1e6;
+    public double Cost(ModelTokens t) =>
+        (t.Input * Input + t.Output * Output + (t.CacheWrite - t.CacheWrite1h) * CacheWrite + t.CacheWrite1h * CacheWrite1h + t.CacheRead * CacheRead) / 1e6;
 }
 
 /// <summary>
 /// Anthropic's list prices for the current Claude models (first-party API rates, as published in December 2026: Claude
 /// API pricing). Only used to split a Claude Code session's total (its status line's <c>total_cost_usd</c>) over the
 /// models it used, in proportion to what each one's tokens cost at these prices; the shares are estimates. Cache writes
-/// are priced as 5-minute writes (1.25× input); Claude Code's 1-hour writes cost 2× input, but that is the same factor for
-/// every model, so the split hardly moves. A model id matches the longest prefix in the table (from "claude-" on, so
+/// are priced by how long they are kept: 1.25× input for 5 minutes, 2× input for an hour. A model id matches the longest prefix in the table (from "claude-" on, so
 /// "us.anthropic.claude-opus-5-5" and "claude-opus-5-5[1m]" match too; the prefix must end where a version number ends),
 /// so a dated or new point version matches its line or its family; a model that matches nothing is priced as the current
 /// Opus (<see cref="Unknown"/>): an agent's main model, rather than a cheap one that would get almost no share.
 /// </summary>
 internal static class ClaudePrices
 {
-    private static readonly ClaudePrice Opus55 = new(4, 20, 5, 0.20);
+    private static readonly ClaudePrice OpusNow = new(4, 20, 5, 0.20);
 
     /// <summary>What a model that matches nothing in the table is priced as.</summary>
-    public static readonly ClaudePrice Unknown = Opus55;
+    public static readonly ClaudePrice Unknown = OpusNow;
 
     /// <summary>Longest prefix first; each family's last line is its fallback.</summary>
     private static readonly (string Prefix, ClaudePrice Price)[] Table =
@@ -609,10 +635,12 @@ internal static class ClaudePrices
         ("claude-mythos-5-1", new(10, 50, 12.5, 0.25)),
         ("claude-mythos-5", new(10, 50, 12.5, 1.00)),
         ("claude-mythos", new(8, 40, 10, 0.20)),
-        ("claude-opus-5-5", Opus55),
+        ("claude-opus-5-6", OpusNow),
+        ("claude-opus-5-5", OpusNow),
         ("claude-opus-5", new(5, 25, 6.25, 0.50)),
         ("claude-opus-4", new(5, 25, 6.25, 0.50)),
-        ("claude-opus", Opus55),
+        ("claude-opus", OpusNow),
+        ("claude-sonnet-5-6", new(2, 10, 2.5, 0.10)),
         ("claude-sonnet-5-5", new(2, 10, 2.5, 0.10)),
         ("claude-sonnet-5", new(2, 10, 2.5, 0.20)),
         ("claude-sonnet-4", new(3, 15, 3.75, 0.30)),
