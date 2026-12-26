@@ -52,7 +52,7 @@ public class WorktreeModelEffortTests
 
         // Assert
         await Assert.That(copilot.ModelFlag).IsEqualTo("--model");
-        await Assert.That(copilot.Models).IsEquivalentTo(["auto", "claude-sonnet-5.5", "claude-opus-5.5", "gpt-6.2-sol", "gemini-4-neon"]);
+        await Assert.That(copilot.Models).IsEquivalentTo(["auto", "claude-sonnet-5.6", "claude-opus-5.6", "claude-sonnet-5.5", "claude-opus-5.5", "gpt-6.3-astra", "gpt-6.2-sol", "gemini-4-neon"]);
         await Assert.That(copilot.EffortFlag).IsEqualTo("--reasoning-effort");
         await Assert.That(copilot.Efforts).IsEquivalentTo(["low", "medium", "high", "xhigh"]);
         await Assert.That(WorktreeLauncher.AgentArgv(copilot, [], "", "auto", "high")).IsEquivalentTo(["copilot", "--model", "auto", "--reasoning-effort", "high"]);
