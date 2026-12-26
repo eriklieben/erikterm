@@ -585,6 +585,53 @@ public partial class PromptRenderTests
     }
 
     [Test]
+    [Arguments(BlockFill.Soft, true, true)]
+    [Arguments(BlockFill.Solid, true, false)]
+    [Arguments(BlockFill.Soft, false, false)] // outside erikterm: the colours aren't known
+    public async Task Soft_blocks_are_plain_RGB_colours_mixed_from_the_scheme(BlockFill fill, bool inside, bool soft)
+    {
+        // Arrange: blue 0x0000C8 at 24 % over black is 0x000030
+        using var tmp = new PromptTempDir();
+        var builder = new PromptBuilder(new FixedGit(null), _ => null);
+        var usage = Usage();
+        usage.Cwd = tmp.Path;
+        var palette = new ErikTerm.Core.Palette { Background = 0x000000, [PromptRender.Blue] = 0x0000C8 };
+        var settings = new StatuslineSettings
+        {
+            Configured = true, Names = ["path"], Fill = fill,
+            Options = new Dictionary<string, SegmentSpec> { ["path"] = new("path") { Color = PromptRender.Blue } },
+        };
+
+        // Act
+        string line = builder.Statusline(usage, settings, null, Now, inside ? palette : null);
+
+        // Assert
+        await Assert.That(line.Contains("48;2;0;0;48m")).IsEqualTo(soft);
+        await Assert.That(line).DoesNotContain("48:5:"); // erikterm's own code: an agent wouldn't pass it on
+    }
+
+    [Test]
+    [Arguments(0, 1)]
+    [Arguments(200, 1)]
+    [Arguments(60, 2)]
+    [Arguments(44, 3)]
+    [Arguments(20, 4)]
+    public async Task A_line_wider_than_the_pane_goes_on_in_more_rows(int width, int rows)
+    {
+        // Arrange
+        var builder = new PromptBuilder(new FixedGit(null), _ => null);
+        var settings = new StatuslineSettings { Configured = true, Preset = PromptPreset.Full };
+
+        // Act
+        string[] lines = Visible(builder.Statusline(FullUsage(), settings, null, Now, width: width)).Split('\n');
+
+        // Assert
+        await Assert.That(lines.Length).IsEqualTo(rows);
+        await Assert.That(string.Concat(lines)).Contains("Opus 5.5").And.Contains("380K/1M").And.Contains("99% hit").And.Contains("55%");
+        if (width >= 44) await Assert.That(lines.Max(PromptRender.Columns)).IsLessThanOrEqualTo(width);
+    }
+
+    [Test]
     public async Task An_expired_cache_turns_red_and_unknown_figures_are_left_out()
     {
         // Arrange

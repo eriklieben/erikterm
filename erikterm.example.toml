@@ -265,6 +265,7 @@ skip_close_confirmation_for_processes_named = ["bash", "sh", "zsh", "fish", "tmu
 # segments = ["path", "git", "dotnet", "node", "weekly"]   # also "diff", "az", "angular", "model", "context", "cost",
 #                                      # "cache", "limits", "agents", "aspire"
 # caps = "round"
+# fill = "soft"                        # inside erikterm, as the prompt's; "solid": the full colour
 # [statusline.segment.weekly]
 # style = "pill"
 #

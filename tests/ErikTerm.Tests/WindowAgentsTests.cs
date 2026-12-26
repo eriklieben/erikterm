@@ -484,6 +484,19 @@ public class WindowAgentsTests
     }
 
     [Test]
+    public async Task A_status_line_to_draw_gets_the_panes_width()
+    {
+        // Arrange
+        var query = new PromptQuery { Shell = "statusline", Width = 1 };
+
+        // Act
+        _sut.IpcReportUsage(_pane, new IpcRequest { Usage = new UsageInfo { Model = "opus" }, ShellPrompt = query });
+
+        // Assert
+        await Assert.That(query.Width).IsEqualTo(_pane.Term.Columns);
+    }
+
+    [Test]
     public async Task Usage_reports_are_cleaned_and_stored()
     {
         // Arrange

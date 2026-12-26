@@ -1278,6 +1278,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             ModelsChanged(pane.Agent); // a Claude Code session's new total is split over its models
             window.Redraw();
         }
+        if (r.ShellPrompt is { } line) line.Width = pane.Term.Columns; // the status line is wrapped to the pane
         return IpcResponse.Success();
     }
 

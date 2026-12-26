@@ -38,6 +38,12 @@ internal sealed class AnsiLine(PromptShell shell, StringBuilder? sb = null)
     /// </summary>
     public static int Tint(int index, int percent) => (Math.Clamp(percent, 1, 100) << 8) | (index & 0xF);
 
+    /// <summary>
+    /// What a <see cref="Tint"/> looks like, as 0xRRGGBB, for a line that another program draws again (an agent's status
+    /// line): it is then written as an ordinary RGB colour, which such a program passes on. Null: erikterm's own code.
+    /// </summary>
+    public Func<int, uint>? TintColor { get; init; }
+
     /// <summary>Columns the text takes so far (on the current line).</summary>
     public int Width { get; private set; }
 
@@ -52,7 +58,7 @@ internal sealed class AnsiLine(PromptShell shell, StringBuilder? sb = null)
         if (fg == _fg && bg == _bg && reverse == _reverse && bold == _bold) return this;
         bool? weight = bold == _bold ? null : bold;
         (_fg, _bg, _reverse, _bold) = (fg, bg, reverse, bold);
-        Escape(Sgr(fg, bg, reverse, weight));
+        Escape(TintColor is null ? Sgr(fg, bg, reverse, weight) : Sgr(Fg(fg, TintColor), Bg(bg, TintColor), reverse, weight));
         return this;
     }
 
@@ -151,11 +157,19 @@ internal sealed class AnsiLine(PromptShell shell, StringBuilder? sb = null)
     /// "\e[27;34;49m": reverse on or off, then foreground and background, all palette codes; <paramref name="bold"/> set
     /// puts bold on (1) or off (22) in front.
     /// </summary>
-    internal static string Sgr(int fg, int bg, bool reverse, bool? bold = null)
+    internal static string Sgr(int fg, int bg, bool reverse, bool? bold = null) => Sgr(Fg(fg), Bg(bg), reverse, bold);
+
+    private static string Sgr(string fg, string bg, bool reverse, bool? bold)
     {
         string weight = bold switch { true => "1;", false => "22;", _ => "" };
-        return $"\e[{weight}{(reverse ? 7 : 27)};{Fg(fg)};{Bg(bg)}m";
+        return $"\e[{weight}{(reverse ? 7 : 27)};{fg};{bg}m";
     }
+
+    private static string Fg(int index, Func<int, uint> tint) => index < 16 ? Fg(index) : "38;2;" + Rgb(tint(index));
+
+    private static string Bg(int index, Func<int, uint> tint) => index < 16 ? Bg(index) : "48;2;" + Rgb(tint(index));
+
+    private static string Rgb(uint c) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{(c >> 16) & 0xFF};{(c >> 8) & 0xFF};{c & 0xFF}");
 
     internal static string Fg(int index) => index switch
     {

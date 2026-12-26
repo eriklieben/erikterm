@@ -1,6 +1,7 @@
 using System.Globalization;
 using ErikTerm.App.Ipc;
 using ErikTerm.Config;
+using ErikTerm.Core;
 using ErikTerm.Ui.AgentStatus;
 
 namespace ErikTerm.App.Prompt;
@@ -15,9 +16,11 @@ internal sealed partial class PromptBuilder
     /// The agent status line. Without a [statusline] table, or with <c>compact</c>, the plain line erikterm always drew
     /// ("Opus 5.5 · $0.42 · 38% ctx"); else the segments in the preset (by default where the agent works as blocks and the
     /// weekly limit as text), the plain line again when none has anything to show. <paramref name="pathVar"/>: the agent's
-    /// PATH (for node).
+    /// PATH (for node). <paramref name="palette"/>: the colours the pane shows, for soft blocks; null (outside erikterm)
+    /// draws solid ones. <paramref name="width"/>: the columns there are, a segment that doesn't fit starts a new row; 0
+    /// for one row.
     /// </summary>
-    public string Statusline(UsageInfo u, StatuslineSettings s, string? pathVar, DateTimeOffset? now = null)
+    public string Statusline(UsageInfo u, StatuslineSettings s, string? pathVar, DateTimeOffset? now = null, Palette? palette = null, int width = 0)
     {
         var usage = new AgentUsage(u.Model, u.CostUsd, u.ContextPercent, u.ContextTokens, u.ContextSize, u.SessionId, u.AiCredits, u.CostEstimated == true);
         if (!s.Configured || s.Preset == PromptPreset.Compact) return usage.Line();
@@ -25,9 +28,31 @@ internal sealed partial class PromptBuilder
         var c = new StatusContext(u, usage, new Folder(this, u.Cwd ?? "", pathVar, at.UtcDateTime), s, at);
         var segments = Collect(s.Segments, s.Spec, (name, spec, style) => StatusSegment(name, spec, style, c), s.Preset, statusline: true);
         if (segments.Count == 0) return usage.Line();
-        var line = new AnsiLine(PromptShell.None);
-        PromptRender.Segments(line, segments, s.Preset == PromptPreset.Full ? PromptPreset.Powerline : s.Preset, s.Caps, s.NerdGlyphs);
+        var look = new PromptLook(s.Preset == PromptPreset.Full ? PromptPreset.Powerline : s.Preset, s.Caps, s.NerdGlyphs,
+            Soft: s.Fill == BlockFill.Soft && palette is not null);
+        var line = new AnsiLine(PromptShell.None) { TintColor = palette is null ? null : tint => palette.ResolveBackground(TermColor.Tint(tint & 0xF, tint >> 8)) };
+        foreach (var row in StatusRows(segments, look, width))
+        {
+            if (line.Width > 0) line.NewLine();
+            PromptRender.Segments(line, row, look);
+        }
         return line.ToString();
+    }
+
+    /// <summary>The segments in rows of at most <paramref name="width"/> columns; one that is wider by itself has a row of its own. One row when the width isn't known (0).</summary>
+    private static List<List<Segment>> StatusRows(List<Segment> segments, PromptLook look, int width)
+    {
+        if (width <= 0) return [segments];
+        var rows = new List<List<Segment>> { new() };
+        foreach (var s in segments)
+        {
+            var row = rows[^1];
+            row.Add(s);
+            if (row.Count == 1 || PromptRender.Measure(row, look) <= width) continue;
+            row.RemoveAt(row.Count - 1);
+            rows.Add([s]);
+        }
+        return rows;
     }
 
     private Segment? StatusSegment(string name, SegmentSpec spec, SegmentStyle style, StatusContext c) => name switch

@@ -452,6 +452,7 @@ public class PromptConfigWarningTests
         string toml = """
             [statusline]
             glyphs = "nerd"
+            fill = "solid"
             segments = ["git", "node"]
             [statusline.segment.git]
             show_status = false
@@ -475,7 +476,7 @@ public class PromptConfigWarningTests
 
         // Assert
         await Assert.That(result.Diagnostics).IsEmpty();
-        await Assert.That(s.NerdGlyphs).IsTrue();
+        await Assert.That((s.NerdGlyphs, s.Fill)).IsEqualTo((true, BlockFill.Solid));
         await Assert.That((g.ShowStatus, g.ShowWorking, g.ShowStaging, g.ShowUntracked, g.ShowWorktree, g.ShowWorktreeCount))
             .IsEqualTo((false, false, false, false, false, false));
         await Assert.That((g.ShowUpstreamIcon, g.ShowState, g.ShowDrift, g.ShowCleanup)).IsEqualTo((true, false, false, false));

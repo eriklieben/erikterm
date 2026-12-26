@@ -1,5 +1,6 @@
 using ErikTerm.App.Ipc;
 using ErikTerm.Config;
+using ErikTerm.Core;
 
 namespace ErikTerm.App.Prompt;
 
@@ -218,10 +219,18 @@ internal sealed class PromptService
         return _again.Prompt(input, settings);
     }
 
+    /// <summary>Columns an agent keeps free beside its status line, and the narrowest width the line is wrapped to.</summary>
+    internal const int AgentMargin = 5, MinStatusWidth = 20;
+
     /// <summary>The status line for a report-usage request that asks for one (it carries a <see cref="PromptQuery"/>).</summary>
     public string? Statusline(IpcRequest r)
     {
         if (r.ShellPrompt is not { } query || r.Usage is not { } usage) return null;
-        return _builder.Statusline(usage, _settings().Statusline, query.Path);
+        var settings = _settings();
+        var palette = new Palette();
+        settings.ApplyTo(palette);
+        // Copilot CLI (the one that reports AI credits) shows one row; Claude Code shows every row it gets.
+        int width = usage.AiCredits is null && query.Width is { } columns ? Math.Max(MinStatusWidth, columns - AgentMargin) : 0;
+        return _builder.Statusline(usage, settings.Statusline, query.Path, palette: palette, width: width);
     }
 }

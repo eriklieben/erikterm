@@ -174,6 +174,8 @@ public sealed record StatuslineSettings
     public IReadOnlyDictionary<string, SegmentSpec> Options { get; init; } = new Dictionary<string, SegmentSpec>();
     public bool NerdGlyphs { get; init; } = true;
     public PromptCaps Caps { get; init; } = PromptCaps.Round;
+    /// <summary>Coloured blocks inside erikterm, as the prompt's; elsewhere they are always solid.</summary>
+    public BlockFill Fill { get; init; } = BlockFill.Soft;
     /// <summary>A [statusline] table is in the config file; without one the line stays the plain one.</summary>
     public bool Configured { get; init; }
 
@@ -192,13 +194,14 @@ public static class PromptConfig
     /// <summary>Segments the status line can show.</summary>
     public static readonly string[] StatuslineSegments = [SegmentNames.Path, SegmentNames.Git, "diff", SegmentNames.Dotnet, SegmentNames.Node, "az", "angular", "agents", "aspire", "model", SegmentNames.Context, "cost", "cache", "weekly", "limits"];
 
-    private static readonly string[] StatuslineFields = ["preset", "segments", "segment", "glyphs", "caps"];
+    private static readonly string[] StatuslineFields = ["preset", "segments", "segment", "glyphs", "caps", "fill"];
     private static readonly string[] PromptFields = [.. StatuslineFields, "duration_min", "newline", "blank_line",
-        "transient", "marker", "marker_color", "marker_error_color", "lead", "lead_color", "title", "fill", "frame", "filler", "live", "actions"];
+        "transient", "marker", "marker_color", "marker_error_color", "lead", "lead_color", "title", "frame", "filler", "live", "actions"];
     private static readonly string[] CommonOptions = ["style", "color", "align"];
     private static readonly string[] PathOptions = ["path_style", "max_folder_length", "icon", "icon_color", SegmentNames.Context];
     private static readonly string[] DotnetOptions = ["show_restore", "show_target"];
     private static readonly string[] NodeOptions = ["show_install"];
+    private const string FillChoices = "\"soft\" or \"solid\"";
     private const string CapsChoices = "\"round\", \"sharp\" or \"none\"";
     private static readonly string[] GitOptions = ["show_status", "show_working", "show_staging", "show_untracked", "show_stash", "show_worktree",
         "show_worktree_count", "show_upstream_icon", "show_state", "show_ci", "show_drift", "show_cleanup", "branch_max_length"];
@@ -227,7 +230,7 @@ public static class PromptConfig
                 "duration_min" => Set(DurationMs(v, where, warn), s, x => s with { DurationMinMs = x }),
                 "newline" => Set(Flag(v, where, warn), s, x => s with { Newline = x }),
                 "blank_line" => BlankLine(v, where, s, warn),
-                "fill" => Set(Enum<BlockFill>(v, where, "\"soft\" or \"solid\"", warn), s, x => s with { Fill = x }),
+                "fill" => Set(Enum<BlockFill>(v, where, FillChoices, warn), s, x => s with { Fill = x }),
                 "frame" => Set(Flag(v, where, warn), s, x => s with { Frame = x }),
                 "live" => Set(Flag(v, where, warn), s, x => s with { Live = x }),
                 "actions" => Set(Flag(v, where, warn), s, x => s with { Actions = x }),
@@ -265,6 +268,7 @@ public static class PromptConfig
                 "preset" => Set(Preset(v, where, statusline: true, warn), s, x => s with { Preset = x }),
                 "glyphs" => Set(Glyphs(v, where, warn), s, x => s with { NerdGlyphs = x }),
                 "caps" => Set(Enum<PromptCaps>(v, where, CapsChoices, warn), s, x => s with { Caps = x }),
+                "fill" => Set(Enum<BlockFill>(v, where, FillChoices, warn), s, x => s with { Fill = x }),
                 _ => Later(key, v, ref segments, ref options) ? s : Unknown(s, where, key, StatuslineFields, warn),
             };
         }

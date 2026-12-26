@@ -140,6 +140,7 @@ preset = "powerline"    # "powerline", "chevrons", "pills", "plain", "compact" o
 segments = ["path", "git", "dotnet", "node", "weekly"]
 caps = "round"          # "round", "sharp" or "none"
 glyphs = "nerd"         # or "plain" for a font without powerline symbols
+fill = "soft"           # as the prompt's blocks; "solid": the full colour
 
 [statusline.segment.weekly]
 style = "pill"          # "block", "plain" or "pill"
@@ -159,8 +160,9 @@ color = "yellow"
 Each segment takes `style` and `color`, as in the prompt (`align` is the prompt's only). The `cache` segment is a pill
 and `weekly` plain text unless set otherwise (in `full`, `weekly` is a pill).
 
-Inside erikterm the running instance draws the line, with the git state it keeps anyway. Elsewhere
-`erikterm cli statusline` draws it itself. `--passthrough` is unaffected: your own command's output is the line.
+Inside erikterm the running instance draws the line, with the git state it keeps anyway: with soft blocks like the
+prompt's, and under Claude Code on more rows when it is wider than the pane. Elsewhere `erikterm cli statusline` draws
+it itself, on one row and with solid blocks. `--passthrough` is unaffected: your own command's output is the line.
 
 The status line also reports the session id that [Resuming coding agents](sessions.md#resuming-coding-agents) uses,
 and [Agent Sessions…](sessions.md#browsing-past-sessions) shows each session's recorded cost next to it.
