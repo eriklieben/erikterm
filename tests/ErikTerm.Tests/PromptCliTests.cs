@@ -154,6 +154,24 @@ public class PromptCliTests
     }
 
     [Test]
+    [Arguments(null, 2)]
+    [Arguments(42.0, 1)] // Copilot CLI
+    public async Task The_service_wraps_Claude_Codes_status_line_to_the_pane(double? credits, int rows)
+    {
+        // Arrange
+        var settings = new Settings { Statusline = new StatuslineSettings { Configured = true, Names = ["model", "context"] } };
+        var service = new PromptService(() => settings);
+        var usage = new UsageInfo { Model = "Opus 5.5", ContextPercent = 38, ContextTokens = 380_000, ContextSize = 1_000_000, AiCredits = credits };
+        var query = new PromptQuery { Shell = "statusline", Width = 30 };
+
+        // Act
+        string line = service.Statusline(new IpcRequest { Command = "report-usage", Usage = usage, ShellPrompt = query })!;
+
+        // Assert
+        await Assert.That(line.Split('\n').Length).IsEqualTo(rows);
+    }
+
+    [Test]
     public async Task The_service_draws_the_status_line_only_when_asked()
     {
         // Arrange

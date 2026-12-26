@@ -163,7 +163,7 @@ internal sealed class PromptQuery
     public int? Exit { get; set; }
     /// <summary>How long the last command ran; null when no command ran.</summary>
     public long? DurationMs { get; set; }
-    /// <summary>The terminal's width in columns, for the right-aligned segments.</summary>
+    /// <summary>The terminal's width in columns, for the right-aligned segments. report-usage: filled in here, with the pane's.</summary>
     public int? Width { get; set; }
     /// <summary>The shell's PATH: fnm, nvm and volta change it per folder, and node is looked up on it.</summary>
     public string? Path { get; set; }
