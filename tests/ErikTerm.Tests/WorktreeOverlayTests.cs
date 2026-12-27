@@ -965,6 +965,20 @@ public class AgentsOverlayTests
     }
 
     [Test]
+    public async Task TheAgentsNearYouComeFirstAndKeepTheirOrder()
+    {
+        // Arrange: window 1 has "here" and "beside"
+        P far = new("far"), beside = new("beside"), farther = new("farther"), here = new("here");
+        AgentRow<P>[] rows = [Row(far) with { WindowId = 4 }, Row(beside), Row(farther) with { WindowId = 5 }, Row(here)];
+
+        // Act
+        var sorted = AgentRows.HereFirst(rows, here, 1).Select(r => r.Pane.ToString());
+
+        // Assert
+        await Assert.That(sorted).IsEquivalentTo(["here", "beside", "far", "farther"], CollectionOrdering.Matching);
+    }
+
+    [Test]
     public async Task EnterJumpsToTheSelectedAgent()
     {
         // Arrange

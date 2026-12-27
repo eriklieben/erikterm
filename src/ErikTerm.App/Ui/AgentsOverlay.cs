@@ -11,6 +11,16 @@ internal sealed record AgentRow<TPane>(TPane Pane, int TabIndex, uint WindowId, 
     AgentPrompt? Prompt = null)
     where TPane : class;
 
+internal static class AgentRows
+{
+    /// <summary>
+    /// The rows with the ones near you first: <paramref name="focused"/>'s own, then the others of window
+    /// <paramref name="windowId"/>, then the rest; each part keeps its order.
+    /// </summary>
+    public static IEnumerable<AgentRow<TPane>> HereFirst<TPane>(IEnumerable<AgentRow<TPane>> rows, TPane focused, uint windowId) where TPane : class =>
+        rows.OrderByDescending(r => ReferenceEquals(r.Pane, focused)).ThenByDescending(r => r.WindowId == windowId);
+}
+
 /// <summary>
 /// Ctrl+Shift+A: every pane running a coding agent, across tabs, most urgent first (waiting, done, working, idle):
 /// state, agent, directory, last message, time in state, cost and context use. Enter (or a click) jumps there.

@@ -1009,7 +1009,8 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         var book = process.Usage;
         var at = book.Clock();
         var today = DateOnly.FromDateTime(at.DateTime);
-        var agents = process.AgentRows().Select(r => new AgentUsageLine(r.Title, r.Where, r.Usage)).ToList();
+        // Only as many as fit are shown: the one the panel was opened from is never left out.
+        var agents = AgentRows.HereFirst(process.AgentRows(), window.Focused, window.Id).Select(r => new AgentUsageLine(r.Title, r.Where, r.Usage)).ToList();
         var ledger = book.Shown(today); // from the agents' session files where they hold everything (Agents/UsageIndexService.cs)
         // A bar per day of the month (Tab), else the last seven; each day's split by profile for whichever is shown.
         int barCount = Math.Max(7, today.Day);
@@ -1116,8 +1117,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         }
         if (_profileSettings.IsOpen)
         {
-            if (action == "AgentUsageSettings" || key is Sdl.K_ESCAPE or Sdl.K_RETURN or Sdl.K_KP_ENTER) CloseProfileSettings(now);
-            else _profileSettings.Key(key, mod, now);
+            ProfileSettingsKey(key, mod, action, now);
             return true; // typing goes to a name (OverlayText)
         }
         if (_usage.IsOpen)
@@ -1128,6 +1128,13 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
             _overlay.HandleKey(key, now, (mod & AnyModifier) == 0);
         window.SuppressText = true;
         return true;
+    }
+
+    /// <summary>A key for the profile settings: their own shortcut, Esc or Enter closes them.</summary>
+    private void ProfileSettingsKey(uint key, ushort mod, string? action, long now)
+    {
+        if (action == "AgentUsageSettings" || key is Sdl.K_ESCAPE or Sdl.K_RETURN or Sdl.K_KP_ENTER) CloseProfileSettings(now);
+        else _profileSettings.Key(key, mod, now);
     }
 
     /// <summary>A key for the usage panel: its own shortcut, Esc or Enter closes it, Tab shows the next period.</summary>

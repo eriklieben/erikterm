@@ -247,6 +247,36 @@ public class AgentSessionBrowserTests : IDisposable
     // ---- Text -------------------------------------------------------------------------------------
 
     [Test]
+    [Arguments(null, "reviewer", "reviewer", "teammate")]
+    [Arguments("Branched session (Branch)", "reviewer", "Branched session (Branch)", "teammate reviewer")]
+    [Arguments("Fix the parser", null, "Fix the parser", null)]
+    public async Task A_teammate_goes_by_its_name_or_says_it_after_its_title(string? title, string? name, string expectedTitle, string? expectedTeammate)
+    {
+        // Arrange
+        var s = Session("s", "/w/app", title, 1) with { Teammate = name };
+
+        // Act
+        var shown = (AgentSessionText.Title(s), AgentSessionText.Teammate(s));
+
+        // Assert
+        await Assert.That(shown).IsEqualTo((expectedTitle, expectedTeammate));
+    }
+
+    [Test]
+    public async Task The_filter_finds_a_teammate_by_its_name()
+    {
+        // Arrange
+        var s = Session("s", "/w/app", "Branched session (Branch)", 1) with { Teammate = "reviewer" };
+
+        // Act
+        bool byName = AgentSessionBrowser.Matches(s, ["REVIEW", "app"]), other = AgentSessionBrowser.Matches(s, ["tester"]);
+
+        // Assert
+        await Assert.That(byName).IsTrue();
+        await Assert.That(other).IsFalse();
+    }
+
+    [Test]
     public async Task A_session_without_a_title_is_named_after_its_folder()
     {
         // Arrange

@@ -173,19 +173,22 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         _tickAt = nowMs + TickMs;
         Sync();
         var now = host.Now;
-        foreach (var live in _live.Values)
-        {
-            Settle(live);
-            Follow(live);
-            Poll(live, now);
-            if (live.Deferred is not null) Resume(live, now);
-            if (live.CatchUpAt is { } at && at <= now) CatchUp(live, now);
-            if (live.Queue.Count > 0 && !Busy(live) && live.Deferred is null) TakeItem(live, now);
-            if (live.Next is not { } next || next > now) continue;
-            if (IsEnabled(live)) Due(live, next, now);
-            else live.Next = NextSlot(live.Settings, now); // off: its slots pass by, neither run nor missed
-        }
+        foreach (var live in _live.Values) Advance(live, now);
         Digest(now);
+    }
+
+    /// <summary>One automation's part of a tick: follows its run, then starts what is due.</summary>
+    private void Advance(Live live, DateTimeOffset now)
+    {
+        Settle(live);
+        Follow(live);
+        Poll(live, now);
+        if (live.Deferred is not null) Resume(live, now);
+        if (live.CatchUpAt is { } at && at <= now) CatchUp(live, now);
+        if (live.Queue.Count > 0 && !Busy(live) && live.Deferred is null) TakeItem(live, now);
+        if (live.Next is not { } next || next > now) return;
+        if (IsEnabled(live)) Due(live, next, now);
+        else live.Next = NextSlot(live.Settings, now); // off: its slots pass by, neither run nor missed
     }
 
     private DateTimeOffset? NextSlot(AutomationSettings settings, DateTimeOffset after) => settings.Schedule?.Next(after, host.Zone);
@@ -210,14 +213,14 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
                 stored ??= store.Load();
                 live = new Live(settings, stored.Automations.GetValueOrDefault(settings.Name) ?? new AutomationRecord());
                 _live[settings.Name] = live;
-                Start(live, now);
+                FirstSight(live, now);
             }
         }
         foreach (var gone in _live.Keys.Where(k => !names.Contains(k)).ToList()) _live.Remove(gone);
     }
 
     /// <summary>First sight in this process: a run left in progress by an erikterm that is gone is over, and passed slots are missed.</summary>
-    private void Start(Live live, DateTimeOffset now)
+    private void FirstSight(Live live, DateTimeOffset now)
     {
         var record = live.Record;
         DropStaleOverride(live);
@@ -511,12 +514,7 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
         if (live.PaneId is not { } paneId || live.Record.LastRun is not { } run) return;
         if (host.Observe(paneId) is not { } view)
         {
-            live.PaneId = null;
-            if (run.InProgress)
-            {
-                SetState(live, AutomationRunState.Closed, "its tab was closed");
-                Finish(live, null, run.State, null, mayClean: false);
-            }
+            TabClosed(live, run);
             return;
         }
         if (view.CostUsd is { } cost) run.CostUsd = cost;
@@ -525,18 +523,38 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
             Stop(live, paneId, over);
             return;
         }
-        if (view.AgentActive) live.AgentSeen = true;
-        if (view.State is AgentState.Working or AgentState.Waiting) live.Worked = true;
-        if (view.State == AgentState.Waiting && view.AgentActive) run.Waited = true;
+        NoteActivity(live, run, view);
         if (live.PendingPrompt is { } prompt && TypeWhenReady(live, paneId, view, prompt)) return;
         var state = StateOf(live, view, run.State);
         if (live.PendingPrompt is not null && state == AutomationRunState.Done) return; // not started on the prompt yet
-        if (state == run.State) return;
-        SetState(live, state, view.Message);
+        if (state != run.State) StateChanged(live, paneId, run, state, view.Message);
+    }
+
+    /// <summary>What the pane has shown at some point of the run: an agent, one at work, one waiting for you.</summary>
+    private static void NoteActivity(Live live, AutomationRun run, AutomationPaneView view)
+    {
+        if (view.AgentActive) live.AgentSeen = true;
+        if (view.State is AgentState.Working or AgentState.Waiting) live.Worked = true;
+        if (view.State == AgentState.Waiting && view.AgentActive) run.Waited = true;
+    }
+
+    /// <summary>The run's tab is gone: one still in progress ends with it.</summary>
+    private void TabClosed(Live live, AutomationRun run)
+    {
+        live.PaneId = null;
+        if (!run.InProgress) return;
+        SetState(live, AutomationRunState.Closed, "its tab was closed");
+        Finish(live, null, run.State, null, mayClean: false);
+    }
+
+    /// <summary>The run's pane shows another state: recorded and announced, and the run finished when that ends it.</summary>
+    private void StateChanged(Live live, int paneId, AutomationRun run, AutomationRunState state, string? message)
+    {
+        SetState(live, state, message);
         bool followUp = FollowsUp(live.Settings) && state is AutomationRunState.Done or AutomationRunState.Exited;
-        if (!followUp) Announce(live, paneId, state, view.Message); // one with a follow-up is announced once that is decided
+        if (!followUp) Announce(live, paneId, state, message); // one with a follow-up is announced once that is decided
         if (run.InProgress) return;
-        Finish(live, paneId, state, view.Message, followUp);
+        Finish(live, paneId, state, message, followUp);
     }
 
     /// <summary>A finished run is looked at again: cleanup removes it when it changed nothing, on_change publishes what it changed.</summary>

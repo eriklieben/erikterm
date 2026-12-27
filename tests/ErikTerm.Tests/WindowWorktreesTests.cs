@@ -693,6 +693,34 @@ public class WindowWorktreesTests
         await Assert.That(error!).Contains("isn't on PATH");
     }
 
+    [Test]
+    public async Task APlanStartsTheAgentUnderTheProfileOfTheRequest()
+    {
+        // Arrange
+        var claude = new WorktreeAgent("claude", "Claude Code", "claude", [], ["--", WorktreeLauncher.PromptPlaceholder]);
+        var context = new CliWorktreeContext([claude], ["sh"], command => "/bin/" + command, "../w/{name}", null);
+        var r = new IpcRequest { Agent = "claude", Prompt = "go now", AgentProfileDir = "/home/u/.claude-work" };
+
+        // Act
+        var request = WindowWorktrees<FakePane>.PlanCliWorktree(r, PlanRepo, "/src/repo", in context, out string? error);
+
+        // Assert
+        await Assert.That(error).IsNull();
+        await Assert.That(request!.AgentArgv).Contains("CLAUDE_CONFIG_DIR=/home/u/.claude-work");
+        await Assert.That(request.AgentArgv[^1]).IsEqualTo("go now");
+    }
+
+    [Test]
+    public async Task APlanRefusesAProfileForAnAgentWithoutProfiles()
+    {
+        // Act
+        var (request, error) = Plan(new IpcRequest { Agent = "ag", AgentProfileDir = "/home/u/.claude-work" });
+
+        // Assert
+        await Assert.That(request).IsNull();
+        await Assert.That(error!).Contains("not Agent");
+    }
+
     private static readonly WorktreeAgent Chooser = new("ch", "Chooser", "ch", [], ["--", WorktreeLauncher.PromptPlaceholder])
     {
         Models = ["small", "big"], ModelFlag = "--model", Efforts = ["low", "high"], EffortFlag = "--effort",

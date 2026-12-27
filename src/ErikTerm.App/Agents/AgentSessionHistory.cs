@@ -30,6 +30,9 @@ internal sealed record PastSession(string Agent, string Id, string Directory, st
     /// <c>~/.claude-work</c>, <c>~/.copilot-work</c>), so it resumes with CLAUDE_CONFIG_DIR or COPILOT_HOME set; else null.
     /// </summary>
     public string? Home { get; init; }
+
+    /// <summary>The name it has in its agent team, for a Claude Code session started as a teammate; else null.</summary>
+    public string? Teammate { get; init; }
 }
 
 /// <summary>
@@ -38,7 +41,7 @@ internal sealed record PastSession(string Agent, string Id, string Directory, st
 /// <item>Claude Code: <c>~/.claude/projects/&lt;folder&gt;/&lt;id&gt;.jsonl</c>, one JSON record per line. Only the first
 /// <see cref="HeadBytes"/> and the last <see cref="TailBytes"/> are read (transcripts reach hundreds of MB). Of each record
 /// only <c>type</c>, <c>cwd</c>, <c>timestamp</c>, the title records (<c>custom-title</c>, <c>ai-title</c>, <c>summary</c>)
-/// and the model (<c>requestedModel</c>, <c>message.model</c>) are taken; everything else, the message content included,
+/// the model (<c>requestedModel</c>, <c>message.model</c>) and a teammate's name (<c>agentName</c>, <c>teamName</c>) are taken; everything else, the message content included,
 /// is skipped by the JSON reader without being turned into strings.</item>
 /// <item>GitHub Copilot CLI (1.0.107): <c>~/.copilot/session-state/&lt;id&gt;/workspace.yaml</c> (<c>id</c>, <c>cwd</c>,
 /// <c>client_name</c>, <c>last_client_name</c>, <c>name</c> (its title, generated unless <c>user_named</c>),
@@ -57,7 +60,7 @@ internal static class PastSessionFiles
     /// <summary>What a Claude Code transcript's records say, filled from its head and then its tail (later records win).</summary>
     internal sealed class ClaudeFacts
     {
-        public string? Cwd, Model, CustomTitle, AiTitle, Summary;
+        public string? Cwd, Model, CustomTitle, AiTitle, Summary, Teammate;
         public DateTime? FirstTimestamp;
 
         /// <summary>A title the user gave (/rename) before one Claude Code made, before an old-style summary record.</summary>
@@ -67,12 +70,14 @@ internal static class PastSessionFiles
     /// <summary>One record's fields that matter; the rest is skipped.</summary>
     private struct ClaudeRecord
     {
-        public string? Type, Cwd, Timestamp, AiTitle, CustomTitle, Summary, Model, MessageModel;
+        public string? Type, Cwd, Timestamp, AiTitle, CustomTitle, Summary, Model, MessageModel, AgentName, TeamName;
 
         public readonly void ApplyTo(ClaudeFacts facts)
         {
             if (facts.Cwd is null && Cwd is { Length: > 0 }) facts.Cwd = Cwd;
             if (facts.FirstTimestamp is null && ParseTime(Timestamp) is { } at) facts.FirstTimestamp = at;
+            // Without a team it isn't a teammate's name: an agent-name record repeats the session's title.
+            if (TeamName is { Length: > 0 }) facts.Teammate ??= CleanTitle(AgentName);
             switch (Type)
             {
                 case "custom-title": facts.CustomTitle = CleanTitle(CustomTitle) ?? facts.CustomTitle; break;
@@ -131,6 +136,8 @@ internal static class PastSessionFiles
         else if (reader.ValueTextEquals("aiTitle"u8)) record.AiTitle = NextString(ref reader);
         else if (reader.ValueTextEquals("customTitle"u8)) record.CustomTitle = NextString(ref reader);
         else if (reader.ValueTextEquals("summary"u8)) record.Summary = NextString(ref reader);
+        else if (reader.ValueTextEquals("agentName"u8)) record.AgentName = NextString(ref reader);
+        else if (reader.ValueTextEquals("teamName"u8)) record.TeamName = NextString(ref reader);
         else if (reader.ValueTextEquals("requestedModel"u8)) record.Model = NextString(ref reader);
         else if (reader.ValueTextEquals("message"u8)) record.MessageModel = ReadMessageModel(ref reader);
         else SkipValue(ref reader);
@@ -208,7 +215,7 @@ internal static class PastSessionFiles
             }
         }
         if (facts.Cwd is null) return null;
-        return new PastSession(AgentSessionFiles.ClaudeAgent, id, facts.Cwd, facts.Title, facts.Model, facts.FirstTimestamp ?? writtenUtc, writtenUtc, file);
+        return new PastSession(AgentSessionFiles.ClaudeAgent, id, facts.Cwd, facts.Title, facts.Model, facts.FirstTimestamp ?? writtenUtc, writtenUtc, file) { Teammate = facts.Teammate };
     }
 
     private static void ReadPart(Microsoft.Win32.SafeHandles.SafeFileHandle handle, long offset, int length, ClaudeFacts facts, bool startsMidLine)

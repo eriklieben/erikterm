@@ -41,18 +41,18 @@ export const PINS = [
   {
     name: "Windows console host (ConPTY, from Windows Terminal)",
     ships: true,
-    where: [{ file: "scripts/publish-windows.ps1", pattern: /^\s*\$conptyTag = 'v([0-9.]+)'$/m }],
+    where: [{ file: "scripts/publish-windows.ps1", pattern: /^[ \t]*\$conptyTag = 'v([0-9.]+)'$/m }],
     upstream: { kind: "release", repo: "microsoft/terminal", tag: (name) => /^v([0-9.]+)$/.exec(name)?.[1] ?? null },
     update: "`$conptyTag`, `$conptyVersion` and `$conptySha256` together",
   },
   {
     name: "Inno Setup (builds the Windows installer)",
     ships: true,
-    where: [{ file: ".github/workflows/build-binaries.yml", pattern: /^\s*\$innoVersion = '([0-9.]+)'$/m }],
+    where: [{ file: ".github/workflows/build-binaries.yml", pattern: /^[ \t]*\$innoVersion = '([0-9.]+)'$/m }],
     upstream: {
       kind: "release",
       repo: "jrsoftware/issrc",
-      tag: (name) => /^is-([0-9]+(?:_[0-9]+)+)$/.exec(name)?.[1].replaceAll("_", ".") ?? null,
+      tag: (name) => /^is-(\d+(?:_\d+)+)$/.exec(name)?.[1].replaceAll("_", ".") ?? null,
       // Stays on Inno Setup 6, which still gets fixes: 7 is a new major version, a move to decide and test by hand.
       hold: "6.",
     },
@@ -62,7 +62,7 @@ export const PINS = [
     name: "wingetcreate (submits the installer to winget)",
     ships: false,
     where: [
-      { file: ".github/workflows/release.yml", pattern: /^\s*WINGETCREATE_URL: https:\/\/github\.com\/microsoft\/winget-create\/releases\/download\/v([0-9.]+)\/wingetcreate\.exe$/m },
+      { file: ".github/workflows/release.yml", pattern: /^[ \t]*WINGETCREATE_URL: https:\/\/github\.com\/microsoft\/winget-create\/releases\/download\/v([0-9.]+)\/wingetcreate\.exe$/m },
     ],
     upstream: { kind: "release", repo: "microsoft/winget-create", tag: (name) => /^v([0-9.]+)$/.exec(name)?.[1] ?? null },
     update: "`WINGETCREATE_URL` and `WINGETCREATE_SHA256` together; the manifest schema in `packaging/winget/` may have to follow",
@@ -88,8 +88,8 @@ export const PINS = [
     name: "Arch Linux image (integration scenarios, pacman package)",
     ships: false,
     where: [
-      { file: ".github/workflows/build.yml", pattern: /^\s*container: archlinux:base-devel@(sha256:[0-9a-f]{64})$/m, dated: /image index digest of (\d{4}-\d{2}-\d{2})/ },
-      { file: ".github/workflows/packages.yml", pattern: /^\s*container: archlinux:base-devel@(sha256:[0-9a-f]{64})$/m, dated: /image index digest of (\d{4}-\d{2}-\d{2})/ },
+      { file: ".github/workflows/build.yml", pattern: /^[ \t]*container: archlinux:base-devel@(sha256:[0-9a-f]{64})$/m, dated: /image index digest of (\d{4}-\d{2}-\d{2})/ },
+      { file: ".github/workflows/packages.yml", pattern: /^[ \t]*container: archlinux:base-devel@(sha256:[0-9a-f]{64})$/m, dated: /image index digest of (\d{4}-\d{2}-\d{2})/ },
     ],
     upstream: { kind: "image", repository: "library/archlinux", tag: "base-devel", maxAgeDays: 90 },
     update: "the digest and the date in the comment, in both workflows",
@@ -122,7 +122,10 @@ export function readPin(pin, read) {
     return { file, value, date };
   });
   const differs = found.find((place) => place.value !== found[0].value || place.date !== found[0].date);
-  if (differs) throw new PinError(`${pin.name}: ${found[0].file} has ${found[0].value} and ${differs.file} has ${differs.value}${differs.date ? ` (${found[0].date}, ${differs.date})` : ""}`);
+  if (differs) {
+    const dates = differs.date ? ` (${found[0].date}, ${differs.date})` : "";
+    throw new PinError(`${pin.name}: ${found[0].file} has ${found[0].value} and ${differs.file} has ${differs.value}${dates}`);
+  }
   return { value: found[0].value, date: found[0].date };
 }
 
@@ -147,7 +150,10 @@ export function stableReleases(upstream, releases) {
 export function compareRelease(pinned, upstream, releases) {
   const stable = stableReleases(upstream, releases);
   const counted = upstream.hold ? stable.filter((release) => release.version.startsWith(upstream.hold)) : stable;
-  if (!counted.length) throw new PinError(`no stable release${upstream.hold ? ` ${upstream.hold}x` : ""} of ${upstream.repo}`);
+  if (!counted.length) {
+    const line = upstream.hold ? ` ${upstream.hold}x` : "";
+    throw new PinError(`no stable release${line} of ${upstream.repo}`);
+  }
   const newest = counted[0];
   const newer = counted.filter((release) => compareVersions(release.version, pinned) > 0);
   const notes = [];
@@ -231,6 +237,14 @@ export function table(rows) {
   return cells.map((line) => `${line[0].padEnd(widths[0])}  ${line[1].padEnd(widths[1])}  ${line[2].padEnd(widths[2])}  ${line[3]}`).join("\n");
 }
 
+/** One pin that is behind, as a row of the report's table. */
+function reportRow(row) {
+  const ships = row.ships ? " (**part of the downloads**)" : "";
+  const note = row.note ? `<br>${row.note}` : "";
+  const files = row.files.map((file) => `\`${file}\``).join(", ");
+  return `| ${row.name}${ships} | \`${short(row.pinned)}\` | [\`${short(row.newest)}\`](${row.url})${note} | ${files} | ${row.update} |`;
+}
+
 /** The issue's text: the pins that are behind. The same findings give the same text, so the issue only changes when they do. */
 export function report(rows) {
   const behind = rows.filter((row) => row.state === "behind");
@@ -239,7 +253,7 @@ export function report(rows) {
     "",
     "| What | Pinned | Newest stable | Where | To update |",
     "| --- | --- | --- | --- | --- |",
-    ...behind.map((row) => `| ${row.name}${row.ships ? " (**part of the downloads**)" : ""} | \`${short(row.pinned)}\` | [\`${short(row.newest)}\`](${row.url})${row.note ? `<br>${row.note}` : ""} | ${row.files.map((file) => `\`${file}\``).join(", ")} | ${row.update} |`),
+    ...behind.map(reportRow),
     "",
     "Read the upstream release notes first: an update of something that is part of the downloads is a `fix` (with the label `security` when it fixes a vulnerability, so it is released at once); the others are `ci` or `build`.",
     "",

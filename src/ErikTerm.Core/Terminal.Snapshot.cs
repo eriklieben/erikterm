@@ -50,16 +50,22 @@ public sealed partial class Terminal
             bool wraps = row.Wrapped && i < total - 1;
             s.Lines.Add(SnapshotRows.Encode(row, _cols, wraps, GetHyperlink));
             if (wraps) wrapped.Add(i);
-            if (row.Marks != SemanticMarks.None || row.ExitCode != Row.NoExitCode || row.CommandLine is not null || row.HasSplit)
-                marks.Add(new SnapshotRowMarks
-                {
-                    Row = i, Marks = (int)row.Marks, Column = row.CommandColumn,
-                    ExitCode = row.ExitCode != Row.NoExitCode ? row.ExitCode : null, CommandLine = row.CommandLine,
-                    Fill = row.HasSplit ? row.Split.Fill : null, Right = row.HasSplit ? row.Split.Right : null,
-                });
+            if (MarksOf(row, i) is { } rowMarks) marks.Add(rowMarks);
         }
         s.Wrapped = wrapped.Count > 0 ? wrapped : null;
         s.Marks = marks.Count > 0 ? marks : null;
+    }
+
+    /// <summary>The marks of the snapshot's row <paramref name="index"/>; null when it has none.</summary>
+    private static SnapshotRowMarks? MarksOf(Row row, int index)
+    {
+        if (row.Marks == SemanticMarks.None && row.ExitCode == Row.NoExitCode && row.CommandLine is null && !row.HasSplit) return null;
+        return new SnapshotRowMarks
+        {
+            Row = index, Marks = (int)row.Marks, Column = row.CommandColumn,
+            ExitCode = row.ExitCode != Row.NoExitCode ? row.ExitCode : null, CommandLine = row.CommandLine,
+            Fill = row.HasSplit ? row.Split.Fill : null, Right = row.HasSplit ? row.Split.Right : null,
+        };
     }
 
     private (List<string>, List<int>?) EncodeRows(Row[] rows)

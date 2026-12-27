@@ -124,6 +124,36 @@ public class AgentSessionHistoryTests : IDisposable
     }
 
     [Test]
+    public async Task A_teammates_name_is_read_from_its_team_records_only()
+    {
+        // Arrange: a branched teammate has a title, which an agent-name record (without a team) repeats
+        const string named = """{"type":"agent-name","agentName":"Branched session (Branch)","sessionId":"x"}""";
+        string teammate = Transcript(IdA, Record(named) + UserLine("/w", T0, "q") +
+            Record("""{"type":"user","agentName":"reviewer","teamName":"session-1","message":{"role":"user","content":"q"}}""") +
+            Record("""{"type":"custom-title","customTitle":"Branched session (Branch)","sessionId":"x"}"""));
+
+        // Act
+        var s = Read(teammate);
+
+        // Assert
+        await Assert.That(s!.Teammate).IsEqualTo("reviewer");
+        await Assert.That(s.Title).IsEqualTo("Branched session (Branch)");
+    }
+
+    [Test]
+    public async Task A_named_session_outside_a_team_is_not_a_teammate()
+    {
+        // Arrange
+        string file = Transcript(IdA, UserLine("/w", T0, "q") + Record("""{"type":"agent-name","agentName":"My name","sessionId":"x"}"""));
+
+        // Act
+        var s = Read(file);
+
+        // Assert
+        await Assert.That(s!.Teammate).IsNull();
+    }
+
+    [Test]
     public async Task A_summary_record_is_the_title_when_there_is_nothing_else()
     {
         // Arrange

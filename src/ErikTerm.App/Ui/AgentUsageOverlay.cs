@@ -189,13 +189,6 @@ internal sealed class AgentUsageOverlay
         _selected = null;
     }
 
-    public static ModelPeriod Next(ModelPeriod p) => p switch
-    {
-        ModelPeriod.Month => ModelPeriod.Today,
-        ModelPeriod.Today => ModelPeriod.Week,
-        _ => ModelPeriod.Month,
-    };
-
     /// <summary>A click: on By model's title it picks the next period (true); anywhere else the caller closes the panel.</summary>
     public bool Click(float x, float y)
     {
@@ -267,6 +260,13 @@ internal sealed class AgentUsageOverlay
         return true;
     }
 
+    public static ModelPeriod Next(ModelPeriod p) => p switch
+    {
+        ModelPeriod.Month => ModelPeriod.Today,
+        ModelPeriod.Today => ModelPeriod.Week,
+        _ => ModelPeriod.Month,
+    };
+
     /// <summary>
     /// The part after (or before) <paramref name="current"/> in <paramref name="order"/>, wrapping around; with
     /// <paramref name="rows"/> the day bars are one stop, entered at today. Nothing picked yet: the first part (the last going back).
@@ -285,13 +285,16 @@ internal sealed class AgentUsageOverlay
         return order[last];
     }
 
+    /// <summary>"$1.23"; "$0.00" for what can't be an amount.</summary>
+    private static string Dollars(double usd) => AgentUsage.Cost(usd) ?? "$0.00";
+
     /// <summary>
     /// "$1.23 · 3 sessions · 42m working"; just the cost when the rest is unknown. Sessions only for one day, or
     /// counted over several (<see cref="Counted"/>): summed over days, a session that ran on two of them would count twice.
     /// </summary>
     public static string TotalsText(AgentCostTotals t, bool sessions)
     {
-        var parts = new List<string>(3) { AgentUsage.Cost(t.CostUsd) ?? "$0.00" };
+        var parts = new List<string>(3) { Dollars(t.CostUsd) };
         if (sessions && t.Sessions > 0) parts.Add(t.Sessions == 1 ? "1 session" : $"{t.Sessions} sessions");
         if (t.ApiDurationMs >= 60_000) parts.Add(UsageLimit.Duration(TimeSpan.FromMilliseconds(t.ApiDurationMs)) + " working");
         return string.Join(" · ", parts);
@@ -466,14 +469,10 @@ internal sealed class AgentUsageOverlay
     /// </summary>
     public static List<string?> ProfilesOf(AgentUsageView view)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var list = new List<string?>();
-        void Take(string? p) { if (seen.Add(p ?? "")) list.Add(p); }
-        foreach (var l in view.Limits) Take(l.Profile);
-        foreach (var a in view.Agents) if (a.Usage is { } u) Take(u.Profile);
+        var all = view.Limits.Select(l => l.Profile).Concat(view.Agents.Where(a => a.Usage is not null).Select(a => a.Usage!.Profile));
         if (view.Profiles is { } p)
-            foreach (var t in p.Month.Concat(p.LastMonth).Concat(p.Week).Concat(p.Days.SelectMany(d => d.Profiles)))
-                if (t.Totals.CostUsd > 0) Take(t.Profile);
+            all = all.Concat(p.Month.Concat(p.LastMonth).Concat(p.Week).Concat(p.Days.SelectMany(d => d.Profiles)).Where(t => t.Totals.CostUsd > 0).Select(t => t.Profile));
+        var list = all.DistinctBy(profile => profile ?? "", StringComparer.Ordinal).ToList();
         list.Sort(AgentProfile.Compare);
         return list;
     }
@@ -630,7 +629,7 @@ internal sealed class AgentUsageOverlay
     {
         static string Line(AgentCostTotals t, bool runs)
         {
-            string text = AgentUsage.Cost(t.CostUsd) ?? "$0.00";
+            string text = Dollars(t.CostUsd);
             if (runs && t.Sessions > 0) text += t.Sessions == 1 ? " · 1 run" : $" · {t.Sessions} runs";
             return text;
         }
@@ -721,6 +720,14 @@ internal sealed class AgentUsageOverlay
 
     // ---- Drawing ------------------------------------------------------------------------------------
 
+    /// <summary>The automations section: how many are shown, how high each is (cards are higher than lines), and all of it with its title.</summary>
+    private static (int Count, float RowH, float Height) AutomationsSize(AgentUsageView view, Theme th, float lineH, float sectionH)
+    {
+        int count = Math.Min(view.Automations?.Count ?? 0, MaxAutomations);
+        var (rowH, gap) = view.AutomationCards ? (MathF.Round(th.UiPx * 4.4f), th.S(4)) : (lineH, 0);
+        return (count, rowH, count == 0 ? 0 : sectionH + count * rowH + gap);
+    }
+
     public void Draw(DrawList dl, Theme th, RectF window, long now)
     {
         float v = _visible.Value(now);
@@ -741,10 +748,7 @@ internal sealed class AgentUsageOverlay
         int costRows = costLines.Count;
         int noteRows = modelNote is null ? 0 : 1;
         float modelsH = byModel ? sectionH + (modelRows.Count + noteRows) * lineH : 0;
-        int autoCount = Math.Min(view.Automations?.Count ?? 0, MaxAutomations);
-        float autoRowH = view.AutomationCards ? MathF.Round(px * 4.4f) : lineH;
-        float cardsGap = view.AutomationCards ? th.S(4) : 0;
-        float autoH = autoCount == 0 ? 0 : sectionH + autoCount * autoRowH + cardsGap;
+        var (autoCount, autoRowH, autoH) = AutomationsSize(view, th, lineH, sectionH);
         int maxAgents = Math.Max(1, (int)((window.H * 0.8f - headerH - footerH - 3 * sectionH - limitCount * lineH - costRows * lineH - chartH - modelsH - autoH) / agentH));
         int agentRows = Math.Clamp(view.Agents.Count, 1, maxAgents);
         float width = MathF.Round(Widgets.FitWidth(px * 46, th.S(420), window.W - th.S(48)));
@@ -761,7 +765,7 @@ internal sealed class AgentUsageOverlay
         float hb = Widgets.Baseline(dl, px * 1.1f, panel.Y, headerH);
         float x = left + dl.Glyph(Icons.Graph, left, hb, px * 1.1f, th.Accent, v) + th.S(12);
         dl.Text("Agent Usage", x, hb, px * 1.1f, th.PanelFg, v, FontStyle.Bold);
-        string today = "today " + (AgentUsage.Cost(view.TodayTotals.CostUsd) ?? "$0.00");
+        string today = "today " + Dollars(view.TodayTotals.CostUsd);
         dl.Text(today, right - dl.Measure(today, small), hb, small, th.Muted, v);
         Divider(dl, th, panel, panel.Y + headerH - 1, v);
 
@@ -782,6 +786,8 @@ internal sealed class AgentUsageOverlay
         _periodTitle = default;
         if (byModel) y = DrawByModel(dl, th, view, (modelRows, modelNote), new RectF(left, y, right - left, lineH), sectionH, v);
         if (autoCount > 0) y = DrawAutomationsSection(dl, th, view, new RectF(left, y, right - left, autoRowH), autoCount, sectionH, v);
+        if (AgentsNote(view.Agents.Count, agentRows) is { } hidden)
+            dl.Text(hidden, right - dl.Measure(hidden, small), Widgets.Baseline(dl, small, y, sectionH), small, th.Muted, v);
         y = Section(dl, th, "Running agents", left, y, sectionH, v);
         DrawAgents(dl, th, view, profiles, new RectF(left, y, right - left, agentRows * agentH), agentH, v);
         dl.PopClip();
@@ -813,6 +819,9 @@ internal sealed class AgentUsageOverlay
         var rows = perProfile ? ProfileModelRows(view, Period, out int more) : ModelRows(view, Period, out more);
         return (rows, ModelNote(rows.Count, more, Period));
     }
+
+    /// <summary>Right of the running agents' title: "24 more" when there is only room for some of them; null when all are shown.</summary>
+    public static string? AgentsNote(int agents, int shown) => agents > shown ? $"{agents - shown} more" : null;
 
     /// <summary>Records where a part was drawn, and shades it when it is the one picked.</summary>
     private void Hit(DrawList dl, Theme th, RectF r, AgentUsageItem item, float v)
@@ -1028,7 +1037,7 @@ internal sealed class AgentUsageOverlay
     {
         float small = th.UiPx * 0.72f;
         float labelH = MathF.Round(small * 1.6f);
-        double max = days.Length == 0 ? 0 : days.Max();
+        double max = days.DefaultIfEmpty().Max();
         int n = days.Length;
         // At least seven slots: early in a month the bars keep their width instead of filling the panel.
         int slots = Math.Max(n, 7);
@@ -1045,15 +1054,15 @@ internal sealed class AgentUsageOverlay
             if (picked) dl.RoundRect(new RectF(bx - th.S(3), r.Y - th.S(2), w + th.S(6), r.H + th.S(2)), th.S(6), th.PanelFg, 0.07f * v);
             bool bright = isToday || picked;
             uint text = bright ? th.PanelFg : th.Muted;
+            float alpha = (bright ? 0.95f : 0.8f) * v;
             dl.RoundRect(new RectF(bx, r.Y + barArea - th.S(2), w, th.S(2)), th.S(1), th.Muted, 0.25f * v); // the baseline
             if (days[i] > 0) // then max is too
             {
                 float h = MathF.Max(th.S(3), MathF.Round((barArea - amountH - th.S(4)) * (float)(days[i] / max)));
-                var bar = new DayBar(new RectF(bx, r.Y + barArea - h, w, h), days[i], view.Today.AddDays(i - n + 1), (bright ? 0.95f : 0.8f) * v, bright);
-                if (amounts[i] is { } spent) DrawDayAmount(dl, th, bar, spent, small * amountScale, v);
+                var bar = new DayBar(new RectF(bx, r.Y + barArea - h, w, h), days[i], view.Today.AddDays(i - n + 1), alpha, bright);
+                DrawDayAmount(dl, th, bar, amounts[i], small * amountScale, v);
                 DrawDayBar(dl, th, view, profiles, bar);
-                if (view.AutomationDays is { } autoDays && autoDays.Length - n + i is var ai and >= 0 && autoDays[ai] >= 0.005)
-                    DrawAutomationPart(dl, th, bar, autoDays[ai] / days[i]);
+                if (AutomationShare(view, n - i, days[i]) is { } share) DrawAutomationPart(dl, th, bar, share);
             }
             string label = DayName(view.Today.AddDays(i - n + 1), n, isToday, narrow);
             dl.Text(label, bx + (w - dl.Measure(label, small)) / 2, Widgets.Baseline(dl, small, r.Bottom - labelH, labelH), small, text, v);
@@ -1123,9 +1132,18 @@ internal sealed class AgentUsageOverlay
         public uint Shade(Theme th, uint color) => Bright ? color : Colors.Mix(color, th.Muted, 0.55f);
     }
 
-    /// <summary>What was spent that day, over its bar.</summary>
-    private static void DrawDayAmount(DrawList dl, Theme th, DayBar bar, string spent, float px, float v)
+    /// <summary>The automations' share of a day's <paramref name="cost"/>, the <paramref name="fromEnd"/>th day from the end (1 = today); null when they spent nothing.</summary>
+    public static double? AutomationShare(AgentUsageView view, int fromEnd, double cost)
     {
+        if (view.AutomationDays is not { } days || fromEnd > days.Length) return null;
+        double spent = days[^fromEnd];
+        return spent >= 0.005 ? spent / cost : null;
+    }
+
+    /// <summary>What was spent that day, over its bar (null: no room for it).</summary>
+    private static void DrawDayAmount(DrawList dl, Theme th, DayBar bar, string? spent, float px, float v)
+    {
+        if (spent is null) return;
         dl.Text(spent, bar.Rect.X + (bar.Rect.W - dl.Measure(spent, px, FontStyle.Bold)) / 2, MathF.Round(bar.Rect.Y - th.S(4)), px, bar.Bright ? th.PanelFg : th.Muted, v, FontStyle.Bold);
     }
 
@@ -1253,7 +1271,7 @@ internal sealed class AgentUsageOverlay
     {
         if (!view.AutomationCards) return $"{AgentUsageAutomation.SparkDays} days · 7 days";
         double month = view.Automations?.Sum(a => a.Month.CostUsd) ?? 0;
-        return $"this month · {AgentUsage.Cost(month) ?? "$0.00"} of {AgentUsage.Cost(view.MonthTotals.CostUsd) ?? "$0.00"}";
+        return $"this month · {Dollars(month)} of {Dollars(view.MonthTotals.CostUsd)}";
     }
 
     /// <summary>
@@ -1313,7 +1331,7 @@ internal sealed class AgentUsageOverlay
         float pad = th.S(10), l = card.X + pad, rr = card.Right - pad;
         float b1 = MathF.Round(card.Y + card.H * 0.40f), b2 = MathF.Round(card.Y + card.H * 0.80f);
 
-        string cost = AgentUsage.Cost(a.Month.CostUsd) ?? "$0.00";
+        string cost = Dollars(a.Month.CostUsd);
         float costW = dl.Measure(cost, px, FontStyle.Bold);
         dl.Text(cost, rr - costW, b1, px, th.PanelFg, v, FontStyle.Bold);
         float x = l + dl.Glyph(Icons.Robot, l, b1, px, th.Accent, v) + th.S(8);

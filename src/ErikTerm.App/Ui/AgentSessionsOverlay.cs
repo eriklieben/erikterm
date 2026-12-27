@@ -213,7 +213,8 @@ internal sealed class AgentSessionsOverlay
         string cost = CostText(s);
         float costW = cost.Length > 0 ? dl.Measure(cost, small) : 0;
         if (cost.Length > 0) dl.Text(cost, right - costW, l2, small, Colors.Mix(th.PanelFg, th.Muted, 0.35f), alpha);
-        string detail = $"{AgentSessionText.Agent(s)}  ·  {AgentSessionText.Folder(s.Directory, Home)}{(s.DirectoryGone ? " (gone)" : "")}";
+        string agent = AgentSessionText.Agent(s) + (AgentSessionText.Teammate(s) is { } teammate ? "  ·  " + teammate : "");
+        string detail = $"{agent}  ·  {AgentSessionText.Folder(s.Directory, Home)}{(s.DirectoryGone ? " (gone)" : "")}";
         if (s.Model is { } model) detail += "  ·  " + model;
         dl.Text(dl.Ellipsize(detail, small, right - costW - th.S(14) - left), left, l2, small, th.Muted, alpha);
     }
@@ -230,6 +231,7 @@ internal sealed class AgentSessionsOverlay
             new("Started", AgentSessionText.Stamp(s.StartedUtc)),
             new("Last active", AgentSessionText.Stamp(s.UpdatedUtc)),
         };
+        if (s.Teammate is { } teammate) lines.Insert(1, new("Teammate", teammate));
         if (s.Model is { } model) lines.Add(new("Model", model));
         if (CostText(s) is { Length: > 0 } cost) lines.Add(new("Cost", cost + " (recorded by erikterm)"));
         if (ModelsLoading && DetailModels is null) lines.Add(new("By model", "Reading…"));

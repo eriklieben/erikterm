@@ -138,6 +138,13 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
         return false;
     }
 
+    /// <summary>--layout and --profile: what can't open is reported here, in the terminal that asked, before anything starts.</summary>
+    private bool TryPlanLaunch(out LayoutPlan? layout, out ShellProfile? profile)
+    {
+        profile = null;
+        return TryPlanLayout(out layout) && TryFindProfile(out profile);
+    }
+
     /// <summary>--profile NAME: the profile (null without --profile), or false after saying in the terminal that asked that there is none by that name.</summary>
     private bool TryFindProfile(out ShellProfile? profile)
     {
@@ -176,11 +183,9 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
         // An upgrade restart: the previous erikterm exec'd into this one and handed its panes over (Upgrade/UpgradeRestart.cs).
         var handoff = UpgradeRestart.TakeIncoming();
         bool handedOver = UpgradeRestart.Incoming is not null;
-        // --layout: a file that can't open is reported here, in the terminal that asked, before anything starts.
         LayoutPlan? layout = null;
-        if (!handedOver && !TryPlanLayout(out layout)) return 1;
         ShellProfile? profile = null;
-        if (!handedOver && !TryFindProfile(out profile)) return 1;
+        if (!handedOver && !TryPlanLaunch(out layout, out profile)) return 1;
         ProfileCatalog.Shared.Prime(); // Windows: WSL's distributions are looked up while SDL starts
         // single_instance: a window in the running erikterm instead (Ipc/LaunchForwarder.cs); --layout: a tab there
         if (!handedOver && !NewProcess && Settings.SingleInstance

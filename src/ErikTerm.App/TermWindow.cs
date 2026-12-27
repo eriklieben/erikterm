@@ -1620,6 +1620,13 @@ internal sealed unsafe class TermWindow
         if (button == Sdl.BUTTON_RIGHT && _gitTrust.PillMenu(x, y)) return true; // a git pill: trust its repository, or stop (WindowFeatures/WindowGitTrust.cs)
         if (left && _exitHold.MouseDown(x, y)) return true; // Windowing/ExitHoldFlow.cs
         if (_chrome.MouseDown(button, clicks, x, y, now)) return true; // Chrome/WindowChrome.cs
+        return PanePillsMouseDown(button, x, y, now);
+    }
+
+    /// <summary>A press on what panes draw over themselves: the teammate, BROADCAST and REC pills, then the edges and the gutter.</summary>
+    private bool PanePillsMouseDown(byte button, float x, float y, long now)
+    {
+        bool left = button == Sdl.BUTTON_LEFT;
         if (_teammates.MouseDown(button, x, y)) return true; // pills: open / park a teammate (Teammates/WindowTeammates.cs)
         if (left && _broadcast.MouseDown(x, y)) return true; // the BROADCAST pill's ✕ (Windowing/WindowBroadcast.cs)
         if (left && _recording.MouseDown(x, y)) return true; // a REC pill stops its recording (Recording/WindowRecording.cs)
