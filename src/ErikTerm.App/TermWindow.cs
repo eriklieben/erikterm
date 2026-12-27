@@ -379,7 +379,7 @@ internal sealed unsafe class TermWindow
             _window = Sdl.CreateWindow(AboutInfo.Product, 1000, 640, flags);
             if (_window == 0) throw new InvalidOperationException("SDL_CreateWindow: " + Sdl.GetError());
             WindowIcon.Apply(_window); // Native/WindowIcon.cs
-            _renderer = Sdl.CreateRenderer(_window, null);
+            _renderer = RendererChoice.Create(_window, _settings.Renderer); // Native/RendererChoice.cs
             if (_renderer == 0) throw new InvalidOperationException("SDL_CreateRenderer: " + Sdl.GetError());
             Sdl.SetRenderVSync(_renderer, 1);
             Id = Sdl.GetWindowID(_window);

@@ -64,6 +64,7 @@ public static class SettingsCatalog
     private static readonly string[] WindowsOnly = ["windows"];
     private static readonly string[] Borderless = ["windows", "macos"];
     private static readonly string[] MacOnly = ["macos"];
+    private static readonly string[] LinuxOnly = ["linux"];
     private static readonly string[] Unix = ["linux", "macos"];
 
     private static SettingInfo Toggle(string group, string key, string label, bool value, string help) =>
@@ -127,6 +128,9 @@ public static class SettingsCatalog
             with { Platforms = WindowsOnly },
         Choice(Window, "window_decorations", "Window frame", "RESIZE", ["RESIZE", "NONE"],
             "NONE for a borderless window. On Windows and macOS erikterm then draws its own: the tab bar slides in at the top edge. On Linux NONE only drops the compositor's frame."),
+        Choice(Window, "renderer", "Graphics", "auto", ["auto", "vulkan", "opengl"],
+            "What draws the window. vulkan uses less memory than opengl; without a working Vulkan driver erikterm goes back to auto. auto: OpenGL. For windows opened from now on.")
+            with { Platforms = LinuxOnly },
         Choice(Window, "window_controls", "Window buttons", "auto", ["auto", "on", "off"],
             "Minimize, maximize and close in a borderless window, shown with the bar at the top edge. auto: on, except on macOS.")
             with { Platforms = Borderless },
