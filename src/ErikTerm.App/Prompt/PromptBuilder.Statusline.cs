@@ -81,7 +81,7 @@ internal sealed partial class PromptBuilder
         int level = PromptRender.Level(fraction);
         string percent = Percent(fraction * 100);
         var runs = new List<SegmentRun>(3);
-        string tokens = usage.ContextTokens is { } t && usage.ContextSize is { } size and > 0 ? Tokens(t) + "/" + Tokens(size) + " " : "";
+        string tokens = usage.ContextTokens is { } t && usage.ContextWindow is { } size ? Tokens(t) + "/" + Tokens(size) + " " : "";
         runs.Add(new SegmentRun((nerd ? "\uF27B " : "") + tokens));
         runs.Add(new SegmentRun("", level, Bar: fraction));
         runs.Add(new SegmentRun(" " + percent, level));

@@ -129,7 +129,7 @@ line is the plain one.
   pills:
 
 ```
- ~/Repository/erikterm   main  ~2  +12 -3  󰪮 11.0.100  󰎙 26.10.0  Opus 5.5 · medium   210K/1M ▰▰▰▰▰▱▱▱▱▱ 53%    59m/1h · 99% hit    56% 
+ ~/Repository/erikterm   main  ~2  +12 -3  󰪮 11.0.100  󰎙 26.10.0  Opus 5.5 · medium   210K/400K ▰▰▰▰▰▱▱▱▱▱ 53%    59m/1h · 99% hit    56% 
 ```
 
 The segments, their order and their look are set as for the prompt:
@@ -150,7 +150,7 @@ color = "yellow"
 | Segment | Shows |
 |---|---|
 | `model` | the model and the reasoning effort when the agent reports one (*Opus 5.5 · medium*) |
-| `context` | context use: tokens, a bar of 10 cells and the share (*210K/1M*, the bar, *53%*). Green below 50%, yellow below 80%, red from there |
+| `context` | context use: tokens, a bar of 10 cells and the share (*210K/400K*, the bar, *53%*). Green below 50%, yellow below 80%, red from there. Claude Code counts the share of the window it compacts the conversation at, which can be smaller than the model's; the size shown is that one, worked out from the tokens and the share |
 | `cost` | the session's cost (*$3.90*); for Copilot CLI the estimate and its AI credits (*~$0.42 · 42 credits*) |
 | `cache` | Claude Code's prompt cache: the time it has left of its lifetime, the share of the last answer's input read from it (*59m/1h · 99% hit*). Read from the end of the session's transcript; a figure that isn't known is left out. Red once it has expired |
 | `weekly` | the seven-day limit: *7d 55% · resets Fri* as text (the time when it resets within a day); *56%* in its level's colour as a pill |

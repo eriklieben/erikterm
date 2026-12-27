@@ -691,7 +691,7 @@ internal sealed class AgentUsageOverlay
     {
         if (u.ContextFraction is not { } f) return null;
         string text = "Context " + Math.Round(f * 100).ToString("0", CultureInfo.InvariantCulture) + "%";
-        return u.ContextTokens is { } t && u.ContextSize is { } s and > 0 ? $"{text} · {Tokens(t)} of {Tokens(s)} tokens" : text;
+        return u.ContextTokens is { } t && u.ContextWindow is { } s ? $"{text} · {Tokens(t)} of {Tokens(s)} tokens" : text;
     }
 
     /// <summary>"950", "76k", "1.2M".</summary>
