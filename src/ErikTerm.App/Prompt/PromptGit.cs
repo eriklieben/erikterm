@@ -158,12 +158,15 @@ internal static class PromptGit
         }
         bool merging = File.Exists(Path.Combine(head.GitDir, "MERGE_HEAD")) || Directory.Exists(Path.Combine(head.GitDir, "rebase-merge"))
             || Directory.Exists(Path.Combine(head.GitDir, "rebase-apply"));
+        // Both are waited for, also when status failed: a git that ran out of time is stopped first and killed right after.
+        // A process that exits in between (prompt print) would leave it stopped for good.
+        var d = diff.GetAwaiter().GetResult();
+        var apart = drift?.GetAwaiter().GetResult();
         if (!st.Ok || GitStatusInfo.Parse(st.Stdout, merging) is not { } parsed) return null;
         if (parsed.Stash is null) parsed = parsed with { Stash = StashFromReflog(head.CommonDir) };
-        var d = diff.GetAwaiter().GetResult();
         (int added, int deleted) = d.Ok ? Numstat(d.Stdout) : (0, 0);
         var info = new GitPromptInfo(head.Branch, head.Detached, parsed, added, deleted);
-        if (drift?.GetAwaiter().GetResult() is { Ok: true } r && LeftRight(r.Stdout) is var (ahead, behind))
+        if (apart is { Ok: true } r && LeftRight(r.Stdout) is var (ahead, behind))
             info = info with { DefaultBranch = defaultBranch, AheadOfDefault = ahead, BehindDefault = behind };
         return info;
     }
