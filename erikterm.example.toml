@@ -56,6 +56,9 @@ window_decorations = "RESIZE"        # "NONE" for a borderless window. On Window
                                      # window draws its own chrome: the tab bar slides in at the top edge,
                                      # its empty part drags the window and the edges resize it. On Linux
                                      # "NONE" only drops the compositor's frame (the tab bar stays put).
+renderer = "auto"                    # Linux only, what draws the window: "vulkan" uses less memory (about 18 MB with one
+                                     # window on an AMD laptop) and falls back when there is no driver for it; "opengl";
+                                     # "auto" = OpenGL. Read when a window opens
 window_controls = "auto"             # borderless Windows/macOS only: minimize/maximize/close buttons in the
                                      # top-right corner, revealed with the tab bar at the top edge.
                                      # "auto" = on, except on macOS; also "on" / "off"

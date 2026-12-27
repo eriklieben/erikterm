@@ -25,13 +25,13 @@ internal sealed class TabGhost : IDisposable
         (_window, _renderer, _atlas, _dl, _scale, _w, _h) = (window, renderer, atlas, dl, scale, w, h);
     }
 
-    /// <summary>A ghost for a pill of <paramref name="w"/>×<paramref name="h"/> pixels at (x, y) points relative to <paramref name="parent"/>; null when popups aren't available.</summary>
-    public static TabGhost? Create(nint parent, FontSet fonts, float w, float h, float scale, int x, int y)
+    /// <summary>A ghost for a pill of <paramref name="w"/>×<paramref name="h"/> pixels at <paramref name="at"/>, points relative to <paramref name="parent"/>; null when popups aren't available.</summary>
+    public static TabGhost? Create(nint parent, string rendererSetting, FontSet fonts, float w, float h, float scale, (int X, int Y) at)
     {
         int wPts = (int)MathF.Ceiling(w / scale) + 2 * MarginPoints, hPts = (int)MathF.Ceiling(h / scale) + 2 * MarginPoints;
-        nint window = Sdl.CreatePopupWindow(parent, x, y, wPts, hPts, Sdl.WINDOW_TOOLTIP | Sdl.WINDOW_TRANSPARENT | Sdl.WINDOW_HIGH_PIXEL_DENSITY);
+        nint window = Sdl.CreatePopupWindow(parent, at.X, at.Y, wPts, hPts, Sdl.WINDOW_TOOLTIP | Sdl.WINDOW_TRANSPARENT | Sdl.WINDOW_HIGH_PIXEL_DENSITY);
         if (window == 0) return null;
-        nint renderer = Sdl.CreateRenderer(window, null);
+        nint renderer = RendererChoice.Create(window, rendererSetting); // as its parent window
         if (renderer == 0)
         {
             Sdl.DestroyWindow(window);

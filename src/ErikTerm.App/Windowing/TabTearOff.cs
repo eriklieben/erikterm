@@ -154,7 +154,7 @@ internal sealed class TabTearOff(
     // ---- The dragged tab's ghost outside this window (App.TearOff.cs) ------------------------------
 
     public TabGhost? CreateTabGhost(int x, int y) =>
-        bar.Ghost is { } g ? TabGhost.Create(window.SdlWindow, window.Fonts, g.W, g.H, window.Density, x, y) : null;
+        bar.Ghost is { } g ? TabGhost.Create(window.SdlWindow, window.Settings.Renderer, window.Fonts, g.W, g.H, window.Density, (x, y)) : null;
 
     // ---- Menus ---------------------------------------------------------------------------------
 

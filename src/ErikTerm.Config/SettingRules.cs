@@ -327,6 +327,7 @@ internal static class SettingRules
         ("cursor_animation", Flag((s, v) => s with { CursorAnimation = v })),
         ("smooth_scrolling", Flag((s, v) => s with { SmoothScrolling = v })),
         ("window_decorations", Text((s, v) => s with { WindowDecorations = !v.Trim().Equals("NONE", StringComparison.OrdinalIgnoreCase) })),
+        ("renderer", Choice("expected \"auto\", \"vulkan\" or \"opengl\"", (s, v) => s with { Renderer = v }, "auto", "vulkan", "opengl")),
         ("window_controls", Named<WindowControlsMode>("expected \"auto\", \"on\" or \"off\"", (s, v) => s with { WindowControls = v })),
         ("chrome_reveal", Named<ChromeRevealMode>("expected \"grow\" or \"push\"", (s, v) => s with { ChromeReveal = v })),
         ("window_blur", Named<WindowBlurMode>("expected \"auto\", \"none\", \"acrylic\" or \"mica\"", (s, v) => s with { WindowBlur = v })),

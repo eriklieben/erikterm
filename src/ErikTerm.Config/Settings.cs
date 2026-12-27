@@ -226,6 +226,8 @@ public sealed record Settings
     /// <summary>Scrolling eases between lines (and follows trackpads pixel by pixel) instead of jumping whole lines.</summary>
     public bool SmoothScrolling { get; init; } = true;
     public bool WindowDecorations { get; init; } = true;
+    /// <summary>Linux: "auto" (what SDL picks: OpenGL), "vulkan" or "opengl". Read when a window opens.</summary>
+    public string Renderer { get; init; } = "auto";
     /// <summary>Only ever shown when window_decorations = "NONE": a decorated window already has its own.</summary>
     public WindowControlsMode WindowControls { get; init; } = WindowControlsMode.Auto;
     /// <summary>Only for a borderless window on Windows and macOS, where the chrome slides in at the top edge.</summary>
