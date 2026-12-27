@@ -102,7 +102,9 @@ agent, the folder, the model, and the cost when erikterm [recorded it](coding-ag
   `Tab` switches to every folder and back.
 - **Title**: the one the agent keeps as metadata: Claude Code's `/rename` title, else the title it generates, else an
   older summary record; Copilot CLI's session name. A session without one is named after its folder.
-- **Keys**: `↑`/`↓` (and `PgUp`/`PgDn`) move. Typing, or `/` first, filters by title and folder; `Backspace` edits
+- **Teammates**: a session Claude Code started for an agent team says *teammate* after the agent, and goes by its name in
+  the team when it has no title (with one, the name follows: *teammate reviewer*).
+- **Keys**: `↑`/`↓` (and `PgUp`/`PgDn`) move. Typing, or `/` first, filters by title, teammate and folder; `Backspace` edits
   the filter. `d` shows the details (session id, folder, start, last activity, model, cost and file), with each
   model under *By model*, read from the session's files in the background: its colour swatch, its name, a bar for its
   share of the cost, the estimated cost and its tokens in and out, for Claude Code with its answers in the main
@@ -116,6 +118,6 @@ agent, the folder, the model, and the cost when erikterm [recorded it](coding-ag
 
 The list is read in the background while a spinner turns; the files are read again only when their time or size
 changed, so the list opens at once the next time. Of Claude Code's transcripts (`~/.claude/projects/*/ID.jsonl`) only
-the first 16 KB and the last 96 KB are read, and of those only the folder, times, title records and model; Copilot
-CLI's `workspace.yaml` gives the folder, name and times. Filtering searches titles and folders, never the
+the first 16 KB and the last 96 KB are read, and of those only the folder, times, title records, a teammate's name and the model; Copilot
+CLI's `workspace.yaml` gives the folder, name and times. Filtering searches titles, teammates' names and folders, never the
 conversation, which erikterm doesn't read.

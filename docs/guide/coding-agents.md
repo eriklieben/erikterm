@@ -188,7 +188,8 @@ Claude Code and GitHub Copilot CLI don't need it for that: erikterm finds their 
   What was spent in sessions whose models erikterm doesn't know is on a last line, *Unknown model*, so the section adds
   up to the period's cost. See
   [Usage per model](#usage-per-model).
-- **Running agents**: each one's model, session cost and context use.
+- **Running agents**: each one's model, session cost and context use. The agent of the pane you opened the panel from
+  comes first, then the others in that window. When they don't all fit, the title says how many more there are.
 
 Point at a usage window, a cost line, a day bar, a model (with several profiles) or an agent, or pick one with the arrow keys, to see its
 amounts: a window's exact reset time, a day's sessions and working time, an agent's context in tokens. A click

@@ -193,13 +193,7 @@ public static class AutomationConfig
         var schedule = hasSchedule ? Schedule(t, where, warn) : null;
         string? promptFile = Text(t, "prompt_file", where, warn) is { Length: > 0 } file ? SettingsLoader.ExpandHome(file) : null;
         string? repo = Required(t, "repo", where, warn), agent = Required(t, "agent", where, warn);
-        string? prompt;
-        if (promptFile is null) prompt = Required(t, PromptField, where, warn);
-        else
-        {
-            if (t.TryGet(PromptField, out _, out _)) warn($"{where}: has both prompt and prompt_file; prompt_file is used");
-            prompt = "";
-        }
+        string? prompt = Prompt(t, promptFile, where, warn);
         if ((hasSchedule && schedule is null) || repo is null || agent is null || prompt is null) return null;
         repo = SettingsLoader.ExpandHome(repo);
         if (!Path.IsPathRooted(repo))
@@ -229,6 +223,14 @@ public static class AutomationConfig
             MaxCost = Dollars(t, "max_cost", where, warn),
             MaxCostMonth = Dollars(t, "max_cost_month", where, warn),
         };
+    }
+
+    /// <summary>The prompt; empty when <paramref name="promptFile"/> holds it, null (and a warning) when there is neither.</summary>
+    private static string? Prompt(TomlTable t, string? promptFile, string where, Action<string> warn)
+    {
+        if (promptFile is null) return Required(t, PromptField, where, warn);
+        if (t.TryGet(PromptField, out _, out _)) warn($"{where}: has both prompt and prompt_file; prompt_file is used");
+        return "";
     }
 
     private static string? ProfileDir(TomlTable t, string where, Action<string> warn)

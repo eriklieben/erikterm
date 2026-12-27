@@ -500,6 +500,33 @@ public class AgentProfileUsageTests
 
     // ---- Automations in Agent Usage -------------------------------------------------------------------
 
+    [Test]
+    [Arguments(1, 0.25)]
+    [Arguments(2, 0.225)]
+    [Arguments(3, null)] // nothing spent
+    [Arguments(8, null)] // before the days that are kept
+    public async Task The_automations_share_of_a_day_is_counted_from_today_back(int fromEnd, double? expected)
+    {
+        // Act
+        double? share = AgentUsageOverlay.AutomationShare(WithAutomations() with { AutomationDays = [0, 0, 0, 0, 0, 0.90, 1.00] }, fromEnd, 4);
+
+        // Assert
+        await Assert.That(share).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments(25, 1, "24 more")]
+    [Arguments(3, 3, null)]
+    [Arguments(0, 1, null)]
+    public async Task The_running_agents_title_says_how_many_do_not_fit(int agents, int shown, string? expected)
+    {
+        // Act
+        string? note = AgentUsageOverlay.AgentsNote(agents, shown);
+
+        // Assert
+        await Assert.That(note).IsEqualTo(expected);
+    }
+
     private static AgentUsageView WithAutomations(bool cards = false)
     {
         var spark = new double[AgentUsageAutomation.SparkDays];

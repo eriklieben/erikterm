@@ -537,9 +537,13 @@ public static class Jpeg
                 }
                 DecodeMcu(sc, mx, my, mode);
             }
-            // Where the scan stopped: the rows of blocks below were never written, and the output doesn't transform them.
-            if (total > 0)
-                foreach (var c in sc) c.BlockRowsScanned = Math.Max(c.BlockRowsScanned, (my + 1) * (sc.Length == 1 ? 1 : c.V));
+            if (total > 0) MarkScanned(sc, my);
+        }
+
+        /// <summary>Where the scan stopped: the rows of blocks below were never written, and the output doesn't transform them.</summary>
+        private static void MarkScanned(Component[] sc, int lastRow)
+        {
+            foreach (var c in sc) c.BlockRowsScanned = Math.Max(c.BlockRowsScanned, (lastRow + 1) * (sc.Length == 1 ? 1 : c.V));
         }
 
         /// <summary>MCUs in a scan and how many of them make up a row (non-interleaved scans use the component's own blocks).</summary>

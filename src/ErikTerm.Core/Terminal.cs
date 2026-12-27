@@ -708,6 +708,13 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         return true;
     }
 
+    /// <summary>The main screen's cursor: this one, or while the alternate screen shows, the one saved on the way there.</summary>
+    private (int X, int Y, bool Pending) MainCursor()
+    {
+        if (!_altActive) return (_x, _y, _pendingWrap);
+        return _savedMain.Valid ? (_savedMain.X, _savedMain.Y, _savedMain.PendingWrap) : (0, _y, false);
+    }
+
     /// <summary>
     /// Resizes the grid. When the column count changes, soft-wrapped lines of the main screen and scrollback are
     /// re-wrapped to the new width (reflow) and the main cursor stays on the same character; the alternate screen
@@ -721,12 +728,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         rows = Math.Max(1, rows);
         if (cols == _cols && rows == _rows) return;
 
-        bool mainFromSaved = _altActive && _savedMain.Valid;
-        int mainX = _x;
-        if (mainFromSaved) mainX = _savedMain.X;
-        else if (_altActive) mainX = 0;
-        int mainY = mainFromSaved ? _savedMain.Y : _y;
-        bool mainPending = mainFromSaved ? _savedMain.PendingWrap : !_altActive && _pendingWrap;
+        var (mainX, mainY, mainPending) = MainCursor();
         var imageAnchors = _placements.Capture(_scrollback, _main, _alt);
         if (cols != _cols)
         {

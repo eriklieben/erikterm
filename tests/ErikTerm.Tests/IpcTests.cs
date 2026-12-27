@@ -567,6 +567,24 @@ public class IpcEndToEndTests
     }
 
     [Test]
+    [Arguments("list", "json", "\"deps\"")]
+    [Arguments("list", "table", "deps")]
+    [Arguments("run", null, "started deps")]
+    public async Task AutomationPrintsTheListOrWhatTheActionAnswered(string action, string? format, string expected)
+    {
+        // Arrange
+        var inv = new CliInvocation { Request = new IpcRequest { Command = "automation", AutomationAction = action }, Format = format ?? "table" };
+        var response = new IpcResponse { Ok = true, Output = "started deps\n", Automations = [new AutomationInfo { Name = "deps", Schedule = "daily" }] };
+
+        // Act
+        string printed = CliMain.AutomationResult(inv, response);
+
+        // Assert
+        await Assert.That(printed).Contains(expected);
+        await Assert.That(printed.Contains("started")).IsEqualTo(action == "run");
+    }
+
+    [Test]
     public async Task SplitPanePrintsTheNewPaneId()
     {
         // Arrange

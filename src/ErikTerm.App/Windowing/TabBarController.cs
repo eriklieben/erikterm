@@ -337,14 +337,22 @@ internal sealed class TabBarController(
         }
     }
 
+    /// <summary>What a tab showing <paramref name="pane"/> is called without a name of its own: the agent, the program's title, the container, or the shell with its folder.</summary>
+    private string AutoLabel(Pane pane)
+    {
+        string own = pane.Label ?? "";
+        string label = window.AgentTabLabel(pane, own); // agent name instead of "claude" (Agents/WindowAgents.cs)
+        bool agent = pane.Agent.Definition is not null || label != own;
+        if (!agent && TabTitles.FromProgram(window.Settings.TabTitle, pane.Term.ProgramTitle) is { } title) return title; // tab_title = "title"
+        if (pane.Container is { } container && label == own) return window.ContainerTitle(container, pane); // WindowFeatures/WindowContainers.cs
+        // only shells: WorkingDirectory checks the disk
+        return TabTitles.IsShell(label) ? TabTitles.Auto(label, pane.Term.Title, pane.WorkingDirectory, HomeDirectory) : label;
+    }
+
     private void RefreshTitle(Tab tab, long now)
     {
         var pane = ReferenceEquals(tab, tabs.Active) ? window.Focused : tab.Focused;
-        string label = window.AgentTabLabel(pane, pane.Label ?? ""); // agent name instead of "claude" (Agents/WindowAgents.cs)
-        bool agent = pane.Agent.Definition is not null || label != (pane.Label ?? "");
-        if (!agent && TabTitles.FromProgram(window.Settings.TabTitle, pane.Term.ProgramTitle) is { } title) label = title; // tab_title = "title"
-        else if (pane.Container is { } container && label == (pane.Label ?? "")) label = window.ContainerTitle(container, pane); // WindowFeatures/WindowContainers.cs
-        else if (TabTitles.IsShell(label)) label = TabTitles.Auto(label, pane.Term.Title, pane.WorkingDirectory, HomeDirectory); // only shells: WorkingDirectory checks the disk
+        string label = AutoLabel(pane);
         bool automated = false;
         foreach (var leaf in tab.Layout.LeafList) automated |= leaf.Agent.AutomatedBy is not null;
         if (automated != tab.Automated) { tab.Automated = automated; window.Redraw(); }

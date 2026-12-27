@@ -22,6 +22,7 @@ public static class AgentCatalog
     private const string EscToInterrupt = "esc to interrupt";
     private const string Approval = "approval";
     private const string Working = "working";
+    private const string Question = "question";
     private const string Allow = "Allow";
     private const string CursorAgent = "cursor-agent";
 
@@ -37,9 +38,9 @@ public static class AgentCatalog
             [C(24, "Do you want to", "Would you like to", "needs your permission", "Do you trust"), C(18, "1. Yes", "1. Allow", "1. Approve")],
             NeedsPermission, Permission),
         // AskUserQuestion / plan approval: numbered options with the selector, and the dialog's footer.
-        new("question", AgentState.Waiting,
+        new(Question, AgentState.Waiting,
             [new(["1. "], 18, LeadingGlyphs: "❯"), C(6, "Enter to select", "to navigate", "Esc to cancel")],
-            "has a question", "question"),
+            "has a question", Question),
         // "✻ Cogitating… (12s · ↓ 1.2k tokens · esc to interrupt)"
         new("spinner", AgentState.Working, [new(["… (", EscToInterrupt], 14, LeadingGlyphs: ClaudeSpinner)]),
         new("interrupt", AgentState.Working, [C(8, EscToInterrupt)]),
@@ -80,7 +81,7 @@ public static class AgentCatalog
 
     public static readonly AgentDefinition Aider = new("aider", "Aider", ["aider"], ["/aider", "aider-chat", "-m aider"], ["aider"],
     [
-        new("confirm", AgentState.Waiting, [C(4, "(Y)es/(N)o", "[Yes]:", "(D)on't ask again")], "has a question", "question"),
+        new("confirm", AgentState.Waiting, [C(4, "(Y)es/(N)o", "[Yes]:", "(D)on't ask again")], "has a question", Question),
         new(Working, AgentState.Working, [C(4, "Waiting for", "Tokens:")]),
     ]);
 
@@ -94,7 +95,7 @@ public static class AgentCatalog
     [
         new(Approval, AgentState.Waiting, [C(20, "Do you want to run this command?", "Do you want to edit", Allow)], NeedsPermission, Permission),
         // Its first screen in a folder it doesn't know yet: "Confirm folder trust … Do you trust the files in this folder?"
-        new("trust", AgentState.Waiting, [C(24, "Do you trust the files in this folder?", "Confirm folder trust")], "asks whether to trust this folder", "question"),
+        new("trust", AgentState.Waiting, [C(24, "Do you trust the files in this folder?", "Confirm folder trust")], "asks whether to trust this folder", Question),
         new(Working, AgentState.Working, [C(6, "Esc to cancel", EscToInterrupt)]),
         // The input box: "❯" between two rules, over the footer ("… · / commands").
         new("input-box", AgentState.Idle, [new([], 8, LeadingGlyphs: "❯"), new(["───"], 8), C(4, "/ commands")]),

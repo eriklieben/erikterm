@@ -179,11 +179,7 @@ internal static class CliMain
                     : Integrations.InboxProviders.FormatText(report));
                 break;
             case "automation":
-                if (inv.Request.AutomationAction == "list")
-                    stdout.Write(inv.Format == "json"
-                        ? JsonSerializer.Serialize(response.Automations ?? [], IpcJson.Pretty.ListAutomationInfo) + "\n"
-                        : AutomationCli.FormatList(response.Automations ?? []));
-                else stdout.Write(response.Output ?? "");
+                stdout.Write(AutomationResult(inv, response));
                 break;
             case "agents":
                 var agents = response.Agents ?? [];
@@ -193,6 +189,16 @@ internal static class CliMain
                 break;
         }
         stdout.Flush();
+    }
+
+    /// <summary>What <c>automation</c> prints: the list, as JSON or a table, or what the action answered.</summary>
+    internal static string AutomationResult(CliInvocation inv, IpcResponse response)
+    {
+        if (inv.Request.AutomationAction != "list") return response.Output ?? "";
+        var automations = response.Automations ?? [];
+        return inv.Format == "json"
+            ? JsonSerializer.Serialize(automations, IpcJson.Pretty.ListAutomationInfo) + "\n"
+            : AutomationCli.FormatList(automations);
     }
 
     /// <summary>

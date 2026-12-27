@@ -301,6 +301,12 @@ internal static class SettingRules
 
     // ---- The table ---------------------------------------------------------------------------------------------
 
+    /// <summary>A text without the spaces around it; null when nothing is left.</summary>
+    private static string? NullIfBlank(string v) => v.Trim() is { Length: > 0 } text ? text : null;
+
+    /// <summary>A folder, with ~ filled in; null when empty.</summary>
+    private static string? Folder(string v) => NullIfBlank(v) is { } folder ? SettingsLoader.ExpandHome(folder) : null;
+
     private static readonly (string Key, Rule Apply)[] RuleList =
     [
         ("font", Text((s, v) => s with { Font = v })),
@@ -330,7 +336,7 @@ internal static class SettingRules
         ("initial_rows", Whole(3, 500, (s, v) => s with { InitialRows = v })),
         ("scrollback_lines", Whole(0, 1_000_000, (s, v) => s with { ScrollbackLines = v })),
         ("default_prog", ReadDefaultProg),
-        ("default_profile", Text((s, v) => s with { DefaultProfile = v.Trim().Length == 0 ? null : v.Trim() })),
+        ("default_profile", Text((s, v) => s with { DefaultProfile = NullIfBlank(v) })),
         ("profile", ReadProfiles),
         ("default_cwd", Text((s, v) => s with { DefaultCwd = SettingsLoader.ExpandHome(v) })),
         ("set_environment_variables", (c, key, s) => c.Reader.StringTable(key) is { } env ? s with { SetEnvironmentVariables = env } : s),
@@ -399,7 +405,7 @@ internal static class SettingRules
         ("inbox_show_azure_devops", Flag((s, v) => s with { InboxShowAzureDevops = v })),
         ("inbox_repos", ReadInboxRepos),
         ("inbox_bot_branches", ReadInboxBotBranches),
-        ("repos_root", Text((s, v) => s with { ReposRoot = v.Trim().Length == 0 ? null : SettingsLoader.ExpandHome(v.Trim()) })),
+        ("repos_root", Text((s, v) => s with { ReposRoot = Folder(v) })),
         (InboxAzureDevOpsConfig.Key, ReadInboxAzureDevOps),
         ("git_worktree_dir", Checked(
             dir => dir.Contains("{name}", StringComparison.Ordinal) && !dir.Any(char.IsControl),
@@ -412,12 +418,12 @@ internal static class SettingRules
         ("automation_quiet_hours", Checked(
             v => v.Trim().Length == 0 || AutomationConfig.QuietHours(v) is not null,
             _ => "expected a time range such as \"22:00-07:00\" (or \"\" for none)",
-            (s, v) => s with { AutomationQuietHours = v.Trim().Length == 0 ? null : v.Trim() })),
+            (s, v) => s with { AutomationQuietHours = NullIfBlank(v) })),
         ("automation_on_battery", Flag((s, v) => s with { AutomationOnBattery = v })),
         ("automation_digest", Checked(
             v => v.Trim().Length == 0 || AutomationConfig.ClockTime(v) is not null,
             _ => "expected a time of day such as \"08:00\" (or \"\" for none)",
-            (s, v) => s with { AutomationDigest = v.Trim().Length == 0 ? null : v.Trim() })),
+            (s, v) => s with { AutomationDigest = NullIfBlank(v) })),
         ("worktree_open_in", Choice("expected \"tab\" or \"split\"", (s, v) => s with { WorktreeOpenIn = v }, "tab", "split")),
         ("git_conflict_check", Flag((s, v) => s with { GitConflictCheck = v })),
         ("editor_open", Choice("expected \"nvim\", \"split\", \"system\" or \"none\"", (s, v) => s with { EditorOpen = v }, "nvim", "split", "system", "none")),
@@ -427,7 +433,7 @@ internal static class SettingRules
             (s, v) => s with { SelectionWordCharacters = v })),
         ("mouse_hide_while_typing", Flag((s, v) => s with { MouseHideWhileTyping = v })),
         ("drop_files", Flag((s, v) => s with { DropFiles = v })),
-        ("recording_folder", Text((s, v) => s with { RecordingFolder = v.Trim().Length == 0 ? null : SettingsLoader.ExpandHome(v.Trim()) })),
+        ("recording_folder", Text((s, v) => s with { RecordingFolder = Folder(v) })),
         ("recording_idle_limit", Number(0, 3600, (s, v) => s with { RecordingIdleLimit = v })),
         ("recording_input", Flag((s, v) => s with { RecordingInput = v })),
         ("remember_commands", Flag((s, v) => s with { RememberCommands = v })),

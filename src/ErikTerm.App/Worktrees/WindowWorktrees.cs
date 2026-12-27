@@ -831,7 +831,7 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
     /// </summary>
     internal static WorktreeRequest? PlanCliWorktree(IpcRequest r, WorktreeRepo repo, string cwd, in CliWorktreeContext context, out string? error)
     {
-        var (agents, shell, findOnPath, dirTemplate, setup, linked, npmShim) = context;
+        var (agents, shell, findOnPath, dirTemplate, setup, _, npmShim) = context;
         error = null;
 
         var agent = r.Agent is null ? new WorktreeAgent("", "A shell", shell[0], shell[1..], []) : ChooseCliAgent(r, agents, findOnPath, npmShim, out error);
@@ -842,28 +842,36 @@ internal sealed class WindowWorktrees<TPane>(IWorktreeWindow<TPane> window, IWor
             DirTemplate = dirTemplate, DefaultBase = repo.DefaultBase, Agents = [agent], Branches = repo.Branches,
             PathExists = path => Directory.Exists(path) || File.Exists(path), Setup = setup, NameSeed = Environment.TickCount,
         });
+        FillCliForm(form, r, repo, context);
+        if (form.TrySubmit() is not { } request) { error = form.Error; return null; }
+        if (r.Agent is null) return request with { AgentArgv = [] };
+        return r.AgentProfileDir is { Length: > 0 } dir ? WithProfile(request, agent, dir, out error) : request;
+    }
+
+    /// <summary>The request's values in the form, as if typed there.</summary>
+    private static void FillCliForm(WorktreeForm form, IpcRequest r, WorktreeRepo repo, in CliWorktreeContext context)
+    {
         form.Prompt.Set(r.Prompt ?? "");
-        if (linked is not null) form.Link(linked, r.Prompt ?? ""); // --prompt comes after the issue's text
+        if (context.Linked is { } linked) form.Link(linked, r.Prompt ?? ""); // --prompt comes after the issue's text
         if (r.AgentArguments is { } arguments) form.Arguments.Set(arguments);
         if (r.Model is { } model) form.SetChoice(WorktreeField.Model, model);
         if (r.Effort is { } effort) form.SetChoice(WorktreeField.Effort, effort);
         if (r.Base is { } baseRef) form.Base.Set(baseRef);
-        if (r.Branch is { } branch) form.Branch.Set(r.UniqueBranch ? UniqueBranch(branch, repo, dirTemplate) : branch);
+        if (r.Branch is { } branch) form.Branch.Set(r.UniqueBranch ? UniqueBranch(branch, repo, context.DirTemplate) : branch);
         form.Changed(r.Branch is null ? WorktreeField.Prompt : WorktreeField.Branch);
-        if (form.TrySubmit() is not { } request) { error = form.Error; return null; }
-        if (r.Agent is null) return request with { AgentArgv = [] };
-        if (r.AgentProfileDir is { Length: > 0 } dir)
+    }
+
+    /// <summary><paramref name="request"/> with its agent started under the profile in <paramref name="dir"/>; null (and why) when it can't be.</summary>
+    private static WorktreeRequest? WithProfile(WorktreeRequest request, WorktreeAgent agent, string dir, out string? error)
+    {
+        if (ProfileVariable(agent) is not { } name)
         {
-            if (ProfileVariable(agent) is not { } name)
-            {
-                error = $"profile works with Claude Code and GitHub Copilot CLI, not {agent.Name}";
-                return null;
-            }
-            var env = new Dictionary<string, string> { [name] = dir };
-            if (WithEnvironment(request.AgentArgv, env, OperatingSystem.IsWindows() ? Environment.ProcessPath : null, out error) is not { } argv) return null;
-            request = request with { AgentArgv = argv };
+            error = $"profile works with Claude Code and GitHub Copilot CLI, not {agent.Name}";
+            return null;
         }
-        return request;
+        var env = new Dictionary<string, string> { [name] = dir };
+        string? windowsErikterm = OperatingSystem.IsWindows() ? Environment.ProcessPath : null;
+        return WithEnvironment(request.AgentArgv, env, windowsErikterm, out error) is { } argv ? request with { AgentArgv = argv } : null;
     }
 
     /// <summary>The variable that points <paramref name="agent"/> at another profile folder, by what its command is; null for other agents.</summary>

@@ -241,18 +241,8 @@ internal static partial class IpcPaths
         if (System.IO.Directory.Exists(dir) && DirectoryProblem(dir) is not null) return list;
         string? marked = ReadMarker(dir) is { } m && IsOwnSocket(dir, m) && IsAlive(m) ? m : null;
         if (marked is not null) list.Add(marked);
-        string[] sockets;
-        try
-        {
-            if (!System.IO.Directory.Exists(dir)) return list;
-            sockets = System.IO.Directory.GetFiles(dir, "erikterm-*.sock");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return list;
-        }
         var others = new List<(string Socket, DateTime Time)>();
-        foreach (string s in sockets)
+        foreach (string s in SocketFiles(dir))
         {
             if (s == marked || !IsOwnSocket(dir, s)) continue;
             if (!IsAlive(s))
@@ -265,6 +255,19 @@ internal static partial class IpcPaths
         others.Sort((a, b) => b.Time.CompareTo(a.Time));
         foreach (var (s, _) in others) list.Add(s);
         return list;
+    }
+
+    /// <summary>The instances' socket files in <paramref name="dir"/>, alive or not; none when it can't be read.</summary>
+    private static string[] SocketFiles(string dir)
+    {
+        try
+        {
+            return System.IO.Directory.Exists(dir) ? System.IO.Directory.GetFiles(dir, "erikterm-*.sock") : [];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
     }
 
     /// <summary>True when something accepts connections on the socket.</summary>

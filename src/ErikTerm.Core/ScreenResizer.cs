@@ -292,8 +292,7 @@ internal sealed class ScreenResizer(Scrollback scrollback, CellArrayPool cellPoo
         for (int k = i; k <= j; k++)
         {
             Row r = src[k];
-            int take = k < j ? r.Width : RowContent.ReflowLength(r);
-            if (k < j && take > 0 && RowContent.IsWidePadding(r, src[k + 1])) take--;
+            int take = k < j ? ContinuedLength(r, src[k + 1]) : RowContent.ReflowLength(r);
             if (k == pass.CursorSource) line.CursorOffset = line.Length + pass.CursorCol;
             if (r.Links is { Count: > 0 } spans) AppendLinks(spans, take, line.Length);
             if (r.Marks != SemanticMarks.None) MergeMarks(r, ref line);
@@ -310,6 +309,9 @@ internal sealed class ScreenResizer(Scrollback scrollback, CellArrayPool cellPoo
             line.Length += take;
         }
     }
+
+    /// <summary>How many cells of a row that wraps into <paramref name="next"/> count: all but the padding before a wide character that didn't fit.</summary>
+    private static int ContinuedLength(Row r, Row next) => r.Width > 0 && RowContent.IsWidePadding(r, next) ? r.Width - 1 : r.Width;
 
     /// <summary>Copies a row's cells to the joined line; a trimmed row's blank tail is cleared there.</summary>
     private void JoinCells(Row r, int take, int offset)

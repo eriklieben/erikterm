@@ -173,27 +173,29 @@ internal sealed class AgentSessionBrowser
         return ScopeDirectory is not null && SessionPaths.IsUnder(s.Directory, ScopeDirectory, Windows);
     }
 
-    /// <summary>Every word appears in the title or the directory (ignoring case); the conversation is never searched.</summary>
-    public static bool Matches(PastSession s, string[] words)
-    {
-        foreach (string w in words)
-        {
-            bool hit = (s.Title?.Contains(w, StringComparison.OrdinalIgnoreCase) ?? false) || s.Directory.Contains(w, StringComparison.OrdinalIgnoreCase);
-            if (!hit) return false;
-        }
-        return true;
-    }
+    /// <summary>Every word appears in the title, the teammate's name or the directory (ignoring case); the conversation is never searched.</summary>
+    public static bool Matches(PastSession s, string[] words) =>
+        words.All(w => Has(s.Title, w) || Has(s.Teammate, w) || Has(s.Directory, w));
+
+    private static bool Has(string? text, string word) => text?.Contains(word, StringComparison.OrdinalIgnoreCase) == true;
 }
 
 /// <summary>How the session browser writes a session's fields.</summary>
 internal static class AgentSessionText
 {
-    /// <summary>The title the agent stored, else the directory's name.</summary>
+    /// <summary>The title the agent stored, else a teammate's name, else the directory's name.</summary>
     public static string Title(PastSession s)
     {
-        if (s.Title is { } title) return title;
+        if ((s.Title ?? s.Teammate) is { } title) return title;
         string name = SessionPaths.Name(s.Directory, OperatingSystem.IsWindows());
         return name.Length > 0 ? name : s.Directory;
+    }
+
+    /// <summary>"teammate r37-viaduct", just "teammate" when its name is the title already; null for a session that isn't one.</summary>
+    public static string? Teammate(PastSession s)
+    {
+        if (s.Teammate is not { } name) return null;
+        return Title(s) == name ? "teammate" : "teammate " + name;
     }
 
     /// <summary>"Claude", "Copilot", or the id for an agent erikterm doesn't know.</summary>

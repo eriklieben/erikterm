@@ -81,6 +81,7 @@ jobs:
         run: |
           case "$BEHIND" in
             ''|*[!0-9]*) echo "::error::The check job gave no count of pins that are behind (got '$BEHIND')."; exit 1 ;;
+            *) ;; # a count
           esac
           # The open issue with this title that this workflow made (issues by anyone else are left alone).
           number=$(gh issue list --state open --app github-actions --search "in:title \"$TITLE\"" --json number,title \
