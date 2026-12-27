@@ -176,9 +176,9 @@ public partial class PromptGitStateTests
         string noUntracked = Git(Builder(), info, head, new GitSegmentOptions { ShowUntracked = false, ShowStaging = false, ShowStash = false });
 
         // Assert
-        await Assert.That(nerd).IsEqualTo("\uE0A0 main +2 ●4 ?1 !1 \uEB4B 2");
+        await Assert.That(nerd).IsEqualTo("\uE0A0 main +2 \uF040 4 \uEA7F 1 !1 \uEB4B 2");
         await Assert.That(plain).IsEqualTo("main +2 ●4 ?1 !1 stash 2");
-        await Assert.That(noUntracked).IsEqualTo("\uE0A0 main ●4 !1");
+        await Assert.That(noUntracked).IsEqualTo("\uE0A0 main \uF040 4 !1");
     }
 
     [Test]

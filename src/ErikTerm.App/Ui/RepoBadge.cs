@@ -18,7 +18,9 @@ internal static class RepoBadge
     public const int FailIcon = 0xEA87;        // codicon error
     public const int CommitIcon = 0xEAFC;      // codicon git-commit
     public const int GitHubIcon = 0xEA84;      // codicon github
-    public const int ChangesDot = 0x25CF;      // the dot before a count of changed files
+    public const int ChangesDot = 0x25CF;      // the dot before a count of all changes, in a tab
+    public const int ChangedIcon = 0xF040;     // pencil: files changed in the work tree
+    public const int UntrackedIcon = 0xEA7F;   // codicon new-file: files git doesn't track
 
     /// <summary>Whether drawing this badge animates (a pending-checks spinner).</summary>
     public static bool Spins(RepoBadgeModel? m) => m is { Checks: CheckState.Pending };
@@ -237,8 +239,8 @@ internal static class RepoBadge
         pen.Add(m.BehindText, th.Accent);
         pen.First = true;
         pen.Add(m.StagedText, th.Success);
-        pen.Add(m.ModifiedText, th.Warning, ChangesDot);
-        pen.Add(m.UntrackedText, th.Muted);
+        pen.Add(m.ModifiedText, th.Warning, ChangedIcon);
+        pen.Add(m.UntrackedText, th.Muted, UntrackedIcon);
         pen.Add(m.ConflictText, th.Danger);
         pen.First = true;
         pen.Add(m.LimitedText, th.Muted); // why there are no counts: the pill is where one looks for them

@@ -1075,7 +1075,7 @@ public class RepoBadgeModelTests
 
         // Assert
         await Assert.That((m.AheadText, m.BehindText, m.StagedText, m.ModifiedText, m.UntrackedText, m.DirtyText, m.PrText))
-            .IsEqualTo(("↑1", null, "+1", "2", "?1", "4", "#42"));
+            .IsEqualTo(("↑1", null, "+1", "2", "1", "4", "#42"));
         await Assert.That(m.ChecksText).IsEqualTo("2 failing");
     }
 

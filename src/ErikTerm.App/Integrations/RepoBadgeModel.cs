@@ -17,8 +17,8 @@ internal sealed record RepoBadgeModel
     public string? AheadText { get; init; }      // ↑2
     public string? BehindText { get; init; }     // ↓1
     public string? StagedText { get; init; }     // +3
-    public string? ModifiedText { get; init; }   // 2 (unstaged changes, drawn after a dot)
-    public string? UntrackedText { get; init; }  // ?1
+    public string? ModifiedText { get; init; }   // 2 (unstaged changes, drawn after a pencil)
+    public string? UntrackedText { get; init; }  // 1 (drawn after a new-file icon)
     public string? ConflictText { get; init; }   // !1
     /// <summary>"no status: custom git filter": why the pill has no counts (<see cref="GitStatus.Limited"/>), null for a real status.</summary>
     public string? LimitedText { get; init; }
@@ -46,7 +46,7 @@ internal sealed record RepoBadgeModel
             BehindText = git.Behind > 0 ? "↓" + Count(git.Behind) : null,
             StagedText = git.Staged > 0 ? "+" + Count(git.Staged) : null,
             ModifiedText = git.Modified > 0 ? Count(git.Modified) : null,
-            UntrackedText = git.Untracked > 0 ? "?" + Count(git.Untracked) : null,
+            UntrackedText = git.Untracked > 0 ? Count(git.Untracked) : null,
             ConflictText = git.Conflicts > 0 ? "!" + Count(git.Conflicts) : null,
             LimitedText = git.Limited is { } why ? "no status: " + why : null,
             DirtyText = changes > 0 ? Count(changes) : null,

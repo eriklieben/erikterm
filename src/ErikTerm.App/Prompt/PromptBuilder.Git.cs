@@ -49,11 +49,14 @@ internal sealed partial class PromptBuilder
         runs.Add(new SegmentRun(sb.ToString()) { Action = plainBranch ? PromptAction.Type("git switch ", $"Branch {g.Branch}: types git switch") : null });
         if (st is not null && o.ShowStatus) BranchStatus(runs, st);
         if (g.Limited is { } why) Part(runs, nerd ? StatusOffIcon : StatusOffMark, StatusOff(why));
-        dirty = st is not null && Changes(runs, st, o);
+        dirty = st is not null && Changes(runs, st, o, nerd);
         if (o.ShowCi && !g.Detached && ci?.Get(head.Root, g.Branch) is { } mark) Part(runs, CiGlyph(mark).ToString(), PromptAction.Say(ChecksTip(mark)));
         Surroundings(runs, g, facts, o, nerd);
         return runs;
     }
+
+    /// <summary>Before the counts of changed and of untracked files: a pencil, and a new file (<see cref="Ui.RepoBadge"/> draws the same).</summary>
+    private const string ChangedIcon = "\uf040", UntrackedIcon = "\uea7f";
 
     /// <summary>The mark where the counts would be, when erikterm didn't run git status here: a lock, or without Nerd Font glyphs a crossed circle.</summary>
     private const string StatusOffIcon = "\uf023", StatusOffMark = "⊘";
@@ -139,23 +142,25 @@ internal sealed partial class PromptBuilder
     }
 
     /// <summary>
-    /// " +1 ●2 ?1 !1": files staged, changed in the work tree, untracked and in conflict, with the signs of the pane's git
-    /// pill; zeros left out. True when there is one to show (the block turns yellow).
+    /// Files staged (+), changed in the work tree (a pencil), untracked (a new file) and in conflict (!), with the signs of
+    /// the pane's git pill; " +1 ●2 ?1 !1" without Nerd Font glyphs; zeros left out. True when there is one to show (the block turns yellow).
     /// </summary>
-    private static bool Changes(List<SegmentRun> runs, GitStatusInfo st, GitSegmentOptions o)
+    private static bool Changes(List<SegmentRun> runs, GitStatusInfo st, GitSegmentOptions o, bool nerd)
     {
         int staged = o.ShowStaging ? st.Staging.Added + st.Staging.Modified + st.Staging.Deleted : 0;
         int modified = o.ShowWorking ? st.Working.Added + st.Working.Modified + st.Working.Deleted : 0;
         int untracked = o.ShowWorking && o.ShowUntracked ? st.Working.Untracked : 0;
         int conflicts = Math.Max(st.Working.Unmerged, st.Staging.Unmerged);
-        var action = PromptAction.Type("git status", "Staged (+), changed (●), untracked (?) and in conflict (!): types git status");
-        Count('+', staged);
-        Count('●', modified);
-        Count('?', untracked);
-        Count('!', conflicts);
+        var action = PromptAction.Type("git status", nerd
+            ? $"Staged (+), changed ({ChangedIcon}), untracked ({UntrackedIcon}) and in conflict (!): types git status"
+            : "Staged (+), changed (●), untracked (?) and in conflict (!): types git status");
+        Count("+", staged);
+        Count(nerd ? ChangedIcon + " " : "●", modified);
+        Count(nerd ? UntrackedIcon + " " : "?", untracked);
+        Count("!", conflicts);
         return staged + modified + untracked + conflicts > 0;
 
-        void Count(char mark, int n)
+        void Count(string mark, int n)
         {
             if (n > 0) Part(runs, mark + n.ToString(CultureInfo.InvariantCulture), action);
         }

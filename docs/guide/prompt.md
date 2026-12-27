@@ -110,7 +110,7 @@ same place. Under WSL it uses `wslpath` for that, and only when the folder chang
 The default, in a repository with changes: where you are on the left, the rest on the right.
 
 ```
- ~/Repository/erikterm   main ≡ +1 ●2 ?1                               1.2s  󰪮 11.0.100  󰎙 26.10.0
+ ~/Repository/erikterm   main ≡ +1  2  1                               1.2s  󰪮 11.0.100  󰎙 26.10.0
 
 ❯
 ```
@@ -169,7 +169,7 @@ The git segment shows, in this order:
 | HEAD | ` main`; past `branch_max_length` the middle of the name is left out (`feature/che…lidation`). A detached HEAD shows its tag (` v1.2.0`) or commit (` 9a3f2c1`) |
 | HEAD during an operation | rebase: ` feat onto  main 2/5`; merge: ` main ← feat/login`; cherry-pick: ` 9a3f2c1 onto  main`; revert: ` 9a3f2c1 onto  main`; bisect: `bisect  main` |
 | branch status | `↑1 ↓3` ahead and behind, `≡` in step with the upstream, `≢` when the upstream branch is gone, nothing without an upstream |
-| changes | `+1 ●2 ?1 !1`: files staged, changed in the work tree, untracked and in conflict. The same signs as the git pill in the pane's corner |
+| changes | `+1  2  1 !1`: files staged, changed in the work tree (a pencil), untracked (a new file) and in conflict; without Nerd Font glyphs `+1 ●2 ?1 !1`. The same signs as the git pill in the pane's corner |
 | checks | the pull request's checks: `✓` passed, `✗` failed, `○` running. Inside erikterm only, from its own CI tracking (no extra network calls); left out when that data is stale |
 | drift | `· main −12`: commits on origin's default branch (what `origin/HEAD` points at, else `main` or `master`) that the branch doesn't have. Not on the default branch itself |
 | stash | ` 2` |
@@ -288,7 +288,7 @@ click does the obvious thing:
 | the last folder | copies the path |
 | the branch | types `git switch ` |
 | `↑2` / `↓1` | types `git push` / `git pull` |
-| `+1 ●2 ?1 !1` | types `git status` |
+| `+1  2  1 !1` | types `git status` |
 | `· main −12` | types `git log --oneline HEAD..origin/main` |
 | the stash and worktree counts | types `git stash list` / `git worktree list` |
 | ⟳ after a version | types `dotnet restore`, or `npm install` (`pnpm install`, `yarn install` by the lock file) |
