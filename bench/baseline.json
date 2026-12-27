@@ -1,56 +1,56 @@
 {
-  "timestamp": "2026-11-07T18:34:17.4843578+01:00",
+  "timestamp": "2026-12-27T12:32:02.890328+01:00",
   "machine": "arch",
-  "runtime": ".NET 10.0.12",
+  "runtime": ".NET 11.0.1",
   "size": "120x40",
   "megabytes": 16,
   "results": [
     {
       "name": "ascii",
-      "medianMBps": 245.1,
-      "bestMBps": 255.23,
+      "medianMBps": 486.13,
+      "bestMBps": 489.05,
       "allocPerMB": 0,
       "gen0": 0
     },
     {
       "name": "sgr-256",
-      "medianMBps": 96.71,
-      "bestMBps": 98.94,
+      "medianMBps": 295.06,
+      "bestMBps": 295.33,
       "allocPerMB": 0,
       "gen0": 0
     },
     {
       "name": "sgr-truecolor",
-      "medianMBps": 111.28,
-      "bestMBps": 113.37,
+      "medianMBps": 384.98,
+      "bestMBps": 386.75,
       "allocPerMB": 0,
       "gen0": 0
     },
     {
       "name": "unicode",
-      "medianMBps": 65.7,
-      "bestMBps": 66.46,
+      "medianMBps": 225.93,
+      "bestMBps": 229.51,
       "allocPerMB": 0,
       "gen0": 0
     },
     {
       "name": "cursor",
-      "medianMBps": 128.61,
-      "bestMBps": 129.74,
+      "medianMBps": 394.61,
+      "bestMBps": 416.65,
       "allocPerMB": 0,
       "gen0": 0
     },
     {
       "name": "scroll-region",
-      "medianMBps": 154.56,
-      "bestMBps": 158.93,
+      "medianMBps": 442.28,
+      "bestMBps": 451.43,
       "allocPerMB": 0,
       "gen0": 0
     },
     {
       "name": "alt-screen",
-      "medianMBps": 387.41,
-      "bestMBps": 394.17,
+      "medianMBps": 1100.77,
+      "bestMBps": 1127.29,
       "allocPerMB": 0,
       "gen0": 0
     }
@@ -58,63 +58,73 @@
   "prompt": [
     {
       "name": "render-powerline",
-      "medianUs": 1.61,
-      "allocBytes": 3048
+      "medianUs": 1.51,
+      "allocBytes": 3064
     },
     {
       "name": "render-chevrons",
-      "medianUs": 1.71,
-      "allocBytes": 3216
+      "medianUs": 1.7,
+      "allocBytes": 3232
     },
     {
       "name": "render-pills",
-      "medianUs": 2.07,
-      "allocBytes": 4632
+      "medianUs": 2.01,
+      "allocBytes": 4648
     },
     {
       "name": "render-plain",
-      "medianUs": 1.29,
-      "allocBytes": 2544
+      "medianUs": 1.22,
+      "allocBytes": 2560
     },
     {
       "name": "render-compact",
-      "medianUs": 1.28,
-      "allocBytes": 2544
+      "medianUs": 1.21,
+      "allocBytes": 2560
     },
     {
       "name": "git-facts",
-      "medianUs": 6.58,
+      "medianUs": 6.27,
       "allocBytes": 1512
     },
     {
       "name": "git-status",
-      "medianUs": 0.15,
+      "medianUs": 0.11,
       "allocBytes": 256
     },
     {
       "name": "detect",
-      "medianUs": 57.27,
-      "allocBytes": 22720
+      "medianUs": 50.05,
+      "allocBytes": 20904
     },
     {
       "name": "where",
-      "medianUs": 22.8,
-      "allocBytes": 16077
+      "medianUs": 15.23,
+      "allocBytes": 16565
     },
     {
       "name": "prompt-warm",
-      "medianUs": 58.93,
-      "allocBytes": 56072
+      "medianUs": 68.36,
+      "allocBytes": 34728
+    },
+    {
+      "name": "prompt-again",
+      "medianUs": 65.26,
+      "allocBytes": 11081
+    },
+    {
+      "name": "service-trip",
+      "medianUs": 281.26,
+      "allocBytes": 504
     },
     {
       "name": "statusline",
-      "medianUs": 50.67,
-      "allocBytes": 26792
+      "medianUs": 50.14,
+      "allocBytes": 25144
     },
     {
       "name": "print-local",
-      "medianUs": 6673.45,
-      "allocBytes": 122190
+      "medianUs": 5206.57,
+      "allocBytes": 116454
     }
   ]
 }

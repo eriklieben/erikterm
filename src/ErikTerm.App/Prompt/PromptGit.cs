@@ -224,9 +224,10 @@ internal sealed class LocalGitSource(int timeoutMs) : IGitSource
 /// prompt, at most one run per repository at a time (a prompt during a run asks for one more after it). When the files
 /// in .git moved since (a commit, checkout, add, fetch or stash: <see cref="GitHead.Stamp"/>) or the repository is new, the
 /// answer waits for the run up to <c>waitMs</c>, so the prompt after such a command is current; edits in the work tree
-/// show from the prompt after next.
+/// show from the prompt after next. A shell that is sent the prompt again once git is done waits less:
+/// <see cref="ThenRedrawn"/>, up to <c>redrawnWaitMs</c> (<c>waitMs</c> when not given).
 /// </summary>
-internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<GitHead, int, GitPromptInfo?>? run = null) : IGitSource
+internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<GitHead, int, GitPromptInfo?>? run = null, int? redrawnWaitMs = null) : IGitSource
 {
     private sealed class Entry
     {
@@ -245,7 +246,9 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
     private readonly ConcurrentDictionary<string, Entry> _repos = new(StringComparer.Ordinal);
     private readonly Func<GitHead, int, GitPromptInfo?> _run = run ?? PromptGit.Run;
 
-    public GitPromptInfo? Get(GitHead head)
+    public GitPromptInfo? Get(GitHead head) => Get(head, waitMs);
+
+    private GitPromptInfo? Get(GitHead head, int waitAtMostMs)
     {
         var e = _repos.GetOrAdd(head.Root, _ => new Entry());
         Task running;
@@ -256,19 +259,32 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
             current = e.Info is not null && e.InfoStamp == head.Stamp && e.InfoEpoch == GitTrustStore.Epoch;
             running = Refresh(e, head, current ? StartDelayMs : 0);
         }
-        if (!current) running.Wait(waitMs);
+        if (!current) running.Wait(waitAtMostMs);
         Prune();
         return Cached(e, head);
     }
 
     /// <summary>
-    /// The run for <paramref name="root"/> still going (started by the last <see cref="Get"/>), or null when none is: what a
+    /// The run for <paramref name="root"/> still going (started by the last <see cref="Get(GitHead)"/>), or null when none is: what a
     /// prompt that wants to be redrawn once git has spoken waits for.
     /// </summary>
     public Task? Pending(string root) =>
         _repos.TryGetValue(root, out var e) && e.Running is { IsCompleted: false } running ? running : null;
 
-    /// <summary>What <see cref="Get"/> would answer from the cache right now, without starting a run or waiting for one.</summary>
+    /// <summary>
+    /// The same cache and runs for a prompt that is drawn again once git is done (<see cref="Pending"/>): it waits only as
+    /// long as nobody notices, which most repositories need no more than.
+    /// </summary>
+    public IGitSource ThenRedrawn => _thenRedrawn ??= new RedrawnSource(this, redrawnWaitMs ?? waitMs);
+
+    private IGitSource? _thenRedrawn;
+
+    private sealed class RedrawnSource(CachedGitSource owner, int waitAtMostMs) : IGitSource
+    {
+        public GitPromptInfo? Get(GitHead head) => owner.Get(head, waitAtMostMs);
+    }
+
+    /// <summary>What <see cref="Get(GitHead)"/> would answer from the cache right now, without starting a run or waiting for one.</summary>
     public IGitSource Peek => _peek ??= new PeekSource(this);
 
     private IGitSource? _peek;

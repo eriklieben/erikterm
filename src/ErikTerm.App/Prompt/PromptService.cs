@@ -30,6 +30,12 @@ internal sealed class PromptService
     /// <summary>How long a prompt waits for git after .git changed (a commit, checkout, add) before answering without it.</summary>
     public const int GitWaitMs = 60;
 
+    /// <summary>
+    /// The same for a shell that is sent the prompt again once git is done: short enough not to be felt, and long enough
+    /// for git in most repositories, so the prompt seldom changes after it appeared.
+    /// </summary>
+    public const int RedrawnGitWaitMs = 15;
+
     /// <summary>The longest a redraw waits for git; past it the connection ends without one.</summary>
     public static readonly TimeSpan RedrawWait = TimeSpan.FromSeconds(10);
 
@@ -47,6 +53,8 @@ internal sealed class PromptService
     private readonly Func<Settings> _settings;
     private readonly CachedGitSource _git;
     private readonly PromptBuilder _builder;
+    /// <summary>For a shell that gets the redraw: waits less for git.</summary>
+    private readonly PromptBuilder _thenRedrawn;
     /// <summary>Draws from the cache as it is, without starting a git run: the redraw.</summary>
     private readonly PromptBuilder _again;
 
@@ -62,9 +70,10 @@ internal sealed class PromptService
     {
         _settings = settings;
         _paneKey = paneKey;
-        _git = git ?? new CachedGitSource(GitWaitMs);
+        _git = git ?? new CachedGitSource(GitWaitMs, redrawnWaitMs: RedrawnGitWaitMs);
         ci ??= PromptCiBoard.Shared;
         _builder = new PromptBuilder(_git, Environment.GetEnvironmentVariable, ci);
+        _thenRedrawn = new PromptBuilder(_git.ThenRedrawn, Environment.GetEnvironmentVariable, ci);
         _again = new PromptBuilder(_git.Peek, Environment.GetEnvironmentVariable, ci);
     }
 
@@ -82,7 +91,7 @@ internal sealed class PromptService
         long stamp = GitHead.Find(input.Cwd)?.Stamp ?? 0;
         if (Reusable(key, settings, stamp) is { } shown)
             return new IpcResponse { Ok = true, RawOutput = shown.Text + AnswerEnd, RawFollowUp = CheckAsync(input, settings, key, shown), RawUpdates = Follow(input, settings, key, shown.Text) };
-        string text = _builder.Prompt(input, settings);
+        string text = _thenRedrawn.Prompt(input, settings);
         Remember(key, new Shown(text, stamp, settings, Environment.TickCount64));
         return new IpcResponse { Ok = true, RawOutput = text + AnswerEnd, RawFollowUp = RedrawAsync(input, settings, key, text), RawUpdates = Follow(input, settings, key, text) };
     }

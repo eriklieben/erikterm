@@ -89,6 +89,30 @@ public class PromptServiceTests
     }
 
     [Test]
+    public async Task A_shell_that_can_redraw_does_not_wait_for_a_slow_git_and_another_one_does()
+    {
+        // Arrange: git answers only once it is let go; the wait for a shell that can't redraw is far longer than that takes
+        using var tmp = new PromptTempDir();
+        string repo = Repo(tmp);
+        using var gate = new ManualResetEventSlim();
+        var git = new CachedGitSource(waitMs: 20_000, run: (h, _) => { gate.Wait(20_000); return Changed(h, 2); }, redrawnWaitMs: 1);
+        var settings = Plain("git");
+        var service = new PromptService(() => settings, git);
+
+        // Act: the first answer comes while git is still held up
+        var redrawn = service.Prompt(Raw(repo));
+        var waiting = Task.Run(() => service.Prompt(Raw(repo, redraw: false)));
+        gate.Set();
+        string? again = await redrawn.RawFollowUp!;
+        var waited = await waiting;
+
+        // Assert
+        await Assert.That(redrawn.RawOutput).Contains("main").And.DoesNotContain("?2");
+        await Assert.That(again).Contains("?2");
+        await Assert.That(waited.RawOutput).Contains("?2");
+    }
+
+    [Test]
     public async Task The_same_prompt_again_is_answered_at_once_and_checked_after()
     {
         // Arrange
