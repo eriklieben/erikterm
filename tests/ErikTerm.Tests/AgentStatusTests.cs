@@ -937,6 +937,31 @@ public class AgentCliTests
         """;
 
     [Test]
+    [Arguments(328_000L, 82.0, 1_000_000L, 400_000L)] // Claude Code compacts at 400K
+    [Arguments(210_000L, 53.0, 1_000_000L, 400_000L)]
+    [Arguments(20_000L, 5.0, 1_000_000L, 400_000L)]
+    [Arguments(130_000L, 87.0, 200_000L, 150_000L)]
+    [Arguments(380_000L, 38.0, 1_000_000L, 1_000_000L)] // the model's own window
+    [Arguments(76_000L, 38.0, 200_000L, 200_000L)]
+    [Arguments(15_500L, 8.0, 200_000L, 200_000L)] // 7.75 %
+    [Arguments(4_000L, 1.0, 1_000_000L, 1_000_000L)] // too little to tell
+    [Arguments(0L, 0.0, 1_000_000L, 1_000_000L)]
+    [Arguments(420_000L, 100.0, 1_000_000L, 420_000L)]
+    [Arguments(5_000L, null, 200_000L, 200_000L)]
+    [Arguments(5_000L, 10.0, 0L, null)]
+    public async Task TheContextWindowIsTheOneThePercentageIsOf(long tokens, double? percent, long size, long? expected)
+    {
+        // Arrange
+        var usage = new AgentUsage("Opus 5.6", null, percent, tokens, size, null);
+
+        // Act
+        long? window = usage.ContextWindow;
+
+        // Assert
+        await Assert.That(window).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task StatuslinePayload()
     {
         // Act

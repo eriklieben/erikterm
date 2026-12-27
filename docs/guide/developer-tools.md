@@ -29,7 +29,7 @@ For the running Neovim to be found, load `contrib/nvim/erikterm.lua` (see
 ## Git status
 
 Each pane's repository shows as a badge on its tab: branch, `↑ahead ↓behind` and `●changes`. For a few seconds after
-it changes, a pill in the pane's corner shows the breakdown: `+staged ●modified ?untracked !conflicts`. There's no
+it changes, a pill in the pane's corner shows the breakdown: `+` staged, `` changed, `` untracked, `!` in conflict. There's no
 badge outside a work tree, in a bare repository, or when `git status` is too slow (a huge repository).
 
 The palette has *Git: Status*, *Git: Diff* and *Git: Log* (in a split, through `delta` when installed), *lazygit* and

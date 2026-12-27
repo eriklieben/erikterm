@@ -385,7 +385,7 @@ public partial class PromptRenderTests
         string text = Visible(Parts(builder.Prompt(Input(tmp.Path, 0, shell: PromptShell.Pwsh), settings))[0]);
 
         // Assert
-        await Assert.That(text).IsEqualTo("\uE0A0 main ↓3 ●2 · +12 -3\n❯ ");
+        await Assert.That(text).IsEqualTo("\uE0A0 main ↓3 \uF040 2 · +12 -3\n❯ ");
     }
 
     [Test]

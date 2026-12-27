@@ -55,6 +55,29 @@ public sealed record AgentUsage(string? Model, double? CostUsd, double? ContextP
     }
 
     /// <summary>
+    /// The size the agent's percentage is of, or null when it isn't known: <see cref="ContextSize"/>, unless the tokens
+    /// aren't that share of it. Claude Code (from 2.1.336) counts the share of the window it compacts the conversation at,
+    /// which it doesn't report: 328K tokens at 82% are of 400K, not of the model's 1M. The percentage is a whole number, so
+    /// of the sizes it allows (a point either way) this is the roundest, and of those the nearest.
+    /// </summary>
+    public long? ContextWindow
+    {
+        get
+        {
+            if (ContextSize is not { } size || size <= 0) return null;
+            if (ContextTokens is not { } tokens || tokens <= 0 || ContextPercent is not { } percent || !double.IsFinite(percent) || percent <= 1) return size;
+            double low = tokens * 100 / (percent + 1), high = tokens * 100 / (percent - 1), near = tokens * 100 / percent;
+            if (size <= high) return size; // the model's own window fits, or more than all of it is used
+            for (long step = 100_000; step >= 1_000; step /= 10)
+            {
+                long round = (long)Math.Round(near / step) * step;
+                if (round > 0 && round >= low && round <= high) return round;
+            }
+            return (long)near;
+        }
+    }
+
+    /// <summary>
     /// The compact line: "Opus · $0.42 · 38% ctx", for Copilot "gpt-5.4 · ~$0.42 · 38% ctx"
     /// (parts that are unknown are left out).
     /// </summary>
