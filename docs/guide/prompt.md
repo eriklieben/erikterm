@@ -487,8 +487,9 @@ git at most once per repository at a time, so a large repository doesn't slow th
 same state (folder, exit code, width, git's HEAD and index unchanged) is answered with the text it sent before, and
 checked after.
 
-After a command that changed the repository's state (a commit, checkout, `git add`, a fetch), the prompt waits up to
-60 ms for git, so it is current. Whether the Aspire AppHost runs is looked up the same way: in the background, at
+After a command that changed the repository's state (a commit, checkout, `git add`, a fetch), the prompt waits for git
+a moment, so it is current: up to 15 ms in zsh and PowerShell 7, which draw it again in place when git takes longer, and
+up to 60 ms in the other shells. Whether the Aspire AppHost runs is looked up the same way: in the background, at
 most every 3 seconds, from the process list (nothing is started). If erikterm doesn't answer within 100 ms, the prompt
 is drawn the other way.
 

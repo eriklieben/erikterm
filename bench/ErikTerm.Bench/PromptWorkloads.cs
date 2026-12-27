@@ -29,6 +29,7 @@ internal static class PromptWorkloads
         public Fixture()
         {
             Write(".git/HEAD", "ref: refs/heads/feat/prompt\n");
+            Directory.CreateDirectory(Path.Combine(Root, ".git", "objects")); // without it GitHead takes the folder for no repository
             Write(".git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/main\n");
             Write(".git/packed-refs", "# pack-refs with: peeled fully-peeled sorted\n" + new string('1', 40) + " refs/tags/v1.0.0\n");
             Write(".git/config", "[remote \"origin\"]\n\turl = git@github.com:o/r.git\n[branch \"feat/prompt\"]\n\tremote = origin\n");

@@ -143,6 +143,9 @@ warm-up that fills the scrollback).
 Lines enter the scrollback whole and are compacted later (their blank tails dropped) by the PTY reader once
 the program has been quiet for 25 ms; `--memory` shows the memory right after the output and after that compaction.
 
+`bench/baseline.json` is the middle of three runs on a quiet machine, kept to its fastest cores (`taskset -c 0,1`). Take
+it again after a change of runtime or a large speed-up: against an old, slow baseline a regression goes unnoticed.
+
 Note: the JIT can beat AOT on code that relies on dynamic PGO (e.g. devirtualising interface calls).
 That's why `VtParser<THandler>` is generic over a struct handler — AOT then emits direct calls.
 
