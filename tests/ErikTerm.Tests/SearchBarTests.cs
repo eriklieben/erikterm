@@ -6,7 +6,7 @@ using ErikTerm.Core;
 namespace ErikTerm.Tests;
 
 /// <summary>The find bar's query editing, its modes, the current match, stepping, revealing, and vim's search.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class SearchBarTests
 {

@@ -42,7 +42,7 @@ public class PaneKeyTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // starts /bin/sh
+    [RunOn(OS.Linux | OS.MacOS)] // starts /bin/sh
     public async Task A_program_started_afterwards_does_not_get_the_key()
     {
         // Arrange

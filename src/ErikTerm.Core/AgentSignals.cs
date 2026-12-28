@@ -121,6 +121,13 @@ public static class AgentSignals
 
         private readonly Dictionary<string, Pending> _pending = [];
 
+        private static string? Ascii(ReadOnlySpan<byte> v, int max)
+        {
+            if (v.IsEmpty || v.Length > max) return null;
+            foreach (byte b in v) if (b is < 0x21 or > 0x7E) return null;
+            return Encoding.ASCII.GetString(v);
+        }
+
         public TerminalNotification? Feed(ReadOnlySpan<byte> arg)
         {
             int semi = arg.IndexOf((byte)';');
@@ -240,11 +247,4 @@ public static class AgentSignals
     private static bool IsHiddenFormatting(char c) =>
         c is >= '\u202a' and <= '\u202e' or >= '\u2060' and <= '\u206f' or '\u200b' or '\u200e' or '\u200f' or '\u061c'
             or '\u00ad' or '\ufeff' or >= '\ufff9' and <= '\ufffb';
-
-    private static string? Ascii(ReadOnlySpan<byte> v, int max)
-    {
-        if (v.IsEmpty || v.Length > max) return null;
-        foreach (byte b in v) if (b is < 0x21 or > 0x7E) return null;
-        return Encoding.ASCII.GetString(v);
-    }
 }

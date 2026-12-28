@@ -450,7 +450,7 @@ public class StatusLineSetupTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // Unix permissions
+    [RunOn(OS.Linux | OS.MacOS)] // Unix permissions
     public async Task A_settings_file_that_cant_be_read_is_left_alone()
     {
         if (OperatingSystem.IsWindows() || Environment.UserName == "root") return; // Unix permissions, which root ignores
@@ -472,7 +472,7 @@ public class StatusLineSetupTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // Unix permissions
+    [RunOn(OS.Linux | OS.MacOS)] // Unix permissions
     public async Task A_settings_file_in_a_folder_that_cant_be_written_says_so()
     {
         if (OperatingSystem.IsWindows() || Environment.UserName == "root") return; // Unix permissions, which root ignores

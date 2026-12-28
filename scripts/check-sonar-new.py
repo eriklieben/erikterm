@@ -61,8 +61,8 @@ def main():
     root = git("rev-parse", "--show-toplevel").strip()
     os.chdir(root)
     found = warnings(log, root)
-    if not found and "warning CA1502" not in open(log, errors="replace").read():
-        print(f"no analyzer warnings in {log}: was it built with -p:Quality=true?")
+    if "quality analyzers: on" not in open(log, errors="replace").read():  # Directory.Build.props
+        print(f"the analyzers didn't run in {log}: was it built with -p:Quality=true --no-incremental, and not -v q?")
         return 2
     changed = changed_lines(base)
     new = [w for w in found if w[1] in changed.get(w[0], ())]

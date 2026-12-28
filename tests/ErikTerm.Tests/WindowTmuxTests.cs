@@ -10,7 +10,7 @@ using ErikTerm.Ui;
 namespace ErikTerm.Tests;
 
 /// <summary>The window's side of the tmux emulation: the requests the shim adds, what list-panes reports, and the palette toggle.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class WindowTmuxTests
 {

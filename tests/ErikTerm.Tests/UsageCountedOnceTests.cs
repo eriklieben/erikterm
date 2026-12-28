@@ -50,7 +50,7 @@ public class UsageCountedOnceTests
     private static double Cost(AgentCostLedger shown, DateOnly day) => Math.Round(shown.Day(day).CostUsd, 6);
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task A_renamed_project_with_links_under_its_old_names_counts_once()
     {
         // Arrange: read before the rename, which leaves two links
@@ -91,7 +91,7 @@ public class UsageCountedOnceTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task A_link_to_a_folder_elsewhere_is_read_and_two_to_the_same_once()
     {
         // Arrange

@@ -397,7 +397,7 @@ public class ShellKeyTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task ADirectoryReachedThroughALinkIsTheSameDirectory()
     {
         // Arrange: cd through a symbolic link leaves the link's name in the shell's report; the system names the real one.

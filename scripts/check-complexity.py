@@ -43,8 +43,8 @@ def main():
         return 2
     log, path = args
     now = found(log)
-    if not now:
-        print(f"no CA1502 warnings in {log}: was it built with -p:Quality=true?")
+    if "quality analyzers: on" not in open(log, errors="replace").read():  # Directory.Build.props
+        print(f"the analyzers didn't run in {log}: was it built with -p:Quality=true --no-incremental, and not -v q?")
         return 2
     if "--write" in sys.argv:
         with open(path, "w") as out:

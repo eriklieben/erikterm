@@ -93,7 +93,8 @@ public class GitTrustStoreTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // file modes
+    [RunOn(OS.Linux | OS.MacOS)] // file modes
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task The_file_is_the_user_s_alone_and_no_temporary_file_stays_behind()
     {
         // Arrange
@@ -108,7 +109,7 @@ public class GitTrustStoreTests
         string folder = Path.GetDirectoryName(store.Path)!;
         await Assert.That(File.GetUnixFileMode(store.Path)).IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite);
         await Assert.That(File.GetUnixFileMode(folder) & (UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)).IsEqualTo(UnixFileMode.None);
-        await Assert.That(Directory.GetFiles(folder).Select(Path.GetFileName)).IsEquivalentTo(new[] { GitTrustStore.FileName });
+        await Assert.That(Directory.GetFiles(folder).Select(f => Path.GetFileName(f)!)).IsEquivalentTo(new[] { GitTrustStore.FileName });
     }
 
     [Test]
@@ -156,7 +157,7 @@ public class GitTrustStoreTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // making a link needs no special right there
+    [RunOn(OS.Linux | OS.MacOS)] // making a link needs no special right there
     public async Task A_repository_is_the_same_one_however_its_folder_was_reached()
     {
         // Arrange

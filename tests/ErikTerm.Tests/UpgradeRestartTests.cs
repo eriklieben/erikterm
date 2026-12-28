@@ -268,7 +268,7 @@ public class SnapshotReplaySilenceTests
 }
 
 /// <summary>The handoff file holds the scrollback: private, read once, never left behind.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
 public class HandoffFileLifecycleTests
 {
@@ -406,7 +406,7 @@ public class HandoffFileTests
 }
 
 /// <summary>Noticing a new binary (BinaryWatch) and checking it before exec (UpgradeProbe): real files, fake binaries.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
 public class UpgradeDetectionTests
 {
@@ -579,7 +579,7 @@ public class UpgradeDetectionTests
 }
 
 /// <summary>Adopting a pty another Pty object (in the real case: the previous process) handed over.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
 [NotInParallel(Isolation.Processes)]
 public class PtyHandoffTests

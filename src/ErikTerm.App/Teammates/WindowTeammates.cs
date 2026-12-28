@@ -512,18 +512,24 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         var items = new List<ContextMenu.Item>();
         foreach (var p in panes)
         {
-            if (p.Teammate is not { } t)
-            {
-                if (p.Run is { } run) items.Add(new ContextMenu.Item($"{run.Command} · {(run.Todo is { } todo ? todo.List.Progress : RunLabel.Of(p, run, Now).States()[^1])}", Icons.SplitRight, null, () => IfInLayout(p, Toggle)));
-                continue;
-            }
-            string state = p.Agent.State == AgentState.None ? "" : " · " + AgentStateText.Describe(p.Agent.State, p.Agent.Tracker.Kind);
-            int index = lead.Teammates.IndexOf(p);
-            string[] keys = ToggleKeys(index);
-            items.Add(new ContextMenu.Item((t.Parked ? "" : "Park ") + t.Name + state, t.Parked ? Icons.SplitRight : Icons.Close,
-                keys.Length > 0 ? string.Join("+", keys) : null, () => { if (window.Layout.Contains(p)) Toggle(p); }));
+            if (p.Teammate is { } t) items.Add(TeammateItem(lead, p, t));
+            else if (p.Run is { } run) items.Add(RunItem(p, run));
         }
         if (items.Count > 0) window.OpenMenu(items, x, y);
+    }
+
+    private ContextMenu.Item RunItem(TPane pane, RunPane run)
+    {
+        string state = run.Todo is { } todo ? todo.List.Progress : RunLabel.Of(pane, run, Now).States()[^1];
+        return new ContextMenu.Item($"{run.Command} · {state}", Icons.SplitRight, null, () => IfInLayout(pane, Toggle));
+    }
+
+    private ContextMenu.Item TeammateItem(TPane lead, TPane pane, Teammate t)
+    {
+        string state = pane.Agent.State == AgentState.None ? "" : " · " + AgentStateText.Describe(pane.Agent.State, pane.Agent.Tracker.Kind);
+        string[] keys = ToggleKeys(lead.Teammates.IndexOf(pane));
+        return new ContextMenu.Item((t.Parked ? "" : "Park ") + t.Name + state, t.Parked ? Icons.SplitRight : Icons.Close,
+            keys.Length > 0 ? string.Join("+", keys) : null, () => IfInLayout(pane, Toggle));
     }
 
     /// <summary>Right click on a pill: open or focus and park it, copy its name, or end it (asking first, like closing a pane).</summary>

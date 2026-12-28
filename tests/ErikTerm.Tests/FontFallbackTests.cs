@@ -314,7 +314,7 @@ public class FontSetFallbackTests
     }
 }
 
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
 public class FontLookupCacheTests
 {

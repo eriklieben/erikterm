@@ -177,7 +177,7 @@ public class ReviewTrustRulesTests
 /// remote_control = "ask" and the review, with real panes: the review erikterm opens sends comments to an agent without
 /// the question; anything else that runs <c>erikterm review</c> is asked about like any other program.
 /// </summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class ReviewTrustTests
 {
@@ -652,7 +652,7 @@ public class SharedTempFolderTests
 }
 
 /// <summary>Files erikterm creates outside its own private folders are for the user alone.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 public class PrivateFileTests
 {
     private const UnixFileMode UserOnlyFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
@@ -771,7 +771,7 @@ public class PrivateFileTests
 /// The script <c>erikterm ssh</c> runs on the remote host, on a host without <c>mktemp</c>: it never writes to a name in
 /// the shared temp directory that was already there.
 /// </summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class RemoteTempFileTests
 {

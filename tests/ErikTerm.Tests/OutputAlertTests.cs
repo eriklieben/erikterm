@@ -391,7 +391,7 @@ public class OutputAlertMatcherTests
 }
 
 /// <summary>The window side: who is looking, the tab's dot, the temporary rule (WindowOutputAlerts.cs).</summary>
-[RunOn(OS.Linux | OS.MacOs)] // real panes (TestPanes)
+[RunOn(OS.Linux | OS.MacOS)] // real panes (TestPanes)
 public class WindowOutputAlertsTests : IDisposable
 {
     private const long T0 = 1_000_000;

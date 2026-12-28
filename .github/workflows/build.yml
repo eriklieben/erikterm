@@ -289,7 +289,7 @@ jobs:
           dotnet-version: '11.0.x'
       - name: Build with the analyzers
         shell: bash
-        run: dotnet build src/ErikTerm.App -p:Quality=true --no-incremental -nologo -v q -clp:NoSummary | tee quality.log
+        run: dotnet build src/ErikTerm.App -p:Quality=true --no-incremental -nologo -v m -clp:NoSummary | tee quality.log
       - name: Check method complexity
         run: python3 scripts/check-complexity.py quality.log build/complexity-baseline.txt
       # Against the pull request's base, or main for a pushed branch (nothing to compare on main itself). Issues already

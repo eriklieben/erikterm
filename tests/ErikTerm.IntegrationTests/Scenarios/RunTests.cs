@@ -374,7 +374,7 @@ public class RunTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task A_parked_teammates_run_stays_hidden_with_it()
     {
         // Arrange: a teammate as Claude Code opens one (TmuxTests), which runs something that fails.
@@ -407,7 +407,7 @@ public class RunTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task A_restart_that_keeps_the_shells_ends_the_wait_with_erikterms_own_status()
     {
         // Arrange

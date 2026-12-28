@@ -271,7 +271,7 @@ public class ShellIntegrationInjectionTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task Prepare_WritesEveryFile()
     {
         // Arrange
@@ -290,7 +290,7 @@ public class ShellIntegrationInjectionTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task Prepare_MakesTheDirectoryPrivate()
     {
         // Arrange
@@ -310,7 +310,7 @@ public class ShellIntegrationInjectionTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task Prepare_TightensADirectoryLeftOpen()
     {
         // Arrange
@@ -331,7 +331,7 @@ public class ShellIntegrationInjectionTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task Prepare_ReplacesAChangedFile()
     {
         // Arrange
@@ -353,7 +353,7 @@ public class ShellIntegrationInjectionTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task Prepare_FailsSafelyWhenTheStateDirIsAFile()
     {
         // Arrange
@@ -371,7 +371,7 @@ public class ShellIntegrationInjectionTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task Prepare_RefusesASymlinkedDirectory()
     {
         // Arrange

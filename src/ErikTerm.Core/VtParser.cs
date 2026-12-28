@@ -270,64 +270,15 @@ public sealed class VtParser<THandler> where THandler : struct, IVtHandler
         return true;
     }
 
-#pragma warning disable S3776 // the parser's per-byte state machine, kept in one method for the hottest path
     private void Advance(byte b)
-#pragma warning restore S3776
     {
-        if (_utf8Remaining > 0)
-        {
-            if ((b & 0xC0) == 0x80)
-            {
-                _utf8Codepoint = (_utf8Codepoint << 6) | (b & 0x3F);
-                if (--_utf8Remaining == 0)
-                {
-                    int cp = _utf8Codepoint;
-                    if (cp < _utf8Min || cp is >= 0xD800 and <= 0xDFFF || cp > 0x10FFFF) cp = 0xFFFD;
-                    _handler.Print(cp);
-                }
-                return;
-            }
-            _utf8Remaining = 0;
-            _handler.Print(0xFFFD);
-        }
+        if (_utf8Remaining > 0 && ContinueUtf8(b)) return;
 
         // "Anywhere" transitions.
-        if (b == 0x18 || b == 0x1A)
-        {
-            _handler.Execute(b);
-            if (_state is State.DcsString or State.DcsEscape or State.ApcString) ResetString(); // cancelled: not dispatched
-            _state = State.Ground;
-            return;
-        }
-        if (b == 0x1B)
-        {
-            if (_state == State.DcsEscape) { StrPut(b); _state = State.DcsString; return; } // doubled ESC
-            if (_state == State.DcsString && IsTmuxPassthrough()) { _state = State.DcsEscape; return; }
-            if (_state == State.OscString) DispatchOsc();
-            else if (_state == State.DcsString) DispatchString(dcs: true);
-            else if (_state == State.ApcString) DispatchString(dcs: false);
-            Clear();
-            _state = State.Escape;
-            return;
-        }
-
-        if (_state == State.DcsEscape)
-        {
-            // ESC + anything but ESC ends the passthrough: ST is ESC \, anything else starts a new sequence.
-            _state = State.Ground;
-            DispatchString(dcs: true);
-            if (b == (byte)'\\') return;
-            Clear();
-            _state = State.Escape;
-        }
-
-        if (b >= 0x80)
-        {
-            if (_state == State.Ground) Ground(b);
-            else if (_state == State.OscString) OscPut(b);
-            else if (_state is State.DcsString or State.ApcString) StrPut(b);
-            return;
-        }
+        if (b is 0x18 or 0x1A) { Cancel(b); return; }
+        if (b == 0x1B) { StartEscape(); return; }
+        if (_state == State.DcsEscape && EndPassthrough(b)) return;
+        if (b >= 0x80) { High(b); return; }
 
         switch (_state)
         {
@@ -340,12 +291,75 @@ public sealed class VtParser<THandler> where THandler : struct, IVtHandler
             case State.CsiIgnore: CsiIgnore(b); break;
             case State.OscString: Osc(b); break;
             case State.DcsString:
-            case State.ApcString:
-                if (b >= 0x20 && b != 0x7F) StrPut(b); // C0 controls (line breaks in sixel data) are ignored
-                else if (_state == State.DcsString && IsTmuxPassthrough()) StrPut(b); // …but not in what tmux passes on
-                break;
+            case State.ApcString: StringByte(b); break;
             case State.IgnoreString: break;
         }
+    }
+
+    /// <summary>A byte after the first of a character. False when it isn't one: the character was cut short, and the byte still counts.</summary>
+    private bool ContinueUtf8(byte b)
+    {
+        if ((b & 0xC0) != 0x80)
+        {
+            _utf8Remaining = 0;
+            _handler.Print(0xFFFD);
+            return false;
+        }
+        _utf8Codepoint = (_utf8Codepoint << 6) | (b & 0x3F);
+        if (--_utf8Remaining == 0)
+        {
+            int cp = _utf8Codepoint;
+            if (cp < _utf8Min || cp is >= 0xD800 and <= 0xDFFF || cp > 0x10FFFF) cp = 0xFFFD;
+            _handler.Print(cp);
+        }
+        return true;
+    }
+
+    /// <summary>CAN or SUB: drops the sequence it is in.</summary>
+    private void Cancel(byte b)
+    {
+        _handler.Execute(b);
+        if (_state is State.DcsString or State.DcsEscape or State.ApcString) ResetString(); // cancelled: not dispatched
+        _state = State.Ground;
+    }
+
+    /// <summary>ESC: a new sequence, which also ends a string; in what tmux passes on it may be the first of two.</summary>
+    private void StartEscape()
+    {
+        switch (_state)
+        {
+            case State.DcsEscape: StrPut(0x1B); _state = State.DcsString; return; // doubled ESC
+            case State.DcsString when IsTmuxPassthrough(): _state = State.DcsEscape; return;
+            case State.OscString: DispatchOsc(); break;
+            case State.DcsString: DispatchString(dcs: true); break;
+            case State.ApcString: DispatchString(dcs: false); break;
+        }
+        Clear();
+        _state = State.Escape;
+    }
+
+    /// <summary>ESC + anything but ESC ends the passthrough: ST is ESC \, which is used up (true); anything else starts a new sequence.</summary>
+    private bool EndPassthrough(byte b)
+    {
+        _state = State.Ground;
+        DispatchString(dcs: true);
+        if (b == (byte)'\\') return true;
+        Clear();
+        _state = State.Escape;
+        return false;
+    }
+
+    private void High(byte b)
+    {
+        if (_state == State.Ground) Ground(b);
+        else if (_state == State.OscString) OscPut(b);
+        else if (_state is State.DcsString or State.ApcString) StrPut(b);
+    }
+
+    /// <summary>C0 controls (line breaks in sixel data) are ignored, but not in what tmux passes on.</summary>
+    private void StringByte(byte b)
+    {
+        if ((b >= 0x20 && b != 0x7F) || (_state == State.DcsString && IsTmuxPassthrough())) StrPut(b);
     }
 
     private void Ground(byte b)

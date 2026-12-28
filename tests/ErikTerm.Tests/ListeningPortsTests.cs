@@ -103,8 +103,10 @@ public class ListeningPortsTests
         var v6 = MacListeners.ParseSocket(MacSocket(MacListeners.KindTcp, MacListeners.StateListen, MacListeners.VersionIPv6, 3000, "::1"));
         var linkLocal = MacListeners.ParseSocket(MacSocket(MacListeners.KindTcp, MacListeners.StateListen, MacListeners.VersionIPv6, 3000, "fe80:4::1")); // on interface 4
 
+        int size = MacListeners.SocketInfoSize;
+
         // Assert: the size is sizeof(struct socket_fdinfo) in the macOS SDK.
-        await Assert.That(MacListeners.SocketInfoSize).IsEqualTo(792);
+        await Assert.That(size).IsEqualTo(792);
         await Assert.That(Text(v4)).IsEqualTo("127.0.0.1 5173");
         await Assert.That(Text(v6)).IsEqualTo("::1 3000");
         await Assert.That(Text(linkLocal)).IsEqualTo("fe80::1 3000");

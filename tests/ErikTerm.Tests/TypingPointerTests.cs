@@ -86,7 +86,7 @@ public class TypingPointerTests
         bool? next = pointer.Next(PointerInput.Typed, enabled: false);
 
         // Assert
-        await Assert.That(next).IsEqualTo(false);
+        await Assert.That(next).IsFalse();
         await Assert.That(pointer.Hidden).IsFalse();
     }
 }

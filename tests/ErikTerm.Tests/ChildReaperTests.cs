@@ -7,7 +7,7 @@ using ErikTerm.Pty;
 namespace ErikTerm.Tests;
 
 /// <summary>Programs of closed and reused panes are collected, so none stays behind as an exited process (ErikTerm.Pty/ChildReaper.cs).</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class ChildReaperTests
 {
@@ -116,6 +116,7 @@ public class ChildReaperTests
 
     [Test]
     [RunOn(OS.Linux)]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task TheChildrenOfThisProcessAreFound()
     {
         // Arrange
@@ -131,6 +132,8 @@ public class ChildReaperTests
     }
 
     [Test]
+    [RunOn(OS.Linux | OS.MacOS)] // Windows has no children to collect
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task LooksLessAndLessOften()
     {
         // Arrange

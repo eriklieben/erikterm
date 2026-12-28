@@ -45,7 +45,7 @@ public class SmallFileTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // devices and FIFOs as files
+    [RunOn(OS.Linux | OS.MacOS)] // devices and FIFOs as files
     public async Task A_link_counts_by_what_it_finally_points_at()
     {
         // Arrange
@@ -69,7 +69,7 @@ public class SmallFileTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task A_fifo_is_refused_without_waiting_for_a_writer()
     {
         // Arrange
@@ -89,7 +89,7 @@ public class SmallFileTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task The_prompt_s_readers_skip_project_files_that_are_links_to_a_device()
     {
         // Arrange: each name the prompt reads, as a link to something that never ends
@@ -117,7 +117,7 @@ public class SmallFileTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task Git_s_own_files_are_read_the_same_way()
     {
         // Arrange: a repository whose stash log and packed-refs are links to a device

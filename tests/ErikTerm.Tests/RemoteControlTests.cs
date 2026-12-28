@@ -89,7 +89,7 @@ public class PaneAccessRulesTests
 }
 
 /// <summary>Asking in the window's bar, and what the caller gets for each answer.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class WindowPaneAccessTests
 {
@@ -235,7 +235,7 @@ public class WindowPaneAccessTests
 }
 
 /// <summary>Knowing who is calling: the socket's peer and the process's ancestry (Ipc/IpcServer.cs, Pty/ProcessInfo.cs).</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 public class RemoteControlCallerTests
 {
     [Test]

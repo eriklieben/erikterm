@@ -12,7 +12,7 @@ namespace ErikTerm.IntegrationTests.Scenarios;
 public class PlatformTests
 {
     [Test]
-    [RunOn(OS.Windows | OS.MacOs)] // Linux: $SHELL is whatever the machine running the tests has (fish, nushell …), with its own syntax
+    [RunOn(OS.Windows | OS.MacOS)] // Linux: $SHELL is whatever the machine running the tests has (fish, nushell …), with its own syntax
     public async Task The_system_shell_runs_when_no_program_is_set()
     {
         // Arrange: no default_prog, so Pty.DefaultShell picks: pwsh / powershell on Windows, $SHELL -l on macOS.
@@ -130,7 +130,7 @@ public class PlatformTests
     }
 
     [Test]
-    [RunOn(OS.Windows | OS.MacOs)] // Linux looks fonts up with fontconfig, which every scenario already does
+    [RunOn(OS.Windows | OS.MacOS)] // Linux looks fonts up with fontconfig, which every scenario already does
     public async Task Fonts_come_from_the_platform_lookup_with_fallbacks()
     {
         // Arrange: two installed families, then one that doesn't exist (a scan of every font file, then the default

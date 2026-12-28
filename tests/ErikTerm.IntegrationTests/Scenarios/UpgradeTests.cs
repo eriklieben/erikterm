@@ -7,7 +7,7 @@ namespace ErikTerm.IntegrationTests.Scenarios;
 /// Restart erikterm (Keep Shells): the process execs its binary again and adopts its own panes (App/Upgrade/). The
 /// shell must be the same process afterwards, still attached to the pane, with its output still there.
 /// </summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 public class UpgradeTests
 {
     [Test]

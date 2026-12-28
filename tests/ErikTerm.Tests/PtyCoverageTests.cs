@@ -14,7 +14,7 @@ internal static class Bounded
 }
 
 /// <summary>A real pty with a sleeping child; the tests open its terminal side themselves.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class ConsoleTerminalTests
 {
@@ -236,7 +236,7 @@ public class ConsoleTerminalTests
     }
 }
 
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class ProcessInfoTests
 {
@@ -299,7 +299,7 @@ public class ProcessInfoTests
     }
 }
 
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class PtyProcessTests
 {

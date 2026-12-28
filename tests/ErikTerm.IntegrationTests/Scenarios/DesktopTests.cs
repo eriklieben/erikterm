@@ -86,7 +86,7 @@ public class DesktopTests
 
     [Test]
     [Desktop]
-    [RunOn(OS.MacOs)] // the Cocoa window
+    [RunOn(OS.MacOS)] // the Cocoa window
     public async Task A_mac_window_draws_splits_and_borderless_chrome_and_closes()
     {
         // Arrange: a real Cocoa window, borderless (erikterm's own chrome, macOS keeps its buttons on the left).

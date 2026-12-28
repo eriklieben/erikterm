@@ -285,7 +285,7 @@ public class GitTrustConfigTests
 /// erikterm runs on its own leaves it alone and shows the branch only. Each test then runs plain git once, to show the
 /// trap was live.
 /// </summary>
-[RunOn(OS.Linux | OS.MacOs)] // the traps are shell commands
+[RunOn(OS.Linux | OS.MacOS)] // the traps are shell commands
 public class GitTrustTrapTests
 {
     /// <summary>A repository as an archive would deliver it: every file goes through a filter that is a program.</summary>
@@ -469,7 +469,7 @@ public class TrustedFoldersTests
     [Arguments("relative/path", null)]
     [Arguments("/", null)]
     [Arguments("", null)]
-    [RunOn(OS.Linux | OS.MacOs)] // Unix paths
+    [RunOn(OS.Linux | OS.MacOS)] // Unix paths
     public async Task An_entry_is_an_absolute_folder_below_the_root(string entry, string? expected)
     {
         // Arrange
@@ -486,7 +486,7 @@ public class TrustedFoldersTests
     [Arguments("/home/u/src/work-old/shop", false)]
     [Arguments("/home/u/src", false)]
     [Arguments("/home/u/src/Work/shop", false)]
-    [RunOn(OS.Linux | OS.MacOs)] // Unix paths
+    [RunOn(OS.Linux | OS.MacOS)] // Unix paths
     public async Task A_folder_covers_itself_and_what_is_below_it_by_whole_path_parts(string path, bool expected)
     {
         // Arrange

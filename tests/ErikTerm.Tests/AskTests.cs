@@ -171,7 +171,7 @@ public sealed class AskTests : IDisposable
 
         // Assert
         await Assert.That((first, second)).IsEqualTo((0, 1));
-        await Assert.That(Directory.GetFiles(dir).Select(Path.GetFileName)).IsEquivalentTo(["index.html", "ask.css", "ask.js"]);
+        await Assert.That(Directory.GetFiles(dir).Select(f => Path.GetFileName(f)!)).IsEquivalentTo(["index.html", "ask.css", "ask.js"]);
         await Assert.That(await File.ReadAllTextAsync(Path.Combine(dir, "index.html"))).IsEqualTo("mine");
         await Assert.That(AskCli.TitleOf(Encoding.UTF8.GetString(AskCli.Resource("index.html")))).IsEqualTo("What this is about");
     }

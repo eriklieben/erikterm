@@ -287,7 +287,7 @@ public class GitKnownGapsRuleTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // on Windows a folder's name can't end in a space
+    [RunOn(OS.Linux | OS.MacOS)] // on Windows a folder's name can't end in a space
     public async Task Only_the_line_breaks_at_the_end_are_not_part_of_a_name()
     {
         // Arrange
@@ -525,7 +525,7 @@ public class GitKnownGapsRepositoryTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // making a link needs no special right there
+    [RunOn(OS.Linux | OS.MacOS)] // making a link needs no special right there
     public async Task A_repository_reached_through_a_link_shows_its_full_status()
     {
         // Arrange: git names the repository by where it really is, erikterm by the path it was given
@@ -657,7 +657,7 @@ public class GitKnownGapsRepositoryTests
 /// round of hardening didn't cover: erikterm's own git calls must not start it. Each test then runs plain git once, to
 /// show the trap was live.
 /// </summary>
-[RunOn(OS.Linux | OS.MacOs)] // the traps are shell commands
+[RunOn(OS.Linux | OS.MacOS)] // the traps are shell commands
 public class GitKnownGapsTrapTests
 {
     private static TempRepo Committed()

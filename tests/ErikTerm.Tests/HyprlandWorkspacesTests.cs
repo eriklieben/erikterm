@@ -99,7 +99,7 @@ public class HyprlandParsingTests
     }
 
     [Test]
-    [RunOn(OS.Windows | OS.MacOs)]
+    [RunOn(OS.Windows | OS.MacOS)]
     public async Task OtherPlatformsHaveNoHyprlandSocket()
     {
         // Act
