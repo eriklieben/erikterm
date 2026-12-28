@@ -78,6 +78,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     internal readonly Lock Lock = new();
     /// <summary>The user's last input in any window: the screensaver's shared idle time (Windowing/WindowScreensaver.cs).</summary>
     internal readonly Windowing.ScreensaverClock ScreensaverClock = new();
+    private readonly StayAwake _stayAwake = new(new Native.SleepBlock());
     private bool _onBattery;
     private long _powerCheckedAt = long.MinValue;
 
@@ -451,6 +452,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             _recent.Tick(Now);
             _agentUsage.Tick(Now);
             _automations.Tick(Now); // [[automation]] runs (Automations/AutomationRunner.cs)
+            if (_stayAwake.Due(Now)) _stayAwake.Tick(Now, Settings.StayAwake, AgentsAtWork, () => OnBattery(Now)); // Host/StayAwake.cs
             _script.Run(Now);
             CloseRequestedWindows();
             if (_quit) return;
@@ -486,6 +488,14 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
         {
             Dispatch(ref ev);
         } while (!_quit && Sdl.PollEvent(&ev));
+    }
+
+    /// <summary>Every pane's agent, for stay_awake.</summary>
+    private IEnumerable<AgentAtWork> AgentsAtWork()
+    {
+        for (int i = 0; i < Windows.Count; i++)
+            foreach (var pane in Windows[i].AllPanes())
+                if (!pane.Exited) yield return new AgentAtWork(pane.Agent.State == ErikTerm.Ui.AgentStatus.AgentState.Working, pane.Agent.Tracker.Since, pane.Agent.LastOutputAt);
     }
 
     private void FlushDueKeys()

@@ -306,6 +306,8 @@ internal sealed class AppRun : IAsyncDisposable
         const string Recorder = "#!/bin/sh\nprintf '%s' \"$(basename \"$0\")\" >> \"$FAKE_CALLS\"\nfor a in \"$@\"; do printf ' [%s]' \"$a\" >> \"$FAKE_CALLS\"; done\nprintf '\\n' >> \"$FAKE_CALLS\"\n";
         foreach (var name in new[] { "xdg-open", "open", "explorer", "notify-send", "gh", "editor", "code" })
             WriteExecutable(Path.Combine(bin, name), Recorder);
+        // stay_awake on Linux: held while its standard input is open, as the real one running cat; the computer isn't kept awake.
+        WriteExecutable(Path.Combine(bin, "systemd-inhibit"), Recorder + "exec cat\n");
         // Coding agents: report a state with OSC 7501 like Claude Code does, print their arguments, wait.
         const string Agent = "#!/bin/sh\nprintf '%s' \"$(basename \"$0\")\" >> \"$FAKE_CALLS\"\nfor a in \"$@\"; do printf ' [%s]' \"$a\" >> \"$FAKE_CALLS\"; done\nprintf '\\n' >> \"$FAKE_CALLS\"\n" +
             "printf '\\033]7501;state=working:app=claude-code\\033\\\\'\nprintf 'fake agent in %s\\r\\n' \"$PWD\"\nexec sleep 600\n";
