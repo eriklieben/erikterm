@@ -38,4 +38,6 @@
   <Import Project="../../build/AppIcon.props" />
   <!-- contrib/shell, embedded like in the app (ShellIntegrationInjectionTests extracts and runs it). -->
   <Import Project="../../build/ShellIntegration.props" />
+  <!-- contrib/skill, embedded like in the app (SkillSetupTests installs it and checks its guide). -->
+  <Import Project="../../build/AgentSkill.props" />
 </Project>

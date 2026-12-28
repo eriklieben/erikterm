@@ -43,12 +43,7 @@ internal static class CliMain
             stdout.WriteLine(CliParser.Usage);
             return 0;
         }
-        if (inv.Request.Command == "report-usage") return AgentCli.Statusline(inv, stdin, stdout, env); // never fails loudly
-        if (inv.Request.Command == CliParser.RebuildUsage) return UsageRebuildCli.Run(inv, stdout);
-        if (inv.Request.Command == CliParser.InstallStatusline) return StatusLineCli.Run(inv, stdout, env, Environment.ProcessPath);
-        if (inv.Request is { Command: "automation", AutomationAction: "log" }) return AutomationCli.Log(inv, stdout, Automations.AutomationLog.DefaultPath());
-        if (inv.Request is { Command: "automation", AutomationAction: "digest" }) return AutomationCli.Digest(stdout, Automations.AutomationLog.DefaultPath());
-        if (inv.Request.Command == "with-env") return AutomationCli.WithEnv(inv, stderr);
+        if (RunLocal(inv, stdin, stdout, stderr, env) is { } exit) return exit;
 
         string? socket = ResolveSocket(inv, env, out bool ownInstance);
         if (socket is null) return ReportNoInstance(stderr, env);
@@ -74,6 +69,20 @@ internal static class CliMain
         WriteResult(inv, response, stdout);
         return CliExit.Ok;
     }
+
+    /// <summary>The commands that need no running erikterm (statusline uses one when there is); null for the others.</summary>
+    private static int? RunLocal(CliInvocation inv, TextReader stdin, TextWriter stdout, TextWriter stderr, Func<string, string?> env) => inv.Request.Command switch
+    {
+        "report-usage" => AgentCli.Statusline(inv, stdin, stdout, env), // never fails loudly
+        CliParser.RebuildUsage => UsageRebuildCli.Run(inv, stdout),
+        CliParser.InstallStatusline => StatusLineCli.Run(inv, stdout, env, Environment.ProcessPath),
+        CliParser.InstallSkill => SkillCli.Run(inv, stdin, stdout, env, Environment.ProcessPath),
+        CliParser.Skill => SkillCli.PrintGuide(stdout, env, Environment.ProcessPath),
+        "automation" when inv.Request.AutomationAction == "log" => AutomationCli.Log(inv, stdout, Automations.AutomationLog.DefaultPath()),
+        "automation" when inv.Request.AutomationAction == "digest" => AutomationCli.Digest(stdout, Automations.AutomationLog.DefaultPath()),
+        "with-env" => AutomationCli.WithEnv(inv, stderr),
+        _ => null,
+    };
 
     /// <summary>Whether the subcommand is <c>statusline</c> (after an optional <c>--socket PATH</c>).</summary>
     public static bool IsStatusline(IReadOnlyList<string> args)

@@ -96,6 +96,7 @@ internal sealed class AppRun : IAsyncDisposable
         os_notifications = "off"
         window_close_confirmation = "NeverPrompt"
         agent_statusline_offer = false
+        agent_skill_offer = false
         """;
 
     private static readonly string AppDirectory = Metadata("AppDirectory");
