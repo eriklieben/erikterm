@@ -341,6 +341,22 @@ Copilot's cost per model comes from the session's `events.jsonl` (in `~/.copilot
 status box shows its last switch (*Fusion → GPT-5.4 · 09:12*), and the session details list the last few under
 *Switches*.
 
+## Staying awake while agents work
+
+The computer doesn't go to sleep by itself during an agent's turn, so a long one is still running when you come back.
+The screen turns off and locks as usual. A minute after the last agent is done, the computer may sleep again.
+
+```toml
+stay_awake = "plugged-in"    # not while on battery (default); "always": also on battery; "off"
+```
+
+- An agent that waits for your answer doesn't keep the computer awake. Neither does one that has printed nothing for half
+  an hour, or that has been at one turn for eight hours.
+- It needs `agent_status`, and only sees agents in erikterm's own panes.
+- Linux: through `systemd-inhibit`, which has to be there. While an agent works, *Suspend* in a menu may be refused too
+  (`systemctl suspend -i` does it anyway, and `systemd-inhibit --list` shows who is asking); closing a laptop's lid still
+  suspends, unless logind is set up otherwise. macOS: `caffeinate`. Windows: the system's own request.
+
 ## Sending text to an agent
 
 **Send to Agent…** (palette, `SendToAgent`, or *Send Selection to Agent…* in the context menu) pastes the selection,

@@ -380,6 +380,10 @@ internal static class SettingRules
         ("allow_kitty_file_transmission", Flag((s, v) => s with { AllowKittyFileTransmission = v })),
         ("tmux_emulation", Flag((s, v) => s with { TmuxEmulation = v })),
         ("tmux_agent_panes", Named<TmuxAgentPanes>("expected \"pills\" or \"split\"", (s, v) => s with { TmuxAgentPanes = v })),
+        ("stay_awake", Choice("expected \"plugged-in\", \"always\" or \"off\"", (s, v) => s with
+        {
+            StayAwake = v switch { "always" => StayAwakeMode.Always, "off" => StayAwakeMode.Off, _ => StayAwakeMode.PluggedIn },
+        }, "plugged-in", "always", "off")),
         ("agent_status", Flag((s, v) => s with { AgentStatus = v })),
         ("agent_status_box", Named<AgentStatusBox>("expected \"collapsed\", \"expanded\" or \"hidden\"", (s, v) => s with { AgentStatusBox = v })),
         ("agent_statusline_offer", Flag((s, v) => s with { AgentStatuslineOffer = v })),

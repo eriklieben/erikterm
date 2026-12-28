@@ -135,6 +135,7 @@ tmux_emulation = true                # panes get $TMUX and a `tmux` that opens e
 tmux_agent_panes = "pills"           # Claude Code teammates: "pills" (kept running hidden, pills below the lead pane; click opens) or "split"
 
 # --- Coding agents (README: Coding agents) -------------------------------------
+stay_awake = "plugged-in"            # the computer doesn't sleep by itself during an agent's turn, unless on battery; "always", "off"
 agent_status = true                  # detect Claude Code, Codex, … and show waiting / working / done on tabs and panes
 agent_notifications = true           # false: agents never notify the desktop (they still show in the notification bar)
 agent_urgency = true                 # flash the window in the taskbar when an agent waits and the window is unfocused
