@@ -78,12 +78,25 @@ internal sealed class AgentCostSession
     public double UnsplitUsd { get; set; }
     /// <summary>The last day it spent something (yyyy-MM-dd), for the day's session count.</summary>
     [JsonPropertyName("day")] public string? Day { get; set; }
+    /// <summary>What it spent on each day (yyyy-MM-dd) since erikterm keeps that; null (left out of the file) when nothing was.</summary>
+    [JsonPropertyName("spent")] public Dictionary<string, AgentCostSpent>? Spent { get; set; }
+    /// <summary>The cost a fork carried over from its parent, which it didn't spend itself; left out while 0.</summary>
+    [JsonPropertyName("carried_usd"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double CarriedUsd { get; set; }
     /// <summary>When it last reported, Unix ms.</summary>
     [JsonPropertyName("seen")] public long Seen { get; set; }
     /// <summary>The Claude Code profile it last reported from; null: the default one.</summary>
     [JsonPropertyName("profile")] public string? Profile { get; set; }
     /// <summary>The [[automation]] whose run's tab it reported from; null: none.</summary>
     [JsonPropertyName("automation")] public string? Automation { get; set; }
+}
+
+/// <summary>What a session spent on one day.</summary>
+internal sealed class AgentCostSpent
+{
+    [JsonPropertyName("cost_usd")] public double CostUsd { get; set; }
+    [JsonPropertyName("duration_ms")] public long DurationMs { get; set; }
+    [JsonPropertyName("api_duration_ms")] public long ApiDurationMs { get; set; }
 }
 
 internal sealed class AgentCostFile
@@ -184,6 +197,7 @@ internal sealed class AgentCostLedger
             Add(_days, key, delta, newToday);
             Add(_pending, key, delta, newToday);
             if (newToday) s.Day = key;
+            Spend(s, key, delta);
         }
         changed |= known && (!string.Equals(s.Profile, profile, StringComparison.Ordinal) || !string.Equals(s.Automation, automation, StringComparison.Ordinal));
         (s.CostUsd, s.DurationMs, s.ApiDurationMs, s.Seen, s.Profile, s.Automation) = (cost, duration, api, unixMs, profile, automation);
@@ -191,6 +205,16 @@ internal sealed class AgentCostLedger
         _sessions[s.Id] = s;
         if (changed) { Dirty = true; ChangedAt = now; }
         return changed;
+    }
+
+    /// <summary>Remembers on which day the session spent it.</summary>
+    private static void Spend(AgentCostSession s, string day, AgentCostDay delta)
+    {
+        s.Spent ??= new(StringComparer.Ordinal);
+        if (!s.Spent.TryGetValue(day, out var spent)) s.Spent[day] = spent = new AgentCostSpent();
+        spent.CostUsd += delta.CostUsd;
+        spent.DurationMs += delta.DurationMs;
+        spent.ApiDurationMs += delta.ApiDurationMs;
     }
 
     /// <summary>Puts what was spent under its profile and, for an automation's run, its automation.</summary>
@@ -247,7 +271,7 @@ internal sealed class AgentCostLedger
     {
         var s = new AgentCostSession { Id = id };
         if (forkedFrom is null || !_sessions.TryGetValue(forkedFrom, out var parent)) return s;
-        s.CostUsd = Math.Min(parent.CostUsd, Valid(report.CostUsd) ?? 0);
+        s.CostUsd = s.CarriedUsd = Math.Min(parent.CostUsd, Valid(report.CostUsd) ?? 0);
         s.DurationMs = Math.Clamp(report.DurationMs ?? 0, 0, Math.Max(0, parent.DurationMs));
         s.ApiDurationMs = Math.Clamp(report.ApiDurationMs ?? 0, 0, Math.Max(0, parent.ApiDurationMs));
         double share = parent.CostUsd > 0 ? s.CostUsd / parent.CostUsd : 0;
@@ -542,6 +566,8 @@ internal sealed class AgentCostLedger
     {
         string oldest = DayKey(today.AddDays(-(KeepDays - 1)));
         foreach (var key in _days.Keys.Where(k => string.CompareOrdinal(k, oldest) < 0).ToList()) _days.Remove(key);
+        foreach (var spent in _sessions.Values.Select(s => s.Spent).OfType<Dictionary<string, AgentCostSpent>>())
+            foreach (var key in spent.Keys.Where(k => string.CompareOrdinal(k, oldest) < 0).ToList()) spent.Remove(key);
         long cutoff = unixMs - SessionKeepDays * 86_400_000L;
         var stale = _sessions.Values.Where(s => s.Seen < cutoff).Select(s => s.Id)
             .Concat(_sessions.Values.OrderByDescending(s => s.Seen).Skip(MaxSessions).Select(s => s.Id)).ToList();
@@ -595,6 +621,8 @@ internal sealed class AgentCostLedger
             {
                 s.Models = CleanModels(s.Models);
                 s.UnsplitUsd = Valid(s.UnsplitUsd) ?? 0;
+                s.CarriedUsd = Valid(s.CarriedUsd) ?? 0;
+                s.Spent = CleanSpent(s.Spent);
                 s.Profile = ErikTerm.Ui.AgentStatus.AgentProfile.Clean(s.Profile);
                 s.Automation = CleanAutomation(s.Automation);
                 _sessions[s.Id] = s;
@@ -608,6 +636,15 @@ internal sealed class AgentCostLedger
     {
         var used = _days.Values.Where(d => d.Models is not null).SelectMany(d => d.Models!.Keys).ToHashSet(StringComparer.Ordinal);
         foreach (var key in _names.Keys.Where(k => !used.Contains(k)).ToList()) _names.Remove(key);
+    }
+
+    /// <summary>A session's days as read from the file: the sound ones, or null when none is left.</summary>
+    private static Dictionary<string, AgentCostSpent>? CleanSpent(Dictionary<string, AgentCostSpent>? spent)
+    {
+        var clean = (spent ?? []).Where(d => d.Value is { DurationMs: >= 0, ApiDurationMs: >= 0 } && Valid(d.Value.CostUsd) is not null
+                && DateOnly.TryParseExact(d.Key, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+            .ToDictionary(d => d.Key, d => d.Value, StringComparer.Ordinal);
+        return clean.Count > 0 ? clean : null;
     }
 
     /// <summary>A day's profile shares as read from the file: the sound ones (bad amounts read as 0), or null when none is left.</summary>
@@ -723,6 +760,9 @@ internal sealed class AgentCostLedger
         copy.ReplaceDays(first, last, rebuilt, names);
         return copy;
     }
+
+    /// <summary>The sessions whose spending is known per day.</summary>
+    public IEnumerable<AgentCostSession> SessionsByDay() => _sessions.Values.Where(s => s.Spent is not null);
 
     /// <summary>The sessions last counted on a day from <paramref name="first"/> to <paramref name="last"/> that aren't in <paramref name="known"/>.</summary>
     public IEnumerable<AgentCostSession> SessionsNotIn(IReadOnlySet<string> known, DateOnly first, DateOnly last)
