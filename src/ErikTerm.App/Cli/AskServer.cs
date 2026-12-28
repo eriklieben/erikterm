@@ -86,6 +86,7 @@ internal sealed class AskServer : IDisposable
     internal sealed record Reply(int Status, string Reason, string Type, byte[] Body)
     {
         public static Reply NotFound => Plain(404, "Not Found");
+        public static Reply Forbidden => Plain(403, "Forbidden");
 
         public static Reply Plain(int status, string reason) => new(status, reason, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(reason));
 
@@ -133,7 +134,7 @@ internal sealed class AskServer : IDisposable
 
     internal (Reply Reply, AskAnswers? Answers) Answer(Request request)
     {
-        if (request.Headers.GetValueOrDefault("Host") != _host) return (Reply.Plain(403, "Forbidden"), null);
+        if (request.Headers.GetValueOrDefault("Host") != _host) return (Reply.Forbidden, null);
         string prefix = $"/{_token}/", path = request.Path.Split('?')[0];
         if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(path.Length >= prefix.Length ? path[..prefix.Length] : path), Encoding.UTF8.GetBytes(prefix)))
             return (Reply.NotFound, null);
@@ -145,7 +146,7 @@ internal sealed class AskServer : IDisposable
 
     private (Reply, AskAnswers?) Receive(Request request)
     {
-        if (request.Headers.GetValueOrDefault("Origin") != _origin) return (Reply.Plain(403, "Forbidden"), null);
+        if (request.Headers.GetValueOrDefault("Origin") != _origin) return (Reply.Forbidden, null);
         if (request.Headers.GetValueOrDefault("Content-Type")?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) != true) return (Reply.Plain(415, "Unsupported Media Type"), null);
         if (AskAnswers.Parse(request.Body) is not { } answers) return (Reply.Plain(400, "Bad Request"), null);
         lock (_images) return (Reply.Plain(200, "OK"), answers.WithImagesIn(_images));
@@ -157,7 +158,7 @@ internal sealed class AskServer : IDisposable
     /// </summary>
     private Reply SaveImage(Request request)
     {
-        if (request.Headers.GetValueOrDefault("Origin") != _origin) return Reply.Plain(403, "Forbidden");
+        if (request.Headers.GetValueOrDefault("Origin") != _origin) return Reply.Forbidden;
         if (ImageExtension(request.Body) is not { } extension) return Reply.Plain(415, "Unsupported Media Type");
         string question = Uri.UnescapeDataString(request.Path[(request.Path.IndexOf('?') + 1)..]);
         string stem = string.Concat(question.Take(40).Select(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' ? c : '-'));
@@ -168,7 +169,7 @@ internal sealed class AskServer : IDisposable
             try
             {
                 string folder = Path.Combine(_root, ImageFolder);
-                if (!Within(folder)) return Reply.Plain(403, "Forbidden"); // a link out of the folder
+                if (!Within(folder)) return Reply.Forbidden; // a link out of the folder
                 Directory.CreateDirectory(folder);
                 int n = 1;
                 while (Path.Exists(Path.Combine(folder, $"{stem}-{n}{extension}"))) n++;
