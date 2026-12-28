@@ -19,6 +19,7 @@ internal sealed unsafe partial class UnixPty : IPtyBackend
 {
     private int _master;
     private int _exitCode = int.MinValue;
+    private readonly Lock _exitLock = new(); // the reader, the main thread and ChildReaper all ask for the exit status
 
     public int MasterFd => _master;
     public int ProcessId { get; }
@@ -341,26 +342,56 @@ internal sealed unsafe partial class UnixPty : IPtyBackend
         int status;
         while (waitpid(ProcessId, &status, 0) < 0)
         {
-            if (Marshal.GetLastPInvokeError() != EINTR) return _exitCode = -1;
+            if (Marshal.GetLastPInvokeError() == EINTR) continue;
+            lock (_exitLock)
+            {
+                if (_exitCode == int.MinValue) _exitCode = -1; // else another thread collected it meanwhile
+                return _exitCode;
+            }
         }
-        return _exitCode = DecodeStatus(status);
+        lock (_exitLock)
+        {
+            _exitCode = DecodeStatus(status);
+            return _exitCode;
+        }
     }
 
     public bool TryGetExitCode(out int exitCode)
     {
-        if (_exitCode == int.MinValue)
-        {
-            int status;
-            if (waitpid(ProcessId, &status, WNOHANG) == ProcessId) _exitCode = DecodeStatus(status);
-        }
+        bool gone = Collect();
         exitCode = _exitCode;
-        return _exitCode != int.MinValue;
+        return gone && exitCode != int.MinValue;
+    }
+
+    /// <summary>Takes the child's exit status if it has exited. False while it still runs; true also when it isn't our child.</summary>
+    private bool Collect()
+    {
+        lock (_exitLock)
+        {
+            if (_exitCode != int.MinValue) return true;
+            int status;
+            int waited = waitpid(ProcessId, &status, WNOHANG);
+            if (waited == ProcessId) _exitCode = DecodeStatus(status);
+            return waited != 0;
+        }
     }
 
     private static int DecodeStatus(int status) =>
         (status & 0x7F) == 0 ? (status >> 8) & 0xFF : 128 + (status & 0x7F);
 
-    public void Hangup() => kill(ProcessId, SIGHUP);
+    /// <summary>
+    /// SIGHUP, and from then on <see cref="ChildReaper"/> sees to it that the child is collected, however long it takes to
+    /// go and whoever has stopped waiting for it. A child already collected gets nothing: its process id may be another's.
+    /// </summary>
+    public void Hangup()
+    {
+        lock (_exitLock)
+        {
+            if (_exitCode != int.MinValue) return;
+            kill(ProcessId, SIGHUP);
+        }
+        ChildReaper.Add(Collect);
+    }
 
     public void Dispose()
     {
