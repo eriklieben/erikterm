@@ -96,8 +96,8 @@ internal sealed unsafe class GridText
     /// Draws the row's glyphs; (<paramref name="ox"/>, <paramref name="py"/>) is the row's top-left corner.
     /// Color (emoji) glyphs are drawn with <paramref name="colorTint"/> (white = untinted; gray dims them).
     /// </summary>
-    public void EndRow(DrawList dl, float ox, float py, float alpha, uint colorTint = 0xFFFFFF) =>
-        Emit(dl, ox, py, 0, int.MaxValue, new Paint(NoColor, colorTint, alpha));
+    public void EndRow(DrawList dl, float ox, float py, float alpha, uint colorTint = 0xFFFFFF, ReadOnlySpan<PillGaps.Pill> pills = default) =>
+        Emit(dl, ox, py, 0, int.MaxValue, new Paint(NoColor, colorTint, alpha), pills);
 
     /// <summary>
     /// A row as it is shaped: its first <see cref="N"/> cells, under the harfbuzz_features <see cref="Features"/>, the
@@ -133,7 +133,7 @@ internal sealed unsafe class GridText
     /// <summary>How <see cref="Emit"/> colors glyphs: <see cref="OverrideFg"/> for all (NoColor: each cell's own), color glyphs <see cref="ColorTint"/>.</summary>
     private readonly record struct Paint(uint OverrideFg, uint ColorTint, float Alpha);
 
-    private void Emit(DrawList dl, float ox, float py, int firstCol, int lastCol, in Paint paint)
+    private void Emit(DrawList dl, float ox, float py, int firstCol, int lastCol, in Paint paint, ReadOnlySpan<PillGaps.Pill> pills = default)
     {
         var entry = Lookup(dl.Fonts);
         // Not kept for later: a row's cells can be on the pinned heap, where one live array holds on to all the memory below it.
@@ -154,14 +154,17 @@ internal sealed unsafe class GridText
             if (fg == NoColor) continue;
             if (overrideFg != NoColor) fg = overrideFg;
             float cx = ox + it.Col * cw;
-            if (it.Kind == KindBox) EmitBox(dl, atlas, (int)it.Glyph, cx, py, fg, alpha);
+            if (it.Kind == KindBox)
+            {
+                int cut = PillGaps.CutOf(ref pills, it.Col, (int)it.Glyph, fonts.CellHeight);
+                EmitBox(dl, atlas.GetBox((int)it.Glyph, 2 * cut), cx, py + cut, fg, alpha);
+            }
             else EmitGlyph(dl, atlas, in it, cx, baselineY, fg, in paint);
         }
     }
 
-    private static void EmitBox(DrawList dl, GlyphAtlas atlas, int codepoint, float cx, float py, uint fg, float alpha)
+    private static void EmitBox(DrawList dl, GlyphAtlas.Glyph b, float cx, float py, uint fg, float alpha)
     {
-        var b = atlas.GetBox(codepoint);
         if (!b.Empty) dl.Quad(cx, py, cx + b.Width, py + b.Height, in b.Uv, fg, alpha);
     }
 

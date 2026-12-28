@@ -22,6 +22,9 @@ internal sealed class RowCache
         public bool HashValid;
         public Sdl.Vertex[] Bg = [], Fg = [];
         public int BgQuads, FgQuads;
+        /// <summary>The row's pills as they were built (PillGaps.cs).</summary>
+        public PillGaps.Pill[] Pills = [];
+        public int PillCount;
         /// <summary>Where the quads were built (top-left of the row); replays move them by the difference.</summary>
         public float BuiltX, BuiltY;
         public bool Valid;

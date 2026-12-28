@@ -141,11 +141,11 @@ internal sealed unsafe class GlyphAtlas : IDisposable
 
     /// <summary>
     /// A procedurally drawn cell glyph (see <see cref="BoxDrawing"/>) at the current cell size. It covers
-    /// the whole cell: draw it at the cell's top-left corner, Width x Height.
+    /// the whole cell: draw it at the cell's top-left corner, Width x Height. <paramref name="less"/>: pixels less tall.
     /// </summary>
-    public Glyph GetBox(int codepoint)
+    public Glyph GetBox(int codepoint, int less = 0)
     {
-        int w = _fonts.CellWidth, h = _fonts.CellHeight, t = _fonts.LineThickness;
+        int w = _fonts.CellWidth, h = _fonts.CellHeight - less, t = _fonts.LineThickness;
         long key = BoxKey(codepoint, w, h, t);
         if (_glyphs.TryGetValue(key, out var g)) return g;
         if (_coverage.Length < w * h) _coverage = new byte[w * h];

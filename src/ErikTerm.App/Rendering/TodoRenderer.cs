@@ -160,11 +160,11 @@ internal static class TodoRenderer
     {
         var th = b.Th;
         var state = row.Line.State;
-        float weight = Weight(row, b.Now), outset = MathF.Round(th.S(7));
+        float weight = Weight(row, b.Now), outset = MathF.Round(th.S(7)), gap = MathF.Round(th.S(2)); // so that the bands of two steps in a row don't touch
         if (weight > 0.01f)
         {
             uint tone = Tone(th, IsCurrent(state) ? state : row.Before);
-            b.Dl.RoundRect(new RectF(b.Left - outset, y, b.Right - b.Left + 2 * outset, h), th.S(6), tone, 0.15f * weight * b.Alpha);
+            b.Dl.RoundRect(new RectF(b.Left - outset, y + gap, b.Right - b.Left + 2 * outset, h - 2 * gap), th.S(6), tone, 0.15f * weight * b.Alpha);
         }
         Marks(b, row, y, h, MarkSize(b));
         float x = TextLeft(b), right = b.Right;

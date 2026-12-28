@@ -42,6 +42,7 @@ internal sealed class PaneRenderer
 
     // Per-draw scratch: which displayed rows were rebuilt in pass 1 (pass 2 rebuilds the same ones).
     private bool[] _fresh = new bool[128];
+    private RowCache.Entry?[] _entries = new RowCache.Entry?[128];
 
     public void Draw(DrawList dl, Pane pane, RectF rect, Theme theme, bool focused, bool windowFocused, long now)
     {
@@ -84,9 +85,14 @@ internal sealed class PaneRenderer
         var cache = pane.RowCache;
         cache.Begin(new RowCache.Config(fonts, fonts.GridPx, cw, ch, dl.Atlas, dl.Atlas.Generation, pal, pal.Version, theme,
             dimH, dimS, dimB, cols));
-        if (_fresh.Length < yEnd - yFirst) _fresh = new bool[(yEnd - yFirst) * 2];
+        if (_fresh.Length < yEnd - yFirst)
+        {
+            _fresh = new bool[(yEnd - yFirst) * 2];
+            _entries = new RowCache.Entry?[_fresh.Length];
+        }
         var grid = new GridPass(t, cache, pal, ox, oy, yFirst, yEnd, viewTop, cursorRow, cols, cw, ch, appear);
 
+        FindRows(in grid);
         DrawBackgroundPass(dl, in grid, theme);
 
         DrawSelection(dl, pane, in grid, theme);
@@ -158,6 +164,27 @@ internal sealed class PaneRenderer
     private readonly record struct GridPass(Terminal Term, RowCache Cache, Palette Pal, float Ox, float Oy, int YFirst, int YEnd, long ViewTop, int CursorRow,
         int Cols, int Cw, int Ch, float Appear);
 
+    /// <summary>Which rows have to be built: those that changed, and those whose pills touch others than before (PillGaps.cs).</summary>
+    private void FindRows(in GridPass grid)
+    {
+        int count = grid.YEnd - grid.YFirst;
+        bool pills = false;
+        for (int i = 0; i < count; i++)
+        {
+            int y = grid.YFirst + i;
+            var row = grid.Term.GetLine(grid.ViewTop + y);
+            if (row is null) { _entries[i] = null; continue; }
+            var e = _entries[i] = grid.Cache.Get(row, y == grid.CursorRow ? grid.Term.CursorX : -1, grid.Cols, out _fresh[i]);
+            if (_fresh[i]) e.PillCount = PillGaps.Find(row, grid.Cols, grid.Pal, ref e.Pills);
+            pills |= e.PillCount > 0;
+        }
+        if (!pills) return;
+        for (int i = 0; i < count; i++)
+            if (PillsAt(i, count).Length > 0) _fresh[i] |= PillGaps.Touch(PillsAt(i, count), PillsAt(i - 1, count), PillsAt(i + 1, count));
+    }
+
+    private Span<PillGaps.Pill> PillsAt(int i, int count) => i >= 0 && i < count && _entries[i] is { } e ? e.Pills.AsSpan(0, e.PillCount) : [];
+
     /// <summary>Pass 1: cell backgrounds, built for changed rows and replayed from the cache for the rest.</summary>
     private void DrawBackgroundPass(DrawList dl, in GridPass grid, Theme theme)
     {
@@ -167,9 +194,8 @@ internal sealed class PaneRenderer
             var row = t.GetLine(grid.ViewTop + y);
             if (row is null) continue;
             float py = grid.Oy + y * grid.Ch;
-            var e = grid.Cache.Get(row, y == grid.CursorRow ? t.CursorX : -1, grid.Cols, out bool fresh);
-            _fresh[y - grid.YFirst] = fresh;
-            if (!fresh)
+            var e = _entries[y - grid.YFirst]!;
+            if (!_fresh[y - grid.YFirst])
             {
                 dl.AppendQuads(e.Bg.AsSpan(0, e.BgQuads * 4), grid.Ox - e.BuiltX, py - e.BuiltY, grid.Appear);
                 RowsReused++;
@@ -177,7 +203,7 @@ internal sealed class PaneRenderer
             }
             RowsBuilt++;
             int start = dl.QuadCount;
-            BuildBackground(dl, in grid, row, py, theme);
+            BuildBackground(dl, in grid, e, py, theme);
             e.BgQuads = dl.CopyQuads(start, dl.QuadCount, ref e.Bg);
             e.BuiltX = grid.Ox;
             e.BuiltY = py;
@@ -194,14 +220,14 @@ internal sealed class PaneRenderer
             var row = t.GetLine(grid.ViewTop + y);
             if (row is null) continue;
             float py = grid.Oy + y * grid.Ch;
-            var e = grid.Cache.Get(row, y == grid.CursorRow ? t.CursorX : -1, grid.Cols, out _);
+            var e = _entries[y - grid.YFirst]!;
             if (!_fresh[y - grid.YFirst])
             {
                 dl.AppendQuads(e.Fg.AsSpan(0, e.FgQuads * 4), grid.Ox - e.BuiltX, py - e.BuiltY, grid.Appear);
                 continue;
             }
             int start = dl.QuadCount;
-            BuildForeground(dl, in grid, row, y == grid.CursorRow ? t.CursorX : -1, py, theme, emojiTint);
+            BuildForeground(dl, in grid, e, y == grid.CursorRow ? t.CursorX : -1, py, theme, emojiTint);
             e.FgQuads = dl.CopyQuads(start, dl.QuadCount, ref e.Fg);
             dl.ScaleAlpha(start, dl.QuadCount, grid.Appear);
         }
@@ -210,12 +236,13 @@ internal sealed class PaneRenderer
     internal static uint BackgroundOf(in Cell c, Palette pal) =>
         (c.Flags & CellAttributes.Inverse) != 0 ? pal.ResolveForeground(c.Fg, (c.Flags & CellAttributes.Bold) != 0) : pal.ResolveBackground(c.Bg);
 
-    private void BuildBackground(DrawList dl, in GridPass grid, Row row, float py, Theme theme)
+    private void BuildBackground(DrawList dl, in GridPass grid, RowCache.Entry entry, float py, Theme theme)
     {
         int cols = grid.Cols, cw = grid.Cw, ch = grid.Ch;
         float ox = grid.Ox;
         var pal = grid.Pal;
-        var cells = row.Cells;
+        var cells = entry.Row.Cells;
+        ReadOnlySpan<PillGaps.Pill> pills = entry.Pills.AsSpan(0, entry.PillCount);
         int n = Math.Min(cells.Length, cols);
         uint defaultBg = pal.Background;
         for (int x = 0; x < n; x++)
@@ -226,7 +253,9 @@ internal sealed class PaneRenderer
             if (bg == defaultBg) continue;
             int end = BackgroundRunEnd(cells, x, n, bg, pal);
             float px = ox + x * cw;
-            dl.Rect(px, py, ox + end * cw, py + ch, _dim.Apply(bg), theme.TextBackgroundOpacity);
+            while (pills.Length > 0 && pills[0].End < x) pills = pills[1..];
+            int cut = pills.Length > 0 && pills[0].Start < x && pills[0].Less ? PillGaps.Cut(ch) : 0; // a run never reaches past its pill: the half circles have none
+            dl.Rect(px, py + cut, ox + end * cw, py + ch - cut, _dim.Apply(bg), theme.TextBackgroundOpacity);
             #pragma warning disable S127 // the run just drawn is skipped: moving the counter is how this per-cell, per-frame loop merges cells into one quad
             x = end - 1;
             #pragma warning restore S127
@@ -248,10 +277,11 @@ internal sealed class PaneRenderer
         return end;
     }
 
-    private void BuildForeground(DrawList dl, in GridPass grid, Row row, int cursorCol, float py, Theme theme, uint emojiTint)
+    private void BuildForeground(DrawList dl, in GridPass grid, RowCache.Entry entry, int cursorCol, float py, Theme theme, uint emojiTint)
     {
         var pal = grid.Pal;
         float ox = grid.Ox;
+        var row = entry.Row;
         var cells = row.Cells;
         int n = Math.Min(cells.Length, grid.Cols);
         _text.BeginRow(dl, theme.HarfbuzzFeatures, row, n, cursorCol);
@@ -269,7 +299,7 @@ internal sealed class PaneRenderer
             if (hasGlyph) _text.SetColor(x, fg); // shaped and drawn per row by EndRow
             if (decorated) DrawCellDecorations(dl, in grid, row, x, flags, py, fg);
         }
-        _text.EndRow(dl, ox, py, 1, emojiTint);
+        _text.EndRow(dl, ox, py, 1, emojiTint, entry.Pills.AsSpan(0, entry.PillCount));
     }
 
     private const CellAttributes DecorationFlags = CellAttributes.Underline | CellAttributes.Strike | CellAttributes.Overline;
