@@ -67,20 +67,39 @@ internal sealed class HandoffRun
     public string? SearchPath { get; set; }
     public bool Keep { get; set; }
     public bool Pinned { get; set; }
+
+    private Panes.TodoView? TodoAgain() => Todo is null ? null
+        : new Panes.TodoView(Panes.TodoList.Parse(Todo, out _) ?? Panes.TodoList.Empty, DateTime.Now, TodoPages, TodoReviewed);
+
+    /// <summary>A to-do pane: its list, as the Markdown it came from.</summary>
+    public string? Todo { get; set; }
+    /// <summary>What the user ticked off in it.</summary>
+    public string[]? TodoReviewed { get; set; }
+    /// <summary>Review pages that wait for the user.</summary>
+    public List<Panes.TodoPage>? TodoPages { get; set; }
     /// <summary>A pill in its caller's strip.</summary>
     public bool Minimized { get; set; }
     public long StartedAt { get; set; }
     /// <summary>0 while the program runs.</summary>
     public long EndedAt { get; set; }
 
-    public static HandoffRun? Of(Panes.Pane pane) => pane.Run is { } run
-        ? new HandoffRun { Caller = run.Caller, SearchPath = run.SearchPath, Keep = run.Keep, Pinned = run.Pinned, Minimized = run.Pill.Parked, StartedAt = pane.ProgramStartedAt, EndedAt = pane.ProgramEndedAt }
-        : null;
+    public static HandoffRun? Of(Panes.Pane pane)
+    {
+        if (pane.Run is not { } run) return null;
+        return new HandoffRun
+        {
+            Caller = run.Caller, SearchPath = run.SearchPath, Keep = run.Keep, Pinned = run.Pinned, Minimized = run.Pill.Parked,
+            StartedAt = pane.ProgramStartedAt, EndedAt = pane.ProgramEndedAt,
+            Todo = run.Todo?.Base.Source,
+            TodoPages = run.Todo is { Pages: { Count: > 0 } pages } ? pages : null,
+            TodoReviewed = run.Todo is { Reviewed: { Count: > 0 } done } ? [.. done] : null,
+        };
+    }
 
     /// <summary>Makes the handed-over <paramref name="pane"/> the command pane it was.</summary>
     public void ApplyTo(Panes.Pane pane)
     {
-        pane.Run = new Panes.RunPane { Caller = Caller, Argv = pane.LaunchArgv, SearchPath = SearchPath, Keep = Keep, Pinned = Pinned, Pill = new Panes.RunPill { Parked = Minimized } };
+        pane.Run = new Panes.RunPane { Caller = Caller, Argv = pane.LaunchArgv, SearchPath = SearchPath, Keep = Keep, Pinned = Pinned, Todo = TodoAgain(), Pill = new Panes.RunPill { Parked = Minimized } };
         (pane.ProgramStartedAt, pane.ProgramEndedAt) = (StartedAt, EndedAt);
     }
 }

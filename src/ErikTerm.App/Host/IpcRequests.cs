@@ -52,7 +52,7 @@ internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, Proc
                     IdentifyCaller(r);
                     if (Programs.ClosedText(r) is { } closed) return closed;
                     break;
-                case "send-text" or "send-to-agent" or "split-pane" or "spawn" or "run": IdentifyCaller(r); break; // WindowFeatures/WindowPaneAccess.cs
+                case "send-text" or "send-to-agent" or "split-pane" or "spawn" or "run" or "todo" or "ask": IdentifyCaller(r); break; // WindowFeatures/WindowPaneAccess.cs
             }
             var w = WindowFor(r);
             var response = w.HandleIpc(r); // WindowFeatures/WindowIpc.cs

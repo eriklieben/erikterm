@@ -33,6 +33,8 @@ internal sealed class WindowIpc(IIpcWindow window, IPaneLauncher launcher, IPane
 
     private readonly WindowRuns _runs = new(window, launcher, targets, handlers.Teammates.Runs); // WindowFeatures/WindowRuns.cs
 
+    private readonly WindowTodos _todos = new(window, launcher, targets, handlers.Teammates.Runs, gate); // WindowFeatures/WindowTodos.cs
+
     // ==== Requests =============================================================================
 
     public IpcResponse Handle(IpcRequest r)
@@ -44,6 +46,8 @@ internal sealed class WindowIpc(IIpcWindow window, IPaneLauncher launcher, IPane
             {
                 "split-pane" => SplitPane(r),
                 "run" => _runs.Run(r, (x, run) => SplitPane(x, run: run)),
+                "todo" => _todos.Todo(r, (x, run) => SplitPane(x, run: run)),
+                "ask" => _todos.Ask(r, (x, run) => SplitPane(x, run: run)),
                 "spawn" => IpcSpawnTab(r),
                 "send-text" => handlers.PaneAccess.Check(r, targets.Target(r).Pane, PaneAccessKind.Type, () => IpcSendText(r)), // WindowPaneAccess.cs
                 "get-text" => handlers.PaneAccess.Check(r, targets.Target(r).Pane, PaneAccessKind.Read, () => IpcGetText(r)),
@@ -174,7 +178,7 @@ internal sealed class WindowIpc(IIpcWindow window, IPaneLauncher launcher, IPane
 
     private Pane SpawnSplit(IpcRequest r, string? cwd, RectI area, Action<Terminal>? echo, RunPane? run)
     {
-        var grid = run is null ? area : RunFrame.Inner(area, RunFrame.Room(area, window.Theme, window.CellHeight)); // its frame takes room
+        var grid = run is null or { Todo: not null } ? area : RunFrame.Inner(area, RunFrame.Room(area, window.Theme, window.CellHeight)); // its frame takes room
         var pane = launcher.SpawnPane(r.Argv, cwd, grid, echo, fromTmux: r.Tmux, searchPath: run?.SearchPath);
         pane.Run = run;
         pane.CreatedByTmux = r.Tmux;
@@ -260,6 +264,7 @@ internal sealed class WindowIpc(IIpcWindow window, IPaneLauncher launcher, IPane
     private IpcResponse IpcGetText(IpcRequest r)
     {
         var (_, pane) = targets.Target(r);
+        if (pane.Run?.Todo is { } todo) return new IpcResponse { Ok = true, Output = todo.List.ToText() + "\n" }; // all of it, however low the pane is
         string text;
         lock (gate)
             text = (r.Escapes, r.NoJoin) switch
@@ -326,6 +331,7 @@ internal sealed class WindowIpc(IIpcWindow window, IPaneLauncher launcher, IPane
     private IpcResponse IpcKillPane(IpcRequest r)
     {
         var (tab, pane) = targets.Target(r);
+        if (pane.Run?.Todo is { } todo) todo.ClosedByProgram = true;
         if (targets.IsActive(tab)) launcher.ClosePane(pane);
         else
         {

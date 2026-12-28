@@ -30,6 +30,7 @@ internal sealed class TabTearOff(
     /// <summary>Before <paramref name="tab"/> leaves this window: its live state is saved into it and nothing here points at its panes.</summary>
     public bool PrepareTabLeave(Tab tab)
     {
+        window.Temporary.Leave();
         tabBar.SyncActive();
         keyInput.FlushPendingKey();
         bool barWasShown = tabBar.Shown;
@@ -178,6 +179,11 @@ internal sealed class TabTearOff(
         items.Add(new("Close Tab", Icons.Close, window.ShortcutText("CloseCurrentTab"), () => closeConfirm.RequestCloseTab(tab)));
         menu.Open(items, x, y, window.Theme, now);
     }
+
+    /// <summary>The temporary tab's own menu.</summary>
+    public void OpenTemporaryMenu(float x, float y, long now) => menu.Open(
+        [new("Keep This Tab", Icons.Pin, window.ShortcutText("KeepTemporaryTab"), tabBar.KeepTemporary), new("Close Tab", Icons.Close, window.ShortcutText("CloseCurrentTab"), window.Temporary.Leave)],
+        x, y, window.Theme, now);
 
     private static string Ellipsize(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
 

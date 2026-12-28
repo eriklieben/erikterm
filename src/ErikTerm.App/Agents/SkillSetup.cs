@@ -79,7 +79,7 @@ internal sealed record SkillResult(SkillCheck Check, string Message, bool Change
 internal sealed partial class SkillSetup(Func<string, string?> env, string home, string erikterm)
 {
     /// <summary>Goes up when contrib/skill/SKILL.md changes: that is what replaces the installed files (SkillSetupTests checks it).</summary>
-    public const int Revision = 1;
+    public const int Revision = 2;
     public const string FolderName = "erikterm";
     public const string FileName = "SKILL.md";
     private const string DefaultCommand = "erikterm";

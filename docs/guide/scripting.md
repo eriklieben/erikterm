@@ -163,6 +163,12 @@ Hover over a pill for the whole command, and click it to open its pane; the one 
 - Only a caller in the same tab has pills: a command started from outside erikterm, or put in another tab with
   `--pane-id`, always gets a pane on screen. In a pane too small for a row of pills, use the palette.
 
+**A pill in a temporary tab.** Right-click a pill and choose *Open in a temporary tab* to give it the whole window: a
+teammate comes with the command pane and todo list it asked for. The tab has an italic title. Go to another tab, or close
+it, and it is a pill again. To keep it, click its pin, double-click the tab, or split a pane in it: then it is an ordinary
+tab, and a command's pane there stays when the command ends. In the palette: *Open in a Temporary Tab*, *Keep Temporary Tab*
+(`ToggleTemporaryTab` and `KeepTemporaryTab`). Until you keep it nothing moves, so an agent finds its teammates as before.
+
 For the caller a pill is like any command pane: the same id and exit status, `wait` and `get-text` work, and the
 program sees the size the pane has when it is opened. `erikterm cli list --format json` has `parked` for it.
 
@@ -189,6 +195,91 @@ nothing on stdout. `--format json` prints `pane_id`, `exit_status`, `duration_ms
 
 Waiting for text reads the pane, so [the rules above](#who-may-read-and-type-into-a-pane) apply: free for the caller's
 own panes, a question for others.
+
+### todo
+
+`todo` shows a list of steps in a pane next to the one you call it from, with a mark for each step, the progress and the
+current step highlighted. The list is Markdown on standard input:
+
+```sh
+erikterm cli todo <<'END'
+# Release 40
+- [x] Final version chosen
+- [~] Last round of checks
+- [?] Your signature
+- [ ] Push
+
+## Running
+- [~] unit-tests: 11,630 passed so far
+END
+
+erikterm cli todo --close
+```
+
+| | |
+|---|---|
+| `- [ ]` | still to do |
+| `- [~]` | in progress |
+| `- [?]` | needs you |
+| `- [x]` | done |
+| `- [-]` | dropped, or moved to later |
+
+`# ` gives the title and `## ` starts a section with lines of its own, which don't count in the progress; there
+`name: what it does` becomes two columns. Any other line shows as text. A list has at most 300 lines.
+
+**Links.** `[text](target)` makes a line a link, and so does a web address in it. The target is an address or a file, from the
+caller's folder unless it is a whole path. A click opens it as any other link in the terminal does.
+
+**For you to review.** A section called `Review` (or `For review`, `To review`) has what the program wants you to look at:
+
+```md
+## Review
+- [ ] [Pull request 155](https://github.com/eriklieben/erikterm/pull/155)
+- [ ] [The new shadows](shots/shadows.png)
+```
+
+Its heading and the list's pill count what is left. Click an item's mark to tick it off, and again to undo that. It stays
+ticked in the lists that come after, until its text or link changes. The next `todo` prints `Reviewed by the user: …`.
+*Open all* opens everything that isn't ticked off yet. `erikterm cli todo --remove ITEM` takes one item off the list, by its text.
+
+- Call it again with the whole list to change it: the pane stays, and only what changed moves. A caller has one list.
+- It never takes the focus. It opens on the right, or below when that would leave less than 60 columns each; the sides and
+  `--percent N` (40 by default) work as for `split-pane`.
+- When the list doesn't fit, the finished steps at the top fold into one line.
+- Hide it with `M` while it has the focus, or *Hide Todo List* in the palette (`ToggleTodoPane`). A pill below the caller's
+  pane, such as *Release 40 · 2 of 4*, shows it again with a click.
+- Close it with `Esc`, or *Close Todo List* in the palette (`CloseTodoPane`). It then stays closed: the same list doesn't
+  open again, one with another title does.
+- It closes with the pane it belongs to, and isn't saved with the session.
+
+`get-text --pane-id ID` gives the list as text.
+
+### ask
+
+`ask` asks you questions with a web page, and gives your answers to the program that asked:
+
+```sh
+erikterm cli ask --new questions      # writes questions/index.html, ask.css and ask.js to start from
+erikterm cli ask questions            # serves the page and waits
+```
+
+The page is in the caller's [todo list](#todo) under *Review*. You answer with its buttons, add notes, and press *Send to
+agent*. The command then prints the answers and ends, and the page is ticked off:
+
+```
+The user answered "Two houses by the water":
+1. corner-house: Yes
+2. quay-house: No (the steps are too wide)
+```
+
+They are also saved as `answers.json` next to the page. A page has one `<article data-key="NAME" data-choices="Yes|No">` per
+question; the rest of its HTML is free. A page with controls of its own calls `erikterm.send({ NAME: "answer" })` from
+`ask.js`. The page has the colours of your theme.
+
+`--title` names the page in the list (its `<title>` by default), and `--timeout 2h` stops waiting after that time, with exit
+status 124. The page opens only on this computer, at an address with a secret in it, for as long as the command runs. Hidden
+files in the folder, and links out of it, aren't served. Served by another web server, or once the command has ended, the
+same page has *Copy answers* instead.
 
 ### new-worktree
 

@@ -661,6 +661,7 @@ internal sealed unsafe class TermWindow
     private Pane? Split(SplitAxis axis, IReadOnlyList<string>? command = null, string? cwd = null, bool focus = true, Action<Core.Terminal>? prepare = null,
         ShellProfile? profile = null)
     {
+        _tabCtl.KeepTemporary(); // a pane of the user's own makes the tab theirs
         var target = _focused;
         if (_zoomed is not null) SetZoom(null);
         var targetRect = target.Target;
@@ -697,6 +698,7 @@ internal sealed unsafe class TermWindow
     private void ClosePane(Pane pane)
     {
         if (!_layout.Contains(pane)) return;
+        if (pane.Run is { Todo: { ClosedByProgram: false } todo, Caller: { } owner } && PaneById(owner) is { } by) by.TodoDismissed = todo.List.Title; // WindowFeatures/WindowTodos.cs
         if (_zoomed == pane) _zoomed = null;
         var next = _layout.Remove(pane);
         if (_selecting == pane) _selecting = null;
@@ -711,6 +713,7 @@ internal sealed unsafe class TermWindow
         }
         _teammates.Sync(_layout); // a closed lead's teammates open (Teammates/WindowTeammates.cs)
         if (next.LayoutHidden) next = TeamRoster.FirstShown(_layout) ?? next;
+        next = _teammates.Temporary.FocusAfter(pane, next);
         if (_focused == pane || !_layout.Contains(_focused)) Focus(next);
         ApplyLayout(animate: true);
     }
@@ -719,6 +722,7 @@ internal sealed unsafe class TermWindow
 
     private void Focus(Pane pane)
     {
+        if (_teammates.Temporary is { Root: not null } temporary && !temporary.Has(pane)) temporary.Leave(); // Teammates/TemporaryTab.cs
         if (pane.LayoutHidden && _layout.Contains(pane)) { _teammates.Open(pane); return; } // a parked teammate opens (Teammates/WindowTeammates.cs)
         if (_focused == pane) return;
         long now = Now;
@@ -767,7 +771,8 @@ internal sealed unsafe class TermWindow
     {
         var bounds = ContentBounds();
         _teammates.Sync(_layout); // leads' teammate lists, orphans open (Teammates/WindowTeammates.cs)
-        _layout.Layout(bounds, Gap, _paneRects, _dividers); // parked teammates take no room
+        if (_teammates.Temporary.Root is null) _layout.Layout(bounds, Gap, _paneRects, _dividers); // parked teammates take no room
+        else _layout.Layout(bounds, Gap, _paneRects, _teammates.Temporary.Shows, _dividers);
         long now = Now;
         float duration = 0;
         if (animate) duration = durationMs > 0 ? durationMs : Anim * 1.3f; // the window bar passes its own
@@ -1020,7 +1025,8 @@ internal sealed unsafe class TermWindow
             RectF r = pane.Rect.Value(now);
             if (pane.BottomPx > 0) r = r with { H = MathF.Max(0, r.H - pane.BottomPx) }; // the teammate strip, a held pane's exit bar
             if (_paneRenderer.ExtendPadding) _paneRenderer.DrawPadding(_dl, pane, r, PaddingReach(pane, r), _theme, now); // window_padding_color (Rendering/PaddingFill.cs)
-            _paneRenderer.Draw(_dl, pane, r, _theme, pane == _focused, _windowFocused, now);
+            if (pane.Run?.Todo is not null) TodoRenderer.Draw(_dl, _theme, pane, r, pane == _focused, now); // a list instead of a terminal
+            else _paneRenderer.Draw(_dl, pane, r, _theme, pane == _focused, _windowFocused, now);
         }
         if (_zoomed is not null) return;
 
@@ -1359,6 +1365,7 @@ internal sealed unsafe class TermWindow
     /// </summary>
     private void WriteInput(Pane pane, ReadOnlySpan<byte> data)
     {
+        if (pane.Run?.Todo is not null) return; // a list reads nothing
         pane.Recorder?.Input(data); // kept only with recording_input = true (Recording/WindowRecording.cs)
         if (pane.Pty.Write(data) || pane.Exited) return;
         long now = Now;
@@ -2103,7 +2110,12 @@ internal sealed unsafe class TermWindow
     internal bool PrepareTabLeave(Tab tab) => _tearOff.PrepareTabLeave(tab);
     internal void FinishTabLeave(bool wasActive, Tab? next, bool barWasShown) => _tearOff.FinishTabLeave(wasActive, next, barWasShown);
     /// <summary>Before a tab arrives: the active tab's live state goes back into it (it may slide out).</summary>
-    internal void PrepareTabArrive() => _tabCtl.SyncActive();
+    internal void PrepareTabArrive()
+    {
+        _teammates.Temporary.Leave();
+        _tabCtl.SyncActive();
+    }
+
     internal void FinishTabArrive(Tab tab, Tab? previous) => _tearOff.FinishTabArrive(tab, previous);
     internal bool PanesMoved => _tearOff.PanesMoved;
     internal void RequestAttention() => _tearOff.RequestAttention();
@@ -2124,7 +2136,11 @@ internal sealed unsafe class TermWindow
     internal (int X, int Y)? Position => _session.Position;
     internal SessionWindow? CaptureWindow(bool includeScrollback) => _session.CaptureWindow(includeScrollback);
     /// <summary>This window with its running panes, for the upgrade restart's handoff file (Windowing/WindowSession.cs).</summary>
-    internal SessionWindow? CaptureHandoff(IReadOnlyDictionary<Pane, int> fds) => _session.CaptureHandoff(fds);
+    internal SessionWindow? CaptureHandoff(IReadOnlyDictionary<Pane, int> fds)
+    {
+        _teammates.Temporary.Leave();
+        return _session.CaptureHandoff(fds);
+    }
 
     /// <summary>Every pane of every tab of this window, the active tab's too (the upgrade restart hands them all over).</summary>
     internal List<Pane> AllPanes()
@@ -2491,6 +2507,10 @@ internal sealed unsafe class TermWindow
         _drop.RunScriptStep(kind, arg, now) || _github.RunScriptStep(kind, arg) || _ci.RunScriptStep(kind, arg) || _inbox.RunScriptStep(kind, now);
     bool IWindowIntegrations.MinimizeRun(Pane pane) => _teammates.Runs.Minimize(pane);
     void IWindowIntegrations.ToggleRunPane() => _teammates.Runs.Toggle();
+    void IWindowIntegrations.ToggleTodoPane() => _teammates.Runs.ToggleTodo();
+    void IWindowIntegrations.OpenLink(Pane pane, string uri) => _links.OpenLink(pane, uri);
+    void IWindowIntegrations.CloseTodoPane() => _teammates.Runs.CloseTodo();
+    TemporaryTab<Pane> IWindowIntegrations.Temporary => _teammates.Temporary;
     bool IWindowIntegrations.RunTeammateScriptStep(string kind, string arg, long now) => _teammates.RunScriptStep(kind, arg, now, this);
     void IWindowIntegrations.RunShellScriptStep(string kind, string arg, long now) => _links.RunScriptStep(kind, arg, now);
 
@@ -3077,6 +3097,7 @@ internal sealed unsafe class TermWindow
     string[] ITeammateWindow<Pane>.ShortcutFor(ActionSpec action) => _commands.ShortcutFor(action);
     void ITeammateWindow<Pane>.OpenMenu(List<ContextMenu.Item> items, float x, float y) => _menu.Open(items, x, y, _theme, Now);
     void ITeammateWindow<Pane>.RequestClose(Pane pane) => _closeConfirm.RequestClosePane(pane);
+    void ITeammateWindow<Pane>.KeepTemporaryTab() => _tabCtl.KeepTemporary();
     void ITeammateWindow<Pane>.CopyText(string text, string what) => Clipboard.Copy(this, text, what);
 
     // ---- IWorktreeWindow (Worktrees/WindowWorktrees.cs): launches open through WindowFeatures/WindowLaunches.cs ----

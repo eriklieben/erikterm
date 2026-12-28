@@ -15,7 +15,7 @@ internal static class CliMain
 
     public static int Run(IReadOnlyList<string> args)
     {
-        if (OperatingSystem.IsWindows() && RunCli.Handles(Subcommand(args))) return RunForAgent(args);
+        if (OperatingSystem.IsWindows() && IsForAgents(Subcommand(args))) return RunForAgent(args);
         if (!OperatingSystem.IsWindows() || !IsStatusline(args))
             return Run(args, Console.In, Console.Out, Console.Error, Environment.GetEnvironmentVariable);
         // An agent reads the status line as UTF-8; Windows' console streams use the code page, which garbles a prompt theme's glyphs.
@@ -25,15 +25,19 @@ internal static class CliMain
         return Run(args, stdin, stdout, Console.Error, Environment.GetEnvironmentVariable);
     }
 
+    /// <summary>The commands an agent works with, whose text is any text: what a pane shows, a list, the user's answers.</summary>
+    internal static bool IsForAgents(string? command) => RunCli.Handles(command) || command is "get-text" or WindowFeatures.WindowTodos.Command or AskCli.Command;
+
     /// <summary>
-    /// run and wait on Windows: what an agent or script reads from a pipe or file is UTF-8, not the console's code page.
+    /// Those on Windows: what an agent or script reads from a pipe or file, or writes to one, is UTF-8, not the console's code page.
     /// Text for a console itself goes through the console, which knows its own encoding.
     /// </summary>
     private static int RunForAgent(IReadOnlyList<string> args)
     {
+        using var stdin = Console.IsInputRedirected ? new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) : null;
         using var stdout = Console.IsOutputRedirected ? Utf8(Console.OpenStandardOutput()) : null;
         using var stderr = Console.IsErrorRedirected ? Utf8(Console.OpenStandardError()) : null;
-        return Run(args, Console.In, stdout ?? Console.Out, stderr ?? Console.Error, Environment.GetEnvironmentVariable);
+        return Run(args, stdin ?? Console.In, stdout ?? Console.Out, stderr ?? Console.Error, Environment.GetEnvironmentVariable);
 
         static StreamWriter Utf8(Stream stream) => new(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true };
     }
@@ -69,6 +73,7 @@ internal static class CliMain
 
         var request = inv.Request;
         ApplyCallerContext(inv, stdin, env, ownInstance);
+        if (request.Command == AskCli.Command) return AskCli.Run(request, socket, stdout, stderr);
         if (runs) return RunCli.Run(inv, socket, new RunCli.Streams(stdout, stderr), env);
 
         IpcResponse response;
@@ -100,9 +105,18 @@ internal static class CliMain
         CliParser.Skill => SkillCli.PrintGuide(stdout, env, Environment.ProcessPath),
         "automation" when inv.Request.AutomationAction == "log" => AutomationCli.Log(inv, stdout, Automations.AutomationLog.DefaultPath()),
         "automation" when inv.Request.AutomationAction == "digest" => AutomationCli.Digest(stdout, Automations.AutomationLog.DefaultPath()),
+        AskCli.Command when inv.Request.NewPage => AskCli.New(inv.Request.Text!, stdout, stderr),
+        WindowFeatures.WindowTodos.PaneCommand => WaitForEnd(stdin),
         "with-env" => AutomationCli.WithEnv(inv, stderr),
         _ => null,
     };
+
+    /// <summary>What runs in a to-do pane: nothing, until the pane's terminal goes away.</summary>
+    private static int WaitForEnd(TextReader stdin)
+    {
+        while (stdin.ReadLine() is not null) { /* nothing is typed there */ }
+        return CliExit.Ok;
+    }
 
     /// <summary>Whether the subcommand is <c>statusline</c> (after an optional <c>--socket PATH</c>).</summary>
     public static bool IsStatusline(IReadOnlyList<string> args) => Subcommand(args) == "statusline";
@@ -201,7 +215,7 @@ internal static class CliMain
             case "split-pane" or "spawn" or "get-pane-direction" or "new-worktree":
                 if (response.PaneId is { } id) stdout.WriteLine(id);
                 break;
-            case "get-text" or WaitForState:
+            case "get-text" or WaitForState or "todo":
                 stdout.Write(response.Output ?? "");
                 break;
             case "inbox":

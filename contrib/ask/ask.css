@@ -1,0 +1,33 @@
+/* erikterm's page of questions. While `erikterm cli ask` serves it, the colours are those of the terminal's current theme. */
+:root {
+  --bg: #17181d; --fg: #dcdfe6; --muted: #8b909d; --panel: #1f2128; --line: #353843;
+  --accent: #61afef; --ok: #98c379; --bad: #e06c75; --on: #14161a; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 1000px; padding: 28px 20px 80px; background: var(--bg); color: var(--fg); font: 17px/1.55 system-ui, sans-serif; }
+h1 { font-size: 1.7rem; line-height: 1.25; margin: 0 0 .4rem; }
+h2 { font-size: 1.2rem; line-height: 1.3; margin: 0; }
+p { margin: .4em 0; max-width: 72ch; }
+a { color: var(--accent); }
+code, pre { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .9em; }
+pre { overflow: auto; padding: 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+article { margin-top: 20px; padding: 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; scroll-margin-top: 80px; }
+figure { margin: 0; }
+figure img { display: block; max-width: 100%; border-radius: 8px; }
+figcaption { margin-top: 4px; color: var(--muted); font-size: .88rem; }
+.pics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; margin: 14px 0; align-items: start; }
+.ask-bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 14px; padding: 12px 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+.ask-meter { flex: 1 1 80px; height: 4px; border-radius: 2px; background: var(--line); }
+.ask-meter i { display: block; width: 0; height: 100%; border-radius: 2px; background: var(--ok); transition: width .3s; }
+.ask-answer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+button, .ask-answer input { font: inherit; min-height: 44px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; }
+button { padding: 0 18px; cursor: pointer; }
+button:hover:enabled { border-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ask-answer input { flex: 1 1 200px; min-width: 0; padding: 0 12px; }
+.ask-answer [aria-pressed=true] { background: var(--ok); border-color: var(--ok); color: var(--on); font-weight: 600; }
+.ask-answer .no[aria-pressed=true] { background: var(--bad); border-color: var(--bad); }
+.ask-send { background: var(--accent); border-color: var(--accent); color: var(--on); font-weight: 600; }
+.ask-send:disabled { background: var(--panel); border-color: var(--line); color: var(--muted); cursor: default; }
+.ask-copy { width: 100%; margin-top: 12px; font: .9rem/1.5 ui-monospace, monospace; background: var(--panel); color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

@@ -68,4 +68,6 @@ internal interface ITeammateWindow<TPane> : IWindowPanes<TPane>, IWindowChrome w
     /// <summary>Closes the teammate's pane, asking first when something runs in it (as closing a pane does).</summary>
     void RequestClose(TPane pane);
     void CopyText(string text, string what);
+    /// <summary>The temporary tab becomes an ordinary one (Windowing/TabBarController.cs).</summary>
+    void KeepTemporaryTab();
 }

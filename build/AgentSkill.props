@@ -4,5 +4,8 @@
   <ItemGroup>
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../contrib/skill/SKILL.md" LogicalName="skill/SKILL.md" Visible="false" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)../contrib/skill/guide.md" LogicalName="skill/guide.md" Visible="false" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../contrib/ask/ask.js" LogicalName="ask/ask.js" Visible="false" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../contrib/ask/ask.css" LogicalName="ask/ask.css" Visible="false" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../contrib/ask/index.html" LogicalName="ask/index.html" Visible="false" />
   </ItemGroup>
 </Project>

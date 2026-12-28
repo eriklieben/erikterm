@@ -2,6 +2,7 @@ using ErikTerm.App.Chrome;
 using ErikTerm.App.Panes;
 using ErikTerm.App.Rendering;
 using ErikTerm.App.Tabs;
+using ErikTerm.App.Teammates;
 using ErikTerm.App.Ui;
 using ErikTerm.Config;
 using ErikTerm.Ui;
@@ -45,7 +46,7 @@ internal sealed class TabBarController(
         get
         {
             var settings = window.Settings;
-            return settings.EnableTabBar && (chrome.Overlay || tabs.Count > 1 || !settings.HideTabBarIfOnlyOneTab);
+            return settings.EnableTabBar && (chrome.Overlay || tabs.Count > 1 || window.Temporary.Root is not null || !settings.HideTabBarIfOnlyOneTab);
         }
     }
 
@@ -69,7 +70,12 @@ internal sealed class TabBarController(
     {
         if (tabs.Count == 0) tabs.Add(new Tab { Layout = window.Layout, Focused = window.Focused, Color = window.Focused.Profile?.Color }); // else restored (App.Session.cs)
         bar.Activate = id => { if (TabById(id) is { } t) ActivateTabIndex(tabs.IndexOf(t)); };
-        bar.Close = id => { if (TabById(id) is { } t) closeConfirm.RequestCloseTab(t); };
+        bar.Keep = KeepTemporary;
+        bar.Close = id =>
+        {
+            if (id == TemporaryTab<Pane>.BarId) window.Temporary.Leave();
+            else if (TabById(id) is { } t) closeConfirm.RequestCloseTab(t);
+        };
         bar.New = () => SpawnTab();
         bar.NewMenu = window.OpenProfileMenu; // right click on +: New Tab with a profile (WindowFeatures/WindowProfiles.cs)
         bar.Move = (id, to) =>
@@ -82,7 +88,11 @@ internal sealed class TabBarController(
         bar.CanDetach = window.CanDetachTab;
         bar.DragOutside = (id, x, y) => { if (TabById(id) is not null) window.OnTabDragged(x, y); };
         bar.DropOutside = (id, x, y) => { if (TabById(id) is { } t) window.OnTabDropped(t, x, y); };
-        bar.Menu = (id, x, y) => { if (TabById(id) is { } t) tearOff.OpenTabMenu(t, x, y, Now); };
+        bar.Menu = (id, x, y) =>
+        {
+            if (id == TemporaryTab<Pane>.BarId) tearOff.OpenTemporaryMenu(x, y, Now);
+            else if (TabById(id) is { } t) tearOff.OpenTabMenu(t, x, y, Now);
+        };
         bar.More = switcher.OpenFromBar; // the "⌄ N more" button (Tabs/WindowTabSwitcher.cs)
     }
 
@@ -97,7 +107,7 @@ internal sealed class TabBarController(
     {
         if (tabs.Active is not { } tab) return;
         tab.Layout = window.Layout;
-        tab.Focused = window.Focused;
+        tab.Focused = window.Temporary is { Root: not null, Home: { } home } ? home : window.Focused;
         tab.Zoomed = window.Zoomed;
     }
 
@@ -106,8 +116,39 @@ internal sealed class TabBarController(
     {
         var layout = window.Layout;
         if (!layout.Contains(pane)) return false;
+        window.Temporary.Leave();
         var pills = pane.StripPanes.FindAll(p => p.LayoutAside && layout.Contains(p));
         if (layout.Count < 2 + pills.Count) { window.Toast(ToastKind.Info, "Already alone in its tab"); return false; }
+        var (from, tab) = TakeToNewTab(pane, pills);
+        SwitchTo(from, tab, +1);
+        return true;
+    }
+
+    /// <summary>
+    /// The temporary tab's pin (Teammates/TemporaryTab.cs): its panes move to a tab of their own, which stays. A command's
+    /// pane then stays as well when the command ends. Nothing when there is no temporary tab.
+    /// </summary>
+    public void KeepTemporary()
+    {
+        var temporary = window.Temporary;
+        if (temporary.Root is not { } root || !window.Layout.Contains(root)) return;
+        var home = temporary.Home;
+        var focused = window.Focused;
+        string title = temporary.Title;
+        var others = window.Layout.LeafList.Where(p => p != root && temporary.Has(p)).ToList();
+        temporary.Drop();
+        if (root.Run is { Todo: null } run) run.Pinned = true;
+        var (from, tab) = TakeToNewTab(root, others);
+        if (home is not null && from.Layout.Contains(home)) from.Focused = home;
+        if (tab.Layout.Contains(focused)) tab.Focused = focused;
+        (tab.CustomTitle, tab.TransientTitle) = (title, true);
+        SwitchTo(tab, tab, 0); // it is on screen already: nothing slides
+    }
+
+    /// <summary>Moves <paramref name="pane"/> with <paramref name="pills"/>, which it asked for, to a new tab after the active one, which it returns too.</summary>
+    private (Tab From, Tab To) TakeToNewTab(Pane pane, List<Pane> pills)
+    {
+        var layout = window.Layout;
         var places = pills.ConvertAll(p => layout.SlotOf(p)!.Value);
         foreach (var p in pills) window.TakePaneOut(p);
         window.TakePaneOut(pane);
@@ -116,8 +157,7 @@ internal sealed class TabBarController(
         var tab = new Tab { Layout = new LayoutTree<Pane>(pane), Focused = pane };
         for (int i = 0; i < pills.Count; i++) tab.Layout.Split(pane, pills[i], places[i].Axis, places[i].First, places[i].Ratio);
         tabs.Add(tab, afterActive: true);
-        SwitchTo(from, tab, +1);
-        return true;
+        return (from, tab);
     }
 
     /// <summary>
@@ -162,6 +202,7 @@ internal sealed class TabBarController(
 
     public void ActivateTabIndex(int index)
     {
+        if (index == tabs.ActiveIndex) window.Temporary.Leave(); // back to the tab behind it
         if (index < 0 || index >= tabs.Count || index == tabs.ActiveIndex) return;
         SyncActive();
         var from = tabs.Active!;
@@ -172,6 +213,11 @@ internal sealed class TabBarController(
 
     public void ActivateTabRelative(int delta)
     {
+        if (window.Temporary.Root is not null && (delta < 0 || tabs.Count == 1))
+        {
+            window.Temporary.Leave(); // it comes after the tab it belongs to
+            return;
+        }
         if (tabs.Count <= 1) return;
         int n = tabs.Count;
         ActivateTabIndex(((tabs.ActiveIndex + delta) % n + n) % n);
@@ -180,6 +226,7 @@ internal sealed class TabBarController(
     public void CloseTab(Tab tab)
     {
         SyncActive();
+        if (ReferenceEquals(tab, tabs.Active)) window.Temporary.Drop();
         bool barWasShown = Shown;
         foreach (var pane in tab.Layout.LeafList)
         {
@@ -221,6 +268,7 @@ internal sealed class TabBarController(
     public void SwitchTo(Tab from, Tab to, int dir)
     {
         long now = Now;
+        window.Temporary.Leave();
         search.Close(resetView: false);
         menu.Close(now);
         paneSelect.Close(now);
@@ -278,8 +326,9 @@ internal sealed class TabBarController(
         if (_outgoing is not { } tab || now >= _outgoingUntil) return;
         foreach (var p in tab.Layout.LeafList)
         {
-            if (tab.Zoomed is not null && p != tab.Zoomed) continue;
-            renderer.Draw(dl, p, p.Rect.Value(now), theme, p == tab.Focused, windowFocused, now);
+            if (p.LayoutHidden || (tab.Zoomed is not null && p != tab.Zoomed)) continue;
+            if (p.Run?.Todo is not null) TodoRenderer.Draw(dl, theme, p, p.Rect.Value(now), focused: false, now);
+            else renderer.Draw(dl, p, p.Rect.Value(now), theme, p == tab.Focused, windowFocused, now);
         }
     }
 
@@ -355,7 +404,8 @@ internal sealed class TabBarController(
 
     private void RefreshTitle(Tab tab, long now)
     {
-        var pane = ReferenceEquals(tab, tabs.Active) ? window.Focused : tab.Focused;
+        var pane = tab.Focused;
+        if (ReferenceEquals(tab, tabs.Active)) pane = window.Temporary is { Root: not null, Home: { } home } ? home : window.Focused;
         string label = AutoLabel(pane);
         bool automated = false;
         foreach (var leaf in tab.Layout.LeafList) automated |= leaf.Agent.AutomatedBy is not null;
@@ -393,14 +443,18 @@ internal sealed class TabBarController(
             for (int i = 0; i < items.Count; i++) // by index: foreach over the IReadOnlyList would box its enumerator every frame
             {
                 var tab = items[i];
+                bool active = ReferenceEquals(tab, tabs.Active);
+                var temporary = active ? window.Temporary.Root : null;
                 bar.Set(tab.Id, new TabBar.TabState
                 {
-                    Title = tab.Title, Active = ReferenceEquals(tab, tabs.Active), Activity = tab.Activity, Agent = tab.AgentState,
+                    Title = tab.Title, Active = active && temporary is null, Activity = tab.Activity, Agent = tab.AgentState,
                     Badge = window.TabRepoBadge(tab), // git/GitHub badge (WindowFeatures/WindowIntegrations.cs)
                     Color = tabColors.ColorOf(tab), Progress = tab.Progress, Attention = NeedsAttention(tab), Container = tab.InContainer, Automated = tab.Automated, Icon = tab.Focused?.Profile?.Icon, // Tabs/WindowTabColors.cs, Windowing/WindowProgress.cs, Tabs/WindowTabSwitcher.cs
                     AlertColor = tab.AlertMark is { } mark ? ErikTerm.Config.TabColors.Resolve(mark, window.Scheme) : null, // Notifications/WindowOutputAlerts.cs
                     Bell = tab.BellMark,
                 }, now);
+                if (temporary is not null)
+                    bar.Set(TemporaryTab<Pane>.BarId, new TabBar.TabState { Title = window.Temporary.Title, Active = true, Temporary = true, Agent = temporary.Agent.State }, now);
             }
         }
         bar.EndSync(now);

@@ -108,6 +108,7 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
     /// <summary>RestartPane (palette, keys): asks first when something other than a shell still runs there.</summary>
     public void RequestRestartPane(Pane pane)
     {
+        if (pane.Run?.Todo is not null) return; // nothing runs there that could start again
         if (pane.Teammate is not null)
         {
             window.Toast(ToastKind.Info, "Teammates restart through Claude Code", "This pane belongs to an agent team");
@@ -203,7 +204,9 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
     public bool KeyDown(uint key, ushort mod)
     {
         var focused = window.Focused;
-        if (!focused.Held || (mod & (Sdl.KMOD_CTRL | Sdl.KMOD_SHIFT | Sdl.KMOD_LALT | Sdl.KMOD_GUI)) != 0) return false;
+        if ((mod & (Sdl.KMOD_CTRL | Sdl.KMOD_SHIFT | Sdl.KMOD_LALT | Sdl.KMOD_GUI)) != 0) return false;
+        if (focused.Run is { Todo: not null } list) return Runs.TodoKeyDown(focused, list, key);
+        if (!focused.Held) return false;
         if (focused.Run is { } run) return Runs.KeyDown(focused, run, key);
         if (window.RepoPlanKeyDown(focused, key)) return true; // WindowFeatures/WindowRepoPlans.cs
         if (key is Sdl.K_RETURN or Sdl.K_KP_ENTER) { RestartPane(focused); return true; }
@@ -267,7 +270,7 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
     public static bool IsAnimating(LayoutTree<Pane> layout, long now)
     {
         foreach (var p in layout.LeafList)
-            if (p.ExitBar is { } bar && bar.IsAnimating(now)) return true;
+            if ((p.ExitBar is { } bar && bar.IsAnimating(now)) || (p is { LayoutHidden: false, Run.Todo: { } todo } && todo.IsAnimating(now))) return true;
         return false;
     }
 

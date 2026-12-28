@@ -39,11 +39,13 @@ internal sealed class TabBar
         public bool Container;           // a pane's shell runs in a container (WindowFeatures/WindowContainers.cs): the badge before the title
         public string? Icon;             // the focused pane's profile's icon (Profiles/ShellProfile.cs), before the title
         public uint? AlertColor;         // an output alert not looked at yet: the corner dot's color
+        public bool Temporary;           // a pill opened for a moment (Teammates/TemporaryTab.cs): an italic title and a pin, no number
+        public RectF PinRect;
         public bool Bell;                // a bell rang in it out of sight (bell_attention): a bell in the corner
     }
 
     private readonly List<Item> _items = [];
-    private int _cursor, _liveCount;
+    private int _cursor, _liveCount, _numbered;
     private Tween _visible = new(0), _plusX = new(0), _plusHover = new(0);
     private Tween _moreX = new(0), _moreFade = new(0), _moreHover = new(0);
     private bool _shown, _plusPlaced, _morePlaced;
@@ -78,6 +80,7 @@ internal sealed class TabBar
 
     public Action<int>? Activate, Close;
     public Action? New;
+    public Action? Keep;                     // the temporary tab's pin, or a double click on it
     /// <summary>Right click on the + button (pointer): the menu of profiles to open a tab with.</summary>
     public Action<float, float>? NewMenu;
     public Action<int, int>? Move;           // tab id, new index
@@ -149,7 +152,7 @@ internal sealed class TabBar
         }
         foreach (var it in _items) it.Seen = false;
         _cursor = 0;
-        _liveCount = 0;
+        _liveCount = _numbered = 0;
     }
 
     /// <summary>What a tab shows, declared with <see cref="Set"/> every frame.</summary>
@@ -173,6 +176,8 @@ internal sealed class TabBar
         public uint? AlertColor { get; init; }
         /// <summary>A pane of it rang the bell while you couldn't see it: a bell in the corner until you open the tab.</summary>
         public bool Bell { get; init; }
+        /// <summary>It goes when the user leaves it: an italic title, and a pin to keep it. The keys that count tabs skip it.</summary>
+        public bool Temporary { get; init; }
     }
 
     /// <summary>Declares the next tab in order.</summary>
@@ -198,7 +203,9 @@ internal sealed class TabBar
         _cursor++;
         it.Seen = true;
         it.Title = title;
-        it.Number = _liveCount < Numbers.Length ? Numbers[_liveCount] : "";
+        it.Temporary = tab.Temporary;
+        it.Number = !tab.Temporary && _numbered < Numbers.Length ? Numbers[_numbered] : "";
+        if (!tab.Temporary) _numbered++;
         _liveCount++;
         if (active != it.Active || !it.Placed) it.Lit.Set(active ? 1 : 0, now, _animMs);
         it.Active = active;
@@ -514,12 +521,14 @@ internal sealed class TabBar
             dl.Rect(new RectF(x - shift + tw + th.S(1), baseline - p.Metrics.Ascender + th.S(1), MathF.Max(1, th.S(2)), p.Metrics.Height - th.S(2)), th.Accent, a);
     }
 
-    private static void DrawTabTitle(DrawList dl, Theme th, Item it, in TabPaint p)
+    private void DrawTabTitle(DrawList dl, Theme th, Item it, in TabPaint p)
     {
         var r = it.Rect;
         float reserve = it.CloseRect.W + th.S(6);
         float rightGap = it.Agent != AgentState.None ? th.S(14) : 0;
         if (p.Hover > 0.01f) rightGap = reserve;
+        if (it.Temporary) rightGap = reserve + it.CloseRect.W;
+        var style = it.Temporary ? FontStyle.Italic : FontStyle.Regular;
         float textRight = r.Right - th.S(10) - rightGap;
         uint fg = Colors.Mix(Colors.Mix(th.PanelFg, th.Muted, 0.45f), th.PanelFg, MathF.Max(p.Lit, p.Hover * 0.6f));
 
@@ -529,11 +538,12 @@ internal sealed class TabBar
         if (maxW != it.ShownWidth || !ReferenceEquals(it.Title, it.ShownSource))
 #pragma warning restore S1244
         {
-            it.Shown = dl.Ellipsize(it.Title, p.Px, maxW);
+            it.Shown = dl.Ellipsize(it.Title, p.Px, maxW, style);
             it.ShownWidth = maxW;
             it.ShownSource = it.Title;
         }
-        dl.Text(it.Shown, p.X, p.Baseline, p.Px, fg, p.Alpha);
+        dl.Text(it.Shown, p.X, p.Baseline, p.Px, fg, p.Alpha, style);
+        if (it.Temporary) DrawPin(dl, th, it, p);
         DrawTabCorner(dl, th, it, p);
     }
 
@@ -545,6 +555,17 @@ internal sealed class TabBar
         var ink = new RepoBadge.BadgeInk(p.Baseline, p.Px * 0.92f, p.Alpha * (th.BadgeAlpha + (1 - th.BadgeAlpha) * MathF.Max(p.Lit, p.Hover)), p.Now);
         float used = RepoBadge.DrawCompact(dl, th, badge, textRight - dot, MathF.Max(room * 0.45f, room - dl.Measure(it.Title, p.Px) - th.S(12)), in ink);
         return used > 0 ? textRight - (used + dot + th.S(8)) : textRight;
+    }
+
+    /// <summary>The pin that keeps a temporary tab, left of the ×.</summary>
+    private void DrawPin(DrawList dl, Theme th, Item it, in TabPaint p)
+    {
+        var r = it.PinRect = it.CloseRect.Offset(-it.CloseRect.W, 0);
+        bool hover = _mouseInside && r.Contains(_mouseX, _mouseY);
+        if (hover) dl.RoundRect(r, r.W / 2, p.Accent, 0.25f * p.Alpha);
+        float size = p.Px * 0.9f;
+        var g = dl.Atlas.Get(Icons.Pin, FontStyle.Regular, size);
+        dl.Glyph(Icons.Pin, r.X + (r.W - g.Advance) / 2, MathF.Round(r.Y + (r.H - p.Metrics.Height) / 2 + p.Metrics.Ascender), size, hover ? th.PanelFg : th.Muted, p.Alpha);
     }
 
     /// <summary>× on hover; an agent's dot or an activity dot in its place otherwise.</summary>
@@ -667,7 +688,7 @@ internal sealed class TabBar
     {
         int index = 0;
         foreach (var it in _items)
-            if (!it.Closing && it.Rect.X + it.Rect.W / 2 < x) index++;
+            if (it is { Closing: false, Temporary: false } && it.Rect.X + it.Rect.W / 2 < x) index++;
         return index;
     }
 
@@ -861,6 +882,11 @@ internal sealed class TabBar
     private void ClickTab(Item it, int clicks, float x, float y, long now)
     {
         if (it.CloseRect.Contains(x, y)) { Close?.Invoke(it.Id); return; }
+        if (it.Temporary)
+        {
+            if (clicks >= 2 || it.PinRect.Contains(x, y)) Keep?.Invoke();
+            return; // no rename, and nothing to drag
+        }
         if (clicks >= 2) { BeginRename(it.Id, it.Title, now); return; }
         Activate?.Invoke(it.Id);
         _pressId = it.Id;

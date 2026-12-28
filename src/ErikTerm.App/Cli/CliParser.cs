@@ -58,6 +58,7 @@ internal static class CliParser
     private const string PreviousOption = "previous";
     private const string SplitOption = "split";
     private const string AgentOption = "agent";
+    private const string TitleOption = "title";
     private const string LimitOption = "limit";
     private const string UninstallOption = "uninstall";
     private const string DryRunOption = "dry-run";
@@ -88,6 +89,17 @@ internal static class CliParser
                                                       wait until the pane's program ends and exit with its status, also
                                                       when it ended already or the pane has closed since. --text: until
                                                       TEXT is in the pane, and exit 0; 1 when the program ends first
+          todo [--left|--right|--top|--bottom] [--percent N] [--pane-id ID]
+                                                      show the Markdown list on stdin (# title, "- [ ] step") in a todo
+                                                      pane next to this one, or change the one shown. [x] done,
+                                                      [~] in progress, [?] needs the user, [-] dropped; ## starts a section
+          todo --remove ITEM                          take one item off it, by its text
+          todo --close                                close it
+          ask [--title TITLE] [--timeout DURATION] [--pane-id ID] DIR|FILE.html
+                                                      serve a web page with questions, put it in the todo list, wait
+                                                      for the user to send the answers and print them (also saved as
+                                                      answers.json next to the page)
+          ask --new DIR                               write such a page to start from
           spawn [--cwd DIR] [--pane-id ID] [--window-id ID | --new-window] [-- PROG ARGS...]
                                                       open a new tab (in that window), or a new window;
                                                       prints its pane id
@@ -177,11 +189,11 @@ internal static class CliParser
 
     private static readonly HashSet<string> ValueFlags =
         ["socket", PaneIdOption, "percent", "cwd", "start-line", "end-line", "amount", "tab-index", "tab-relative", TabIdOption, FormatOption, WindowIdOption,
-         StateOption, "message", "kind", "passthrough", "with", "branch", "base", AgentOption, "prompt", "agent-args", "model", "effort", "issue", "pr", TimeoutOption, "days", LimitOption, "text"];
+         StateOption, "message", "kind", "passthrough", "with", "branch", "base", AgentOption, "prompt", "agent-args", "model", "effort", "issue", "pr", TimeoutOption, "days", LimitOption, "text", "remove", TitleOption];
 
     private static readonly HashSet<string> BoolFlags =
         ["left", RightOption, "top", "bottom", HorizontalOption, "no-paste", "escapes", "zoom", "unzoom", "toggle", "help", "new-window", "hook-input",
-         PreviousOption, "counter-clockwise", "tab", SplitOption, "background", UninstallOption, DryRunOption, "yes", "apply", "full", WaitOption, "new-pane", "keep"];
+         PreviousOption, "counter-clockwise", "tab", SplitOption, "background", UninstallOption, DryRunOption, "yes", "apply", "full", WaitOption, "new-pane", "keep", "close", "new"];
 
     /// <summary>What a subcommand adds to the request once its arguments have passed <see cref="CheckAgainstSpec"/>.</summary>
     private delegate void FillRequest(CommandLine line, IpcRequest request);
@@ -218,6 +230,9 @@ internal static class CliParser
         ["split-pane"] = new([PaneIdOption, "left", RightOption, "top", "bottom", HorizontalOption, "percent", "cwd"], 0, 0, true, FillSplit),
         ["run"] = new([PaneIdOption, "left", RightOption, "top", "bottom", HorizontalOption, "percent", "cwd", WaitOption, TimeoutOption, FormatOption, "new-pane", "keep"], 0, 0, true, FillRun),
         ["wait"] = new([PaneIdOption, "text", TimeoutOption, FormatOption], 0, 0, false, FillWait),
+        ["todo"] = new([PaneIdOption, "left", RightOption, "top", "bottom", HorizontalOption, "percent", "close", "remove"], 0, 0, false, FillTodo),
+        [AskCli.Command] = new([PaneIdOption, TitleOption, TimeoutOption, "new"], 1, 1, false, FillAsk),
+        [WindowFeatures.WindowTodos.PaneCommand] = new([], 0, 0, false, null), // not in --help: what runs in a to-do pane
         ["spawn"] = new([PaneIdOption, "cwd", WindowIdOption, "new-window"], 0, 0, true, FillSpawn),
         ["activate-window"] = new([WindowIdOption], 0, 0, false, FillActivateWindow),
         ["send-text"] = new([PaneIdOption, "no-paste"], 0, 1, false, FillSendText),
@@ -337,12 +352,13 @@ internal static class CliParser
 
     private static string MissingArgumentMessage(string sub)
     {
-        if (sub.EndsWith("title", StringComparison.Ordinal)) return $"'{sub}' needs a TITLE";
+        if (sub.EndsWith(TitleOption, StringComparison.Ordinal)) return $"'{sub}' needs a TITLE";
         return sub switch
         {
             "set-tab-color" => $"'{sub}' needs a COLOR ({string.Join(", ", Config.TabColors.Offered)}, #rrggbb or none)",
             "select-layout" => $"'{sub}' needs a layout ({string.Join(", ", Layouts)})",
             "automation" => AutomationUsage,
+            AskCli.Command => $"'{sub}' needs a directory with an index.html, or an HTML file (--new DIR writes one)",
             _ => $"'{sub}' needs a direction (Left, Right, Up or Down)",
         };
     }
@@ -479,6 +495,25 @@ internal static class CliParser
         r.NewPane = line.Has("new-pane");
         r.Keep = line.Has("keep");
         FillTextFormat(line, r);
+        FillTimeout(line, r);
+    }
+
+    private static void FillTodo(CommandLine line, IpcRequest r)
+    {
+        FillSplit(line, r);
+        if (!line.Flags.Keys.Any(f => f is "left" or RightOption or "top" or "bottom" or HorizontalOption)) r.Direction = null;
+        r.Close = line.Has("close");
+        r.Remove = line.Value("remove");
+        if (r.Close && r.Remove is not null) throw new CliUsageException("--close and --remove don't go together");
+        line.ReadStdin = !r.Close && r.Remove is null;
+    }
+
+    private static void FillAsk(CommandLine line, IpcRequest r)
+    {
+        r.Text = line.Positionals[0];
+        r.Title = line.Value(TitleOption);
+        r.NewPage = line.Has("new");
+        if (r.NewPage && (r.Title is not null || line.Has(TimeoutOption))) throw new CliUsageException("--new takes only a directory");
         FillTimeout(line, r);
     }
 

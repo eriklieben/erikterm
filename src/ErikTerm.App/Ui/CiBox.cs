@@ -314,7 +314,7 @@ internal static class CiBox
                 float px = size * 1.05f;
                 var g = dl.Atlas.Get(mark == CiMark.Pass ? CheckIcon : CrossIcon, FontStyle.Regular, px);
                 var gm = dl.MetricsFor(px);
-                dl.Glyph(mark == CiMark.Pass ? CheckIcon : CrossIcon, cx - g.Advance / 2, MathF.Round(cy - gm.Height / 2 + gm.Ascender),
+                dl.Glyph(mark == CiMark.Pass ? CheckIcon : CrossIcon, cx - g.Left - g.Width / 2f, MathF.Round(cy - gm.Height / 2 + gm.Ascender),
                     px, mark == CiMark.Pass ? th.Success : th.Danger, alpha);
                 break;
             case CiMark.Waiting:

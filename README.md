@@ -62,6 +62,7 @@ resume your agents after a restart.
 
 ### Watch your agents run commands
 
+With `erikterm cli todo`, an agent keeps its list of steps in a pane beside it.
 With `erikterm cli run`, an agent runs the tests or a dev server in a temporary pane beside it and gets the real exit
 status. The pane closes by itself after success and stays after a failure, so you can read what went wrong. erikterm
 offers to teach Claude Code, Codex, GitHub Copilot CLI and others how to use its panes with a
