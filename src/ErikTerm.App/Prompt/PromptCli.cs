@@ -114,8 +114,9 @@ internal static class PromptCli
         if (!local && (Ask(env(IpcPaths.SocketVariable), query, ownOnly: true) ?? Ask(serve, query, ownOnly: true)) is { } answer) return answer;
         if (serve is { Length: > 0 }) PromptServer.StartInBackground(serve, configFile);
         Integrations.GitTrust.UseConfigFile(ConfigPath(configFile, env)); // git_trusted_folders and git_trust_after_command of the same file as [prompt]
-        var builder = new PromptBuilder(new LocalGitSource(LocalGitTimeoutMs), env);
-        return builder.Prompt(PromptInput.From(query, DateTime.Now), LoadPrompt(configFile, env));
+        var settings = LoadPrompt(configFile, env);
+        var builder = new PromptBuilder(new LocalGitSource(LocalGitTimeoutMs, lines: settings.Segments.Contains("diff")), env);
+        return builder.Prompt(PromptInput.From(query, DateTime.Now), settings);
     }
 
     /// <summary>

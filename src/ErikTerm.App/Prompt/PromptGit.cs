@@ -133,48 +133,76 @@ internal interface IGitSource
 /// slow. Writing the index would run the repository's post-index-change hook: no hook runs, nor its fsmonitor
 /// program, nor a fetch for a missing object (<see cref="GitHardening"/>, as for every git erikterm starts). A repository
 /// whose own configuration is neither plain nor trusted gets no git at all, only the branch (<see cref="GitTrust"/>).
-/// git before 2.35 has no --show-stash: then the stash is counted from its reflog.
+/// git before 2.35 has no --show-stash: then the stash is counted from its reflog. The untracked files of a big
+/// repository can be counted beside the status (<see cref="GitUntracked"/>).
 /// </summary>
 internal static class PromptGit
 {
     /// <summary>Set once a git refused --show-stash (exit 129, usage): later runs leave it out.</summary>
     private static volatile bool s_noShowStash;
 
-    /// <summary>Both commands, side by side, within <paramref name="timeoutMs"/>; null when git failed or ran out of time.</summary>
-    public static GitPromptInfo? Run(GitHead head, int timeoutMs)
+    /// <summary>The commands, side by side, within <paramref name="timeoutMs"/>; null when git failed or ran out of time.</summary>
+    /// <param name="lines">Also the lines added and deleted, which take a git of their own.</param>
+    /// <param name="soon">Somebody waits: a big repository's untracked files are counted beside the status, sooner done for a little more work.</param>
+    /// <param name="bigIndex">From which size of the index (bytes) a repository is big.</param>
+    public static GitPromptInfo? Run(GitHead head, int timeoutMs, bool lines = true, bool soon = false, long bigIndex = GitUntracked.BigIndexBytes)
     {
+        var apart = soon && GitUntracked.IsBig(head, bigIndex) ? Task.Run(() => GitUntracked.MayCountApart(head, timeoutMs)) : null;
         var read = GitTrust.WorkTree(head);
+        bool split = apart?.GetAwaiter().GetResult() ?? false; // waited for in any case: no process is left behind
         if (read.Blocked is { } why) return GitPromptInfo.BranchOnly(head) with { Limited = why };
-        var diff = Task.Run(() => ToolRunner.Run(["git", "-C", head.Root, "diff", "--numstat", "--no-renames", "HEAD"], null, timeoutMs, optionalLocks: true, git: read.Allow));
+        split = split && !read.Allow.HasFlag(GitPermissions.Submodules); // without untracked files status leaves those of submodules out too
+        var diff = !lines ? null : Task.Run(() => ToolRunner.Run(["git", "-C", head.Root, "diff", "--numstat", "--no-renames", "HEAD"], null, timeoutMs, optionalLocks: true, git: read.Allow));
         string? defaultBranch = head.Detached ? null : GitFacts.DefaultBranch(head.CommonDir);
         if (defaultBranch == head.Branch) defaultBranch = null;
         var drift = defaultBranch is null ? null : Task.Run(() => ToolRunner.Run(
             ["git", "-C", head.Root, "rev-list", "--left-right", "--count", "HEAD...refs/remotes/origin/" + defaultBranch], null, timeoutMs, optionalLocks: true));
-        var st = Status(head, timeoutMs, withStash: !s_noShowStash, read.Allow);
-        if (!st.Ok && st.ExitCode == 129 && !s_noShowStash)
-        {
-            s_noShowStash = true;
-            st = Status(head, timeoutMs, withStash: false, read.Allow);
-        }
-        bool merging = File.Exists(Path.Combine(head.GitDir, "MERGE_HEAD")) || Directory.Exists(Path.Combine(head.GitDir, "rebase-merge"))
-            || Directory.Exists(Path.Combine(head.GitDir, "rebase-apply"));
-        // Both are waited for, also when status failed: a git that ran out of time is stopped first and killed right after.
+        var status = ReadStatus(head, timeoutMs, read.Allow, split);
+        // All are waited for, also when status failed: a git that ran out of time is stopped first and killed right after.
         // A process that exits in between (prompt print) would leave it stopped for good.
-        var d = diff.GetAwaiter().GetResult();
-        var apart = drift?.GetAwaiter().GetResult();
-        if (!st.Ok || GitStatusInfo.Parse(st.Stdout, merging) is not { } parsed) return null;
-        if (parsed.Stash is null) parsed = parsed with { Stash = StashFromReflog(head.CommonDir) };
-        (int added, int deleted) = d.Ok ? Numstat(d.Stdout) : (0, 0);
-        var info = new GitPromptInfo(head.Branch, head.Detached, parsed, added, deleted);
-        if (apart is { Ok: true } r && LeftRight(r.Stdout) is var (ahead, behind))
+        var d = diff?.GetAwaiter().GetResult();
+        var apartFromMain = drift?.GetAwaiter().GetResult();
+        if (status is null) return null;
+        (int added, int deleted) = d is { Ok: true } counted ? Numstat(counted.Stdout) : (0, 0);
+        var info = new GitPromptInfo(head.Branch, head.Detached, status, added, deleted);
+        if (apartFromMain is { Ok: true } r && LeftRight(r.Stdout) is var (ahead, behind))
             info = info with { DefaultBranch = defaultBranch, AheadOfDefault = ahead, BehindDefault = behind };
         return info;
     }
 
-    private static ToolResult Status(GitHead head, int timeoutMs, bool withStash, GitPermissions allow) =>
-        ToolRunner.Run(withStash
-            ? ["git", "-C", head.Root, "status", "--porcelain=v2", "--branch", "--show-stash"]
-            : ["git", "-C", head.Root, "status", "--porcelain=v2", "--branch"], null, timeoutMs, optionalLocks: true, git: allow);
+    /// <summary>What git status says, its untracked files counted beside it when <paramref name="split"/>; null when either git failed.</summary>
+    private static GitStatusInfo? ReadStatus(GitHead head, int timeoutMs, GitPermissions allow, bool split)
+    {
+        var untracked = split ? Task.Run(() => GitUntracked.Count(head, timeoutMs, allow)) : null;
+        var st = Status(head, timeoutMs, allow, tracked: split);
+        int? newFiles = untracked?.GetAwaiter().GetResult(); // also when status failed (see Run)
+        if (split && newFiles is null) return null; // no number rather than a wrong one
+        if (!st.Ok || GitStatusInfo.Parse(st.Stdout, Merging(head)) is not { } parsed) return null;
+        if (newFiles is { } n) parsed = parsed with { Working = parsed.Working with { Untracked = n } };
+        return parsed.Stash is null ? parsed with { Stash = StashFromReflog(head.CommonDir) } : parsed;
+    }
+
+    private static bool Merging(GitHead head) =>
+        File.Exists(Path.Combine(head.GitDir, "MERGE_HEAD")) || Directory.Exists(Path.Combine(head.GitDir, "rebase-merge"))
+        || Directory.Exists(Path.Combine(head.GitDir, "rebase-apply"));
+
+    /// <summary>git status; <paramref name="tracked"/>: without the untracked files.</summary>
+    private static ToolResult Status(GitHead head, int timeoutMs, GitPermissions allow, bool tracked)
+    {
+        bool withStash = !s_noShowStash;
+        var st = Status(head, timeoutMs, allow, tracked, withStash);
+        if (st.Ok || st.ExitCode != 129 || !withStash) return st;
+        s_noShowStash = true;
+        return Status(head, timeoutMs, allow, tracked, withStash: false);
+    }
+
+    private static ToolResult Status(GitHead head, int timeoutMs, GitPermissions allow, bool tracked, bool withStash)
+    {
+        List<string> argv = ["git", "-C", head.Root, "status", "--porcelain=v2", "--branch"];
+        if (withStash) argv.Add("--show-stash");
+        if (tracked) argv.Add("--untracked-files=no");
+        return ToolRunner.Run(argv, null, timeoutMs, optionalLocks: true, git: allow);
+    }
 
     /// <summary>The stash's entries: the lines of <c>logs/refs/stash</c> (what <c>git stash list</c> shows).</summary>
     internal static int StashFromReflog(string commonDir)
@@ -217,9 +245,10 @@ internal static class PromptGit
 }
 
 /// <summary>Outside erikterm: git runs on every prompt, with a time limit; past it only the branch (from HEAD) shows.</summary>
-internal sealed class LocalGitSource(int timeoutMs) : IGitSource
+/// <param name="lines">Whether the lines added and deleted are shown (the diff segment); git isn't asked for them otherwise.</param>
+internal sealed class LocalGitSource(int timeoutMs, bool lines = true) : IGitSource
 {
-    public GitPromptInfo? Get(GitHead head) => PromptGit.Run(head, timeoutMs) ?? GitPromptInfo.BranchOnly(head);
+    public GitPromptInfo? Get(GitHead head) => PromptGit.Run(head, timeoutMs, lines, soon: true) ?? GitPromptInfo.BranchOnly(head);
 }
 
 /// <summary>
@@ -247,7 +276,7 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
     /// <summary>How long a background run that nobody waits for waits before it starts (see <see cref="RunLater"/>).</summary>
     internal const int StartDelayMs = 3;
     private readonly ConcurrentDictionary<string, Entry> _repos = new(StringComparer.Ordinal);
-    private readonly Func<GitHead, int, GitPromptInfo?> _run = run ?? PromptGit.Run;
+    private readonly Func<GitHead, int, GitPromptInfo?> _run = run ?? ((head, timeoutMs) => PromptGit.Run(head, timeoutMs));
 
     public GitPromptInfo? Get(GitHead head) => Get(head, waitMs);
 
