@@ -278,7 +278,30 @@ public class SshShellIntegrationTests
 
         public string Output { get { lock (_output) return _output.ToString(); } }
 
-        public Task<bool> See(string text) => Until(() => Output.Contains(text, StringComparison.Ordinal));
+        /// <summary>Waits for a text; when it never comes, the test fails with what the login printed and which programs hang.</summary>
+        public async Task<bool> See(string text)
+        {
+            if (await Until(() => Output.Contains(text, StringComparison.Ordinal))) return true;
+            throw new TimeoutException($"never saw {Shown(text)}\nprinted: {Shown(Output)}\nrunning:\n{Programs()}");
+        }
+
+        private static string Shown(string text) => text.Replace("\e", "\\e", StringComparison.Ordinal);
+
+        /// <summary>The login's programs, by the terminal's session: their state, how long they run and the start of their command line.</summary>
+        private string Programs()
+        {
+            using var ps = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ps", ["-A", "-o", "pid=,ppid=,pgid=,stat=,etime=,command="]) { RedirectStandardOutput = true })!;
+            var lines = ps.StandardOutput.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).ToList();
+            ps.WaitForExit();
+            var ours = new HashSet<string> { _pty!.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+            string[] Fields(string line) => line.Split(' ', 4, StringSplitOptions.RemoveEmptyEntries);
+            for (int before = 0; before != ours.Count;)
+            {
+                before = ours.Count;
+                foreach (var f in lines.Select(Fields).Where(f => ours.Contains(f[1]) || ours.Contains(f[2]))) ours.Add(f[0]);
+            }
+            return string.Join('\n', lines.Where(l => ours.Contains(Fields(l)[0])).Select(l => l.Length > 160 ? l[..160] + "…" : l));
+        }
 
         public static async Task<bool> Until(Func<bool> condition)
         {
