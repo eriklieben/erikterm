@@ -64,35 +64,28 @@ internal sealed record UsagePaths(string Ledger, string Index, IReadOnlyList<str
 /// <summary>What the index holds, as of one read: nothing in it changes, so it can be used from any thread.</summary>
 /// <param name="Known">The ids of the sessions the files have a cost for (a fork that spent nothing of its own included).</param>
 /// <param name="CoveredFrom">The first day the files held everything (null: no files at all).</param>
+/// <param name="Sessions">What each session's file says it spent on each day.</param>
 /// <param name="Profiles">The Claude Code profile ("" the default one) of each of its sessions that has a file, with a cost or not.</param>
 internal sealed record UsageSnapshot(IReadOnlyList<AgentCostDay> Days, IReadOnlySet<string> Known, DateOnly? CoveredFrom, IReadOnlyDictionary<string, string> Names,
-    IReadOnlyDictionary<string, string> Profiles, long Version)
+    IReadOnlyDictionary<string, string> Profiles, IReadOnlyDictionary<string, IReadOnlyList<AgentCostDay>> Sessions, long Version)
 {
     /// <summary>
     /// The days from <paramref name="first"/> (or <see cref="CoveredFrom"/>, if later) to <paramref name="last"/> as the files
-    /// say, plus what the ledger counted for a session the files have no cost for: its file is gone, or doesn't say yet (its
-    /// last total, split over the models recorded for it, on the day it was last seen).
+    /// say, plus what the ledger counted for a session the files have no cost for: its file is gone, or doesn't say yet. An
+    /// agent may write a session's cost only when it ends, so what the ledger saw it spend on earlier days goes to those
+    /// days (Agents/UsageDays.cs).
     /// </summary>
     public (DateOnly From, List<AgentCostDay> Days) Rebuilt(AgentCostLedger ledger, DateOnly first, DateOnly last)
     {
         var from = CoveredFrom is { } covered && covered > first ? covered : first;
         string key = AgentCostLedger.DayKey(from);
-        var days = Days.Where(d => string.CompareOrdinal(d.Day, key) >= 0).Select(Copy).ToDictionary(d => d.Day, StringComparer.Ordinal);
-        foreach (var s in ledger.SessionsNotIn(Known, from, last))
-        {
-            if (s.Day is not { } day) continue;
-            if (!days.TryGetValue(day, out var d)) days[day] = d = new AgentCostDay { Day = day };
-            d.CostUsd += s.CostUsd;
-            d.DurationMs += s.DurationMs;
-            d.ApiDurationMs += s.ApiDurationMs;
-            var models = ModelsOf(s);
-            AddModels(d, models);
-            if (s.CostUsd <= 0) continue;
-            if (ProfileOf(s, ledger) is { } profile) AddShare(d, profile, s.CostUsd, s.ApiDurationMs, models);
-            d.Sessions++;
-            (d.SessionIds ??= new HashSet<string>(StringComparer.Ordinal)).Add(s.Id);
-        }
-        return (from, [.. days.Values.OrderBy(d => d.Day, StringComparer.Ordinal)]);
+        var days = new UsageDays(from, last, Days.Where(d => string.CompareOrdinal(d.Day, key) >= 0).Select(Copy));
+        foreach (var s in ledger.SessionsByDay())
+            if (Sessions.TryGetValue(s.Id, out var ofFile)) days.Redate(s, ofFile, Profiles.GetValueOrDefault(s.Id));
+        var unknown = ledger.SessionsNotIn(Known, from, last).Select(s => new UsageDays.Unfiled(s, ProfileOf(s, ledger))).ToList();
+        foreach (var s in unknown) days.AddDated(s);
+        foreach (var s in unknown) days.AddUndated(s, day => ledger.Day(day).CostUsd);
+        return (from, days.All());
     }
 
     /// <summary>The profile a session the ledger recorded was of: its file's folder says, else its status line did; null when neither.</summary>
@@ -101,26 +94,6 @@ internal sealed record UsageSnapshot(IReadOnlyList<AgentCostDay> Days, IReadOnly
         if (Profiles.TryGetValue(s.Id, out var ofFile)) return ofFile;
         if (AgentProfile.IsCopilot(s.Profile)) return null; // kept as the status line split the day (AgentCostLedger.KeepSplit)
         return s.Profile ?? (ledger.KnowsProfiles(s.Day!) ? "" : null);
-    }
-
-    /// <summary>The session's cost per model, never more than the session cost: what isn't split stays without a model.</summary>
-    private static Dictionary<string, double> ModelsOf(AgentCostSession s)
-    {
-        double sum = s.Models?.Values.Sum(m => m.CostUsd) ?? 0;
-        if (sum <= 0) return [];
-        double scale = Math.Min(1, s.CostUsd / sum);
-        return s.Models!.ToDictionary(m => m.Key, m => m.Value.CostUsd * scale, StringComparer.Ordinal);
-    }
-
-    private static void AddModels(AgentCostDay d, Dictionary<string, double> models)
-    {
-        if (models.Count == 0) return;
-        d.Models ??= new Dictionary<string, AgentCostModel>(StringComparer.Ordinal);
-        foreach (var (key, cost) in models)
-        {
-            if (!d.Models.TryGetValue(key, out var mine)) d.Models[key] = mine = new AgentCostModel();
-            mine.CostUsd += cost;
-        }
     }
 
     /// <summary>Adds to the <paramref name="profile"/>'s part of the day.</summary>
@@ -134,7 +107,7 @@ internal sealed record UsageSnapshot(IReadOnlyList<AgentCostDay> Days, IReadOnly
         foreach (var (key, spent) in models) share.Models[key] = share.Models.GetValueOrDefault(key) + spent;
     }
 
-    private static AgentCostDay Copy(AgentCostDay d) => new()
+    internal static AgentCostDay Copy(AgentCostDay d) => new()
     {
         Day = d.Day, CostUsd = d.CostUsd, DurationMs = d.DurationMs, ApiDurationMs = d.ApiDurationMs, Sessions = d.Sessions,
         Models = d.Models?.ToDictionary(m => m.Key, m => new AgentCostModel { CostUsd = m.Value.CostUsd }, StringComparer.Ordinal),
@@ -215,7 +188,8 @@ internal sealed class UsageIndex
         var sinceTime = since.ToDateTime(TimeOnly.MinValue);
         var oldest = DateTime.MaxValue;
         bool changed = false;
-        foreach (var (path, id, agent) in Candidates(paths))
+        var aliases = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (path, id, agent) in Candidates(paths, aliases))
         {
             cancel.ThrowIfCancellationRequested();
             var written = File.GetLastWriteTime(path);
@@ -223,6 +197,7 @@ internal sealed class UsageIndex
             if (AgentResume.IsSessionId(id)) changed |= Update(path, id, agent, written, sinceTime, zone);
         }
         changed |= Cover(oldest, since, zone);
+        changed |= DropAliases(aliases);
         changed |= Forget(since.AddDays(-AgentCostLedger.KeepDays));
         if (changed) { Dirty = true; _version++; }
         return changed;
@@ -237,19 +212,29 @@ internal sealed class UsageIndex
         return gone.Count > 0;
     }
 
-    private static IEnumerable<(string Path, string Id, string Agent)> Candidates(UsagePaths paths)
+    /// <summary>Drops what was read through a folder that is now only another name for one that is read itself.</summary>
+    private bool DropAliases(HashSet<string> aliases)
     {
-        foreach (string p in paths.ClaudeHomes.SelectMany(home => Files(Path.Combine(home, "projects"), "*.jsonl")))
+        var twice = aliases.Count == 0 ? [] : _files.Keys.Where(path => aliases.Contains(Path.GetDirectoryName(path) ?? "")).ToList();
+        foreach (string path in twice) _files.Remove(path);
+        return twice.Count > 0;
+    }
+
+    private static IEnumerable<(string Path, string Id, string Agent)> Candidates(UsagePaths paths, HashSet<string> aliases)
+    {
+        foreach (string p in paths.ClaudeHomes.SelectMany(home => Files(Path.Combine(home, "projects"), "*.jsonl", aliases)))
             yield return (p, Path.GetFileNameWithoutExtension(p), AgentSessionFiles.ClaudeAgent);
-        foreach (string p in paths.CopilotHomes.SelectMany(home => Files(Path.Combine(home, "session-state"), "events.jsonl")))
+        foreach (string p in paths.CopilotHomes.SelectMany(home => Files(Path.Combine(home, "session-state"), "events.jsonl", aliases)))
             yield return (p, Path.GetFileName(Path.GetDirectoryName(p)) ?? "", AgentSessionFiles.CopilotAgent);
     }
 
-    private static List<string> Files(string root, string files)
+    private static List<string> Files(string root, string files, HashSet<string> aliases)
     {
         try
         {
-            return Directory.Exists(root) ? Directory.EnumerateDirectories(root).SelectMany(d => Directory.EnumerateFiles(d, files)).ToList() : [];
+            var folders = AgentSessionFiles.SessionFolders(root, out var others);
+            aliases.UnionWith(others.Select(d => d.FullName));
+            return folders.SelectMany(d => Directory.EnumerateFiles(d.FullName, files)).ToList();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
     }
@@ -352,21 +337,30 @@ internal sealed class UsageIndex
 
     // ---- What it holds -----------------------------------------------------------------------
 
-    /// <summary>Each day's totals over every file, which sessions have anything, and the models' names.</summary>
+    /// <summary>
+    /// One file per session, the one read furthest: a session's file moves with its project's folder, and what was read
+    /// under the old name stays (a file that is gone keeps what it added up to).
+    /// </summary>
+    private IEnumerable<UsageFileEntry> OnePerSession() => _files.Values.GroupBy(e => (e.Agent, e.Id))
+        .Select(same => same.OrderByDescending(e => e.Offset).ThenByDescending(e => e.MtimeTicks).ThenBy(e => e.Path, StringComparer.Ordinal).First());
+
+    /// <summary>Each day's totals over every session, which sessions have anything, and the models' names.</summary>
     public UsageSnapshot Snapshot()
     {
         var days = new Dictionary<string, AgentCostDay>(StringComparer.Ordinal);
         var known = new HashSet<string>(StringComparer.Ordinal);
         var profiles = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var e in _files.Values)
+        var sessions = new Dictionary<string, IReadOnlyList<AgentCostDay>>(StringComparer.Ordinal);
+        foreach (var e in OnePerSession())
         {
             string? profile = ProfileOf(e);
             if (profile is not null) profiles[e.Id] = profile;
             if (e.Days.Count > 0 || e.Before is not null) known.Add(e.Id); // a fork with nothing of its own yet still has its file
+            if (e.Days.Count > 0) sessions[e.Id] = [.. e.Days.Values.Select(UsageSnapshot.Copy)];
             foreach (var (key, d) in e.Days) Sum(days, key, d, e.Id, profile);
         }
         return new UsageSnapshot([.. days.Values.OrderBy(d => d.Day, StringComparer.Ordinal)], known, _coveredFrom, new Dictionary<string, string>(_names, StringComparer.Ordinal),
-            profiles, _version);
+            profiles, sessions, _version);
     }
 
     /// <summary>

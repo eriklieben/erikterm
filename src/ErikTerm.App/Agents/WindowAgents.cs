@@ -637,6 +637,8 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     private void Poll(int tabIndex, TPane pane, bool activeTab, long now)
     {
         var a = pane.Agent;
+        if (pane.Exited) // kept open (exit_behavior): what its program was still doing is over
+            lock (gate) pane.Term.ClearProgramStatus(transientOnly: true);
         Identify(pane, a, now);
         var def = a.Definition;
         bool signals;
@@ -1435,6 +1437,12 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         string? selection;
         var focused = window.Focused;
         lock (gate) selection = focused.Selection?.Text(focused.Term);
+        OpenSend(selection, selection is { Length: > 0 } ? $"{selection.EnumerateRunes().Count()} characters" : "");
+    }
+
+    /// <summary>Asks for an agent and pastes <paramref name="selection"/> into its input (none: asks for a message too). <paramref name="what"/> names it.</summary>
+    public void OpenSend(string? selection, string what)
+    {
         var targets = Targets();
         if (targets.Count == 0)
         {
@@ -1463,7 +1471,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         window.CloseMenu(now);
         window.OpenPalette(list, new CommandPalette.Options
         {
-            Placeholder = hasText ? $"Send {selection!.EnumerateRunes().Count()} characters to…" : "Choose an agent…",
+            Placeholder = hasText ? $"Send {what} to…" : "Choose an agent…",
             Noun = targets.Count == 1 ? "agent" : "agents", Hints = hasText ? AgentPaletteHints.Picker : AgentPaletteHints.Choose,
         }, now);
     }

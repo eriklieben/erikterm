@@ -720,6 +720,7 @@ public class WindowsLaunchTests
         ["src/ErikTerm.App/Compare/MergeTool.cs"] = 1,
         ["src/ErikTerm.App/Host/ProcessNotifications.cs"] = 1,
         ["src/ErikTerm.App/Integrations/ToolRunner.cs"] = 2,
+        ["src/ErikTerm.App/Native/SleepBlock.cs"] = 1, // Linux and macOS only: Windows has a system call for it
         ["src/ErikTerm.App/LinkOpener.cs"] = 1,
         ["src/ErikTerm.App/Profiles/ProfileDetection.cs"] = 1,
         ["src/ErikTerm.App/Prompt/PromptServer.cs"] = 1,

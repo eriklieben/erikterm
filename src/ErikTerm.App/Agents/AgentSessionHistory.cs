@@ -394,11 +394,9 @@ internal sealed class AgentSessionCatalog(IReadOnlyList<string> claudeHomes, IRe
 
     private void ScanClaude(string claudeHome, string? profileHome, Dictionary<string, Entry> next, List<PastSession> found, ref int read)
     {
-        var projects = new DirectoryInfo(Path.Combine(claudeHome, "projects"));
-        if (!projects.Exists) return;
         try
         {
-            foreach (var folder in projects.EnumerateDirectories())
+            foreach (var folder in AgentSessionFiles.SessionFolders(Path.Combine(claudeHome, "projects"), out _))
                 foreach (var file in folder.EnumerateFiles("*.jsonl"))
                     Take(file, next, found, ref read, () => InHome(PastSessionFiles.ReadClaude(file.FullName, file.Length, file.LastWriteTimeUtc), profileHome));
         }
@@ -410,11 +408,9 @@ internal sealed class AgentSessionCatalog(IReadOnlyList<string> claudeHomes, IRe
 
     private void ScanCopilot(string copilotHome, string? profileHome, Dictionary<string, Entry> next, List<PastSession> found, ref int read)
     {
-        var state = new DirectoryInfo(Path.Combine(copilotHome, "session-state"));
-        if (!state.Exists) return;
         try
         {
-            foreach (var folder in state.EnumerateDirectories())
+            foreach (var folder in AgentSessionFiles.SessionFolders(Path.Combine(copilotHome, "session-state"), out _))
             {
                 var workspace = new FileInfo(Path.Combine(folder.FullName, "workspace.yaml"));
                 if (!workspace.Exists || workspace.Length > PastSessionFiles.MaxWorkspaceBytes) continue;

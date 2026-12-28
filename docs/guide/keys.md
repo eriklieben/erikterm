@@ -215,7 +215,8 @@ pane's box) and `ToggleAgentStatusShown` (show or hide every box), also without 
 `RemoveAgentSkills` ([teach agents to use panes](coding-agents.md#teaching-agents-to-use-panes)), `AgentUsage` and
 `AgentSessions` (the [past sessions](sessions.md#browsing-past-sessions) list: `Enter` resumes in a split,
 `Shift+Enter` in a new tab, typing filters, `d` shows details, `Tab` switches between this repository and all; in
-Agent Usage `Tab` switches the bars and *By model* between this month, today and the last 7 days, and `p` lists the models per profile). While
+Agent Usage `Tab` switches the bars and *By model* between this month, today and the last 7 days, and `p` lists the models per profile). `RunningServers` ([the ports programs in your panes listen on](developer-tools.md#running-servers): `Enter` opens one in
+the browser, `g` goes to its pane, `c` copies its address) has no default key either. While
 an expanded box shows a pull request's checks it has the keyboard: `←` `→` (or `h` `l`, `1` `2`) switch tabs, `↑` `↓`
 move through the checks, `Enter` opens a log, `o` the browser, `s` sends the failures to the pane's agent (only with an
 agent in the pane), `w` watches the pull request until it merges (or stops watching it), `x` stops following a merge's

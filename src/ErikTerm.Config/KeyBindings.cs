@@ -184,6 +184,7 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["ScrollToPrompt"] = ["-1", "1"],
         ["SelectCommandOutput"] = null,
         ["CopyCommandOutput"] = null,
+        ["SendCommandToAgent"] = null, // a command, its exit status and output into an agent's input
         ["OpenCommandOutputInEditor"] = null, // a command's output as a file in the editor, read-only
         ["ShowAbout"] = null,
         ["AgentsOverview"] = null,
@@ -202,6 +203,7 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["CleanUpWorktrees"] = null,
         ["Inbox"] = null, // Issues & PRs: review requests, your pull requests, assigned issues and work items (Ui/InboxOverlay.cs)
         ["GitHubInbox"] = null, // the same, by its first name (kept for existing bindings)
+        ["RunningServers"] = null, // the ports programs in the panes listen on (App/WindowFeatures/WindowServers.cs)
         ["NotificationsPanel"] = null,
         ["ClearNotifications"] = null,
         ["ToggleDesktopNotifications"] = null,

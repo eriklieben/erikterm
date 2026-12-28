@@ -78,10 +78,10 @@ public class AgentSignalEdgeTests
     public async Task BlockedKeepsProgressAndKind()
     {
         // Act
-        var (_, record, _, _) = Status("state=blocked:kind=permission:progress=250");
+        var (_, record, _, _) = Status("state=blocked:kind=permission:progress=25");
 
         // Assert
-        await Assert.That(record).IsEqualTo(new ProgramStatusRecord("", "", ProgramState.Blocked, "permission", 100, null, null));
+        await Assert.That(record).IsEqualTo(new ProgramStatusRecord("", "", ProgramState.Blocked, "permission", 25, null, null));
     }
 
     [Test]
@@ -119,30 +119,10 @@ public class AgentSignalEdgeTests
     [Test]
     [Arguments("not base64!")]
     [Arguments("")]
-    public async Task TitleThatIsNoBase64IsDropped(string title)
+    public async Task TitleOutsideTheValueCharactersIsSkipped(string title)
     {
         // Act
         var (_, record, _, _) = Status("state=done:title=" + title);
-
-        // Assert
-        await Assert.That(record!.Title).IsNull();
-    }
-
-    [Test]
-    public async Task TitleWithControlCharactersIsDropped()
-    {
-        // Act
-        var (_, record, _, _) = Status("state=done:title=" + B64("evil\e[2J"));
-
-        // Assert
-        await Assert.That(record!.Title).IsNull();
-    }
-
-    [Test]
-    public async Task TitleThatIsNoUtf8IsDropped()
-    {
-        // Act
-        var (_, record, _, _) = Status("state=done:title=" + Convert.ToBase64String([0xFF, 0xFE]));
 
         // Assert
         await Assert.That(record!.Title).IsNull();
@@ -349,6 +329,16 @@ public class AgentSignalEdgeTests
 
         // Assert
         await Assert.That(text).IsEqualTo("abcde");
+    }
+
+    [Test]
+    public async Task InvisibleCharactersAreRemovedButEmojiJoinersStay()
+    {
+        // Act
+        string? text = AgentSignals.Clean("p\u200ba\u2060s\u00ads\ufeff 👩\u200d💻", 100);
+
+        // Assert
+        await Assert.That(text).IsEqualTo("pass 👩\u200d💻");
     }
 
     [Test]

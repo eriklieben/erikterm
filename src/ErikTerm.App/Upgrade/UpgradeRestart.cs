@@ -190,6 +190,15 @@ internal sealed class UpgradeRestart(IUpgradeOwner owner)
     /// <summary>--handoff FILE and --handoff-panes, from Program: this process was exec'd by the erikterm it replaces.</summary>
     public static (string File, List<(int Fd, int Pid)> Panes)? Incoming { get; set; }
 
+    /// <summary>
+    /// Startup, in Program: programs of panes closed before the restart that the previous erikterm hadn't collected yet
+    /// are this process's children too (the pid stays), and nobody else will collect them.
+    /// </summary>
+    public static void CollectLeftovers()
+    {
+        if (Incoming is { } incoming) ErikTerm.Pty.Pty.CollectInherited([.. incoming.Panes.Select(p => p.Pid)]);
+    }
+
     private static readonly HashSet<int> Handled = []; // descriptors adopted or hung up
     private static int _adopted;
     private static readonly List<string> Failures = [];

@@ -127,10 +127,11 @@ Right-click the left margin beside a command, on its mark or anywhere along its 
 | *Copy Output* | selects and copies what the command printed |
 | *Search in This Command…* | opens the search bar limited to this command (see [The search bar](keys.md#the-search-bar)) |
 | *Open Output in Editor* | opens what the command printed as a file in your editor, read-only |
+| *Send to Agent…* | puts the command, its exit status and its output in a coding agent's input (see [Sending text to an agent](coding-agents.md#sending-text-to-an-agent)) |
 
 A click with the left button still selects the output.
 
-*Open Command Output in Editor* in the palette (action `OpenCommandOutputInEditor`, unbound) does the last entry for
+*Open Command Output in Editor* in the palette (action `OpenCommandOutputInEditor`, unbound) does that entry for
 the command under the selection or, when you scrolled back, in the middle of the pane, else the last one that printed
 something. The output goes to the Neovim running in the tab, else to a split with `$VISUAL` / `$EDITOR` (Neovim when
 neither is set), as `go` does in [vim mode](vim-mode.md). The file is written to `$XDG_RUNTIME_DIR/erikterm/exports`
@@ -181,7 +182,7 @@ the erikterm prompt do. erikterm opens them by what they point at:
 - **`file://` links to this machine** open in your editor, like a detected file path: the Neovim running in the tab,
   else a split, as `editor_open` says (see [File links](developer-tools.md#file-links)). A line in the fragment
   (`#L12`, `#L12C5`, `#12`) or at the end of the path (`file:///src/app.c:12:5`) opens the file at that line. A link to
-  a directory opens your file manager. With `editor_open = "none"`, files go to the system opener.
+  a directory opens your file manager, and a file that isn't text, such as an image, the app your system has for it. With `editor_open = "none"`, files go to the system opener.
 - **`file://` links that name another computer** (`file://buildhost/…`) are never opened: the file isn't here.
 
 ### Link security
@@ -191,7 +192,7 @@ Anything can print a link: a program, a file you `cat`, a remote host over `ssh`
 - **Programs never start from a link.** erikterm won't hand the system opener a file that would run: executables,
   scripts and installers on Windows (`.exe`, `.bat`, `.cmd`, `.ps1`, `.com`, `.scr`, `.msi`, `.lnk`, … and everything
   in `PATHEXT`); on Linux and macOS, files with an execute bit, `.desktop` entries, app bundles and Terminal scripts.
-  A toast says why instead. This holds for `editor_open = "system"` too.
+  A toast says why instead. This holds for file paths in output too.
 - **Hover shows the real target** of `https` and `file` links, so text that looks like a prompt can't hide where a
   link goes. The hint starts with the scheme and the host the link leads to, and a target too long for the pane loses
   its middle, not its end. Of a host too long to show, the end stays whole: the registered name and what follows it. A

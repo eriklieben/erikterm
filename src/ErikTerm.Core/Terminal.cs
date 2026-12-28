@@ -597,7 +597,7 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
     /// <summary>Bumped whenever a program status record, a notification or the progress changes.</summary>
     public int AgentSignalVersion => _signals.Version;
 
-    /// <summary>Current OSC 7501 records (main record has Id ""). Read under the terminal's lock.</summary>
+    /// <summary>Current OSC 7501 records (main record has Id ""; one without an app has its parent's). Read under the terminal's lock.</summary>
     public IReadOnlyCollection<ProgramStatusRecord> ProgramStatus => _signals.Records;
 
     /// <summary>

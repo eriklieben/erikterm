@@ -274,6 +274,8 @@ public static class SettingsCatalog
             "Every pane gets $TMUX and a small tmux of erikterm's own: a program that asks tmux for a split or a window gets a real erikterm pane. Claude Code's agent teams use it. Applies to new panes."),
         Choice(Agents, "tmux_agent_panes", "Teammate panes", "pills", ["pills", "split"],
             "pills: Claude Code teammates keep running out of sight, as pills under the lead pane; click one to open it. split: each gets its own pane."),
+        Choice(Agents, "stay_awake", "Stay awake while agents work", "plugged-in", ["plugged-in", "always", "off"],
+            "The computer doesn't go to sleep by itself during an agent's turn; the screen still turns off and locks. plugged-in: not while it runs on battery."),
         InFile(Agents, "statusline", "Status line preset",
             "[statusline]: how erikterm cli statusline draws the agent's status line: preset powerline, chevrons, pills, plain, compact (Opus 5.5 · $0.42 · 38% ctx) or full, the segments in order, caps and [statusline.segment.NAME] options. By default the agent's folder and the weekly limit."),
         InFile(Agents, "worktree_agents", "Agents in New Agent Worktree",
@@ -344,7 +346,7 @@ public static class SettingsCatalog
             "A command run in a new worktree before the agent starts, such as pnpm install. A table sets one per repository."),
 
         Choice(Files, "editor_open", "Ctrl+click on path:line", "nvim", ["nvim", "split", "system", "none"],
-            "nvim: a Neovim already running in the tab, else a split. split: your editor in a split. system: the app your system opens the file with."),
+            "nvim: a Neovim already running in the tab, else a split. split: your editor in a split. system: the app your system opens the file with. Images and other files that aren't text always open in that app."),
         Toggle(Files, "drop_files", "Drop files on a pane", true, "Pastes their paths, quoted for the shell."),
         Toggle(Files, "mouse_hide_while_typing", "Hide the pointer while typing", false,
             "Typing hides the mouse pointer, so it doesn't sit on the text you are reading. Moving the mouse brings it back."),

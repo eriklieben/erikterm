@@ -63,6 +63,8 @@ internal static class Program
             return argumentExit;
         }
 
+        Upgrade.UpgradeRestart.CollectLeftovers(); // before this process starts any program of its own
+
         // Any thread: keep the stack trace (CrashLog.cs). App.Run saves the session on the way out of a fatal error.
         AppDomain.CurrentDomain.UnhandledException += (_, e) => CrashLog.Write("unhandled exception", e.ExceptionObject as Exception);
         try

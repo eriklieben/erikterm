@@ -13,7 +13,7 @@ New to erikterm? Start with the [README](../README.md) to install it, then [Pane
 - [Shell profiles](guide/profiles.md): PowerShell, WSL, fish and your own shells, from the + button, the palette or a key.
 - [Links and shell integration](guide/shell-integration.md): prompt marks, hyperlinks, quick select, file links and snippets.
 - [Shell prompt](guide/prompt.md): `erikterm prompt`, a prompt for zsh, bash, fish and PowerShell in your scheme's colours.
-- [Developer tools](guide/developer-tools.md): git and GitHub status, Neovim, dev containers, drag and drop.
+- [Developer tools](guide/developer-tools.md): git and GitHub status, Neovim, running servers, dev containers, drag and drop.
 - [Compare and merge](guide/compare-and-merge.md): side-by-side review and conflict resolution.
 - [Recording panes](guide/recording.md): record a pane to an asciicast file and play it back, for demos and bug reports.
 - [Coding agents](guide/coding-agents.md): agent status, permission prompts, worktrees and resuming.

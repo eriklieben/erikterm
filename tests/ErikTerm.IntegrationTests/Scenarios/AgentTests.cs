@@ -1,3 +1,5 @@
+using TUnit.Core.Enums;
+
 namespace ErikTerm.IntegrationTests.Scenarios;
 
 /// <summary>
@@ -6,6 +8,32 @@ namespace ErikTerm.IntegrationTests.Scenarios;
 /// </summary>
 public class AgentTests
 {
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task The_computer_is_kept_awake_while_an_agent_works()
+    {
+        // Arrange
+        await using var run = AppRun.Start(new Scenario
+        {
+            Config = "stay_awake = \"always\"\nwindow_close_confirmation = \"NeverPrompt\"",
+            Script = """
+                wait-file:done
+                close-window
+                """,
+        });
+
+        // Act
+        string agent = (await run.CliAsync("split-pane", "--right", "--", "claude")).Trim();
+        await run.CliAsync("wait-for-state", "--pane-id", agent, "--state", "working", "--timeout", "20s");
+        await Wait.UntilAsync(() => run.Calls.Any(c => c.StartsWith("systemd-inhibit", StringComparison.Ordinal)), "sleep is blocked");
+
+        // Assert: asked once, for sleep only.
+        await Assert.That(run.Calls.Count(c => c.StartsWith("systemd-inhibit", StringComparison.Ordinal))).IsEqualTo(1);
+        await Assert.That(run.Calls.Single(c => c.StartsWith("systemd-inhibit", StringComparison.Ordinal))).Contains("[--what=sleep]");
+        run.Release("done");
+        await Checks.CleanExitAsync(run);
+    }
+
     [Test]
     public async Task The_agents_overview_lists_the_agents_and_jumps_to_one()
     {

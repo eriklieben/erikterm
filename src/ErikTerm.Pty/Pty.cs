@@ -291,6 +291,18 @@ public sealed class Pty : IDisposable
         if (OperatingSystem.IsWindows()) return;
         if (pid > 0) Native.kill(pid, Native.SIGHUP);
         if (fd >= 0) Native.close(fd);
+        if (pid > 0) ChildReaper.Add(pid);
+    }
+
+    /// <summary>
+    /// The upgrade restart keeps the process, so the children the previous erikterm hadn't collected are now this one's:
+    /// collects each as it exits, except <paramref name="panes"/> (the programs of the panes handed over). Call it before
+    /// this process starts any of its own. Linux only; elsewhere they stay until erikterm quits.
+    /// </summary>
+    public static void CollectInherited(IReadOnlyCollection<int> panes)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        foreach (int pid in ChildReaper.Children().Where(pid => !panes.Contains(pid))) ChildReaper.Add(pid);
     }
 
     /// <summary>

@@ -6,13 +6,15 @@ using ErikTerm.Ui;
 
 namespace ErikTerm.App.WindowFeatures;
 
-/// <summary>What a command's menu and actions hand to other parts of the window: the search bar and the editor.</summary>
+/// <summary>What a command's menu and actions hand to other parts of the window: the search bar, the editor and the agents.</summary>
 internal interface ICommandBlockTools
 {
     /// <summary>The search bar, limited to the command's lines (Windowing/WindowSearch.cs).</summary>
     void SearchInCommand(Pane pane, CommandBlock block);
     /// <summary>The command's output as a file in the editor, read-only (Vim/WindowVim.cs).</summary>
     void OpenOutputInEditor(Pane pane, CommandBlock block);
+    /// <summary>The command, its exit status and output into an agent's input, which one is asked first (Agents/WindowAgents.cs).</summary>
+    void SendToAgent(Pane pane, CommandBlock block);
 }
 
 /// <summary>
@@ -103,6 +105,9 @@ internal sealed class WindowPrompts(IFeatureWindow window, IPaneInput input, ICo
     /// <summary>OpenCommandOutputInEditor: that command's output as a file in the editor.</summary>
     public void OpenLastOutputInEditor() => WithBlockAtFocus(tools.OpenOutputInEditor);
 
+    /// <summary>SendCommandToAgent: that command and its output to an agent.</summary>
+    public void SendLastToAgent() => WithBlockAtFocus(tools.SendToAgent);
+
     private void WithBlockAtFocus(Action<Pane, CommandBlock> run)
     {
         var pane = window.Focused;
@@ -120,7 +125,7 @@ internal sealed class WindowPrompts(IFeatureWindow window, IPaneInput input, ICo
 
     /// <summary>
     /// The menu of one command (a right click on its mark in the gutter): run it again, copy its command line or its
-    /// output, search in it, open its output in the editor. Run Again types the command at the prompt without pressing
+    /// output, search in it, open its output in the editor, send it to an agent. Run Again types the command at the prompt without pressing
     /// Enter, as the palette's does, and only while the shell waits at its prompt.
     /// </summary>
     public List<ContextMenu.Item> BlockMenu(Pane pane, CommandBlock b)
@@ -136,6 +141,7 @@ internal sealed class WindowPrompts(IFeatureWindow window, IPaneInput input, ICo
             ContextMenu.Item.Separator,
             new("Search in This Command…", Icons.Search, null, () => tools.SearchInCommand(pane, b)),
             new("Open Output in Editor", Icons.Edit, null, () => tools.OpenOutputInEditor(pane, b)),
+            new("Send to Agent…", Icons.Send, null, () => tools.SendToAgent(pane, b)),
         ];
     }
 
@@ -166,6 +172,7 @@ internal sealed class WindowPrompts(IFeatureWindow window, IPaneInput input, ICo
         add("Edit", "Select Command Output", ShellIcons.Output, "SelectCommandOutput", null);
         add("Edit", "Copy Command Output", ShellIcons.Output, "CopyCommandOutput", null);
         add("Edit", "Open Command Output in Editor", Icons.Edit, "OpenCommandOutputInEditor", null);
+        add("Agents", "Send Command to Agent…", Icons.Send, "SendCommandToAgent", null);
         add("Search", "Search in Command…", Icons.Search, "SearchInCommand", null);
         add("View", "Scroll to Previous Prompt", Icons.ArrowUp, "ScrollToPrompt(-1)", null);
         add("View", "Scroll to Next Prompt", Icons.ArrowDown, "ScrollToPrompt(1)", null);
