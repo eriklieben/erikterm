@@ -51,12 +51,44 @@ public class UpgradeTests
         await Assert.That(run.CrashLogs).IsEmpty();
     }
 
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task A_program_still_quitting_at_the_restart_is_collected_afterwards()
+    {
+        // Arrange: a closed pane's program that needs a few seconds to go
+        await using var run = AppRun.Start(new Scenario
+        {
+            Script = """
+                wait-file:go
+                action:RestartKeepShells
+                """,
+        });
+        await run.WaitForSocketAsync();
+        string pidFile = run.PathOf("quitting.pid");
+        string pane = (await run.CliAsync("split-pane", "--", "/bin/sh", "-c",
+            $"trap 'trap \"\" HUP; sleep 5; exit 0' HUP; echo $$ > '{pidFile}'; while :; do sleep 0.05; done")).Trim();
+        await WaitForAsync(() => File.Exists(pidFile) && File.ReadAllText(pidFile).EndsWith('\n'), run);
+        string process = "/proc/" + File.ReadAllText(pidFile).Trim();
+
+        // Act
+        await run.CliAsync("kill-pane", "--pane-id", pane);
+        run.Release("go");
+        await WaitForAsync(() => run.Output.Contains("erikterm: restarted as", StringComparison.Ordinal), run);
+        bool quitting = Directory.Exists(process);
+        await WaitForAsync(() => !Directory.Exists(process), run); // an exited process stays there until its parent collects it
+
+        // Assert
+        await Assert.That(quitting).IsTrue();
+        await Assert.That(run.Output).Contains("1 panes kept, 0 not");
+        await Assert.That(run.ProblemLines).IsEmpty();
+    }
+
     private static async Task WaitForAsync(Func<bool> condition, AppRun run, int timeoutMs = 30_000)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         while (!condition())
         {
-            if (sw.ElapsedMilliseconds > timeoutMs) throw new TimeoutException($"erikterm never restarted:\n{run.Output}");
+            if (sw.ElapsedMilliseconds > timeoutMs) throw new TimeoutException($"nothing happened within {timeoutMs} ms:\n{run.Output}");
             await Task.Delay(100);
         }
     }
