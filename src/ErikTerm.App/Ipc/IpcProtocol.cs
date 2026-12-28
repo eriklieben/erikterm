@@ -148,6 +148,14 @@ internal sealed class IpcRequest
     public bool NewPane { get; set; }
     /// <summary>run: the pane stays after success too.</summary>
     public bool Keep { get; set; }
+    /// <summary>todo: close the caller's list instead of showing one (<see cref="Text"/>).</summary>
+    public bool Close { get; set; }
+    /// <summary>ask --new: write a page to start from; handled before any request.</summary>
+    [JsonIgnore] public bool NewPage { get; set; }
+    /// <summary>todo: take this item off the caller's list.</summary>
+    public string? Remove { get; set; }
+    /// <summary>ask: the page's address, which <see cref="Text"/> names; <see cref="State"/>: null, "answered" or "gone".</summary>
+    public string? Url { get; set; }
     /// <summary>run: the caller's PATH, where the program is looked up.</summary>
     public string? SearchPath { get; set; }
     /// <summary>wait: which of the pane's programs (what run answered); null = the one that runs now, or ran last.</summary>
@@ -303,6 +311,8 @@ internal sealed class IpcResponse
     public string? Error { get; set; }
     /// <summary>Text the CLI prints as-is (get-text).</summary>
     public string? Output { get; set; }
+    /// <summary>ask: the colours of the window's theme, for the page.</summary>
+    public string? Css { get; set; }
     /// <summary>The new pane (split-pane, spawn) or the neighbour (get-pane-direction).</summary>
     public int? PaneId { get; set; }
     /// <summary>The window a new tab / window went into (spawn, new-window).</summary>

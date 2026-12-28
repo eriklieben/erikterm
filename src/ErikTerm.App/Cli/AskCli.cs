@@ -1,0 +1,159 @@
+using System.Globalization;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using ErikTerm.App.Ipc;
+using ErikTerm.Core;
+
+namespace ErikTerm.App.Cli;
+
+/// <summary>One answer of a page of questions.</summary>
+internal sealed record AskAnswer(string Key, string? Question, string? Answer, string? Note);
+
+/// <summary>What a page of questions sends (contrib/ask/ask.js), and what answers.json has.</summary>
+internal sealed record AskAnswers(List<AskAnswer> Answers)
+{
+    private const int MaxAnswers = 500, MaxText = 4000;
+
+    /// <summary>Null: not a page's answers. Control characters go: this ends up in a terminal.</summary>
+    public static AskAnswers? Parse(ReadOnlySpan<byte> json)
+    {
+        AskAnswers? read;
+        try { read = JsonSerializer.Deserialize(json, AskJson.Default.AskAnswers); }
+        catch (JsonException) { return null; }
+        if (read?.Answers is not { Count: > 0 and <= MaxAnswers } all || all.Exists(a => a is null || Clean(a.Key) is null)) return null;
+        return new AskAnswers(all.ConvertAll(a => new AskAnswer(Clean(a.Key)!, Clean(a.Question), Clean(a.Answer), Clean(a.Note))));
+    }
+
+    private static string? Clean(string? text) => text is null || CommandLineText.Clean(text.Length > MaxText ? text[..MaxText] : text) is not { Length: > 0 } clean ? null : clean;
+
+    /// <summary>"1. corner-house: Yes (a note)", a line each.</summary>
+    public string ToText() => string.Concat(Answers.Select((a, i) =>
+        string.Create(CultureInfo.InvariantCulture, $"{i + 1}. {a.Key}: {a.Answer ?? "no answer"}{(a.Note is { } note ? $" ({note})" : "")}\n")));
+}
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]
+[JsonSerializable(typeof(AskAnswers))]
+internal sealed partial class AskJson : JsonSerializerContext;
+
+/// <summary>
+/// `erikterm cli ask DIR`: serves a page with questions for the user (<see cref="AskServer"/>), puts it in the
+/// caller's todo list, and prints the answers when the user sends them. `--new DIR` writes a page to start from
+/// (contrib/ask), which also works from any other web server, with "Copy answers".
+/// </summary>
+internal static partial class AskCli
+{
+    public const string Command = "ask";
+    private const string Page = "index.html", Script = "ask.js", Style = "ask.css", AnswersFile = "answers.json";
+
+    /// <summary>--new: nothing that exists is overwritten.</summary>
+    public static int New(string dir, TextWriter stdout, TextWriter stderr)
+    {
+        try
+        {
+            string root = Path.GetFullPath(dir), page = Path.Combine(root, Page);
+            if (File.Exists(page)) return Fail(stderr, $"{page} exists already");
+            Directory.CreateDirectory(root);
+            foreach (string name in new[] { Script, Style, Page }) File.WriteAllBytes(Path.Combine(root, name), Resource(name));
+            stdout.WriteLine(page);
+            return CliExit.Ok;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return Fail(stderr, ex.Message); }
+    }
+
+    public static int Run(IpcRequest request, string socket, TextWriter stdout, TextWriter stderr)
+    {
+        string path = Path.GetFullPath(request.Text!);
+        bool isFile = File.Exists(path);
+        string root = isFile ? Path.GetDirectoryName(path)! : path, page = isFile ? Path.GetFileName(path) : Page;
+        if (!File.Exists(Path.Combine(root, page))) return Fail(stderr, $"no page at {Path.Combine(root, page)}; start one with: erikterm cli ask --new DIR");
+
+        using var stop = new CancellationTokenSource();
+        void OnSignal(PosixSignalContext c)
+        {
+            c.Cancel = true; // leave the todo list as it should be first
+            stop.Cancel();
+        }
+        using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, OnSignal);
+        using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, OnSignal);
+
+        string title = CommandLineText.Clean(request.Title ?? TitleOf(File.ReadAllText(Path.Combine(root, page))) ?? Path.GetFileName(root));
+        byte[] style = Resource(Style);
+        using var server = new AskServer(root, page, name => name switch { Script => Resource(Script), Style => Volatile.Read(ref style), _ => null });
+        var shown = Tell(socket, request, title, server.Url, null, out string? problem);
+        if (shown is null) return Fail(stderr, problem!);
+        if (shown.Css is { } css) Volatile.Write(ref style, [.. style, .. Encoding.UTF8.GetBytes(css)]);
+        stderr.WriteLine($"Waiting for the user's answers to \"{title}\": {server.Url}");
+        if (shown.Output is { } note) stderr.Write(note);
+        return Wait(server, request, socket, title, root, stop.Token, stdout, stderr);
+    }
+
+    private static int Wait(AskServer server, IpcRequest request, string socket, string title, string root, CancellationToken stop, TextWriter stdout, TextWriter stderr)
+    {
+        AskAnswers answers;
+        try
+        {
+            var limit = request.TimeoutMs is { } ms ? TimeSpan.FromMilliseconds(ms) : Timeout.InfiniteTimeSpan;
+            answers = server.Answers.WaitAsync(limit, stop).GetAwaiter().GetResult();
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            Tell(socket, request, title, server.Url, "gone", out _); // the address no longer works
+            stderr.WriteLine($"erikterm cli: {(ex is TimeoutException ? "timed out" : "stopped")} without answers");
+            return ex is TimeoutException ? RunExit.TimedOut : RunExit.Interrupted;
+        }
+        stdout.WriteLine($"The user answered \"{title}\":");
+        stdout.Write(answers.ToText());
+        stdout.Flush();
+        Save(Path.Combine(root, AnswersFile), answers, stderr);
+        Tell(socket, request, title, server.Url, "answered", out _);
+        return CliExit.Ok;
+    }
+
+    /// <summary>For a caller that no longer waits when the answers come.</summary>
+    private static void Save(string path, AskAnswers answers, TextWriter stderr)
+    {
+        try { File.WriteAllText(path, JsonSerializer.Serialize(answers, AskJson.Default.AskAnswers) + "\n"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { stderr.WriteLine($"erikterm cli: the answers aren't saved: {ex.Message}"); }
+    }
+
+    /// <summary>Has erikterm show the page in the caller's todo list, or say what became of it.</summary>
+    private static IpcResponse? Tell(string socket, IpcRequest from, string title, string url, string? state, out string? problem)
+    {
+        var tell = new IpcRequest
+        {
+            Command = Command, PaneId = from.PaneId, CallerPaneId = from.CallerPaneId, Text = title, Url = url, State = state,
+        };
+        problem = null;
+        try
+        {
+            var response = IpcClient.Send(socket, tell);
+            if (response.Ok) return response;
+            problem = response.Error ?? "failed";
+        }
+        catch (Exception ex) when (ex is SocketException or IOException or TimeoutException) { problem = $"{socket}: {ex.Message}"; }
+        return null;
+    }
+
+    internal static string? TitleOf(string html) => TitleElement().Match(html) is { Success: true } m && System.Net.WebUtility.HtmlDecode(m.Groups[1].Value).Trim() is { Length: > 0 } title ? title : null;
+
+    [GeneratedRegex(@"<title[^>]*>([^<]*)</title>", RegexOptions.IgnoreCase)]
+    private static partial Regex TitleElement();
+
+    internal static byte[] Resource(string name)
+    {
+        using var stream = typeof(AskCli).Assembly.GetManifestResourceStream("ask/" + name) ?? throw new InvalidOperationException($"no resource ask/{name}");
+        var bytes = new byte[stream.Length];
+        stream.ReadExactly(bytes);
+        return bytes;
+    }
+
+    private static int Fail(TextWriter stderr, string message)
+    {
+        stderr.WriteLine($"erikterm cli: {message}");
+        return CliExit.Failed;
+    }
+}

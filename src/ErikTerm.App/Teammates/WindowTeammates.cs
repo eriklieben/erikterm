@@ -46,6 +46,9 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     /// <summary>The command panes of `erikterm cli run`: which are pills, opening and minimizing them.</summary>
     public RunPills<TPane> Runs { get; } = new(window);
 
+    /// <summary>The tab a pill's pane can have for as long as the user looks at it.</summary>
+    public TemporaryTab<TPane> Temporary { get; } = new(window);
+
     private bool Pills => window.Settings.TmuxAgentPanes == TmuxAgentPanes.Pills;
 
     // ==== Layout ===============================================================================
@@ -73,6 +76,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
             p.StripPanes.AddRange(p.Teammates);
         }
         Runs.Sync(layout);
+        Temporary.AfterSync(layout);
     }
 
     /// <summary>Height of the strip at the bottom of a pane, which holds the pills of all its teammates, opened ones too, and of its minimized command panes.</summary>
@@ -313,6 +317,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     public void AddCommands(List<Command> list)
     {
         Runs.AddCommands(list);
+        Temporary.AddCommands(list, window.KeepTemporaryTab);
         if (CurrentLead() is not { } lead) return;
         for (int i = 0; i < lead.Teammates.Count; i++)
         {
@@ -396,7 +401,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         var th = window.Theme;
         float a = Math.Clamp((now - _hoverAt - TooltipDelayMs) / (float)TooltipFadeMs, 0, 1);
         var tip = TipFor(pane, t, lead, now);
-        if (t is RunPill timed) timed.TimeOnScreen |= pane.Run!.CloseAt is not null || !pane.Held;
+        if (t is RunPill timed) timed.TimeOnScreen |= pane.Run!.Todo is null && (pane.Run.CloseAt is not null || !pane.Held);
 
         float px = PillPx, pad = th.S(10), gap = th.S(4);
         var m = dl.MetricsFor(px);
@@ -422,6 +427,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
 
     private TeammateTooltip TipFor(TPane pane, PanePill pill, TPane lead, long now)
     {
+        if (pane.Run?.Todo?.List is { } todo) return new TeammateTooltip(pill.Name, todo.Current is { } step ? (step.State == TodoState.NeedsYou ? "Needs you: " : "") + step.Text : "Finished", "Click to show");
         if (pane.Run is { } run) return new TeammateTooltip(pill.Name, RunLabel.Of(pane, run, now).States()[0], "Click to open");
         int index = lead.Teammates.IndexOf(pane);
         string[] keys = index < 0 ? [] : ToggleKeys(index);
@@ -502,7 +508,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         {
             if (p.Teammate is not { } t)
             {
-                if (p.Run is { } run) items.Add(new ContextMenu.Item($"{run.Command} · {RunLabel.Of(p, run, Now).States()[^1]}", Icons.SplitRight, null, () => IfInLayout(p, Toggle)));
+                if (p.Run is { } run) items.Add(new ContextMenu.Item($"{run.Command} · {(run.Todo is { } todo ? todo.List.Progress : RunLabel.Of(p, run, Now).States()[^1])}", Icons.SplitRight, null, () => IfInLayout(p, Toggle)));
                 continue;
             }
             string state = p.Agent.State == AgentState.None ? "" : " · " + AgentStateText.Describe(p.Agent.State, p.Agent.Tracker.Kind);
@@ -517,9 +523,14 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     /// <summary>Right click on a pill: open or focus and park it, copy its name, or end it (asking first, like closing a pane).</summary>
     private void OpenPillMenu(TPane pane, float x, float y)
     {
+        if (pane.Run is { Todo: not null })
+        {
+            window.OpenMenu([new("Show", Icons.SplitRight, null, () => IfInLayout(pane, Open)), InTemporaryTab(pane), new("Close", Icons.Close, null, () => IfInLayout(pane, window.RequestClose))], x, y);
+            return;
+        }
         if (pane.Run is { } run)
         {
-            window.OpenMenu([new("Open beside its caller", Icons.SplitRight, null, () => IfInLayout(pane, Open)),
+            window.OpenMenu([new("Open beside its caller", Icons.SplitRight, null, () => IfInLayout(pane, Open)), InTemporaryTab(pane),
                 new("Copy command", Icons.Copy, null, () => window.CopyText(run.Command, "Command")), ContextMenu.Item.Separator,
                 new("Close…", Icons.Error, null, () => IfInLayout(pane, window.RequestClose))], x, y);
             return;
@@ -533,12 +544,15 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
             items.Add(new("Focus", Icons.Eye, null, () => FocusIfShown(pane)));
             items.Add(new("Park", Icons.Close, shortcut, () => IfInLayout(pane, Park)));
         }
+        items.Add(InTemporaryTab(pane));
         string name = t.Name;
         items.Add(new("Copy name", Icons.Copy, null, () => window.CopyText(name, "Teammate name")));
         items.Add(ContextMenu.Item.Separator);
         items.Add(new("End teammate…", Icons.Error, null, () => IfInLayout(pane, window.RequestClose)));
         window.OpenMenu(items, x, y);
     }
+
+    private ContextMenu.Item InTemporaryTab(TPane pane) => new("Open in a temporary tab", Icons.Window, null, () => IfInLayout(pane, Temporary.Open), Temporary.CanOpen(pane));
 
     /// <summary>The ToggleAgentPane shortcut for a pill's teammate ("Ctrl+Shift+2"), or null when it has none.</summary>
     private string? PillShortcut(Teammate t, TPane pane)
@@ -585,7 +599,8 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     {
         var th = window.Theme;
         float px = PillPx;
-        if (t is RunPill run) run.RefreshLabel(RunLabel.Of(pane, pane.Run!, Now));
+        if (t is RunPill list && pane.Run!.Todo is { } todo) list.RefreshLabel(todo.List);
+        else if (t is RunPill run) run.RefreshLabel(RunLabel.Of(pane, pane.Run!, Now));
         else pane.Teammate!.RefreshLabel(pane.Agent.State, pane.Agent.Tracker.Kind);
 #pragma warning disable S1244 // A cache key: t.LabelPx is exactly the last px, and any difference means measure again.
         if (t.LabelPx != px)
@@ -656,7 +671,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         var (name, state) = TextColors(pane, tc, bg);
         tx += DrawSpan(dl, t.ShortName, tx, b, px, name, alpha);
         if (!compact) tx += DrawSpan(dl, t.Label.AsSpan(nameLen), tx, b, px, state, alpha);
-        if (t is RunPill drawn) drawn.TimeOnScreen = !compact && !pane.Held;
+        if (t is RunPill drawn) drawn.TimeOnScreen = !compact && !pane.Held && pane.Run!.Todo is null;
         if (RunPills<TPane>.ToShowOn(pane) is { } run)
         {
             var (icon, color) = RunPills<TPane>.Look(th, run);

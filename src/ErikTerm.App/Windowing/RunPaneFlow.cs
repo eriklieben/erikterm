@@ -33,11 +33,23 @@ internal sealed class RunPaneFlow(IWindowHost window, Lock gate, Action<Pane> ru
     {
         var tabs = window.Tabs;
         for (int t = 0; t < tabs.Count; t++) TickTab(tabs.Items[t], ReferenceEquals(tabs.Items[t], tabs.Active), now);
+        if (now >= _breathAt && Breathing())
+        {
+            _breathAt = now + BreathFrameMs;
+            window.Redraw();
+        }
         long shown = Shown(now);
         if (shown == _shown) return;
         _shown = shown;
         window.Redraw();
     }
+
+    /// <summary>As an agent's working dot: about 12 frames a second, and only while such a mark is on screen.</summary>
+    private const int BreathFrameMs = 83;
+    private long _breathAt;
+
+    /// <summary>A todo list on screen has a step that is worked on or waits for the user.</summary>
+    private bool Breathing() => window.AnimationMs > 0 && window.VisiblePanes().Exists(p => p.Run?.Todo is { Breathes: true });
 
     private void TickTab(Tab tab, bool active, long now)
     {
@@ -61,6 +73,11 @@ internal sealed class RunPaneFlow(IWindowHost window, Lock gate, Action<Pane> ru
     private void TickPane(Pane pane, RunPane run, Place place, long now)
     {
         bool callerGone = run.Caller is { } caller && !LivePanes.IsOpen(caller);
+        if (run.Todo is not null)
+        {
+            if (callerGone && !pane.Exited) WindowFeatures.WindowTodos.End(pane); // a list without its program says nothing any more
+            return;
+        }
         if (!pane.Held)
         {
             run.Orphaned |= callerGone;
@@ -112,7 +129,7 @@ internal sealed class RunPaneFlow(IWindowHost window, Lock gate, Action<Pane> ru
         for (int i = 0; i < panes.Count; i++)
         {
             var pane = panes[i];
-            if (pane.Run is not null) _counting.Add(pane);
+            if (pane.Run is { Todo: null }) _counting.Add(pane);
             for (int s = 0; pane.StripPx > 0 && s < pane.StripPanes.Count; s++)
                 if (pane.StripPanes[s].Run is { Pill.TimeOnScreen: true }) _counting.Add(pane.StripPanes[s]);
         }
@@ -122,7 +139,7 @@ internal sealed class RunPaneFlow(IWindowHost window, Lock gate, Action<Pane> ru
     /// <summary>Until the next second on screen, or until a pane out of sight closes; int.MaxValue without either: then nothing wakes.</summary>
     public int WakeMs(long now)
     {
-        long wake = int.MaxValue;
+        long wake = Breathing() ? Math.Max(1, _breathAt - now) : int.MaxValue;
         foreach (var pane in Counting()) wake = Math.Min(wake, NextSecond(pane, pane.Run!, now));
         var tabs = window.Tabs;
         for (int t = 0; t < tabs.Count; t++)
@@ -141,6 +158,15 @@ internal sealed class RunPaneFlow(IWindowHost window, Lock gate, Action<Pane> ru
     }
 
     // ---- Input --------------------------------------------------------------------------------
+
+    /// <summary>The focused todo list: Esc closes it, M hides it. Whatever else is typed there goes nowhere (TermWindow.WriteInput).</summary>
+    public bool TodoKeyDown(Pane pane, RunPane run, uint key)
+    {
+        if (key == Sdl.K_ESCAPE) Do(pane, run, RunHint.Close);
+        else if (key == 'm' && run.Pill.LeadId > 0) Do(pane, run, RunHint.Minimize);
+        else return false;
+        return true;
+    }
 
     /// <summary>The focused pane, its program ended: Enter runs it again, Esc closes it, K keeps it, M minimizes it.</summary>
     public bool KeyDown(Pane pane, RunPane run, uint key)
@@ -171,12 +197,57 @@ internal sealed class RunPaneFlow(IWindowHost window, Lock gate, Action<Pane> ru
     }
 
     /// <summary>Hook from every pointer move, whatever is under it: a pane under the pointer doesn't close.</summary>
-    public void PointerAt(float x, float y) => (_mouseX, _mouseY) = (x, y);
+    public void PointerAt(float x, float y)
+    {
+        (_mouseX, _mouseY) = (x, y);
+        foreach (var pane in window.VisiblePanes())
+        {
+            if (pane.Run?.Todo is not { } todo) continue;
+            (TodoLine, bool)? hover = TargetIn(todo, x, y) is { } t ? (t.Line, t.Tick) : null;
+            if (hover == todo.Hover) continue;
+            todo.Hover = hover;
+            window.Redraw();
+        }
+    }
+
+    private (RectF Rect, TodoLine Line, bool Tick)? TargetIn(TodoView todo, float x, float y)
+    {
+        if (window.PointerBusy) return null;
+        foreach (var target in todo.Targets)
+            if (target.Rect.Contains(x, y)) return target;
+        return null;
+    }
+
+    private void OpenLink(Pane pane, RunPane run, TodoLine line)
+    {
+        if (line.Link is not { } link) return;
+        var by = run.Caller is { } id && window.FindPane(id) is { } caller ? caller : pane;
+        window.OpenLink(by, WindowFeatures.WindowTodos.Target(link, by.StartDirectory(null)));
+    }
+
+    /// <summary>A click on a line of a todo list: its mark ticks it off, its text opens its link. The focus stays where it is.</summary>
+    private bool TodoClick(float x, float y)
+    {
+        foreach (var pane in window.VisiblePanes())
+        {
+            if (pane.Run is not { Todo: { } todo } run || TargetIn(todo, x, y) is not { } target) continue;
+            if (target.Tick)
+            {
+                todo.Tick(target.Line, Environment.TickCount64, window.AnimationMs);
+                window.Redraw();
+            }
+            else if (target.Line.Kind == TodoLineKind.Section) // "Open all": what is left to review in it
+                foreach (var line in todo.List.Lines.Where(l => l is { ToReview: true, Link: not null } && l.Section == target.Line.Section)) OpenLink(pane, run, line);
+            else OpenLink(pane, run, target.Line);
+            return true;
+        }
+        return false;
+    }
 
     /// <summary>Hook from OnMouseMove: the last line's keys can be clicked.</summary>
     public bool MouseMove(float x, float y)
     {
-        if (HintAt(x, y) is null) return false;
+        if (HintAt(x, y) is null && !window.VisiblePanes().Exists(p => p.Run?.Todo is { } todo && TargetIn(todo, x, y) is not null)) return false;
         window.SetCursor(window.CursorPointer);
         return true;
     }
@@ -187,6 +258,12 @@ internal sealed class RunPaneFlow(IWindowHost window, Lock gate, Action<Pane> ru
         if (HintAt(x, y) is var (pane, run, hint))
         {
             Do(pane, run, hint);
+            return true;
+        }
+        if (TodoClick(x, y)) return true;
+        if (window.VisiblePanes().Find(p => p.Run?.Todo is not null && p.Target.Contains(x, y)) is { } list) // nothing to select there
+        {
+            window.Focus(list);
             return true;
         }
         float edge = window.Theme.S(4); // the outermost pixels belong to the divider next to them
@@ -208,7 +285,7 @@ internal sealed class RunPaneFlow(IWindowHost window, Lock gate, Action<Pane> ru
         {
             if (pane.Run is not { } run) continue;
             foreach (var (rect, hint) in run.Hints)
-                if (rect.Contains(x, y) && (pane.Held || hint == RunHint.Minimize)) return (pane, run, hint);
+                if (rect.Contains(x, y) && (pane.Held || hint == RunHint.Minimize || run.Todo is not null)) return (pane, run, hint);
         }
         return null;
     }
@@ -219,6 +296,6 @@ internal sealed class RunPaneFlow(IWindowHost window, Lock gate, Action<Pane> ru
     public void Draw(DrawList dl, Theme theme, List<Pane> visible, long now)
     {
         foreach (var pane in visible)
-            if (pane.Run is { } run) RunFrame.Draw(dl, theme, pane, run, ReferenceEquals(pane, window.Focused), now);
+            if (pane.Run is { Todo: null } run) RunFrame.Draw(dl, theme, pane, run, ReferenceEquals(pane, window.Focused), now);
     }
 }

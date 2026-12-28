@@ -114,6 +114,8 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     public bool LayoutAside => Run is { Pill.Parked: true };
     /// <summary>The user minimized a command pane of this pane's: its next runs start as pills too, until the user opens one.</summary>
     public bool RunsMinimized { get; set; }
+    /// <summary>The title of this pane's todo list when the user closed it: it doesn't open again until there is another (WindowFeatures/WindowTodos.cs).</summary>
+    public string? TodoDismissed { get; set; }
     /// <summary>The panes with a pill in this pane's strip: its teammates, then its minimized command panes (Teammates/WindowTeammates.cs).</summary>
     public readonly List<Pane> StripPanes = [];
 
@@ -526,7 +528,7 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     public string? SessionDirectory => StartDirectory(null);
 
     /// <summary>A short label: the foreground program, or the title the app set.</summary>
-    public string Label => Pty.ForegroundProcessName ?? Term.Title;
+    public string Label => Run?.Todo?.List.Title ?? Pty.ForegroundProcessName ?? Term.Title;
 
     public void Dispose()
     {

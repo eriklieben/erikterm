@@ -222,6 +222,10 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["ToggleAgentPane"] = [],
         ["ShowTeammates"] = null,
         ["ToggleRunPane"] = null, // minimize or open a command pane of `erikterm cli run` (Teammates/RunPills.cs)
+        ["ToggleTodoPane"] = null, // hide or show the todo list of `erikterm cli todo`
+        ["CloseTodoPane"] = null,
+        ["ToggleTemporaryTab"] = null, // a pill in a tab of its own (Teammates/TemporaryTab.cs)
+        ["KeepTemporaryTab"] = null,
         ["None"] = null,
     };
 

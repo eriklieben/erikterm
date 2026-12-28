@@ -114,8 +114,11 @@ internal sealed class ActionDispatcher(
             case "ShowTabSwitcher": tabSwitcher.OpenSticky(now); break;
             case "SpawnTab": tabs.SpawnTab(); break;
             case "CloseCurrentTab":
-                if (tabList.Active is { } tab) closeConfirm.RequestCloseTab(tab);
+                if (window.Temporary.Root is not null) window.Temporary.Leave();
+                else if (tabList.Active is { } tab) closeConfirm.RequestCloseTab(tab);
                 break;
+            case "ToggleTemporaryTab": window.Temporary.Toggle(); break; // Teammates/TemporaryTab.cs
+            case "KeepTemporaryTab": tabs.KeepTemporary(); break;
             case "SetTabColor": // Tabs/WindowTabColors.cs
                 if (tabList.Active is { } colored) tabColors.Set(colored, firstArg);
                 break;
@@ -150,6 +153,8 @@ internal sealed class ActionDispatcher(
             case "CompareWithMain": window.OpenReview(firstArg == "Pick"); break; // WindowFeatures/WindowReview.cs
             case "ToggleAgentPane": window.RunTeammateToggle(firstArg); break; // Teammates/WindowTeammates.cs
             case "ToggleRunPane": window.ToggleRunPane(); break; // Teammates/RunPills.cs
+            case "ToggleTodoPane": window.ToggleTodoPane(); break;
+            case "CloseTodoPane": window.CloseTodoPane(); break;
             case "ShowTeammates": window.RunTeammateToggle(Teammates.WindowTeammates<Panes.Pane>.ListArg); break;
             case "NotificationsPanel" or "ClearNotifications" or "ToggleDesktopNotifications" or "ToggleOutputAlerts" or "AlertOnPaneOutput":
                 window.RunNotificationsAction(name); // Notifications/WindowNotifications.cs, WindowOutputAlerts.cs

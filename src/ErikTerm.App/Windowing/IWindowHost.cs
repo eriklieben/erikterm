@@ -97,6 +97,12 @@ internal interface IWindowIntegrations
     /// <summary>A command pane becomes a pill below its caller (Teammates/RunPills.cs); false when it has none.</summary>
     bool MinimizeRun(Pane pane);
     void ToggleRunPane();
+    void ToggleTodoPane();
+    void CloseTodoPane();
+    /// <summary>Opens a link as a Ctrl+click in <paramref name="pane"/> would (WindowFeatures/WindowLinks.cs).</summary>
+    void OpenLink(Pane pane, string uri);
+    /// <summary>The tab a pill opened in for as long as the user stays there.</summary>
+    Teammates.TemporaryTab<Pane> Temporary { get; }
 
     // Debug script steps
     bool RunDropScriptStep(string kind, string arg, long now);

@@ -409,7 +409,7 @@ public partial class SkillSetupTests : IDisposable
 
     /// <summary>The words of an example up to its comment, with quotes and $'…' taken off (the escapes don't matter here).</summary>
     private static List<string> Words(string example) =>
-        [.. Word().Matches(example).Select(m => m.Value).TakeWhile(w => w != "#").Select(w => w.TrimStart('$').Trim('\'', '"'))];
+        [.. Word().Matches(example).Select(m => m.Value).TakeWhile(w => w != "#" && !w.StartsWith("<<", StringComparison.Ordinal)).Select(w => w.TrimStart('$').Trim('\'', '"'))];
 
     [GeneratedRegex("""\$?'[^']*'|"[^"]*"|\S+""")]
     private static partial Regex Word();

@@ -62,6 +62,77 @@ erikterm cli wait --pane-id 8 --text "ready in" --timeout 30s        # exits wit
 Exit statuses that aren't the program's: 124 the time ran out (the program goes on), 125 erikterm couldn't do it, 130
 interrupted. `wait --text` exits with 1 when the program ended without showing the text. Each comes with a message.
 
+## Show a todo list
+
+For a task of several steps that the user follows, or when they ask for a list, keep it in a todo pane next to yours:
+
+```sh
+erikterm cli todo <<'END'
+# Release 40
+- [x] Final version chosen
+- [~] Last round of checks
+- [?] Your signature
+- [ ] Push
+END
+```
+
+`[ ]` still to do, `[~]` in progress, `[?]` needs the user, `[x]` done, `[-]` dropped. `## Running` starts a section for what
+goes on beside the steps, with lines like `- [~] name: what it does`.
+
+Put what the user should look at in a section called `Review`, with links to web addresses or files:
+
+```sh
+erikterm cli todo <<'END'
+# Release 40
+- [~] Last round of checks
+
+## Review
+- [ ] [Pull request 155](https://github.com/OWNER/REPO/pull/155)
+- [ ] [The new shadows](shots/shadows.png)
+END
+```
+
+The user opens a link with a click and ticks an item off with a click on its mark. The next `todo` prints what they
+ticked off (`Reviewed by the user: ...`), and `get-text --pane-id ID` shows it as `[x]`. Never tick these
+yourself. Keep an item as it is until then; other words or another link ask for a new look.
+
+- Send the whole list again each time a step changes; the pane updates in place. Don't open a pane for it yourself.
+- Keep the steps short, a few words each, and the same words from one version to the next. Keep the title too: another
+  title means another list.
+- Use `[?]` only while you really wait for the user, and say in your reply what you need.
+- Take an item off once it is dealt with: `erikterm cli todo --remove "Pull request 155"`, with its text as the list shows it.
+  For something you asked the user, that is when you have the answer, understand it and have acted on it. When the answer
+  isn't clear, leave the item and ask again.
+- Close it when the work is finished and nothing is left to review: `erikterm cli todo --close`.
+- "The user closed the list" is an answer: go on without it.
+
+## Ask the user with a web page
+
+When the user has to look at pictures or decide several things, make a page they answer with buttons:
+
+```sh
+erikterm cli ask --new questions
+```
+
+That writes `questions/index.html` with the style and script beside it. Fill in `index.html`: one
+`<article data-key="NAME" data-choices="Yes|No">` per question, with a heading, what the user needs to know, and pictures
+from the same folder. The script adds the buttons, a note and "Send to agent". Then start this in the background, as the user
+may take hours:
+
+```sh
+erikterm cli ask questions
+```
+
+It puts the page in your todo list under `Review`, and waits. When the user sends the answers it prints them, one line for each
+question (`1. NAME: Yes (their note)`), and ends. They are also in `questions/answers.json`, for when you couldn't wait.
+
+- The HTML is yours: change the layout and style, or write a page of your own. Only the way back is fixed. With controls of
+  your own, load `ask.js` and call `erikterm.send({ NAME: "answer" })` once, with all the answers.
+- Tell the user in your reply that the page waits for them, and what it is about.
+- "no answer" is not a yes. Ask again about what you need.
+- When you have the answers and acted on them, take the page off the list: `erikterm cli todo --remove "PAGE TITLE"`.
+- For another round make a new page or change this one, and start it again.
+
 ## Open a pane
 
 For an interactive shell, or a program the user will type into:

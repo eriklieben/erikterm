@@ -61,7 +61,7 @@ internal static class RunFrame
     /// <summary>Lays <paramref name="pane"/> out in <paramref name="r"/>: what is left for its terminal, all of it for an ordinary pane.</summary>
     public static RectI Place(Pane pane, RectI r, Theme th, int cellHeight)
     {
-        pane.FrameRoom = pane.Run is null ? default : Room(r, th, cellHeight);
+        pane.FrameRoom = pane.Run is null or { Todo: not null } ? default : Room(r, th, cellHeight);
         return Inner(r, pane.FrameRoom);
     }
 

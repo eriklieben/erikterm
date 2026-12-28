@@ -49,14 +49,14 @@ internal sealed class RunPills<TPane>(ITeammateWindow<TPane> window) where TPane
     }
 
     private bool Leaves(LayoutTree<TPane> layout, TPane pane, RunPane run) =>
-        pane.Held && !run.Pinned && run.Caller is { } id && !window.IsPaneOpen(id) && TeamRoster.FirstShown(layout) is not null;
+        (pane.Held || run.Todo is not null) && !run.Pinned && run.Caller is { } id && !window.IsPaneOpen(id) && TeamRoster.FirstShown(layout) is not null;
 
     private static TPane? Caller(LayoutTree<TPane> layout, TPane pane) =>
         pane.Run?.Caller is { } id ? layout.LeafList.Find(p => p.Id == id && !ReferenceEquals(p, pane)) : null;
 
     /// <summary>The caller's command pane on screen; null: none, or only ones the user kept.</summary>
     private static TPane? ShownOf(LayoutTree<TPane> layout, TPane caller) =>
-        layout.LeafList.Find(p => p is { LayoutHidden: false, Run: { Pinned: false } run } && run.Caller == caller.Id);
+        layout.LeafList.Find(p => p is { LayoutHidden: false, Run: { TakesTurns: true } run } && run.Caller == caller.Id);
 
     /// <summary>Hook from <see cref="WindowTeammates{TPane}.SizeParked"/>: a minimized pane has the size it gets when it is opened.</summary>
     public void SizeMinimized(LayoutTree<TPane> layout, RectI bounds, Action<TPane, RectI> size)
@@ -72,7 +72,7 @@ internal sealed class RunPills<TPane>(ITeammateWindow<TPane> window) where TPane
     private RectI? RectWith(LayoutTree<TPane> layout, RectI bounds, TPane pane, TPane? caller)
     {
         layout.Layout(bounds, window.LayoutGap, _rects, p => ReferenceEquals(p, pane) || ReferenceEquals(p, caller)
-            || (!p.LayoutHidden && !(p.Run is { Pinned: false } run && run.Caller == caller?.Id)));
+            || (!p.LayoutHidden && !(p.Run is { TakesTurns: true } run && run.Caller == caller?.Id)));
         int i = _rects.FindIndex(x => ReferenceEquals(x.Pane, pane));
         return i < 0 ? null : _rects[i].Rect;
     }
@@ -113,7 +113,7 @@ internal sealed class RunPills<TPane>(ITeammateWindow<TPane> window) where TPane
         if (pane.Run is not { Pill: { Parked: false } pill } run || !layout.Contains(pane) || Caller(layout, pane) is not { } caller) return false;
         pill.Parked = true;
         pill.Hover.Snap(0);
-        if (!run.Pinned) caller.RunsMinimized = true;
+        if (run.TakesTurns) caller.RunsMinimized = true;
         if (window.Zoomed == pane) window.DropZoom(Now);
         if (window.Focused == pane) window.Focus(caller.LayoutHidden ? TeamRoster.FirstShown(layout) ?? caller : caller);
         window.ApplyLayout(animate: true);
@@ -128,8 +128,8 @@ internal sealed class RunPills<TPane>(ITeammateWindow<TPane> window) where TPane
         if (Caller(layout, pane) is { } caller)
         {
             if (caller.LayoutHidden) window.Focus(caller); // a parked teammate opens first
-            if (!pane.Run!.Pinned) MinimizeShown(layout, caller);
-            caller.RunsMinimized = false;
+            if (pane.Run!.TakesTurns) MinimizeShown(layout, caller);
+            if (pane.Run.Todo is null) caller.RunsMinimized = false;
         }
         Reveal(window, pane, pane.Run!.Pill);
         window.Focus(pane);
@@ -170,7 +170,7 @@ internal sealed class RunPills<TPane>(ITeammateWindow<TPane> window) where TPane
     public void Toggle()
     {
         var focused = window.Focused;
-        if (focused.Run is not null && Minimize(focused)) return;
+        if (focused.Run is { Todo: null } && Minimize(focused)) return;
         if (ToggleOf(focused)) return;
         if (window.Layout.LeafList.ToList().Exists(p => !ReferenceEquals(p, focused) && ToggleOf(p))) return;
         window.Toast(ToastKind.Info, "No command pane here", "erikterm cli run opens one next to the pane it is called from");
@@ -179,7 +179,7 @@ internal sealed class RunPills<TPane>(ITeammateWindow<TPane> window) where TPane
     private bool ToggleOf(TPane caller)
     {
         if (ShownOf(window.Layout, caller) is { } shown) return Minimize(shown);
-        if ((caller.StripPanes.FindLast(HasFailed) ?? caller.StripPanes.FindLast(p => p.LayoutAside)) is not { } pill) return false;
+        if ((caller.StripPanes.FindLast(HasFailed) ?? caller.StripPanes.FindLast(p => p is { LayoutAside: true, Run.Todo: null })) is not { } pill) return false;
         Open(pill);
         return true;
     }
@@ -187,9 +187,10 @@ internal sealed class RunPills<TPane>(ITeammateWindow<TPane> window) where TPane
     /// <summary>Palette entries: the action, and one per command pane of the tab.</summary>
     public void AddCommands(List<Command> list)
     {
+        AddTodoCommands(list);
         foreach (var p in window.Layout.LeafList)
         {
-            if (p.Run is not { Pill: { LeadId: > 0 } pill } run) continue;
+            if (p.Run is not { Todo: null, Pill: { LeadId: > 0 } pill } run) continue;
             string state = RunLabel.Of(p, run, Now).States()[^1];
             list.Add(new Command
             {
@@ -202,6 +203,47 @@ internal sealed class RunPills<TPane>(ITeammateWindow<TPane> window) where TPane
         {
             Id = "run", Category = "Pane", Title = "Minimize or Open Command Pane", Icon = Icons.ChromeMinimize,
             Shortcut = window.ShortcutFor(new ActionSpec(ToggleAction, null)), Run = Toggle,
+        });
+    }
+
+    public const string ToggleTodoAction = "ToggleTodoPane", CloseTodoAction = "CloseTodoPane";
+
+    /// <summary>The todo list the actions are for: the focused one, else the focused pane's own, else the tab's first.</summary>
+    private TPane? CurrentTodo()
+    {
+        var focused = window.Focused;
+        if (focused.Run?.Todo is not null) return focused;
+        TPane? first = null;
+        foreach (var p in window.Layout.LeafList)
+        {
+            if (p.Run is not { Todo: not null } run) continue;
+            if (run.Caller == focused.Id) return p;
+            first ??= p;
+        }
+        return first;
+    }
+
+    /// <summary>ToggleTodoPane: hides the list (its pill stays below the pane it belongs to) or shows it again.</summary>
+    public void ToggleTodo() => WithTodo(ToggleOne);
+
+    /// <summary>CloseTodoPane: closes the list; its program may open one with another title.</summary>
+    public void CloseTodo() => WithTodo(window.RequestClose);
+
+    private void WithTodo(Action<TPane> act)
+    {
+        if (CurrentTodo() is { } pane) act(pane);
+        else window.Toast(ToastKind.Info, "No todo list here", "erikterm cli todo opens one next to the pane it is called from");
+    }
+
+    private void AddTodoCommands(List<Command> list)
+    {
+        if (CurrentTodo() is not { Run: { } run }) return;
+        if (run.Pill.LeadId > 0) Add(ToggleTodoAction, run.Pill.Parked ? "Show Todo List" : "Hide Todo List", run.Pill.Parked ? Icons.Eye : Icons.ChromeMinimize, ToggleTodo);
+        Add(CloseTodoAction, "Close Todo List", Icons.Close, CloseTodo);
+
+        void Add(string action, string title, int icon, Action act) => list.Add(new Command
+        {
+            Id = action, Category = "Pane", Title = $"{title}: {run.Command}", Icon = icon, Shortcut = window.ShortcutFor(new ActionSpec(action, null)), Run = act,
         });
     }
 
@@ -219,10 +261,11 @@ internal sealed class RunPills<TPane>(ITeammateWindow<TPane> window) where TPane
 
     /// <summary>What a parked teammate's own pill shows of its command panes, which nothing else on screen does: a failed one, else a running one.</summary>
     public static TPane? ToShowOn(TPane teammate) =>
-        teammate.LayoutHidden ? teammate.StripPanes.Find(HasFailed) ?? teammate.StripPanes.Find(p => p is { LayoutAside: true, Held: false }) : null;
+        teammate.LayoutHidden ? teammate.StripPanes.Find(HasFailed) ?? teammate.StripPanes.Find(p => p is { LayoutAside: true, Held: false, Run.Todo: null }) : null;
 
     public static (int Icon, uint Color) Look(Theme th, TPane pane) => pane switch
     {
+        { Run.Todo.List: { } list } => (Icons.Check, list.Current?.State switch { null => th.Success, TodoState.NeedsYou => th.Warning, _ => th.Accent }),
         { Held: false } => (Icons.Play, th.Accent),
         { ExitCode: 0 } => (Icons.Check, th.Success),
         _ => (Icons.Error, th.Danger),

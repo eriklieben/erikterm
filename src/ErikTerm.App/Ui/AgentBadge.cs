@@ -51,7 +51,7 @@ internal static class AgentBadge
     /// An antialiased circle outline, pixel by pixel: the rounded shapes in the atlas are all filled, and painting a smaller
     /// circle inside one would need to know the color behind it, which on a translucent or tinted tab isn't a single color.
     /// </summary>
-    private static void Ring(DrawList dl, float left, float top, float d, float width, uint color, float alpha)
+    public static void Ring(DrawList dl, float left, float top, float d, float width, uint color, float alpha)
     {
         float centre = d / 2, radius = centre - width / 2;
         int size = (int)MathF.Ceiling(d);

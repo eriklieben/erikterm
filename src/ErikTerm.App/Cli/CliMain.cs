@@ -69,6 +69,7 @@ internal static class CliMain
 
         var request = inv.Request;
         ApplyCallerContext(inv, stdin, env, ownInstance);
+        if (request.Command == AskCli.Command) return AskCli.Run(request, socket, stdout, stderr);
         if (runs) return RunCli.Run(inv, socket, new RunCli.Streams(stdout, stderr), env);
 
         IpcResponse response;
@@ -100,9 +101,18 @@ internal static class CliMain
         CliParser.Skill => SkillCli.PrintGuide(stdout, env, Environment.ProcessPath),
         "automation" when inv.Request.AutomationAction == "log" => AutomationCli.Log(inv, stdout, Automations.AutomationLog.DefaultPath()),
         "automation" when inv.Request.AutomationAction == "digest" => AutomationCli.Digest(stdout, Automations.AutomationLog.DefaultPath()),
+        AskCli.Command when inv.Request.NewPage => AskCli.New(inv.Request.Text!, stdout, stderr),
+        WindowFeatures.WindowTodos.PaneCommand => WaitForEnd(stdin),
         "with-env" => AutomationCli.WithEnv(inv, stderr),
         _ => null,
     };
+
+    /// <summary>What runs in a todo pane: nothing, until the pane's terminal goes away.</summary>
+    private static int WaitForEnd(TextReader stdin)
+    {
+        while (stdin.ReadLine() is not null) { /* nothing is typed there */ }
+        return CliExit.Ok;
+    }
 
     /// <summary>Whether the subcommand is <c>statusline</c> (after an optional <c>--socket PATH</c>).</summary>
     public static bool IsStatusline(IReadOnlyList<string> args) => Subcommand(args) == "statusline";
@@ -201,7 +211,7 @@ internal static class CliMain
             case "split-pane" or "spawn" or "get-pane-direction" or "new-worktree":
                 if (response.PaneId is { } id) stdout.WriteLine(id);
                 break;
-            case "get-text" or WaitForState:
+            case "get-text" or WaitForState or "todo":
                 stdout.Write(response.Output ?? "");
                 break;
             case "inbox":

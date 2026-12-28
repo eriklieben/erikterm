@@ -22,6 +22,10 @@ internal sealed class RunPane
     public string[] Argv { get; init; } = [];
     /// <summary>The caller's PATH: the program is looked up there, and gets it.</summary>
     public string? SearchPath { get; init; }
+    /// <summary>Set: it isn't a command's pane but shows this list (`erikterm cli todo`, WindowFeatures/WindowTodos.cs).</summary>
+    public TodoView? Todo { get; init; }
+    /// <summary>One of the panes a caller has on screen one at a time: a command's, that the user didn't keep.</summary>
+    public bool TakesTurns => !Pinned && Todo is null;
     /// <summary>--keep: stays after success too.</summary>
     public bool Keep { get; init; }
     /// <summary>The user chose to keep it (K): an ordinary pane from then on, that nothing closes or uses again.</summary>
@@ -42,7 +46,7 @@ internal sealed class RunPane
     private string? _command;
 
     /// <summary>The command line for the frame: one line, quoted as a shell would need it.</summary>
-    public string Command => _command ??= CommandLineText.Clean(string.Join(' ', Argv.Select(Shown)));
+    public string Command => Todo?.List.Title ?? (_command ??= CommandLineText.Clean(string.Join(' ', Argv.Select(Shown))));
 
     /// <summary>ShellQuote also quotes a plain option, which is only noise to read.</summary>
     private static string Shown(string argument)
@@ -59,7 +63,7 @@ internal sealed class RunPane
     public RunPane Again() => new() { Caller = Caller, Argv = Argv, SearchPath = SearchPath, Keep = Keep, Pinned = Pinned, Pill = Pill };
 
     /// <summary>Whether a next `run` from pane <paramref name="caller"/> may use this pane, once its program has ended.</summary>
-    public bool IsFor(int? caller) => caller is not null && Caller == caller && !Pinned && !ShellUsed;
+    public bool IsFor(int? caller) => caller is not null && Caller == caller && TakesTurns && !ShellUsed;
 
     /// <summary>Whether it closes by itself after <paramref name="exitCode"/>.</summary>
     public bool ClosesAfter(int? exitCode) => exitCode == 0 && !Keep && !Pinned;

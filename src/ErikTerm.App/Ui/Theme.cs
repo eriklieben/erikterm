@@ -213,6 +213,7 @@ internal static class Icons
     public const int SplitRight = 0xEB56;
     public const int SplitDown = 0xEB57;
     public const int Close = 0xEA76;
+    public const int Pin = 0xEB2B;         // keep a temporary tab
     public const int Copy = 0xEBCC;
     public const int Paste = 0xEAC0;
     public const int ZoomIn = 0xEB4C;      // screen-full

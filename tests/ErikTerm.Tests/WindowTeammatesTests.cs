@@ -94,6 +94,8 @@ public partial class WindowTeammatesTests
         public void OpenMenu(List<ContextMenu.Item> items, float x, float y) => Menu = items;
         public void RequestClose(FakePane pane) => CloseRequests.Add(pane);
         public void CopyText(string text, string what) => Copied.Add(text);
+        public int Kept;
+        public void KeepTemporaryTab() => Kept++;
     }
 
     private readonly FakePane _lead = new(1);
@@ -494,7 +496,7 @@ public partial class WindowTeammatesTests
         await Assert.That(handled).IsTrue();
         await Assert.That(pane.LayoutHidden).IsTrue();
         await Assert.That(_window.Menu!.Where(i => !i.IsSeparator).Select(i => i.Label))
-            .IsEquivalentTo(["Open beside the lead", "Copy name", "End teammate…"], CollectionOrdering.Matching);
+            .IsEquivalentTo(["Open beside the lead", "Open in a temporary tab", "Copy name", "End teammate…"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -535,7 +537,7 @@ public partial class WindowTeammatesTests
 
         // Assert
         await Assert.That(_window.Menu!.Where(i => !i.IsSeparator).Select(i => i.Label))
-            .IsEquivalentTo(["Focus", "Park", "Copy name", "End teammate…"], CollectionOrdering.Matching);
+            .IsEquivalentTo(["Focus", "Park", "Open in a temporary tab", "Copy name", "End teammate…"], CollectionOrdering.Matching);
         await Assert.That(pane.LayoutHidden).IsTrue();
     }
 

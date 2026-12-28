@@ -438,6 +438,15 @@ screen at a time; what it runs next to that shows as a pill below the agent's pa
 agent-team teammate that is a pill itself stay hidden with it. [Scripting](scripting.md#run-and-wait) has the
 details and the exit statuses.
 
+### A todo list beside the agent
+
+For a longer task an agent can keep its steps in a pane next to its own: what is done, what it works on and what waits
+for you. An agent with [erikterm's skill](#teaching-agents-to-use-panes) knows how; ask it to *show a todo list*. You can
+hide or close the list yourself, from the palette or with `M` and `Esc`. [Scripting](scripting.md#todo) has the format.
+
+The list also keeps what you should review: links and files you open with a click and tick off. An agent can put a web page
+with questions there too. Your answers go back to it when you press *Send to agent*: see [ask](scripting.md#ask).
+
 ## What did this agent change?
 
 Each time an agent starts a turn (it goes from idle or done to working), erikterm records the files of the pane's git

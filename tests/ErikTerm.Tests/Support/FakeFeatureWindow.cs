@@ -161,6 +161,7 @@ internal sealed class FakeFeatureWindow : IRecentWindow, IIpcWindow, ITmuxWindow
     public void SendToAgent(Pane pane, CommandBlock block) => BlockTools.Add(("agent", pane, block));
     public void RequestClose(Pane pane) { }
     public void CopyText(string text, string what) { }
+    void ITeammateWindow<Pane>.KeepTemporaryTab() { }
     public string? ShortcutText(string action) => null;
 
     // ---- The feature-specific windows ----------------------------------------------------------
