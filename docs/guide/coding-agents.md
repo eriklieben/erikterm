@@ -258,16 +258,18 @@ session twice. So Agent Usage doesn't rely on the saved totals alone: when you o
 the agents keep and shows what they say for every day they hold everything for.
 
 - **Claude Code**: each transcript (`~/.claude/projects/*/*.jsonl`) records the session's running cost, durations and cost
-  per model. What a session spent is what those totals grew by, on the day they were written. A fork's carried-over
-  total isn't counted again, and a total that fell to near zero started again, as in the totals above.
+  per model. What a session spent is what those totals grew by. Claude Code may write them only when the session ends, so
+  what the status line saw it spend on earlier days counts on those days. A fork's carried-over total isn't counted
+  again, and a total that fell to near zero started again, as in the totals above.
 - **Copilot CLI**: each model call in `~/.copilot/session-state/*/events.jsonl` has its AI credits, counted as the status
   line does (a credit is a cent) on the day of the call; its time is the model calls' time.
+- A session counts once, also when its project was renamed and the agent's folder for it moved or has links to it.
 - Every profile's folder is read: `~/.claude-*` and `~/.copilot-*` next to the default ones.
 - So an agent you ran in another terminal counts too, and so does a day erikterm wasn't running.
 - A day older than the oldest file is left as it is: the agent may have cleaned up what it came from (Claude Code
   keeps transcripts for 30 days unless told otherwise). What was read from a file stays even when the file is gone. A
-  session erikterm saved a total for whose file is gone, or has no cost in it yet, keeps that total and its models on the
-  day it was last seen.
+  session erikterm saved a total for whose file is gone, or has no cost in it yet, keeps that total and its models, on the
+  days it was seen spending. For what an older erikterm saved, those days are an estimate.
 
 The first time, reading a month of transcripts takes a few seconds (gigabytes of them): the panel shows the saved
 numbers with a blue *updating…* next to Cost, then switches to the files' when they are read. What was read is kept in

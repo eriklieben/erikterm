@@ -64,6 +64,35 @@ internal static class AgentSessionFiles
         return homes;
     }
 
+    /// <summary>
+    /// The folders in <paramref name="root"/> (<c>projects</c>, <c>session-state</c>), each once: a link to another one of
+    /// them, as is left for a project that was renamed, goes to <paramref name="aliases"/>, and a link to nothing is left out.
+    /// Throws what listing the folder throws; empty when there is none.
+    /// </summary>
+    internal static List<DirectoryInfo> SessionFolders(string root, out List<DirectoryInfo> aliases)
+    {
+        aliases = [];
+        var folders = new List<DirectoryInfo>();
+        var parent = new DirectoryInfo(root);
+        if (!parent.Exists) return folders;
+        var links = new List<DirectoryInfo>();
+        foreach (var d in parent.EnumerateDirectories()) (d.LinkTarget is null ? folders : links).Add(d);
+        var seen = folders.Select(d => d.FullName).ToHashSet(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (var link in links.OrderBy(d => d.Name, StringComparer.Ordinal))
+        {
+            if (Target(link) is not { } target) continue;
+            (seen.Add(target) ? folders : aliases).Add(link);
+        }
+        return folders;
+    }
+
+    /// <summary>Where a link leads in the end; null when nothing is there.</summary>
+    private static string? Target(DirectoryInfo link)
+    {
+        try { return link.ResolveLinkTarget(returnFinalTarget: true) is DirectoryInfo { Exists: true } t ? Path.TrimEndingDirectorySeparator(t.FullName) : null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; } // links in a circle
+    }
+
     private static string UserHome() => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     /// <summary>The agents whose session ids can be found on disk.</summary>

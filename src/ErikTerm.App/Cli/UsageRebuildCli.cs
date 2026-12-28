@@ -61,7 +61,7 @@ internal static class UsageRebuildCli
             w.WriteLine($"{AgentCostLedger.DayKey(day),-11} {Money(old.CostUsd),11} {Money(d?.CostUsd ?? 0),11} {d?.Sessions ?? 0,9}");
         }
         w.WriteLine($"{"total",-11} {Money(saved),11} {Money(now),11}");
-        w.WriteLine("Estimates: a session no transcript is left for keeps what was saved for it, on the day it was last seen.");
+        w.WriteLine("Estimates: a session no transcript is left for keeps what was saved for it, on the days it was seen spending.");
     }
 
     private static string Money(double usd) => "$" + usd.ToString("N2", CultureInfo.InvariantCulture);
