@@ -64,7 +64,7 @@ internal static class AgentCli
         if (usage is null) return "";
         var settings = Prompt.PromptCli.LoadStatusline(null, env);
         if (!settings.Configured) return FormatLine(usage); // no [statusline] table: the plain line, as always
-        var builder = new Prompt.PromptBuilder(new Prompt.LocalGitSource(Prompt.PromptCli.LocalGitTimeoutMs), env);
+        var builder = new Prompt.PromptBuilder(new Prompt.LocalGitSource(Prompt.PromptCli.LocalGitTimeoutMs, lines: settings.Segments.Contains("diff")), env);
         return builder.Statusline(usage, settings, env("PATH"));
     }
 

@@ -50,7 +50,7 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
     private const string RefreshNerd = " ", RefreshPlain = " ⟳";
 
     /// <summary>The folder facts the folder segments share, each looked up once and only when asked.</summary>
-    private sealed class Folder(PromptBuilder owner, string cwd, string? pathVar, DateTime utcNow, PromptFacts? shell = null)
+    private sealed class Folder(PromptBuilder owner, string cwd, string? pathVar, DateTime utcNow, bool lines, PromptFacts? shell = null)
     {
         private GitHead? _head;
         private GitFacts? _facts;
@@ -77,7 +77,7 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
         {
             get
             {
-                if (!_gitRead) (_git, _gitRead) = (Head is { } h ? owner._git.Get(h) : null, true);
+                if (!_gitRead) (_git, _gitRead) = (Head is { } h ? owner._git.Get(h, lines) : null, true);
                 return _git;
             }
         }
@@ -96,6 +96,9 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
 
     private readonly IGitSource _git = git;
 
+    /// <summary>Whether <paramref name="segments"/> show the lines added and deleted, which take a git of their own.</summary>
+    internal static bool ShowsLines(IReadOnlyList<string> segments) => segments.Contains("diff");
+
     // ---- The prompt ----------------------------------------------------------------------------------------------
 
     /// <summary>
@@ -106,7 +109,7 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
     /// </summary>
     public string Prompt(PromptInput input, PromptSettings s)
     {
-        var folder = new Folder(this, input.Cwd, input.PathVar, input.Now.ToUniversalTime(), input.Facts);
+        var folder = new Folder(this, input.Cwd, input.PathVar, input.Now.ToUniversalTime(), ShowsLines(s.Segments), input.Facts);
         var all = Collect(s.Segments, s.Spec, (name, spec, _) => PromptSegment(name, spec, input, folder, s), s.Preset, statusline: false);
         var left = all.Where(x => x.Align == SegmentAlign.Left).ToList();
         var right = all.Where(x => x.Align == SegmentAlign.Right).ToList();
@@ -499,7 +502,7 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
 
     private static Segment? Diff(GitPromptInfo? d)
     {
-        if (d is null || d.Added + d.Deleted == 0) return null;
+        if (d is null || !d.LinesCounted || d.Added + d.Deleted == 0) return null;
         return new Segment("diff", PromptRender.BrightWhite, true,
         [
             new SegmentRun("+" + d.Added.ToString(CultureInfo.InvariantCulture), PromptRender.Green),

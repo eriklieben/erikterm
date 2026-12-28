@@ -218,7 +218,7 @@ internal sealed class PromptService
         if (!_followedAt.TryGetValue(head.Root, out long at) || now - at >= FollowTickMs / 2)
         {
             _followedAt[head.Root] = now;
-            _git.Get(head);
+            _git.Look(head, PromptBuilder.ShowsLines(settings.Segments));
         }
         if (_git.Pending(head.Root) is { } run)
         {

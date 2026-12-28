@@ -515,9 +515,16 @@ own profile (`%LOCALAPPDATA%\erikterm`) and only a link is refused. A socket tha
 prompt is drawn by `erikterm prompt print` instead, a few milliseconds slower and otherwise the same. A root shell in
 a pane (`sudo -s`) is such a case: the socket belongs to you, not to root, so root's prompt is drawn by root.
 
-When the service can't start, `erikterm prompt print` does it all itself. It runs `git status --porcelain=v2 --branch
---show-stash` and `git diff --numstat HEAD` side by side, for at most 300 ms. Past that it shows only the branch, read
-from `.git/HEAD`.
+When the service can't start, `erikterm prompt print` does it all itself, giving git at most 300 ms. Past that it shows
+only the branch, read from `.git/HEAD`.
+
+**What git runs.** `git status --porcelain=v2 --branch --show-stash`, and beside it `git diff --numstat HEAD` when the
+`diff` segment is on. erikterm and the prompt service share one answer per repository between all prompts and status
+lines: they leave the lines out only in a repository of some 5,000 files or more, and only when none of them has shown
+`diff` for ten minutes. In a repository of that size a `git ls-files --others` counts the untracked files beside
+`git status --untracked-files=no`: the same numbers, sooner. That is left out for a look at a prompt that is already on
+the screen, and when git's configuration sets `status.showUntrackedFiles`, `core.untrackedCache` or
+`feature.manyFiles`, or the index has git's cache of untracked files.
 
 The prompt also shows the branch only in a repository whose own configuration holds more than plain settings (a
 content filter that isn't git-lfs or git-crypt, an ssh command, an include) and that you haven't trusted, because
