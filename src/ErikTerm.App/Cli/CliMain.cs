@@ -15,6 +15,7 @@ internal static class CliMain
 
     public static int Run(IReadOnlyList<string> args)
     {
+        if (OperatingSystem.IsWindows() && RunCli.Handles(Subcommand(args))) return RunForAgent(args);
         if (!OperatingSystem.IsWindows() || !IsStatusline(args))
             return Run(args, Console.In, Console.Out, Console.Error, Environment.GetEnvironmentVariable);
         // An agent reads the status line as UTF-8; Windows' console streams use the code page, which garbles a prompt theme's glyphs.
@@ -22,6 +23,19 @@ internal static class CliMain
         using var stdin = new StreamReader(Console.OpenStandardInput(), utf8);
         using var stdout = new StreamWriter(Console.OpenStandardOutput(), utf8);
         return Run(args, stdin, stdout, Console.Error, Environment.GetEnvironmentVariable);
+    }
+
+    /// <summary>
+    /// run and wait on Windows: what an agent or script reads from a pipe or file is UTF-8, not the console's code page.
+    /// Text for a console itself goes through the console, which knows its own encoding.
+    /// </summary>
+    private static int RunForAgent(IReadOnlyList<string> args)
+    {
+        using var stdout = Console.IsOutputRedirected ? Utf8(Console.OpenStandardOutput()) : null;
+        using var stderr = Console.IsErrorRedirected ? Utf8(Console.OpenStandardError()) : null;
+        return Run(args, Console.In, stdout ?? Console.Out, stderr ?? Console.Error, Environment.GetEnvironmentVariable);
+
+        static StreamWriter Utf8(Stream stream) => new(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true };
     }
 
     public static int Run(IReadOnlyList<string> args, TextReader stdin, TextWriter stdout, TextWriter stderr,
