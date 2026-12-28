@@ -184,6 +184,7 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["ScrollToPrompt"] = ["-1", "1"],
         ["SelectCommandOutput"] = null,
         ["CopyCommandOutput"] = null,
+        ["SendCommandToAgent"] = null, // a command, its exit status and output into an agent's input
         ["OpenCommandOutputInEditor"] = null, // a command's output as a file in the editor, read-only
         ["ShowAbout"] = null,
         ["AgentsOverview"] = null,
