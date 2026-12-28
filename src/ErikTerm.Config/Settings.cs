@@ -256,6 +256,10 @@ public sealed record Settings
     public IReadOnlyDictionary<string, string> SetEnvironmentVariables { get; init; } = new Dictionary<string, string>();
     /// <summary>What a pane does when its program exits (wezterm's names): close, hold, or close only on exit status 0.</summary>
     public ExitBehavior ExitBehavior { get; init; } = ExitBehavior.Close;
+    /// <summary>run_close_after: seconds until a command pane (`erikterm cli run`) whose program succeeded closes; null = never.</summary>
+    public int? RunCloseAfterSeconds { get; init; } = 5;
+    /// <summary>run_close_failed_after: the same after a failure; null = never, the default.</summary>
+    public int? RunCloseFailedAfterSeconds { get; init; }
     /// <summary>"auto": the zsh, bash or fish erikterm starts itself gets the integration without any dotfile edits; "off": never.</summary>
     public ShellIntegrationMode ShellIntegration { get; init; } = ShellIntegrationMode.Auto;
 

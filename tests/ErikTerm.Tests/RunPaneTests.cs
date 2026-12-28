@@ -7,6 +7,7 @@ using ErikTerm.App.Teammates;
 using ErikTerm.App.Ui;
 using ErikTerm.App.Upgrade;
 using ErikTerm.App.WindowFeatures;
+using ErikTerm.Config;
 using ErikTerm.Core;
 using ErikTerm.Ui;
 
@@ -20,13 +21,13 @@ public class RunPaneTests
     private static RunPane Run(bool keep = false, params string[] argv) => new() { Caller = Caller, Argv = argv, Keep = keep };
 
     [Test]
-    public async Task It_closes_five_seconds_after_success()
+    public async Task It_closes_once_its_time_is_over()
     {
         // Arrange
         var run = Run();
 
         // Act
-        bool first = run.CountDown(1000, inUse: false), early = run.CountDown(5999, inUse: false), due = run.CountDown(6000, inUse: false);
+        bool first = run.CountDown(1000, 5000, inUse: false), early = run.CountDown(5999, 5000, inUse: false), due = run.CountDown(6000, 5000, inUse: false);
 
         // Assert
         await Assert.That((first, early, due)).IsEqualTo((false, false, true));
@@ -37,12 +38,12 @@ public class RunPaneTests
     {
         // Arrange
         var run = Run();
-        run.CountDown(1000, inUse: false);
+        run.CountDown(1000, 5000, inUse: false);
 
         // Act
-        bool used = run.CountDown(9000, inUse: true);
+        bool used = run.CountDown(9000, 5000, inUse: true);
         long? whileUsed = run.CloseAt;
-        run.CountDown(10_000, inUse: false);
+        run.CountDown(10_000, 5000, inUse: false);
 
         // Assert
         await Assert.That(used).IsFalse();
@@ -51,22 +52,57 @@ public class RunPaneTests
     }
 
     [Test]
-    [Arguments(0, false, false, true)]
-    [Arguments(1, false, false, false)]
-    [Arguments(null, false, false, false)]
-    [Arguments(0, true, false, false)]
-    [Arguments(0, false, true, false)]
-    public async Task Only_success_closes_it_and_not_when_it_is_kept(int? exitCode, bool keep, bool pinned, bool closes)
+    [Arguments("", 0, 5000L)]
+    [Arguments("", 1, null)]
+    [Arguments("", null, null)]
+    [Arguments("run_close_after = 0", 0, 0L)]
+    [Arguments("run_close_after = \"never\"", 0, null)]
+    [Arguments("run_close_failed_after = 30", 0, 5000L)]
+    [Arguments("run_close_failed_after = 30", 3, 30_000L)]
+    [Arguments("run_close_failed_after = 30", null, 30_000L)]
+    [Arguments("run_close_failed_after = \" Never\"", 1, null)]
+    public async Task The_settings_say_how_long_it_stays_after_success_and_after_a_failure(string config, int? exitCode, long? expected)
     {
         // Arrange
+        var parsed = SettingsLoader.Parse(config);
+
+        // Act
+        long? after = Run().CloseAfter(exitCode, parsed.Settings);
+
+        // Assert
+        await Assert.That(parsed.Diagnostics).IsEmpty();
+        await Assert.That(after).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task A_kept_one_stays_whatever_the_settings_say(bool keep, bool pinned)
+    {
+        // Arrange
+        var settings = new Settings { RunCloseAfterSeconds = 1, RunCloseFailedAfterSeconds = 1 };
         var run = Run(keep);
         run.Pinned = pinned;
 
         // Act
-        bool result = run.ClosesAfter(exitCode);
+        long? success = run.CloseAfter(0, settings), failure = run.CloseAfter(1, settings);
 
         // Assert
-        await Assert.That(result).IsEqualTo(closes);
+        await Assert.That((success, failure)).IsEqualTo(((long?)null, (long?)null));
+    }
+
+    [Test]
+    [Arguments("run_close_after = \"soon\"")]
+    [Arguments("run_close_after = -1")]
+    [Arguments("run_close_after = true")]
+    public async Task A_time_that_is_none_is_reported_and_the_default_stays(string config)
+    {
+        // Act
+        var parsed = SettingsLoader.Parse(config);
+
+        // Assert
+        await Assert.That(parsed.Diagnostics.Count).IsEqualTo(1);
+        await Assert.That(parsed.Settings.RunCloseAfterSeconds).IsEqualTo(5);
     }
 
     [Test]

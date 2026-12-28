@@ -81,8 +81,9 @@ internal static class CliParser
                                                       run a program in a command pane next to this one, without taking
                                                       the focus; prints the pane id, or with --wait waits and exits
                                                       with the program's status. The pane closes 5 seconds after
-                                                      success (not with --keep) and stays after a failure; your next
-                                                      run uses it again (--new-pane: always a new one)
+                                                      success and stays after a failure (run_close_after and
+                                                      run_close_failed_after in the config; --keep: always stays); your
+                                                      next run uses it again (--new-pane: always a new one)
           wait --pane-id ID [--text TEXT] [--timeout DURATION] [--format text|json]
                                                       wait until the pane's program ends and exit with its status, also
                                                       when it ended already or the pane has closed since. --text: until

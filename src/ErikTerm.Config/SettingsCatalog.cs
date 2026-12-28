@@ -30,6 +30,9 @@ public sealed record SettingInfo(string Key, string Group, string Label, string 
     public double Step { get; init; } = 1;
     public string Unit { get; init; } = "";
     public string? DefaultLabel { get; init; }
+    /// <summary>A number setting that also takes <see cref="Never"/>.</summary>
+    public bool OrNever { get; init; }
+    public const string Never = "never";
     public IReadOnlyList<string>? Platforms { get; init; }
 
     /// <summary>Whether the setting does something on this machine.</summary>
@@ -240,6 +243,12 @@ public static class SettingsCatalog
             "A click in the command you are typing at a prompt puts the cursor there. Needs shell integration."),
         Choice(Shell, "exit_behavior", "When a program exits", "Close", ["Close", "Hold", "CloseOnCleanExit"],
             "Close: the pane closes. Hold: it stays, with Restart and Close. CloseOnCleanExit: it closes only when the program succeeded."),
+        Number(Shell, "run_close_after", "Command pane closes after success", 5, new(0, 86_400, 1, "s"),
+            "Seconds until a pane from erikterm cli run closes once its program succeeded. It waits while you are in the pane, point at it, select its text or scroll back. never: it stays open.")
+            with { OrNever = true },
+        Number(Shell, "run_close_failed_after", "Command pane closes after a failure", 0, new(0, 86_400, 5, "s"),
+            "The same for a program that failed. never: the pane stays until you close it or the next run uses it.")
+            with { OrNever = true, Default = null, DefaultLabel = SettingInfo.Never },
         Number(Shell, "scrollback_lines", "Scrollback", 10_000, new(0, 1_000_000, 1000, "lines"),
             "Lines kept above the screen in each pane. Applies at once; making it smaller keeps the newest lines."),
 

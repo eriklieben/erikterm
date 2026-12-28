@@ -219,7 +219,7 @@ internal sealed class SettingsView
     private (string Text, uint Fg, uint Bg) ValueText(SettingInfo info, bool selected, uint bg)
     {
         if (!_file.IsSet(info) && info.Default is null) return (info.DefaultLabel ?? "", _theme.Overlay, bg);
-        string text = _file.ValueText(info) + UnitSuffix(info);
+        string text = _file.ValueText(info) + (_file.IsNever(info) ? "" : UnitSuffix(info));
         if (info.Kind is SettingKind.Text or SettingKind.List && text.Length == 0) return (info.DefaultLabel ?? "empty", _theme.Overlay, bg);
         if (selected && info.Kind is SettingKind.Choice or SettingKind.Number) text = "‹ " + text + " ›";
         return (text, selected ? _theme.Blue : _theme.Text, bg);

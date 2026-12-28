@@ -9,7 +9,7 @@ namespace ErikTerm.App.Windowing;
 
 /// <summary>
 /// The command panes of a window (<see cref="RunPane"/>, opened by WindowFeatures/WindowRuns.cs) once they are there:
-/// their frame, the countdown after success, the keys of the last line, and closing them. A close goes through the
+/// their frame, the countdown after the program ended, the keys of the last line, and closing them. A close goes through the
 /// usual reaping of exited panes, so it works in any tab and moves the focus only if the pane had it. Part of
 /// <see cref="ExitHoldFlow"/>, which hands command panes over to this.
 /// </summary>
@@ -68,7 +68,8 @@ internal sealed class RunPaneFlow(IWindowHost window, Lock gate, Action<Pane> ru
         }
         if (place.Alone) run.StopCountDown(); // moved to a tab of its own, or the others closed: a tab never closes by itself
         else if (callerGone && !run.Orphaned && !run.Pinned) Close(pane);
-        else if (run.ClosesAfter(pane.ExitCode) && run.CountDown(now, InUse(pane, place))) Close(pane);
+        else if (run.CloseAfter(pane.ExitCode, window.Settings) is not { } after) run.StopCountDown(); // kept, or the settings changed
+        else if (run.CountDown(now, after, InUse(pane, place))) Close(pane);
     }
 
     private bool InUse(Pane pane, Place place) => pane.LayoutHidden ? place.OnScreen && IsOverPill(pane) :

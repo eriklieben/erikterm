@@ -118,6 +118,8 @@ pane_select_font_size = 36
 scrollback_lines = 10000             # applies live on reload (shrinking keeps the newest lines)
 exit_behavior = "Close"              # when a pane's program exits: "Close", "Hold" (keep it, with Restart / Close),
                                      # "CloseOnCleanExit" (hold unless the exit status is 0); README: Panes, menus & keys
+# run_close_after = 5                # seconds until a pane from `erikterm cli run` closes after success; "never" keeps it
+# run_close_failed_after = "never"   # the same after a failure, such as 30
 # default_prog = ["zsh", "-l"]       # default: $SHELL
 # default_profile = "fish"           # the profile new tabs and panes start ([[profile]] below, or a found shell such as
                                      # "zsh", "PowerShell", "WSL: Ubuntu"); default: default_prog, else $SHELL
