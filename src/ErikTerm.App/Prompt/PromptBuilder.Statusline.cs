@@ -25,7 +25,7 @@ internal sealed partial class PromptBuilder
         var usage = new AgentUsage(u.Model, u.CostUsd, u.ContextPercent, u.ContextTokens, u.ContextSize, u.SessionId, u.AiCredits, u.CostEstimated == true);
         if (!s.Configured || s.Preset == PromptPreset.Compact) return usage.Line();
         var at = now ?? DateTimeOffset.Now;
-        var c = new StatusContext(u, usage, new Folder(this, u.Cwd ?? "", pathVar, at.UtcDateTime), s, at);
+        var c = new StatusContext(u, usage, new Folder(this, u.Cwd ?? "", pathVar, at.UtcDateTime, ShowsLines(s.Segments)), s, at);
         var segments = Collect(s.Segments, s.Spec, (name, spec, style) => StatusSegment(name, spec, style, c), s.Preset, statusline: true);
         if (segments.Count == 0) return usage.Line();
         var look = new PromptLook(s.Preset == PromptPreset.Full ? PromptPreset.Powerline : s.Preset, s.Caps, s.NerdGlyphs,

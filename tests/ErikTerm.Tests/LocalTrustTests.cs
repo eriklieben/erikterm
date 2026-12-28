@@ -549,7 +549,7 @@ public class SharedTempFolderTests
         var server = new IpcServer(socket, r =>
         {
             Interlocked.Increment(ref asked.Count);
-            return Task.FromResult(new IpcResponse { Ok = true, Output = "from-the-service" });
+            return Task.FromResult(new IpcResponse { Ok = true, RawOutput = "from-the-service\u001f\u001f" });
         });
         server.Start();
         return server;
@@ -573,7 +573,7 @@ public class SharedTempFolderTests
         string? answer = await Eventually.Value(() => PromptCli.Ask(socket, Query, ownOnly: true), a => a is not null);
 
         // Assert
-        await Assert.That(answer).IsEqualTo("from-the-service");
+        await Assert.That(answer).IsEqualTo("from-the-service\u001f\u001f");
         await Assert.That(asked.Count).IsGreaterThan(0);
     }
 

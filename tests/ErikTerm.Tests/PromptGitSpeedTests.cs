@@ -10,13 +10,13 @@ namespace ErikTerm.Tests;
 public class PromptGitSpeedTests
 {
     private const int Patience = 30_000;
+    private const string Edited = "src/a.txt", Commit = "commit";
 
-    private static string Git(string cwd, params string[] arguments)
+    private static void Git(string cwd, params string[] arguments)
     {
         var result = ToolRunner.Run(["git", "-C", cwd, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false",
             "-c", "protocol.file.allow=always", .. arguments], null, Patience);
         if (!result.Ok) throw new InvalidOperationException($"git {string.Join(' ', arguments)}: {result.Stderr}");
-        return result.Stdout;
     }
 
     /// <summary>A repository with two committed folders, an ignore file, and changes and new files of every kind.</summary>
@@ -24,13 +24,13 @@ public class PromptGitSpeedTests
     {
         string repo = tmp.Sub("repo");
         Git(repo, "init", "-q", "-b", "main");
-        Write(tmp, "src/a.txt", "one\n");
+        Write(tmp, Edited, "one\n");
         Write(tmp, "src/b.txt", "one\n");
         Write(tmp, "docs/c.txt", "one\n");
         Write(tmp, ".gitignore", "*.log\nout/\n");
         Git(repo, "add", "-A");
-        Git(repo, "commit", "-q", "-m", "first");
-        Write(tmp, "src/a.txt", "two\n");
+        Git(repo, Commit, "-q", "-m", "first");
+        Write(tmp, Edited, "two\n");
         File.Delete(Path.Combine(repo, "docs", "c.txt"));
         Write(tmp, "src/staged.txt", "x\n");
         Git(repo, "add", "src/staged.txt");
@@ -61,17 +61,17 @@ public class PromptGitSpeedTests
             case "conflict":
                 Git(repo, "stash", "-q");
                 Git(repo, "checkout", "-q", "-b", "other");
-                Write(tmp, "src/a.txt", "theirs\n");
-                Git(repo, "commit", "-q", "-am", "theirs");
+                Write(tmp, Edited, "theirs\n");
+                Git(repo, Commit, "-q", "-am", "theirs");
                 Git(repo, "checkout", "-q", "main");
-                Write(tmp, "src/a.txt", "ours\n");
-                Git(repo, "commit", "-q", "-am", "ours");
+                Write(tmp, Edited, "ours\n");
+                Git(repo, Commit, "-q", "-am", "ours");
                 ToolRunner.Run(["git", "-C", repo, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "merge", "-q", "other"], null, Patience);
                 break;
             case "submodule":
                 string other = tmp.Sub("other");
                 Git(other, "init", "-q");
-                Git(other, "commit", "-q", "--allow-empty", "-m", "first");
+                Git(other, Commit, "-q", "--allow-empty", "-m", "first");
                 Git(repo, "submodule", "--quiet", "add", other, "sub");
                 Write(tmp, "sub/untracked.txt", "x\n");
                 break;
@@ -213,7 +213,7 @@ public class PromptGitSpeedTests
         var without = new LocalGitSource(Patience, lines: false).Get(head)!;
 
         // Assert
-        await Assert.That(without).IsEqualTo(with with { Added = 0, Deleted = 0 });
+        await Assert.That(without).IsEqualTo(with with { Added = 0, Deleted = 0, LinesCounted = false });
         await Assert.That((with.Added, with.Status!.Working.Untracked)).IsEqualTo((2, 3));
     }
 }

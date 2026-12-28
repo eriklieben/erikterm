@@ -110,6 +110,8 @@ internal sealed record GitPromptInfo(string Branch, bool Detached, GitStatusInfo
     /// configuration is neither plain nor trusted (<see cref="GitTrust"/>). Null otherwise.
     /// </summary>
     public string? Limited { get; init; }
+    /// <summary>False: git wasn't asked for the changed lines, so <see cref="Added"/> and <see cref="Deleted"/> say nothing (not "none").</summary>
+    public bool LinesCounted { get; init; } = true;
     /// <summary>origin's default branch ("main"), when the branch isn't it; null otherwise or when unknown.</summary>
     public string? DefaultBranch { get; init; }
     /// <summary>Commits on origin's default branch that this branch doesn't have.</summary>
@@ -124,7 +126,13 @@ internal sealed record GitPromptInfo(string Branch, bool Detached, GitStatusInfo
 internal interface IGitSource
 {
     GitPromptInfo? Get(GitHead head);
+
+    /// <summary><see cref="Get(GitHead)"/> for a prompt that shows the lines added and deleted, or (<paramref name="lines"/> false) one that doesn't.</summary>
+    GitPromptInfo? Get(GitHead head, bool lines) => Get(head);
 }
+
+/// <summary>What a run of git is for: its time limit, whether the changed lines are shown, and whether somebody waits for it (see <see cref="PromptGit.Run"/>).</summary>
+internal readonly record struct GitAsk(int TimeoutMs, bool Lines, bool Soon);
 
 /// <summary>
 /// Runs git for the prompt: <c>git status --porcelain=v2 --branch --show-stash</c> (upstream, ahead/behind, change counts and
@@ -164,7 +172,7 @@ internal static class PromptGit
         var apartFromMain = drift?.GetAwaiter().GetResult();
         if (status is null) return null;
         (int added, int deleted) = d is { Ok: true } counted ? Numstat(counted.Stdout) : (0, 0);
-        var info = new GitPromptInfo(head.Branch, head.Detached, status, added, deleted);
+        var info = new GitPromptInfo(head.Branch, head.Detached, status, added, deleted) { LinesCounted = lines };
         if (apartFromMain is { Ok: true } r && LeftRight(r.Stdout) is var (ahead, behind))
             info = info with { DefaultBranch = defaultBranch, AheadOfDefault = ahead, BehindDefault = behind };
         return info;
@@ -258,8 +266,13 @@ internal sealed class LocalGitSource(int timeoutMs, bool lines = true) : IGitSou
 /// answer waits for the run up to <c>waitMs</c>, so the prompt after such a command is current; edits in the work tree
 /// show from the prompt after next. A shell that is sent the prompt again once git is done waits less:
 /// <see cref="ThenRedrawn"/>, up to <c>redrawnWaitMs</c> (<c>waitMs</c> when not given).
+/// <para>
+/// Everybody in a repository shares its answer, but not everybody shows the lines added and deleted. In a big
+/// repository they are counted only when somebody asked for them lately (<see cref="LinesKeptMs"/>); an answer without them says so
+/// (<see cref="GitPromptInfo.LinesCounted"/>) and isn't current for somebody who does show them.
+/// </para>
 /// </summary>
-internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<GitHead, int, GitPromptInfo?>? run = null, int? redrawnWaitMs = null) : IGitSource
+internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<GitHead, GitAsk, GitPromptInfo?>? run = null, int? redrawnWaitMs = null) : IGitSource
 {
     private sealed class Entry
     {
@@ -269,27 +282,53 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
         public int InfoEpoch;
         public Task? Running;
         public bool Again;
+        /// <summary>Somebody waits for the run going on, or for the one after it.</summary>
+        public bool Soon;
         public long UsedAt;
+        /// <summary>When somebody last asked for the changed lines too; null: nobody did.</summary>
+        public long? LinesAskedAt;
     }
 
     private const int MaxRepos = 64;
     /// <summary>How long a background run that nobody waits for waits before it starts (see <see cref="RunLater"/>).</summary>
     internal const int StartDelayMs = 3;
+    /// <summary>How long after somebody asked for the changed lines every run still counts them, so callers who don't ask leave them current.</summary>
+    internal const int LinesKeptMs = 10 * 60_000;
     private readonly ConcurrentDictionary<string, Entry> _repos = new(StringComparer.Ordinal);
-    private readonly Func<GitHead, int, GitPromptInfo?> _run = run ?? ((head, timeoutMs) => PromptGit.Run(head, timeoutMs));
+    private readonly Func<GitHead, GitAsk, GitPromptInfo?> _run = run ?? RunGit;
 
-    public GitPromptInfo? Get(GitHead head) => Get(head, waitMs);
+    public GitPromptInfo? Get(GitHead head) => Get(head, lines: true);
 
-    private GitPromptInfo? Get(GitHead head, int waitAtMostMs)
+    public GitPromptInfo? Get(GitHead head, bool lines) => Get(head, lines, waitMs);
+
+    /// <summary>A run for a prompt that is on the screen already: nobody waits for it, so it takes the least work rather than the least time.</summary>
+    public void Look(GitHead head, bool lines)
+    {
+        var e = _repos.GetOrAdd(head.Root, _ => new Entry());
+        lock (e)
+        {
+            Asked(e, lines);
+            Refresh(e, head, delayMs: 0, soon: false);
+        }
+        Prune();
+    }
+
+    private static void Asked(Entry e, bool lines)
+    {
+        e.UsedAt = Environment.TickCount64;
+        if (lines) e.LinesAskedAt = e.UsedAt;
+    }
+
+    private GitPromptInfo? Get(GitHead head, bool lines, int waitAtMostMs)
     {
         var e = _repos.GetOrAdd(head.Root, _ => new Entry());
         Task running;
         bool current;
         lock (e)
         {
-            e.UsedAt = Environment.TickCount64;
-            current = e.Info is not null && e.InfoStamp == head.Stamp && e.InfoEpoch == GitTrustStore.Epoch;
-            running = Refresh(e, head, current ? StartDelayMs : 0);
+            Asked(e, lines);
+            current = e.Info is { } info && (info.LinesCounted || !lines) && e.InfoStamp == head.Stamp && e.InfoEpoch == GitTrustStore.Epoch;
+            running = Refresh(e, head, current ? StartDelayMs : 0, soon: true);
         }
         if (!current) running.Wait(waitAtMostMs);
         Prune();
@@ -313,7 +352,9 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
 
     private sealed class RedrawnSource(CachedGitSource owner, int waitAtMostMs) : IGitSource
     {
-        public GitPromptInfo? Get(GitHead head) => owner.Get(head, waitAtMostMs);
+        public GitPromptInfo? Get(GitHead head) => Get(head, lines: true);
+
+        public GitPromptInfo? Get(GitHead head, bool lines) => owner.Get(head, lines, waitAtMostMs);
     }
 
     /// <summary>What <see cref="Get(GitHead)"/> would answer from the cache right now, without starting a run or waiting for one.</summary>
@@ -341,8 +382,9 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
     }
 
     /// <summary>Starts a run unless one is going (then asks it to go once more); the run to wait for. Called under the entry's lock.</summary>
-    private Task Refresh(Entry e, GitHead head, int delayMs)
+    private Task Refresh(Entry e, GitHead head, int delayMs, bool soon)
     {
+        e.Soon |= soon;
         if (e.Running is { IsCompleted: false } busy)
         {
             e.Again = true;
@@ -367,7 +409,7 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
         {
             long stamp = head.Stamp;
             int epoch = GitTrustStore.Epoch;
-            var info = _run(head, gitTimeoutMs);
+            var info = _run(head, NextAsk(e));
             lock (e)
             {
                 if (info is not null) (e.Info, e.InfoStamp, e.InfoEpoch) = (info, stamp, epoch);
@@ -375,6 +417,25 @@ internal sealed class CachedGitSource(int waitMs, int gitTimeoutMs = 3000, Func<
                 e.Again = false;
             }
             head = GitHead.Find(head.Root) ?? head; // the run asked for after this one sees the files as they are now
+        }
+    }
+
+    /// <summary>
+    /// The lines are left out only in a big repository: in a small one the second git is done before the first and
+    /// leaving it out made the prompt no sooner.
+    /// </summary>
+    internal static GitPromptInfo? RunGit(GitHead head, GitAsk ask) =>
+        PromptGit.Run(head, ask.TimeoutMs, ask.Lines || !GitUntracked.IsBig(head, GitUntracked.BigIndexBytes), ask.Soon);
+
+    /// <summary>What the run about to start is for, from who asked since the one before it.</summary>
+    private GitAsk NextAsk(Entry e)
+    {
+        lock (e)
+        {
+            bool lines = e.LinesAskedAt is { } at && Environment.TickCount64 - at < LinesKeptMs;
+            var ask = new GitAsk(gitTimeoutMs, lines, e.Soon);
+            e.Soon = false;
+            return ask;
         }
     }
 
