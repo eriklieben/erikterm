@@ -31,6 +31,7 @@ agent_waiting_glow = "corner"   # "edge": a waiting pane glows all round its edg
 agent_notifications = true   # false: agents never notify the desktop (they still show in the notification bar)
 agent_urgency = true         # flash the taskbar entry while an agent waits
 agent_statusline_offer = true  # false: never offer to set up Claude Code's or Copilot CLI's status line
+agent_skill_offer = true  # false: never offer to teach an agent to use erikterm's panes
 ```
 
 Claude Code 2.1+ and Codex need no setup. For others, and inside tmux, see [How erikterm knows](#how-erikterm-knows).
@@ -348,6 +349,53 @@ presses Enter and keeps you where you are.
 A pull request's failed checks go to the pane's agent from its [status box](developer-tools.md#sending-ci-failures-to-the-agent):
 `s` in the expanded box, **CI: Send Failures to Agent** in the palette, or **Send to agent** on the *CI failed* toast.
 erikterm reads the failed logs, shows the message with its line count, and sends it on `Enter`.
+
+## Teaching agents to use panes
+
+A coding agent in an erikterm pane can open a split for a dev server, read what it prints and close it again, through
+[`erikterm cli`](scripting.md#erikterm-cli). It has to know that it can. erikterm teaches it with a *skill*, a small file
+the agent reads when a task calls for it:
+
+- When an agent runs in a pane without the skill, a bar offers to add it: *Install*, *Not Now* (not again until erikterm
+  quits) or *Don't Ask Again* (for that agent; kept in `preferences.json` in erikterm's state folder). It never asks while
+  the agent waits for you, for an agent in a container or over ssh, or right after the
+  [status line offer](#cost-and-context): then it waits for an agent you start later. `agent_skill_offer = false` turns
+  the offer off.
+- **Set Up Agent Skills…** in the palette (action `SetUpAgentSkills`) shows which agents have it and asks before adding or
+  updating it. **Remove Agent Skills…** (`RemoveAgentSkills`) takes it out again; it is there when a skill is installed.
+- `erikterm cli install-skill` does it from a shell, without a running erikterm:
+
+```sh
+erikterm cli install-skill                   # shows the file and where it goes, then asks
+erikterm cli install-skill --agent claude    # or codex, copilot, gemini, droid; without it, all of them
+erikterm cli install-skill --dry-run         # only show
+erikterm cli install-skill --uninstall       # take it out again
+```
+
+`--yes` skips the question, for scripts.
+
+| Agent | File |
+|---|---|
+| Claude Code | `~/.claude/skills/erikterm/SKILL.md`, or under `CLAUDE_CONFIG_DIR` |
+| Codex, Copilot CLI, Gemini CLI, Droid | `~/.agents/skills/erikterm/SKILL.md`: one file they all read, so adding or removing it for one does it for all |
+
+It works in all your projects. OpenCode reads both folders, so either file covers it. Claude Code and Codex notice a new
+skill by themselves; in a Copilot CLI or Gemini CLI session that is already running, enter `/skills reload`.
+
+The file only says when to use erikterm (inside one of its panes) and to run `erikterm cli skill`, which prints the full
+guide. The guide is part of the program, so after an update it matches the new version. Run it yourself to see
+what agents are told: open few panes and reuse them, give the focus back, close what they opened, and leave your other
+panes alone unless you ask.
+
+The skill gives an agent no new rights. [`remote_control`](scripting.md#who-may-read-and-type-into-a-pane) still decides
+which panes it may read and type into, and the agent's own permission prompts stay as they are. With
+`remote_control = "off"` the commands can't work, so erikterm neither offers the skill nor lists it in the palette, except
+to remove it.
+
+erikterm replaces or removes the file only as it wrote it. If you changed it, or the file or its `erikterm` folder is a
+link, it is left alone, and erikterm says so. When the `skills` folder or the one above it is a link, erikterm follows it
+and shows where it leads before it asks. If a new erikterm needs another text in the file, it updates an unchanged one by
+itself when the agent next runs, unless the offer is off.
 
 ## What did this agent change?
 

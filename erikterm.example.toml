@@ -136,6 +136,8 @@ tmux_agent_panes = "pills"           # Claude Code teammates: "pills" (kept runn
 
 # --- Coding agents (README: Coding agents) -------------------------------------
 agent_status = true                  # detect Claude Code, Codex, … and show waiting / working / done on tabs and panes
+agent_statusline_offer = true        # false: never offer to set up erikterm's status line in Claude Code or Copilot CLI
+agent_skill_offer = true             # false: never offer to install the skill that teaches agents to use erikterm's panes
 agent_notifications = true           # false: agents never notify the desktop (they still show in the notification bar)
 agent_urgency = true                 # flash the window in the taskbar when an agent waits and the window is unfocused
 

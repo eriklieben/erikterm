@@ -23,6 +23,8 @@ internal sealed class PreferencesFile
     [JsonPropertyName("worktree_finish_options")] public Dictionary<string, string>? WorktreeFinishOptions { get; set; }
     /// <summary>The agents ("claude-code", "copilot-cli") whose status line set-up was answered with Don't Ask Again.</summary>
     [JsonPropertyName("statusline_offer_declined")] public List<string>? StatuslineOfferDeclined { get; set; }
+    /// <summary>The agents ("claude-code", "codex", …) whose skill offer was answered with Don't Ask Again.</summary>
+    [JsonPropertyName("skill_offer_declined")] public List<string>? SkillOfferDeclined { get; set; }
     /// <summary>
     /// Per Claude Code profile (its CLAUDE_CONFIG_DIR; "" the default one, ":copilot" Copilot CLI): the name and colour
     /// Agent Usage shows it with, set in Agent Usage Settings (Agents/AgentProfileSettings.cs).

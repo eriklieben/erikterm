@@ -211,7 +211,8 @@ have no default keys. [Shell profiles](profiles.md) have `NewTabWithProfile`, `S
 `SwitchPaneProfile`, each with a profile's name (`NewTabWithProfile(WSL: Ubuntu)`) or none for the list.
 The [agent status box](coding-agents.md#the-status-box) has `ToggleAgentStatus` (expand or collapse the focused
 pane's box) and `ToggleAgentStatusShown` (show or hide every box), also without default keys, as are
-`SetUpAgentStatusLines` ([set up the agents' status lines](coding-agents.md#cost-and-context)), `AgentUsage` and
+`SetUpAgentStatusLines` ([set up the agents' status lines](coding-agents.md#cost-and-context)), `SetUpAgentSkills` and
+`RemoveAgentSkills` ([teach agents to use panes](coding-agents.md#teaching-agents-to-use-panes)), `AgentUsage` and
 `AgentSessions` (the [past sessions](sessions.md#browsing-past-sessions) list: `Enter` resumes in a split,
 `Shift+Enter` in a new tab, typing filters, `d` shows details, `Tab` switches between this repository and all; in
 Agent Usage `Tab` switches the bars and *By model* between this month, today and the last 7 days, and `p` lists the models per profile). While

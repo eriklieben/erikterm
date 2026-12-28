@@ -26,6 +26,10 @@ internal sealed class AgentPane
     /// <summary>The foreground process itself is the agent (not only its OSC 7501 records, which also arrive through ssh).</summary>
     public bool AgentInFront;
 
+    /// <summary>Which start of an agent this is (Agents/AgentOffers.cs, OfferTurns), and of which agent (its id).</summary>
+    public int Run;
+    public string? RunOf;
+
     // The session the agent has open, found on disk when the status line doesn't say (Agents/AgentSessionTracker.cs).
     public string? FoundSessionId;
     /// <summary>The process <see cref="FoundSessionId"/> and the running lookup are about.</summary>

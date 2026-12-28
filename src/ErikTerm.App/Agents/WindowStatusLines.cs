@@ -5,12 +5,17 @@ using ErikTerm.Ui.AgentStatus;
 
 namespace ErikTerm.App.Agents;
 
-/// <summary>What <see cref="WindowStatusLines"/> needs from its window: TermWindow gives it these, tests give fakes.</summary>
+/// <summary>What <see cref="WindowStatusLines"/> and <see cref="WindowSkills"/> need from their window: TermWindow gives them these, tests give fakes.</summary>
 internal sealed record StatusLineWindow(
     Func<Theme> Theme,
     Func<Settings> Settings,
     Action<ToastKind, string, string?> Toast,
-    Action Redraw);
+    Action Redraw,
+    Func<bool>? Closed = null)
+{
+    /// <summary>The window is gone, and any bar in it.</summary>
+    public bool IsClosed() => Closed?.Invoke() == true;
+}
 
 /// <summary>
 /// A window's side of setting up the agents' status lines (<see cref="StatusLineSetup"/>): the palette's Set Up Agent
@@ -18,10 +23,12 @@ internal sealed record StatusLineWindow(
 /// question in the info bar. The settings files are read and written off the main thread.
 /// </summary>
 internal sealed class WindowStatusLines(StatusLineWindow window, InfoBar infoBar, BackgroundJobs jobs, StatusLineOffers offers,
-    Func<StatusLineAgent, StatusLineCheck> inspect, Func<StatusLineAgent, StatusLineResult> install)
+    Func<StatusLineAgent, StatusLineCheck> inspect, Func<StatusLineAgent, StatusLineResult> install, OfferTurns? turns = null)
 {
     public const string OfferKey = "statusline-offer", SetUpKey = "statusline-setup";
-    private const int Priority = 2;
+    private const int Priority = AgentOfferBar.Priority;
+
+    private readonly OfferTurns _turns = turns ?? new OfferTurns();
 
     private static long Now => Environment.TickCount64;
 
@@ -33,7 +40,7 @@ internal sealed class WindowStatusLines(StatusLineWindow window, InfoBar infoBar
         bool windows = OperatingSystem.IsWindows();
         return new(window, infoBar, jobs, StatusLineOffers.Process,
             agent => StatusLineSetup.Inspect(agent, agent.SettingsPath(env, home)),
-            agent => StatusLineSetup.Apply(agent, agent.SettingsPath(env, home), StatusLineSetup.ErikTermCommand(env, Environment.ProcessPath, windows), windows, uninstall: false, dryRun: false));
+            agent => StatusLineSetup.Apply(agent, agent.SettingsPath(env, home), StatusLineSetup.ErikTermCommand(env, Environment.ProcessPath, windows), windows, uninstall: false, dryRun: false), OfferTurns.Process);
     }
 
     // ---- The offer --------------------------------------------------------------------------------
@@ -47,28 +54,17 @@ internal sealed class WindowStatusLines(StatusLineWindow window, InfoBar infoBar
         bool enabled = window.Settings().AgentStatuslineOffer;
         if (offers.ShouldCheck(agentId, enabled) && StatusLineAgent.ById(agentId) is { } agent)
             jobs.Run(() => inspect(agent), check => offers.Checked(agentId, check));
-        if (offers.ShouldAsk(agentId, state, enabled) is { } found) Offer(found);
+        if (!_turns.IsBusy && offers.ShouldAsk(agentId, state, enabled) is { } found) Offer(found);
     }
 
     private void Offer(StatusLineCheck check)
     {
         string name = check.Agent.Name;
-        infoBar.Show(new InfoBarMessage
-        {
-            Key = OfferKey + check.Agent.Id,
-            Priority = Priority,
-            Tone = InfoBarTone.Accent,
-            Icon = Icons.Graph,
-            Text = $"Show {name}'s model, cost and context use here?",
-            Detail = OfferDetail(check),
-            Buttons =
-            [
-                new InfoBarButton("Set Up", () => SetUp([check]), primary: true),
-                new InfoBarButton("Not Now", () => infoBar.Remove(OfferKey + check.Agent.Id, Now)),
-                new InfoBarButton("Don't Ask Again", () => Decline(check)),
-            ],
-            Dismissed = () => infoBar.Remove(OfferKey + check.Agent.Id, Now), // ✕ = not now
-        }, window.Theme(), Now);
+        string key = OfferKey + check.Agent.Id;
+        infoBar.Show(AgentOfferBar.Message(key, Icons.Graph, $"Show {name}'s model, cost and context use here?", OfferDetail(check),
+            new InfoBarButton("Set Up", () => SetUp([check]), primary: true),
+            () => infoBar.Remove(key, Now), () => Decline(check)), window.Theme(), Now);
+        _turns.Shown(() => !window.IsClosed() && infoBar.Contains(key));
         window.Redraw();
     }
 

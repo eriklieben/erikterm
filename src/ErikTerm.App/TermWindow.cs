@@ -141,6 +141,7 @@ internal sealed unsafe class TermWindow
     private readonly WindowWorktrees<Pane> _worktrees;
     private readonly WindowAgents<Pane> _agents;
     private readonly WindowStatusLines _statusLines; // Set Up Agent Status Lines… and the offer (Agents/WindowStatusLines.cs)
+    private readonly WindowSkills _skills; // Set Up / Remove Agent Skills… and the offer (Agents/WindowSkills.cs)
     private readonly WindowAgentResume<Pane> _agentResume;
     private readonly WindowTeammates<Pane> _teammates;
     private readonly BackgroundJobs _jobs;                  // git, GitHub, worktrees, links, themes
@@ -305,8 +306,14 @@ internal sealed unsafe class TermWindow
         _ipcTargets = new IpcTargets(this);
         _tmux = new WindowTmux(this, this, _ipcTargets, _teammates, _lock);
         _paneAccess = new WindowPaneAccess(this, _infoBar, app.PaneAccess);
-        _statusLines = WindowStatusLines.Create(new StatusLineWindow(() => _theme, () => app.Settings, (kind, title, detail) => Toast(kind, title, detail), RequestRedraw), _infoBar, _jobs);
-        _agents.AgentSeen = _statusLines.AgentSeen;
+        var setUpWindow = new StatusLineWindow(() => _theme, () => app.Settings, (kind, title, detail) => Toast(kind, title, detail), RequestRedraw, () => CloseRequested);
+        _statusLines = WindowStatusLines.Create(setUpWindow, _infoBar, _jobs);
+        _skills = WindowSkills.Create(setUpWindow, _infoBar, _jobs);
+        _agents.AgentSeen = seen =>
+        {
+            _statusLines.AgentSeen(seen.AgentId, seen.State); // first: its offer goes before the skill's
+            _skills.AgentSeen(seen);
+        };
         _ipc = new WindowIpc(this, this, this, _ipcTargets, new IpcHandlers(_tmux, _agents, _teammates, _worktrees, _tabColors, _vim, _paneAccess, InboxVote), _lock);
         _launches = new WindowLaunches(this, this, _ipc);
         var git = new WindowGit(this, _jobs, _tracks, _launches);
@@ -2293,6 +2300,8 @@ internal sealed unsafe class TermWindow
             case "ToggleAgentStatus": _agents.ToggleBox(_focused); break; // the corner box (Ui/AgentCornerBox.cs)
             case "ToggleAgentStatusShown": _agents.ToggleBoxesShown(); break;
             case "SetUpAgentStatusLines": _statusLines.OpenSetUp(); break;
+            case "SetUpAgentSkills": _skills.OpenSetUp(); break;
+            case "RemoveAgentSkills": _skills.OpenRemove(); break;
             default: _agents.OpenSend(); break;
         }
     }
@@ -2315,7 +2324,12 @@ internal sealed unsafe class TermWindow
     void IWindowIntegrations.RunProfileAction(string name, string arg) => _profiles.Execute(name, arg);
     void IWindowIntegrations.SendAgentNewline(uint key, ushort mod) => _agents.SendNewline(key, mod);
     void IWindowIntegrations.AddShellCommands(Action<string, string, int, string, Func<bool>?> add) => WindowPrompts.AddCommands(add);
-    void IWindowIntegrations.AddAgentCommands(Action<string, string, int, string, Func<bool>?> add) => _agents.AddCommands(add);
+    void IWindowIntegrations.AddAgentCommands(Action<string, string, int, string, Func<bool>?> add)
+    {
+        _agents.AddCommands(add);
+        _skills.AddCommands(add);
+    }
+
 
     void IWindowIntegrations.AddIntegrationCommandGroup(List<Command> list)
     {

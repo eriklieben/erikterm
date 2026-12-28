@@ -1222,7 +1222,7 @@ public class WindowAgentsTests
     {
         // Arrange
         var seen = new List<(string Id, AgentState State)>();
-        _sut.AgentSeen = (id, state) => seen.Add((id, state));
+        _sut.AgentSeen = s => seen.Add((s.AgentId, s.State));
         _pane.Agent.Definition = AgentCatalog.ByStatusApp("claude-code");
         Report(_pane, "idle");
 

@@ -358,6 +358,8 @@ public sealed record Settings
     public AgentStatusBox AgentStatusBox { get; init; } = AgentStatusBox.Collapsed;
     /// <summary>Offer to set up erikterm's status line when Claude Code or GitHub Copilot CLI runs without it.</summary>
     public bool AgentStatuslineOffer { get; init; } = true;
+    /// <summary>Offer to install the skill that teaches an agent erikterm's panes when it runs without it.</summary>
+    public bool AgentSkillOffer { get; init; } = true;
     /// <summary>Where a waiting agent's pane glows: its corner, or all round its edges.</summary>
     public AgentWaitingGlow AgentWaitingGlow { get; init; } = AgentWaitingGlow.Corner;
     /// <summary>Desktop notification (notify-send) / toast when an agent waits or finishes out of sight.</summary>

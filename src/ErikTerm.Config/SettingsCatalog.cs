@@ -262,6 +262,8 @@ public static class SettingsCatalog
             "The box in an agent pane's top-right corner. collapsed: the status dot and the cost. expanded: also the state, what the agent is doing and its context use. hidden: no box. Click the box to fold or unfold it."),
         Toggle(Agents, "agent_statusline_offer", "Offer to set up status lines", true,
             "When Claude Code or GitHub Copilot CLI runs without erikterm's status line, a bar offers to add it to the agent's settings (your own status line keeps working inside it). Don't Ask Again there stops it for that agent."),
+        Toggle(Agents, "agent_skill_offer", "Offer to teach agents erikterm's panes", true,
+            "When Claude Code, Codex, Copilot CLI, Gemini CLI or Droid runs without erikterm's skill, a bar offers to add it to the agent's personal skills folder. The skill explains erikterm cli: opening a split, reading it, closing it. Don't Ask Again there stops it for that agent."),
         Choice(Agents, "agent_waiting_glow", "Glow of a waiting pane", "corner", ["corner", "edge"],
             "While an agent waits for you its status box turns red and the pane glows. corner: a soft glow behind the box. edge: a soft glow all round the pane's edges."),
         Toggle(Agents, "agent_notifications", "Desktop notifications from agents", true,
