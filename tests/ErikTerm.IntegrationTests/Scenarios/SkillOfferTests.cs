@@ -22,7 +22,8 @@ public class SkillOfferTests
         {
             Directory = dir,
             Env = { ["CLAUDE_CONFIG_DIR"] = claude },
-            Fakes = { ["claude"] = "#!/bin/sh\nprintf '\\033]7501;state=idle:app=claude-code\\033\\\\'\nwhile :; do sleep 1; done\n" },
+            // exec -a: macOS names a script after its shell, and the offer is only for an agent it knows by name
+            Fakes = { ["claude"] = "#!/usr/bin/env bash\nprintf '\\033]7501;state=idle:app=claude-code\\033\\\\'\nexec -a claude sleep 120\n" },
             Config = "agent_skill_offer = true\ninitial_cols = 150\ninitial_rows = 30",
             Script = """
                 wait-file:running
