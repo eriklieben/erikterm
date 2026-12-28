@@ -626,6 +626,8 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
     private void Poll(int tabIndex, TPane pane, bool activeTab, long now)
     {
         var a = pane.Agent;
+        if (pane.Exited) // kept open (exit_behavior): what its program was still doing is over
+            lock (gate) pane.Term.ClearProgramStatus(transientOnly: true);
         Identify(pane, a, now);
         var def = a.Definition;
         bool signals;

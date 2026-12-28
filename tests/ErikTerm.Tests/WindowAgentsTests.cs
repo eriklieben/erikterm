@@ -427,6 +427,38 @@ public class WindowAgentsTests
     }
 
     [Test]
+    public async Task A_pane_kept_open_after_its_program_exited_is_no_longer_working()
+    {
+        // Arrange
+        Report(_pane, "working");
+        Report(_pane, "done", ":id=task");
+        _sut.Tick(T0);
+        _pane.Exited = true;
+
+        // Act
+        _sut.Tick(T0 + 500);
+
+        // Assert
+        await Assert.That(_pane.Term.ProgramStatus.Single().Id).IsEqualTo("task");
+        await Assert.That(_pane.Agent.State).IsNotEqualTo(AgentState.Working);
+    }
+
+    [Test]
+    public async Task A_blocked_task_without_an_app_waits_as_the_agent_it_belongs_to()
+    {
+        // Arrange
+        Feed(_pane, "\x1b]7501;state=blocked:kind=question:id=task\x1b\\");
+        Report(_pane, "working");
+
+        // Act
+        _sut.Tick(T0);
+
+        // Assert
+        await Assert.That(_pane.Agent.Definition?.Id).IsEqualTo("claude-code");
+        await Assert.That(_pane.Agent.State).IsEqualTo(AgentState.Waiting);
+    }
+
+    [Test]
     public async Task Turning_agent_status_off_clears_everything_once()
     {
         // Arrange
