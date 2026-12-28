@@ -703,7 +703,8 @@ git_conflict_check = true   # warn on a tab when the branch would conflict with 
 
 ## How erikterm knows
 
-1. **Program status:** Claude Code 2.1+ and Codex report their state directly.
+1. **Program status:** Claude Code 2.1+ and Codex report their state directly. Your own programs
+   [can too](#report-a-status-from-your-own-program).
 2. **Hooks**, where that can't arrive (for example inside tmux): merge
    [`contrib/claude/hooks.json`](../../contrib/claude/hooks.json) into `~/.claude/settings.json`. It runs
    `erikterm cli set-agent-status --state waiting|working|done|idle|clear [--message TEXT] [--kind permission|question|auth] [--hook-input]`,
@@ -713,3 +714,34 @@ git_conflict_check = true   # warn on a tab when the branch would conflict with 
 4. **The screen:** each agent's own prompts and spinners.
 
 Agent states aren't saved with the session.
+
+### Report a status from your own program
+
+Any program or script can say what it is doing by printing OSC 7501, the
+[Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (revision 0.4). Its pane then gets
+a dot and a status box, like an agent's:
+
+```sh
+text=$(printf 'Running the slow tests' | base64)
+printf '\033]7501;app=nightly:state=working:progress=60:msg=%s\033\\' "$text"
+./slow-tests.sh
+printf '\033]7501;app=nightly:state=done\033\\'
+```
+
+| Key | Value |
+|---|---|
+| `state` | `idle`, `working`, `blocked` (needs you), `done` or `error`; `clear` takes the status away |
+| `kind` | what `blocked` waits for: `permission`, `question` or `auth` |
+| `progress` | 0 to 100, with `working` or `blocked` |
+| `app` | the program's name: up to 32 letters, digits and `_ . + -` |
+| `title`, `msg` | one line of text in base64, up to 192 and 2048 bytes |
+| `id` | for a program with several tasks: the task this is about |
+
+- Every report replaces the previous one with the same `id`, so repeat what should stay.
+- Ids can be paths: `build/test` belongs to `build`. Clearing `build` clears `build/test` too, and a task without an
+  `app` has the one of the task above it, or else of the report without an `id`.
+- `working` and `blocked` end when the shell's prompt returns ([shell integration](shell-integration.md)) or the
+  pane's program exits. `done` and `error` stay until they are replaced or cleared.
+- A report with an invalid `id`, text with control characters (a line break, a tab) or a value that is too long is
+  ignored completely.
+- A pane keeps 64 tasks. After that, a new one replaces the one that was updated longest ago.
