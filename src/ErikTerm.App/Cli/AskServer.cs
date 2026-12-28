@@ -12,7 +12,9 @@ namespace ErikTerm.App.Cli;
 /// </summary>
 internal sealed class AskServer : IDisposable
 {
-    public const int MaxHead = 16 * 1024, MaxBody = 256 * 1024;
+    public const int MaxHead = 16 * 1024, MaxBody = 256 * 1024, MaxImage = 20 * 1024 * 1024, MaxImages = 40;
+    /// <summary>Where the user's images go, in the folder.</summary>
+    public const string ImageFolder = "answers";
     private const int MaxClients = 32;
     private static readonly TimeSpan ClientTime = TimeSpan.FromSeconds(30);
 
@@ -22,6 +24,8 @@ internal sealed class AskServer : IDisposable
     private readonly SemaphoreSlim _clients = new(MaxClients);
     private readonly string _root, _page, _token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)), _host, _origin;
     private readonly Func<string, byte[]?> _own;
+    /// <summary>The images saved so far, as the page knows them: "answers/corner-house-1.png". Its own lock.</summary>
+    private readonly HashSet<string> _images = [];
 
     /// <param name="root">The folder.</param>
     /// <param name="page">The file in it that is the page.</param>
@@ -94,7 +98,7 @@ internal sealed class AskServer : IDisposable
     }
 
     /// <summary>One request; null when it isn't one, or is too large.</summary>
-    private static async Task<Request?> ReadAsync(Stream stream, CancellationToken cancel)
+    private async Task<Request?> ReadAsync(Stream stream, CancellationToken cancel)
     {
         var buffer = new byte[MaxHead];
         int have = 0, end;
@@ -115,13 +119,17 @@ internal sealed class AskServer : IDisposable
             if (colon <= 0 || !headers.TryAdd(line[..colon], line[(colon + 1)..].Trim())) return null; // twice: which one counts isn't clear
         }
         int length = 0;
-        if (headers.TryGetValue("Content-Length", out string? text) && !(int.TryParse(text, out length) && length is >= 0 and <= MaxBody)) return null;
+        if (headers.TryGetValue("Content-Length", out string? text) && !(int.TryParse(text, out length) && length >= 0 && length <= Limit(first[0], first[1], headers))) return null;
         var body = new byte[length];
         int early = Math.Min(length, have - end - 4);
         buffer.AsSpan(end + 4, early).CopyTo(body);
         await stream.ReadExactlyAsync(body.AsMemory(early), cancel).ConfigureAwait(false);
         return new Request(first[0], first[1], headers, body);
     }
+
+    /// <summary>The most a request may carry: an image of this page is far larger than anything else.</summary>
+    private int Limit(string method, string path, Dictionary<string, string> headers) =>
+        method == "POST" && path.StartsWith($"/{_token}/images?", StringComparison.Ordinal) && headers.GetValueOrDefault("Origin") == _origin ? MaxImage : MaxBody;
 
     internal (Reply Reply, AskAnswers? Answers) Answer(Request request)
     {
@@ -131,6 +139,7 @@ internal sealed class AskServer : IDisposable
             return (Reply.NotFound, null);
         string name = Uri.UnescapeDataString(path[prefix.Length..]);
         if (request.Method == "POST" && name == "answers") return Receive(request);
+        if (request.Method == "POST" && name == "images") return (SaveImage(request), null);
         return (request.Method is "GET" or "HEAD" ? File(name) : Reply.Plain(405, "Method Not Allowed"), null);
     }
 
@@ -138,7 +147,47 @@ internal sealed class AskServer : IDisposable
     {
         if (request.Headers.GetValueOrDefault("Origin") != _origin) return (Reply.Plain(403, "Forbidden"), null);
         if (request.Headers.GetValueOrDefault("Content-Type")?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) != true) return (Reply.Plain(415, "Unsupported Media Type"), null);
-        return AskAnswers.Parse(request.Body) is { } answers ? (Reply.Plain(200, "OK"), answers) : (Reply.Plain(400, "Bad Request"), null);
+        if (AskAnswers.Parse(request.Body) is not { } answers) return (Reply.Plain(400, "Bad Request"), null);
+        lock (_images) return (Reply.Plain(200, "OK"), answers.WithImagesIn(_images));
+    }
+
+    /// <summary>
+    /// "POST images?QUESTION": saves an image the user added to a question, under a name made here, and answers with that
+    /// name. By its first bytes, not by what the page says it is.
+    /// </summary>
+    private Reply SaveImage(Request request)
+    {
+        if (request.Headers.GetValueOrDefault("Origin") != _origin) return Reply.Plain(403, "Forbidden");
+        if (ImageExtension(request.Body) is not { } extension) return Reply.Plain(415, "Unsupported Media Type");
+        string question = Uri.UnescapeDataString(request.Path[(request.Path.IndexOf('?') + 1)..]);
+        string stem = string.Concat(question.Take(40).Select(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' ? c : '-'));
+        if (stem.Length == 0) stem = "image";
+        lock (_images)
+        {
+            if (_images.Count >= MaxImages) return Reply.Plain(413, "Content Too Large");
+            try
+            {
+                string folder = Path.Combine(_root, ImageFolder);
+                if (!Within(folder)) return Reply.Plain(403, "Forbidden"); // a link out of the folder
+                Directory.CreateDirectory(folder);
+                int n = 1;
+                while (Path.Exists(Path.Combine(folder, $"{stem}-{n}{extension}"))) n++;
+                string name = $"{stem}-{n}{extension}";
+                using (var file = new FileStream(Path.Combine(folder, name), FileMode.CreateNew, FileAccess.Write)) file.Write(request.Body);
+                name = $"{ImageFolder}/{name}";
+                _images.Add(name);
+                return new Reply(200, "OK", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(name));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Reply.Plain(500, "Internal Server Error"); }
+        }
+    }
+
+    internal static string? ImageExtension(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) return ".png";
+        if (bytes.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF])) return ".jpg";
+        if (bytes.StartsWith("GIF87a"u8) || bytes.StartsWith("GIF89a"u8)) return ".gif";
+        return bytes.Length > 12 && bytes.StartsWith("RIFF"u8) && bytes[8..].StartsWith("WEBP"u8) ? ".webp" : null;
     }
 
     /// <summary>A file of the folder: nothing hidden, and nothing a link in it leads to outside of it.</summary>

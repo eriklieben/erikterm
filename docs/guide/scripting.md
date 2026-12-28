@@ -272,9 +272,20 @@ The user answered "Two houses by the water":
 2. quay-house: No (the steps are too wide)
 ```
 
-They are also saved as `answers.json` next to the page. A page has one `<article data-key="NAME" data-choices="Yes|No">` per
+To show what you mean, add images to a question: choose them with *Add image*, paste one from the clipboard, or drop a file on
+the question. They are saved in the `answers` folder next to the page, and the program gets their paths:
+
+```
+2. quay-house: No (like this)
+   image: /home/me/questions/answers/quay-house-1.png
+```
+
+PNG, JPEG, GIF and WebP stay as they are, and the browser turns another kind into a PNG. An image can be up to 20 MB, and 40 can go along.
+
+The answers are also saved as `answers.json` next to the page. A page has one `<article data-key="NAME" data-choices="Yes|No">` per
 question; the rest of its HTML is free. A page with controls of its own calls `erikterm.send({ NAME: "answer" })` from
-`ask.js`. The page has the colours of your theme.
+`ask.js`; for a note or images it sends `[{ key: "NAME", answer: "No", note: "like this", images: [file] }]`. The page has the
+colours of your theme.
 
 `--title` names the page in the list (its `<title>` by default), and `--timeout 2h` stops waiting after that time, with exit
 status 124. The page opens only on this computer, at an address with a secret in it, for as long as the command runs. Hidden
