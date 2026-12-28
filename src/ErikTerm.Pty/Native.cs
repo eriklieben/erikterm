@@ -210,6 +210,14 @@ internal static unsafe partial class Native
     [LibraryImport(Libc)]
     public static partial int proc_pidinfo(int pid, int flavor, ulong arg, void* buffer, int size);
 
+    /// <summary>libproc: process ids (type PROC_ALL_PIDS); the bytes written, or with no buffer the bytes needed.</summary>
+    [LibraryImport(Libc)]
+    public static partial int proc_listpids(uint type, uint typeInfo, void* buffer, int size);
+
+    /// <summary>libproc: one open file of a process (MacListeners asks for sockets).</summary>
+    [LibraryImport(Libc)]
+    public static partial int proc_pidfdinfo(int pid, int fd, int flavor, void* buffer, int size);
+
     /// <summary>The session a process belongs to: a pane's shell leads one (UnixPty starts it with setsid).</summary>
     [LibraryImport(Libc, SetLastError = true)]
     public static partial int getsid(int pid);

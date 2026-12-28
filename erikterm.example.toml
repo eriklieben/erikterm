@@ -227,6 +227,7 @@ skip_close_confirmation_for_processes_named = ["bash", "sh", "zsh", "fish", "tmu
 #   ToggleBroadcastInput (or (Selected): the panes you pick), SendSnippet(name), SendToAgent, BrowseThemes,
 #   NewAgentWorktree (Ctrl+Shift+G: a git worktree, a tab and a coding agent in one go),
 #   ShowWorktrees (Ctrl+Shift+H: every worktree of this repository, Enter jumps there), FinishWorktree, CleanUpWorktrees,
+#   RunningServers (the ports programs in your panes listen on: Enter opens one in the browser),
 #   None (disables a default).
 # disable_default_key_bindings = false
 #

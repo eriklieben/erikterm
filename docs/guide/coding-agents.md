@@ -649,7 +649,7 @@ CI state, and agent.
 
 **Ports.** Programs started in a worktree get `ERIKTERM_PORT_BASE` and `ERIKTERM_PORT_COUNT`: 20 ports between 23000
 and 31999 that belong to that worktree, across restarts. They are set when the program starts; `cd` doesn't change
-them.
+them. [Running Servers…](developer-tools.md#running-servers) lists which ports are in use, and in which tab.
 
 **Aspire.** A running AppHost shows as an `aspire :PORT` pill in its row. To run AppHosts from several worktrees at
 once, use `aspire run --isolated` (which also separates user secrets). A port a host process binds itself should come

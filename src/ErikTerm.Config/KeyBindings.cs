@@ -200,6 +200,7 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["CleanUpWorktrees"] = null,
         ["Inbox"] = null, // Issues & PRs: review requests, your pull requests, assigned issues and work items (Ui/InboxOverlay.cs)
         ["GitHubInbox"] = null, // the same, by its first name (kept for existing bindings)
+        ["RunningServers"] = null, // the ports programs in the panes listen on (App/WindowFeatures/WindowServers.cs)
         ["NotificationsPanel"] = null,
         ["ClearNotifications"] = null,
         ["ToggleDesktopNotifications"] = null,
