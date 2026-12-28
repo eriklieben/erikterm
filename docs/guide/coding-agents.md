@@ -349,6 +349,23 @@ A pull request's failed checks go to the pane's agent from its [status box](deve
 `s` in the expanded box, **CI: Send Failures to Agent** in the palette, or **Send to agent** on the *CI failed* toast.
 erikterm reads the failed logs, shows the message with its line count, and sends it on `Enter`.
 
+## Running commands where you can see them
+
+An agent can run a build, the tests or a dev server in a pane next to its own instead of out of sight, and still get
+the real exit status. Tell it so in its instructions file, for example:
+
+```text
+Run tests and builds with: erikterm cli run --wait -- COMMAND
+Start servers with: erikterm cli run -- COMMAND   (prints a pane id)
+and wait for them with: erikterm cli wait --pane-id ID --text "ready" --timeout 30s
+Read a pane's output with: erikterm cli get-text --pane-id ID
+```
+
+The pane closes by itself after success and stays after a failure. An agent, its subagents included, has one such pane on
+screen at a time; what it runs next to that shows as a pill below the agent's pane, and a click opens it. The runs of an
+agent-team teammate that is a pill itself stay hidden with it. [Scripting](scripting.md#run-and-wait) has the
+details and the exit statuses.
+
 ## What did this agent change?
 
 Each time an agent starts a turn (it goes from idle or done to working), erikterm records the files of the pane's git

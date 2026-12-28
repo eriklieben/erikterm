@@ -96,7 +96,9 @@ internal sealed class WindowTmux(ITmuxWindow window, IPaneLauncher launcher, Ipc
         pane.Respawn(pty, gate, window.Wake);
         pane.LaunchArgv = argv; // what Restart Pane runs (Windowing/ExitHoldFlow.cs)
         pane.LaunchCwd = r.Cwd ?? pane.LaunchCwd;
-        if (wasHeld)
+        bool wasRun = pane.Run is not null;
+        pane.Run = null; // an ordinary pane now
+        if (wasHeld || wasRun)
         {
             pane.ExitBar?.Remove(launcher.ExitBarKey, Now); // Windowing/ExitHoldFlow.cs
             window.ApplyLayout(animate: false); // the exit bar's rows go back to the grid
@@ -111,10 +113,15 @@ internal sealed class WindowTmux(ITmuxWindow window, IPaneLauncher launcher, Ipc
         bool active = targets.IsActive(tab);
         var layout = active ? window.Layout : tab.Layout;
         var preset = r.Layout == "even" ? (LayoutPreset?)null : LayoutPresets.Parse(r.Layout ?? "") ?? throw new IpcException($"invalid layout: {r.Layout}");
-        if (teammates.TeamSubtree(layout) is { } team)
+        if (teammates.TeamSubtree(layout) is not null)
         {
             // Claude Code rebalancing its teammates: only the lead and its teammates move (Teammates/WindowTeammates.cs).
-            if (preset is { } p) layout.Replace(team, LayoutPresets.Build(p, CollectLeaves(team)));
+            if (preset is { } p)
+                layout.Arrange(() =>
+                {
+                    if (teammates.TeamSubtree(layout) is { } team) layout.Replace(team, LayoutPresets.Build(p, CollectLeaves(team)));
+                    else LayoutPresets.Apply(layout, p); // the team is all there is without the minimized command panes
+                });
             window.ApplyLayout(animate: active);
             return IpcResponse.Success();
         }

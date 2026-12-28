@@ -34,6 +34,8 @@ internal sealed class CliInvocation
     /// <summary>automation log --limit N: how many runs; --full: with each run's prompt and output.</summary>
     public int? Limit { get; init; }
     public bool Full { get; init; }
+    /// <summary>run --wait: wait for the program and exit with its status.</summary>
+    public bool Wait { get; init; }
 }
 
 /// <summary>
@@ -55,6 +57,8 @@ internal static class CliParser
     private const string SplitOption = "split";
     private const string AgentOption = "agent";
     private const string LimitOption = "limit";
+    private const string TimeoutOption = "timeout";
+    private const string WaitOption = "wait";
 
     public const string Usage = """
         usage: erikterm cli [--socket PATH] <subcommand> [options]
@@ -68,6 +72,17 @@ internal static class CliParser
           list [--format table|json]                  panes of every tab of every window
           split-pane [--left|--right|--top|--bottom] [--percent N] [--cwd DIR] [--pane-id ID] [-- PROG ARGS...]
                                                       split a pane (default --bottom); prints the new pane id
+          run [--wait [--timeout DURATION] [--format text|json]] [--left|--right|--top|--bottom] [--percent N]
+              [--cwd DIR] [--new-pane] [--keep] [--pane-id ID] -- PROG ARGS...
+                                                      run a program in a command pane next to this one, without taking
+                                                      the focus; prints the pane id, or with --wait waits and exits
+                                                      with the program's status. The pane closes 5 seconds after
+                                                      success (not with --keep) and stays after a failure; your next
+                                                      run uses it again (--new-pane: always a new one)
+          wait --pane-id ID [--text TEXT] [--timeout DURATION] [--format text|json]
+                                                      wait until the pane's program ends and exit with its status, also
+                                                      when it ended already or the pane has closed since. --text: until
+                                                      TEXT is in the pane, and exit 0; 1 when the program ends first
           spawn [--cwd DIR] [--pane-id ID] [--window-id ID | --new-window] [-- PROG ARGS...]
                                                       open a new tab (in that window), or a new window;
                                                       prints its pane id
@@ -145,16 +160,18 @@ internal static class CliParser
                                                       it out again; needs no running erikterm
 
         Exit status: 0 on success, 1 on any error (with a message on stderr). wait-for-state also exits 2 on
-        timeout and 3 when the pane is unknown or closed.
+        timeout and 3 when the pane is unknown or closed. run --wait and wait exit with the program's own status
+        (128 + N when signal N ended it), 124 on timeout, 125 when erikterm fails (no such pane, refused, erikterm
+        quit, a wrong option) and 130 when Ctrl+C stops the waiting; the program then goes on running.
         """;
 
     private static readonly HashSet<string> ValueFlags =
         ["socket", PaneIdOption, "percent", "cwd", "start-line", "end-line", "amount", "tab-index", "tab-relative", TabIdOption, FormatOption, WindowIdOption,
-         StateOption, "message", "kind", "passthrough", "with", "branch", "base", AgentOption, "prompt", "agent-args", "model", "effort", "issue", "pr", "timeout", "days", LimitOption];
+         StateOption, "message", "kind", "passthrough", "with", "branch", "base", AgentOption, "prompt", "agent-args", "model", "effort", "issue", "pr", TimeoutOption, "days", LimitOption, "text"];
 
     private static readonly HashSet<string> BoolFlags =
         ["left", RightOption, "top", "bottom", HorizontalOption, "no-paste", "escapes", "zoom", "unzoom", "toggle", "help", "new-window", "hook-input",
-         PreviousOption, "counter-clockwise", "tab", SplitOption, "background", "uninstall", "dry-run", "apply", "full"];
+         PreviousOption, "counter-clockwise", "tab", SplitOption, "background", "uninstall", "dry-run", "apply", "full", WaitOption, "new-pane", "keep"];
 
     /// <summary>What a subcommand adds to the request once its arguments have passed <see cref="CheckAgainstSpec"/>.</summary>
     private delegate void FillRequest(CommandLine line, IpcRequest request);
@@ -189,6 +206,8 @@ internal static class CliParser
     {
         ["list"] = new([FormatOption], 0, 0, false, FillFormat),
         ["split-pane"] = new([PaneIdOption, "left", RightOption, "top", "bottom", HorizontalOption, "percent", "cwd"], 0, 0, true, FillSplit),
+        ["run"] = new([PaneIdOption, "left", RightOption, "top", "bottom", HorizontalOption, "percent", "cwd", WaitOption, TimeoutOption, FormatOption, "new-pane", "keep"], 0, 0, true, FillRun),
+        ["wait"] = new([PaneIdOption, "text", TimeoutOption, FormatOption], 0, 0, false, FillWait),
         ["spawn"] = new([PaneIdOption, "cwd", WindowIdOption, "new-window"], 0, 0, true, FillSpawn),
         ["activate-window"] = new([WindowIdOption], 0, 0, false, FillActivateWindow),
         ["send-text"] = new([PaneIdOption, "no-paste"], 0, 1, false, FillSendText),
@@ -205,7 +224,7 @@ internal static class CliParser
         ["set-window-title"] = new([PaneIdOption], 1, 1, false, FillTitle),
         ["reload-config"] = new([], 0, 0, false, null),
         ["agents"] = new([FormatOption], 0, 0, false, FillFormat),
-        ["inbox"] = new([FormatOption], 0, 0, false, FillInboxFormat),
+        ["inbox"] = new([FormatOption], 0, 0, false, FillTextFormat),
         ["set-agent-status"] = new([PaneIdOption, StateOption, "message", "kind", "hook-input"], 0, 1, false, FillAgentStatus),
         ["statusline"] = new([PaneIdOption, "passthrough"], 0, 0, false, FillStatusline),
         ["rebuild-usage"] = new(["days", "apply"], 0, 0, false, FillRebuildUsage),
@@ -216,7 +235,7 @@ internal static class CliParser
         ["select-layout"] = new([PaneIdOption, TabIdOption], 1, 1, false, FillLayout),
         ["move-pane-to-new-tab"] = new([PaneIdOption], 0, 0, false, null),
         ["new-worktree"] = new([PaneIdOption, WindowIdOption, "cwd", "branch", "base", AgentOption, "prompt", "agent-args", "model", "effort", "issue", "pr", "tab", SplitOption, "background"], 0, 0, false, FillNewWorktree),
-        ["wait-for-state"] = new([PaneIdOption, StateOption, "timeout"], 0, 1, false, FillWaitForState),
+        ["wait-for-state"] = new([PaneIdOption, StateOption, TimeoutOption], 0, 1, false, FillWaitForState),
         ["automation"] = new([FormatOption, LimitOption, "full"], 1, 2, false, FillAutomation),
     };
 
@@ -244,7 +263,7 @@ internal static class CliParser
             HookInput = line.Has("hook-input"), Passthrough = line.Value("passthrough"),
             Agent = sub == InstallStatusline ? line.Value(AgentOption) : null, Uninstall = line.Has("uninstall"), DryRun = line.Has("dry-run"),
             Days = line.Int("days") ?? RebuildDays, Apply = line.Has("apply"),
-            Limit = line.Int(LimitOption), Full = line.Has("full"),
+            Limit = line.Int(LimitOption), Full = line.Has("full"), Wait = line.Has(WaitOption),
         };
     }
 
@@ -357,8 +376,8 @@ internal static class CliParser
         if (line.Format is not (TableFormat or "json")) throw new CliUsageException($"--format: expected table or json, got '{line.Format}'");
     }
 
-    /// <summary>inbox --format text|json (table is taken for text, like list and agents).</summary>
-    private static void FillInboxFormat(CommandLine line, IpcRequest _)
+    /// <summary>inbox, run and wait --format text|json (table is taken for text, like list and agents).</summary>
+    private static void FillTextFormat(CommandLine line, IpcRequest _)
     {
         string format = line.Value(FormatOption) ?? "text";
         line.Format = format switch
@@ -422,6 +441,35 @@ internal static class CliParser
         if (r.Percent is < 1 or > 99) throw new CliUsageException("--percent must be between 1 and 99");
         r.Cwd = CwdFlag(line.Flags);
         r.Argv = line.Program is { Length: > 0 } ? line.Program : null;
+    }
+
+    /// <summary>Like split-pane, but in the directory it is called from, with the side left to erikterm when none is given, and never without a program.</summary>
+    private static void FillRun(CommandLine line, IpcRequest r)
+    {
+        if (line.Program is not { Length: > 0 }) throw new CliUsageException("'run' needs -- and the program to run");
+        if (!line.Has(WaitOption) && (line.Has(TimeoutOption) || line.Has(FormatOption))) throw new CliUsageException("--timeout and --format need --wait");
+        FillSplit(line, r);
+        if (!line.Flags.Keys.Any(f => f is "left" or RightOption or "top" or "bottom" or HorizontalOption)) r.Direction = null;
+        r.Cwd ??= CallerDirectory();
+        r.NewPane = line.Has("new-pane");
+        r.Keep = line.Has("keep");
+        FillTextFormat(line, r);
+        FillTimeout(line, r);
+    }
+
+    private static void FillWait(CommandLine line, IpcRequest r)
+    {
+        if (r.PaneId is null) throw new CliUsageException("'wait' needs --pane-id ID (what 'run' printed)");
+        r.Text = line.Value("text");
+        if (r.Text is not null && r.Text.Trim().Length == 0) throw new CliUsageException("--text: expected some text");
+        if (r.Text?.AsSpan().IndexOfAny('\n', '\r') >= 0) throw new CliUsageException("--text: expected text on one line");
+        FillTextFormat(line, r);
+        FillTimeout(line, r);
+    }
+
+    private static void FillTimeout(CommandLine line, IpcRequest r)
+    {
+        if (line.Value(TimeoutOption) is { } timeout) r.TimeoutMs = TimeoutMs(timeout);
     }
 
     private static void FillSpawn(CommandLine line, IpcRequest r)
@@ -544,7 +592,7 @@ internal static class CliParser
         if (text is null) throw new CliUsageException($"'wait-for-state' needs --state ({WaitStates.Expected})");
         var states = WaitStates.Parse(text) ?? throw new CliUsageException($"--state: expected {WaitStates.Expected}, got '{text}'");
         r.State = string.Join(',', states);
-        if (line.Value("timeout") is { } timeout) r.TimeoutMs = TimeoutMs(timeout);
+        FillTimeout(line, r);
     }
 
     /// <summary>"30" and "30s" are seconds; also "500ms", "5m", "1h".</summary>

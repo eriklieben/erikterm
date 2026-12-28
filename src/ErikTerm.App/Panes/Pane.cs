@@ -75,6 +75,10 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     public ErikTerm.App.Ui.InfoBar? ExitBar;
     /// <summary>The pane whose program opened this one through `erikterm cli` (split-pane, spawn): it may use it without asking (WindowFeatures/WindowPaneAccess.cs).</summary>
     public int? OpenedBy;
+    /// <summary>A command pane (`erikterm cli run`): temporary, with a frame of its own (Windowing/RunPaneFlow.cs); null for any other pane.</summary>
+    public RunPane? Run { get; set; }
+    /// <summary>The room a command pane's frame takes on each side of <see cref="Target"/> (Rendering/RunFrame.cs); all 0 for other panes.</summary>
+    public ErikTerm.Config.Padding FrameRoom { get; set; }
     /// <summary>
     /// Set when erikterm itself started its review in this pane (WindowFeatures/WindowLaunches.cs): that process may
     /// send comments to an agent without the question remote_control = "ask" puts (<see cref="IsOwnReview"/>). Gone
@@ -105,14 +109,27 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     /// <summary>Pixels at the bottom of the pane's rectangle given to the teammate strip (the grid gets the rest).</summary>
     public int StripPx;
 
-    /// <summary>A parked teammate takes no room in the layout (ILayoutLeaf).</summary>
-    public bool LayoutHidden => Teammate is { Parked: true };
+    /// <summary>A parked teammate and a minimized command pane take no room in the layout (ILayoutLeaf).</summary>
+    public bool LayoutHidden => Teammate is { Parked: true } || LayoutAside;
+    public bool LayoutAside => Run is { Pill.Parked: true };
+    /// <summary>The user minimized a command pane of this pane's: its next runs start as pills too, until the user opens one.</summary>
+    public bool RunsMinimized { get; set; }
+    /// <summary>The panes with a pill in this pane's strip: its teammates, then its minimized command panes (Teammates/WindowTeammates.cs).</summary>
+    public readonly List<Pane> StripPanes = [];
 
     /// <summary>Term.LinesScrolled when the last frame was built (Rendering/FramePacing.cs).</summary>
     public long LinesScrolledAtFrame;
 
     /// <summary>When the process started (Environment.TickCount64): early output is startup, not activity.</summary>
     public long SpawnedAt { get; } = Environment.TickCount64;
+
+    /// <summary>Which program of the pane runs now, counted from 1: <see cref="Respawn"/> starts the next.</summary>
+    public int ProgramNumber { get; private set; } = 1;
+    /// <summary>When the program that runs now started and, once it <see cref="Exited"/>, ended (Environment.TickCount64).</summary>
+    public long ProgramStartedAt { get; set; } = Environment.TickCount64;
+    public long ProgramEndedAt { get; set; }
+    /// <summary>How long the program has run, or ran.</summary>
+    public long ProgramMs(long now) => Math.Max(0, (ProgramEndedAt > 0 ? ProgramEndedAt : now) - ProgramStartedAt);
 
     // Layout + animation (main thread only).
     public RectI Target { get; set; }
@@ -149,6 +166,8 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     Selection? IAgentPane.Selection => Selection;
     Teammate? IAgentPane.Teammate => Teammate;
     List<Pane> ITeammatePane<Pane>.Teammates => Teammates;
+    List<Pane> ITeammatePane<Pane>.StripPanes => StripPanes;
+    bool ITeammatePane<Pane>.Held => Held;
     int ITeammatePane<Pane>.StripPx => StripPx;
     AgentPane ITeammatePane<Pane>.Agent => Agent;
     ref RectTween ITeammatePane<Pane>.Rect => ref Rect;
@@ -339,6 +358,7 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
         int code = ReapExitCode(pty);
         if (!ReferenceEquals(pty, Pty)) return;
         if (code != int.MinValue) Interlocked.CompareExchange(ref _exitCode, code, int.MinValue); // a simulated exit (SimulateExit) wins
+        if (ProgramEndedAt == 0) ProgramEndedAt = Environment.TickCount64; // else: handed over with its program ended
         Exited = true;
     }
 
@@ -386,6 +406,9 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
         old.Hangup();
         old.Dispose();
         Volatile.Write(ref _exitCode, int.MinValue);
+        ProgramNumber++;
+        ProgramStartedAt = Environment.TickCount64;
+        ProgramEndedAt = 0;
         Exited = false;
         Held = false;
         OwnReview = null; // whatever runs here now is not the review erikterm started
@@ -508,6 +531,7 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     public void Dispose()
     {
         LivePanes.Remove(this);
+        EndedPrograms.Shared.PaneClosed(Id, ProgramNumber);
         Recorder?.Stop(2000); // finish the file before the process may exit (the writer only has to drain its queue)
         Recorder = null;
         Pty.Hangup();

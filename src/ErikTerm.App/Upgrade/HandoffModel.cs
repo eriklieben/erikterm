@@ -53,7 +53,36 @@ internal sealed class HandoffPane
     /// has to know it. Only here, in the private file that is deleted once read; never in session.json.
     /// </summary>
     public string? MarkKey { get; set; }
+    /// <summary>A command pane (`erikterm cli run`): what it is and since when its program runs. An older erikterm skips it, and keeps an ordinary pane.</summary>
+    public HandoffRun? Run { get; set; }
+    /// <summary>As a caller of command panes: the next ones start minimized (Pane.RunsMinimized).</summary>
+    public bool RunsMinimized { get; set; }
     public TerminalSnapshot Terminal { get; set; } = new();
+}
+
+/// <summary>A command pane (Panes/RunPane.cs). The times are Environment.TickCount64, which goes on across the restart.</summary>
+internal sealed class HandoffRun
+{
+    public int? Caller { get; set; }
+    public string? SearchPath { get; set; }
+    public bool Keep { get; set; }
+    public bool Pinned { get; set; }
+    /// <summary>A pill in its caller's strip.</summary>
+    public bool Minimized { get; set; }
+    public long StartedAt { get; set; }
+    /// <summary>0 while the program runs.</summary>
+    public long EndedAt { get; set; }
+
+    public static HandoffRun? Of(Panes.Pane pane) => pane.Run is { } run
+        ? new HandoffRun { Caller = run.Caller, SearchPath = run.SearchPath, Keep = run.Keep, Pinned = run.Pinned, Minimized = run.Pill.Parked, StartedAt = pane.ProgramStartedAt, EndedAt = pane.ProgramEndedAt }
+        : null;
+
+    /// <summary>Makes the handed-over <paramref name="pane"/> the command pane it was.</summary>
+    public void ApplyTo(Panes.Pane pane)
+    {
+        pane.Run = new Panes.RunPane { Caller = Caller, Argv = pane.LaunchArgv, SearchPath = SearchPath, Keep = Keep, Pinned = Pinned, Pill = new Panes.RunPill { Parked = Minimized } };
+        (pane.ProgramStartedAt, pane.ProgramEndedAt) = (StartedAt, EndedAt);
+    }
 }
 
 /// <summary>An agent-team teammate pane (Panes/Teammate.cs).</summary>

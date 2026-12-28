@@ -101,16 +101,20 @@ internal sealed class TabBarController(
         tab.Zoomed = window.Zoomed;
     }
 
-    /// <summary>Takes the pane out of its split into a tab of its own (vim's Ctrl-w T); the program keeps running.</summary>
+    /// <summary>Takes the pane out of its split into a tab of its own (vim's Ctrl-w T); the program keeps running. Its minimized command panes, which show in its strip, go with it.</summary>
     public bool MovePaneToNewTab(Pane pane)
     {
         var layout = window.Layout;
         if (!layout.Contains(pane)) return false;
-        if (layout.Count < 2) { window.Toast(ToastKind.Info, "Already alone in its tab"); return false; }
+        var pills = pane.StripPanes.FindAll(p => p.LayoutAside && layout.Contains(p));
+        if (layout.Count < 2 + pills.Count) { window.Toast(ToastKind.Info, "Already alone in its tab"); return false; }
+        var places = pills.ConvertAll(p => layout.SlotOf(p)!.Value);
+        foreach (var p in pills) window.TakePaneOut(p);
         window.TakePaneOut(pane);
         SyncActive();
         var from = tabs.Active!;
         var tab = new Tab { Layout = new LayoutTree<Pane>(pane), Focused = pane };
+        for (int i = 0; i < pills.Count; i++) tab.Layout.Split(pane, pills[i], places[i].Axis, places[i].First, places[i].Ratio);
         tabs.Add(tab, afterActive: true);
         SwitchTo(from, tab, +1);
         return true;

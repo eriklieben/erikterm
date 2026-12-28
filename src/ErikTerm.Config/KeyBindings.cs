@@ -217,6 +217,7 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         // Claude Code agent-team teammates (tmux_agent_panes = "pills"): open / park the n-th.
         ["ToggleAgentPane"] = [],
         ["ShowTeammates"] = null,
+        ["ToggleRunPane"] = null, // minimize or open a command pane of `erikterm cli run` (Teammates/RunPills.cs)
         ["None"] = null,
     };
 

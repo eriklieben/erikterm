@@ -11,6 +11,45 @@ namespace ErikTerm.IntegrationTests.Scenarios;
 public class UpgradeTests
 {
     [Test]
+    public async Task Restart_keeps_a_minimized_command_pane_and_its_program()
+    {
+        // Arrange: a run the user minimized, and one more next to it
+        await using var run = AppRun.Start(new Scenario
+        {
+            Env = { ["ET"] = Platform.ShPath(AppRun.Executable) },
+            Script = """
+                wait-file:minimize
+                action:ToggleRunPane
+                wait-file:go
+                action:RestartKeepShells
+                """,
+        });
+        await run.WaitForPanesAsync(p => p.Length == 1);
+        await run.TypeAsync("for i in 1 2; do \"$ET\" cli run -- sh -c 'echo up-$$; while [ ! -e stop ]; do sleep 0.2; done; exit 4'; done");
+        var running = await run.WaitForPanesAsync(p => p.Length == 3);
+        int shown = running.Single(p => p.Int("pane_id") > 1 && !p.Bool("parked")).Int("pane_id");
+        string before = await run.WaitForTextAsync("up-", ["--pane-id", shown.ToString()]);
+        run.Release("minimize");
+        await run.WaitForPanesAsync(p => p.Count(x => x.Bool("parked")) == 2);
+
+        // Act
+        run.Release("go");
+        await WaitForAsync(() => run.Output.Contains("erikterm: restarted as", StringComparison.Ordinal), run);
+        await run.WaitForSocketAsync();
+        var after = await run.WaitForPanesAsync(p => p.Length == 3);
+        string text = await run.CliAsync("get-text", "--pane-id", shown.ToString());
+        File.WriteAllText(Path.Combine(run.Directory, "cwd", "stop"), "");
+        var end = await run.CliRawAsync(["wait", "--pane-id", shown.ToString(), "--timeout", "10s"]);
+
+        // Assert: both are pills still, the program is the same one, and its status still arrives
+        await Assert.That(after.Count(p => p.Bool("parked"))).IsEqualTo(2);
+        await Assert.That(text.Trim()).IsEqualTo(before.Trim());
+        await Assert.That(end.Code).IsEqualTo(4);
+        await Assert.That(run.Output).Contains("3 panes kept, 0 not");
+        await Assert.That(run.ProblemLines).IsEmpty();
+    }
+
+    [Test]
     public async Task Restart_keeps_the_shell_its_scrollback_and_the_process()
     {
         // Arrange: a shell that printed its pid and more than a screen of output

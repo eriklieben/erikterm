@@ -51,7 +51,7 @@ internal sealed class PaneRenderer
         int cw = fonts.CellWidth, ch = fonts.CellHeight;
 
         // Inactive panes fade toward inactive_pane_hsb as focus animates away.
-        float inactive = 1 - pane.Focus.Value(now);
+        float inactive = Inactive(pane, now);
         var hsb = theme.InactiveHsb;
         float dimH = 1 + (hsb.H - 1) * inactive, dimS = 1 + (hsb.S - 1) * inactive, dimB = 1 + (hsb.B - 1) * inactive;
         _dim.Configure(dimH, dimS, dimB);
@@ -117,6 +117,9 @@ internal sealed class PaneRenderer
         ShellDecorations.Draw(dl, pane, rect, theme, now, oy - MathF.Round(rect.Y), Search?.ScopeIn(pane)); // link underline, prompt marks (ShellDecorations.cs)
     }
 
+    /// <summary>How far the pane is dimmed. A command pane never is: it is there to be read from the pane next to it.</summary>
+    private static float Inactive(Pane pane, long now) => pane.Run is { Pinned: false } ? 0 : 1 - pane.Focus.Value(now);
+
     /// <summary>window_padding_color = "extend": the room around a pane's cells takes the program's background (PaddingFill.cs).</summary>
     public bool ExtendPadding;
 
@@ -136,7 +139,7 @@ internal sealed class PaneRenderer
         var grid = new PaddingFill.Grid(MathF.Round(rect.X), MathF.Round(rect.Y), dl.Fonts.CellWidth, dl.Fonts.CellHeight);
         PaddingFill.Fills(t, t.Palette, grid, reach, _paddingFills);
         if (_paddingFills.Count == 0) return;
-        float inactive = 1 - pane.Focus.Value(now);
+        float inactive = Inactive(pane, now);
         var hsb = theme.InactiveHsb;
         _dim.Configure(1 + (hsb.H - 1) * inactive, 1 + (hsb.S - 1) * inactive, 1 + (hsb.B - 1) * inactive); // as the cells are dimmed
         float alpha = theme.TextBackgroundOpacity * pane.Appear.Value(now);

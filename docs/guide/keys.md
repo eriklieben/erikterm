@@ -207,7 +207,8 @@ Bind keys in `[keys]` with wezterm's action names. *Show Key Bindings* in the pa
 ```
 
 [Project layouts](layouts.md) have `SaveLayout`, `OpenLayout` (a name, or none for the list) and `DeleteLayout`; they
-have no default keys. [Shell profiles](profiles.md) have `NewTabWithProfile`, `SplitHorizontalWithProfile`, `SplitVerticalWithProfile` and
+have no default keys. `ToggleRunPane` minimizes or opens a [command pane](scripting.md#run-and-wait) of `erikterm cli run`;
+it has no default key either. [Shell profiles](profiles.md) have `NewTabWithProfile`, `SplitHorizontalWithProfile`, `SplitVerticalWithProfile` and
 `SwitchPaneProfile`, each with a profile's name (`NewTabWithProfile(WSL: Ubuntu)`) or none for the list.
 The [agent status box](coding-agents.md#the-status-box) has `ToggleAgentStatus` (expand or collapse the focused
 pane's box) and `ToggleAgentStatusShown` (show or hide every box), also without default keys, as are

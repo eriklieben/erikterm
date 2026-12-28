@@ -23,8 +23,7 @@ public static class LayoutPresets
     /// </summary>
     public static void Apply<T>(LayoutTree<T> tree, LayoutPreset preset, double mainShare = 0.5) where T : class
     {
-        var panes = tree.Leaves().ToList();
-        tree.SetRoot(Build(preset, panes, mainShare));
+        tree.Arrange(() => tree.SetRoot(Build(preset, tree.Leaves().ToList(), mainShare)));
     }
 
     public static LayoutTree<T>.Node Build<T>(LayoutPreset preset, IReadOnlyList<T> panes, double mainShare = 0.5) where T : class
@@ -53,7 +52,7 @@ public static class LayoutPresets
     /// <summary>Every split divides its space in proportion to the panes on each side (tmux select-layout -E).</summary>
     public static void Equalize<T>(LayoutTree<T> tree) where T : class
     {
-        Visit(tree.Root);
+        tree.Arrange(() => Visit(tree.Root));
 
         static int Visit(LayoutTree<T>.Node n)
         {
@@ -82,7 +81,7 @@ public static class LayoutPresets
         var node = tree.Find(pane);
         for (var n = node; n?.Parent is { } p; n = p)
         {
-            if (p.Axis != axis) continue;
+            if (p.Axis != axis || LayoutTree<T>.Aside(ReferenceEquals(p.First, n) ? p.Second! : p.First!)) continue;
             var area = tree.BoundsOf(p, bounds, gap);
             int size = (axis == SplitAxis.Horizontal ? area.W : area.H) - gap;
             if (size <= 0) return false;

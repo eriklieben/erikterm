@@ -182,9 +182,9 @@ internal sealed class IpcServer(string path, Func<IpcRequest, Task<IpcResponse>>
                 if (line.Length == 0) continue;
 
                 IpcResponse response = await Respond(line, peer, connected).ConfigureAwait(false);
-                if (response.Later is { } later)
+                while (response.Later is { } later) // a question's answer may itself come later (wait --text of another pane)
                 {
-                    nextLine = ReadLine(reader, token);
+                    nextLine ??= ReadLine(reader, token);
                     if (await ClientLeft(later, nextLine).ConfigureAwait(false)) return;
                     response = await later.Task.ConfigureAwait(false);
                 }

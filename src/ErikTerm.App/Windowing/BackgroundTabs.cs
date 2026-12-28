@@ -1,4 +1,5 @@
 using ErikTerm.App.Panes;
+using ErikTerm.App.Rendering;
 using ErikTerm.Ui;
 
 namespace ErikTerm.App.Windowing;
@@ -33,7 +34,7 @@ internal sealed class BackgroundTabs(IWindowHost window, Lock gate, TabList<Tab>
             bool sliding = ReferenceEquals(tab, outgoing); // its rects are animating out; leave them be
             foreach (var (pane, rect) in _rects)
             {
-                var r = tab.Zoomed is not null && pane == tab.Zoomed ? bounds : rect;
+                var r = RunFrame.Place(pane, tab.Zoomed is not null && pane == tab.Zoomed ? bounds : rect, window.Theme, window.Fonts.CellHeight);
                 if (!sliding)
                 {
                     pane.Target = r;

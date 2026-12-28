@@ -12,6 +12,8 @@ it uses the most recently focused window. `--pane-id ID` and `--window-id ID` pi
 ```sh
 erikterm cli list [--format json]                 # panes of every tab and window
 erikterm cli split-pane --right --percent 30 -- htop   # prints the new pane id; --left/--top/--bottom, --cwd DIR
+erikterm cli run --wait -- dotnet test            # in a command pane next to this one; exits with its status (see below)
+erikterm cli wait --pane-id 8 --text "ready in" --timeout 30s   # or without --text: until its program ends
 erikterm cli spawn --cwd ~/src                    # new tab (--window-id ID: in that window; --new-window: a window)
 erikterm cli activate-window --window-id 3
 erikterm cli send-text --no-paste $'make\r'       # or pipe stdin; a bracketed paste without --no-paste
@@ -39,7 +41,8 @@ erikterm cli automation log [NAME] [--limit N] [--full]          # past runs; ne
 erikterm cli automation digest                                   # the last 24 hours in a few lines
 ```
 
-`erikterm cli --help` lists every flag. The exit status is 0 on success and 1 on error, with a message on stderr.
+`erikterm cli --help` lists every flag. The exit status is 0 on success and 1 on error, with a message on stderr;
+`run`, `wait` and `wait-for-state` have more (below).
 
 ### Who may read and type into a pane
 
@@ -50,7 +53,7 @@ are root or logged in to a server. `remote_control` decides how far that goes:
 
 | `remote_control` | |
 |---|---|
-| `ask` (default) | Reading a pane (`get-text`, tmux's `capture-pane`), typing into one (`send-text`, tmux's `send-keys`) and sending text to a coding agent go straight through for the caller's own pane, the panes it opened (`split-pane`, `spawn`, tmux `split-window`) and its agent-team teammates. For any other pane a bar in its window asks first, saying who wants to read or type into which pane, and showing what would be typed: **Allow**, **Always for …** or **Deny**. The command waits for the answer, up to a minute, then fails. |
+| `ask` (default) | Reading a pane (`get-text`, tmux's `capture-pane`), typing into one (`send-text`, tmux's `send-keys`) and sending text to a coding agent go straight through for the caller's own pane, the panes it opened (`split-pane`, `run`, `spawn`, tmux `split-window`) and its agent-team teammates. For any other pane a bar in its window asks first, saying who wants to read or type into which pane, and showing what would be typed: **Allow**, **Always for …** or **Deny**. The command waits for the answer, up to a minute, then fails. |
 | `full` | No questions, as before. `erikterm --remote-control` starts a process with this. |
 | `off` | No control socket at all. `erikterm cli`, the tmux emulation (agent teams), agent status reports and opening a window in the running erikterm stop working. Takes a restart; `erikterm --no-remote-control` starts a process with it. |
 
@@ -62,10 +65,11 @@ vouches for.
 **What `ask` covers, and what it doesn't.** It asks before a program reads another pane, types into one, or sends
 text to a coding agent there. These go through without a question:
 
-- starting a program in a new pane, tab or window (`split-pane`, `spawn`, `new-worktree`, tmux's `split-window` and
+- starting a program in a new pane, tab or window (`split-pane`, `run`, `spawn`, `new-worktree`, tmux's `split-window` and
   `new-window`), with the command the caller gives;
 - replacing the program in a pane (tmux's `respawn-pane -k`) and closing a pane (`kill-pane`);
 - listing panes and agents (`list`, `agents`): titles, folders, and each agent's state and last message;
+- waiting for a program to end or an agent's state (`wait` without `--text`, `wait-for-state`);
 - moving the focus, resizing, and changing layouts, titles and colors.
 
 So `ask` keeps a program from reading or typing where you work. It doesn't keep it from starting programs as you:
@@ -94,6 +98,87 @@ without asking, for example an agent that runs commands for you in a pane next t
 **Allow Agents to Use Other Panes** in the command palette, for the running erikterm, or set
 `remote_control_agents = true`. It covers the panes where erikterm recognizes an agent, and every program running in
 them, such as an install script the agent started; turn it off again when you no longer need it.
+
+### run and wait
+
+`run` starts a program in a command pane next to the one you call it from, so you can watch it, and the caller, often a
+[coding agent](coding-agents.md#running-commands-where-you-can-see-them), gets its real exit status:
+
+```console
+$ erikterm cli run --wait -- dotnet test
+pane 7 · exit 1 · 48s
+$ echo $?
+1
+$ erikterm cli run -- pnpm dev                    # without --wait: prints the pane id and returns at once
+8
+$ erikterm cli wait --pane-id 8 --text "ready in" --timeout 30s
+matched: VITE v7.1.0  ready in 412 ms
+$ erikterm cli run --wait -- make && git push     # pushes only when make succeeded
+```
+
+The program gets its arguments exactly as given, without a shell in between; for a pipe or `&&` inside the pane, run
+`-- sh -c '…'`. It is looked up on the caller's `PATH` and starts in the caller's directory (`--cwd DIR`: another one);
+the rest of its environment is a new pane's.
+
+**The pane.** It has a dashed frame with the command and how it stands: running and for how long, then ✓ or ✗ with the
+exit status and the time it took. It never takes the focus. It opens on the right, or below when that would leave less
+than 60 columns each; `--left`, `--right`, `--top`, `--bottom` and `--percent N` choose, as for `split-pane`.
+
+- After **success** (status 0) it closes by itself in 5 seconds, counting down in its frame. It waits while it has the
+  focus, the pointer is over it, or its text is selected or scrolled back. `--keep` leaves it open.
+- After a **failure** it stays until you close it, the next `run` uses it, or the pane that ran it closes.
+- The last line has the keys, which also work with a click: `Enter` runs the command again, `Esc` closes the pane, and
+  `K` keeps it: from then on it is an ordinary pane, with an unbroken frame.
+- The next `run` from the same pane uses its command pane again once the program there has ended, starting with an
+  empty screen and scrollback. `--new-pane` always opens another. A pane you kept, or typed another command into, is
+  left alone.
+- Command panes aren't saved with the session, and Reopen Closed Pane skips them, unless you kept them.
+
+**Pills.** At most one command pane per caller is on screen. What the caller runs while another one still runs starts
+as a pill along the bottom of the caller's pane, such as `▶ pnpm test · 12s`, then `✓` or `✗` with the exit status.
+Hover over a pill for the whole command, and click it to open its pane; the one that was on screen becomes a pill.
+
+- To minimize a command pane yourself, also while its program runs, click `–` at the end of its top line, press `M` in
+  its last line, or use *Minimize or Open Command Pane* in the palette (`ToggleRunPane` in [`[keys]`](keys.md#rebinding-keys)).
+  The caller's next runs then start as pills too, until you open one.
+- The pill of a successful run goes away after the same 5 seconds, not with `--keep`. A failed one stays, as its pane would.
+- With a side (`--right` and so on) the new pane is shown there, and the one on screen becomes a pill. The new one still
+  starts as a pill when you minimized the caller's last one, or are in the one on screen. `--new-pane` only
+  says not to use a pane again.
+- A pane you kept with `K` doesn't count as the one on screen. You can minimize it like the others.
+- An agent-team [teammate](#claude-code-agent-teams) that is a pill itself has its command panes
+  hidden with it. Its pill shows `▶` while one runs and a red `✗` when one failed. Open the teammate to get at them.
+- When the caller moves to a tab of its own, its pills go with it. When it closes, a pill whose program still runs opens
+  as a split.
+- Only a caller in the same tab has pills: a command started from outside erikterm, or put in another tab with
+  `--pane-id`, always gets a pane on screen. In a pane too small for a row of pills, use the palette.
+
+For the caller a pill is like any command pane: the same id and exit status, `wait` and `get-text` work, and the
+program sees the size the pane has when it is opened. `erikterm cli list --format json` has `parked` for it.
+
+**After it closed**, `wait --pane-id ID` still tells the exit status and `get-text --pane-id ID` the last output (up to
+1000 lines, for the caller's last 4 command panes), until the caller's pane closes. It is kept in memory only.
+Programs that could not read the pane without a question get `pane 7 closed`.
+
+**wait** works for any pane. Without `--text` it waits for the pane's program to end, or answers at once when it
+already ended. With `--text` it waits until the text is in the pane, scrollback included: exactly that text, not a
+pattern, on one line, however it wraps. `--timeout` takes `30`, `30s`, `500ms`, `5m` or `1h`. `Ctrl+C` stops the
+waiting only; the program goes on running.
+
+| Exit status of `run --wait` and `wait` | |
+|---|---|
+| the program's own | it ended; 128 + N when signal N ended it |
+| `0` | `--text`: the text is there |
+| `1` | `--text`: the program ended without showing it |
+| `124` | `--timeout` ran out; the program goes on running |
+| `125` | erikterm failed: no such pane or program, refused, a wrong option, or erikterm quit or restarted |
+| `130` | `Ctrl+C` stopped the waiting |
+
+A program can use these numbers itself; for 124, 125 and 130 of erikterm's there is always a message on stderr and
+nothing on stdout. `--format json` prints `pane_id`, `exit_status`, `duration_ms` and, with `--text`, `matched`.
+
+Waiting for text reads the pane, so [the rules above](#who-may-read-and-type-into-a-pane) apply: free for the caller's
+own panes, a question for others.
 
 ### new-worktree
 

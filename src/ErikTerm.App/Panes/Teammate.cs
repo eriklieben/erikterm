@@ -9,26 +9,17 @@ namespace ErikTerm.App.Panes;
 /// (<see cref="ILayoutLeaf"/>): it keeps running, at the size it would have as the split, and shows as a pill in
 /// the strip below its lead's pane (Teammates/WindowTeammates.cs). Main thread only; never saved with the session.
 /// </summary>
-internal sealed class Teammate
+internal sealed class Teammate : PanePill
 {
-    /// <summary>The pane of the Claude Code session that made the team (its $TMUX_PANE).</summary>
-    public int LeadId;
-    /// <summary>--agent-name, else the select-pane -T title, else "teammate".</summary>
-    public string Name = "teammate";
+    /// <summary>Named by --agent-name, else the select-pane -T title; its lead is the pane of the Claude Code session that made the team (its $TMUX_PANE).</summary>
+    public Teammate() => (Name, Parked) = ("teammate", true);
+
     public string? Team, AgentId;
     /// <summary>The color Claude Code gave the teammate: --agent-color or the pane-border-style fg (a tmux color name).</summary>
     public string? Color;
-    public bool Parked = true;
     /// <summary>respawn-pane started Claude Code in it with --agent-name (until then: a Claude Code `cat` placeholder).</summary>
     public bool Confirmed;
 
-    // Drawing (Teammates/WindowTeammates.cs): hover, where the pill was drawn last frame, cached label.
-    public Tween Hover = new(0);
-    public RectF PillRect;
-    public string Label = "";
-    public float LabelWidth, LabelPx, NameWidth, StateWidth;
-    /// <summary>The name as the pill shows it: cut short with "…" past <c>WindowTeammates.MaxNameWidth</c> (the tooltip has it whole).</summary>
-    public string ShortName = "";
     private AgentState _labelState;
     private bool _labelBuilt;
     private string? _labelKind, _labelName;

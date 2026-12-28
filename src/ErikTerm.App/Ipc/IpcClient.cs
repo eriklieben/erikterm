@@ -11,14 +11,16 @@ internal static class IpcClient
     /// <exception cref="SocketException">Nothing is listening.</exception>
     /// <exception cref="IOException">The connection broke, or the reply was not valid.</exception>
     /// <exception cref="TimeoutException">No reply in time.</exception>
-    public static IpcResponse Send(string socketPath, IpcRequest request, TimeSpan? timeout = null)
+    /// <exception cref="OperationCanceledException"><paramref name="cancel"/> was cancelled first.</exception>
+    public static IpcResponse Send(string socketPath, IpcRequest request, TimeSpan? timeout = null, CancellationToken cancel = default)
     {
-        using var cts = new CancellationTokenSource(timeout ?? DefaultTimeout);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        cts.CancelAfter(timeout ?? DefaultTimeout);
         try
         {
             return SendAsync(socketPath, request, cts.Token).GetAwaiter().GetResult();
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
         {
             throw new TimeoutException("erikterm did not answer in time");
         }

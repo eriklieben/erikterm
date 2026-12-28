@@ -12,9 +12,14 @@ namespace ErikTerm.App.Host;
 /// pane, tab or window go to the window holding it (WindowFeatures/WindowIpc.cs); <c>list</c>, <c>agents</c>, <c>inbox</c>, window commands,
 /// <c>wait-for-state</c> and <c>new-window</c> (a second <c>erikterm</c> launch with single_instance) are handled here.
 /// </summary>
-internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, ProcessPanes panes, InboxProviders inbox, Func<IpcRequest, IpcResponse> automation)
+internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, ProcessPanes panes, InboxProviders inbox, Func<IpcRequest, IpcResponse> automation,
+    PaneAccessPolicy access, Lock gate)
 {
     private readonly PaneWaitList _paneWaits = new();
+    private ProgramWaiting? _programs;
+
+    /// <summary>`wait`, and what is left of command panes that closed (Host/ProgramWaiting.cs).</summary>
+    private ProgramWaiting Programs => _programs ??= new ProgramWaiting(new WaitingHost(LivePane, Reading, () => config.Settings), access, EndedPrograms.Shared, gate);
 
     private static long Now => Environment.TickCount64;
 
@@ -40,7 +45,14 @@ internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, Proc
                 case "automation": return automation(r); // App.cs (Automations/AutomationRunner.cs)
                 case "wait-for-state": return WaitForState(r);
                 case "spawn" when r.NewWindow: return SpawnWindow(r);
-                case "send-text" or "get-text" or "send-to-agent" or "split-pane" or "spawn": IdentifyCaller(r); break; // WindowFeatures/WindowPaneAccess.cs
+                case "wait":
+                    IdentifyCaller(r);
+                    return Programs.Wait(r);
+                case "get-text":
+                    IdentifyCaller(r);
+                    if (Programs.ClosedText(r) is { } closed) return closed;
+                    break;
+                case "send-text" or "send-to-agent" or "split-pane" or "spawn" or "run": IdentifyCaller(r); break; // WindowFeatures/WindowPaneAccess.cs
             }
             var w = WindowFor(r);
             var response = w.HandleIpc(r); // WindowFeatures/WindowIpc.cs
@@ -132,16 +144,30 @@ internal sealed class IpcRequests(IWindowOwner owner, ProcessConfig config, Proc
     }
 
     /// <summary>Hook from the event loop, after the windows' ticks have polled the agents.</summary>
-    public void CheckPaneWaits(long now) => _paneWaits.Check(now, PaneWaitViewOf);
+    public void CheckPaneWaits(long now)
+    {
+        _paneWaits.Check(now, PaneWaitViewOf);
+        Programs.Check(now);
+    }
 
-    /// <summary>When the soonest wait-for-state --timeout runs out.</summary>
-    public int WakeMs(long now) => _paneWaits.WakeMs(now);
+    /// <summary>When the soonest --timeout of a wait-for-state or wait runs out.</summary>
+    public int WakeMs(long now) => Math.Min(_paneWaits.WakeMs(now), Programs.WakeMs(now));
 
-    private PaneWaitView? PaneWaitViewOf(int id)
+    private PaneWaitView? PaneWaitViewOf(int id) => LivePane(id) is { } pane ? new PaneWaitView(pane.Agent.State, pane.Held) : null;
+
+    private Pane? LivePane(int id)
     {
         for (int i = 0; i < Windows.Count; i++)
-            if (!Windows[i].CloseRequested && Windows[i].SyncedPane(id) is { } pane) return new PaneWaitView(pane.Agent.State, pane.Held);
+            if (!Windows[i].CloseRequested && Windows[i].SyncedPane(id) is { } pane) return pane;
         return null;
+    }
+
+    /// <summary>A request that reads <paramref name="pane"/>, asked about in the pane's own window.</summary>
+    private IpcResponse Reading(IpcRequest r, Pane pane, Func<IpcResponse> run)
+    {
+        var w = WindowFor(new IpcRequest { PaneId = pane.Id });
+        w.RequestRedraw();
+        return w.CheckReading(r, pane, run);
     }
 
     // ---- Windows -----------------------------------------------------------------------------------------------

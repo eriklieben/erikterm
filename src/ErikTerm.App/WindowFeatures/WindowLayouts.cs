@@ -66,7 +66,7 @@ internal sealed class WindowLayouts(IFeatureWindow window, IPaneLauncher launche
         window.SyncActiveTab();
         if (window.Tabs.Active is not { Layout: { } tree } tab) return;
         var commands = new Dictionary<SessionPane, LayoutCommand>(ReferenceEqualityComparer.Instance);
-        var captured = SessionLayout.Capture(tree, p => CapturePane(p, commands), p => p.Teammate is not null);
+        var captured = SessionLayout.Capture(tree, p => CapturePane(p, commands), p => p.Teammate is not null || p.Run is { Pinned: false });
         var folders = SessionLayout.Leaves(captured).Select(p => p.Cwd).ToList();
         string? project = LayoutFolders.ProjectRoot(folders, WorktreePorts.WorktreeRoot);
         var state = new Captured(captured, commands, project, tab.CustomTitle, tab.Color, folders.Count);
