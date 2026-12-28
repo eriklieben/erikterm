@@ -20,7 +20,7 @@ internal sealed class AskServer : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly TaskCompletionSource<AskAnswers> _answers = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly SemaphoreSlim _clients = new(MaxClients);
-    private readonly string _root, _page, _token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)), _host;
+    private readonly string _root, _page, _token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)), _host, _origin;
     private readonly Func<string, byte[]?> _own;
 
     /// <param name="root">The folder.</param>
@@ -31,10 +31,13 @@ internal sealed class AskServer : IDisposable
         (_root, _page, _own) = (Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), page, own);
         _listener.Start();
         _host = $"127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}";
+        #pragma warning disable S5332 // the server is on this computer and only it can connect: nothing to encrypt
+        _origin = "http://" + _host;
+        #pragma warning restore S5332
         _ = AcceptAsync();
     }
 
-    public string Url => $"http://{_host}/{_token}/";
+    public string Url => $"{_origin}/{_token}/";
 
     /// <summary>The answers, once the page has sent them and was told so.</summary>
     public Task<AskAnswers> Answers => _answers.Task;
@@ -78,6 +81,8 @@ internal sealed class AskServer : IDisposable
 
     internal sealed record Reply(int Status, string Reason, string Type, byte[] Body)
     {
+        public static Reply NotFound => Plain(404, "Not Found");
+
         public static Reply Plain(int status, string reason) => new(status, reason, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(reason));
 
         public byte[] ToBytes(bool withBody)
@@ -121,9 +126,9 @@ internal sealed class AskServer : IDisposable
     internal (Reply Reply, AskAnswers? Answers) Answer(Request request)
     {
         if (request.Headers.GetValueOrDefault("Host") != _host) return (Reply.Plain(403, "Forbidden"), null);
-        string prefix = $"/{_token}/", path = request.Path.Split('?', '#')[0];
+        string prefix = $"/{_token}/", path = request.Path.Split('?')[0];
         if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(path.Length >= prefix.Length ? path[..prefix.Length] : path), Encoding.UTF8.GetBytes(prefix)))
-            return (Reply.Plain(404, "Not Found"), null);
+            return (Reply.NotFound, null);
         string name = Uri.UnescapeDataString(path[prefix.Length..]);
         if (request.Method == "POST" && name == "answers") return Receive(request);
         return (request.Method is "GET" or "HEAD" ? File(name) : Reply.Plain(405, "Method Not Allowed"), null);
@@ -131,7 +136,7 @@ internal sealed class AskServer : IDisposable
 
     private (Reply, AskAnswers?) Receive(Request request)
     {
-        if (request.Headers.GetValueOrDefault("Origin") != "http://" + _host) return (Reply.Plain(403, "Forbidden"), null);
+        if (request.Headers.GetValueOrDefault("Origin") != _origin) return (Reply.Plain(403, "Forbidden"), null);
         if (request.Headers.GetValueOrDefault("Content-Type")?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) != true) return (Reply.Plain(415, "Unsupported Media Type"), null);
         return AskAnswers.Parse(request.Body) is { } answers ? (Reply.Plain(200, "OK"), answers) : (Reply.Plain(400, "Bad Request"), null);
     }
@@ -141,18 +146,18 @@ internal sealed class AskServer : IDisposable
     {
         if (name.Length == 0) name = _page;
         if (_own(name) is { } own) return new Reply(200, "OK", TypeOf(name), own);
-        string[] parts = name.Split('/', '\\');
-        if (Array.Exists(parts, p => p.StartsWith('.') || p.Contains(':') || p.Contains('\0'))) return Reply.Plain(404, "Not Found");
+        string[] parts = name.Replace('\\', '/').Split('/');
+        if (Array.Exists(parts, p => p.StartsWith('.') || p.Contains(':') || p.Contains('\0'))) return Reply.NotFound;
         try
         {
             string path = Path.GetFullPath(Path.Combine(_root, Path.Combine(parts)));
             if (Directory.Exists(path)) path = Path.Combine(path, "index.html");
-            if (!Within(path) || !System.IO.File.Exists(path)) return Reply.Plain(404, "Not Found");
+            if (!Within(path) || !System.IO.File.Exists(path)) return Reply.NotFound;
             byte[] bytes = System.IO.File.ReadAllBytes(path);
             string type = TypeOf(path);
             return new Reply(200, "OK", type, name == _page ? Marked(bytes) : bytes);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return Reply.Plain(404, "Not Found"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return Reply.NotFound; }
     }
 
     private bool Within(string path)
@@ -201,5 +206,6 @@ internal sealed class AskServer : IDisposable
     {
         _stop.Cancel();
         _listener.Dispose();
+        _stop.Dispose();
     }
 }

@@ -172,6 +172,7 @@ public class TodoListTests
     }
 
     [Test]
+    [ExcludeOn(TUnit.Core.Enums.OS.Windows)] // its pane runs /bin/sh
     public async Task A_restart_that_keeps_the_shells_keeps_the_list_and_that_it_was_hidden()
     {
         // Arrange

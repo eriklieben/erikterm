@@ -107,7 +107,7 @@ internal static class CliMain
         _ => null,
     };
 
-    /// <summary>What runs in a todo pane: nothing, until the pane's terminal goes away.</summary>
+    /// <summary>What runs in a to-do pane: nothing, until the pane's terminal goes away.</summary>
     private static int WaitForEnd(TextReader stdin)
     {
         while (stdin.ReadLine() is not null) { /* nothing is typed there */ }

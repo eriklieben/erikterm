@@ -208,7 +208,7 @@ internal sealed class RunPills<TPane>(ITeammateWindow<TPane> window) where TPane
 
     public const string ToggleTodoAction = "ToggleTodoPane", CloseTodoAction = "CloseTodoPane";
 
-    /// <summary>The todo list the actions are for: the focused one, else the focused pane's own, else the tab's first.</summary>
+    /// <summary>The to-do list the actions are for: the focused one, else the focused pane's own, else the tab's first.</summary>
     private TPane? CurrentTodo()
     {
         var focused = window.Focused;

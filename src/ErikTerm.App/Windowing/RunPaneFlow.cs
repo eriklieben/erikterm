@@ -48,7 +48,7 @@ internal sealed class RunPaneFlow(IWindowHost window, Lock gate, Action<Pane> ru
     private const int BreathFrameMs = 83;
     private long _breathAt;
 
-    /// <summary>A todo list on screen has a step that is worked on or waits for the user.</summary>
+    /// <summary>A to-do list on screen has a step that is worked on or waits for the user.</summary>
     private bool Breathing() => window.AnimationMs > 0 && window.VisiblePanes().Exists(p => p.Run?.Todo is { Breathes: true });
 
     private void TickTab(Tab tab, bool active, long now)
@@ -159,7 +159,7 @@ internal sealed class RunPaneFlow(IWindowHost window, Lock gate, Action<Pane> ru
 
     // ---- Input --------------------------------------------------------------------------------
 
-    /// <summary>The focused todo list: Esc closes it, M hides it. Whatever else is typed there goes nowhere (TermWindow.WriteInput).</summary>
+    /// <summary>The focused to-do list: Esc closes it, M hides it. Whatever else is typed there goes nowhere (TermWindow.WriteInput).</summary>
     public bool TodoKeyDown(Pane pane, RunPane run, uint key)
     {
         if (key == Sdl.K_ESCAPE) Do(pane, run, RunHint.Close);
@@ -225,7 +225,7 @@ internal sealed class RunPaneFlow(IWindowHost window, Lock gate, Action<Pane> ru
         window.OpenLink(by, WindowFeatures.WindowTodos.Target(link, by.StartDirectory(null)));
     }
 
-    /// <summary>A click on a line of a todo list: its mark ticks it off, its text opens its link. The focus stays where it is.</summary>
+    /// <summary>A click on a line of a to-do list: its mark ticks it off, its text opens its link. The focus stays where it is.</summary>
     private bool TodoClick(float x, float y)
     {
         foreach (var pane in window.VisiblePanes())

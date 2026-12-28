@@ -425,9 +425,15 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         dl.Text(tip.Hint, x + pad, b + lineH, px, th.Muted, a);
     }
 
+    private static string NextOf(TodoList todo)
+    {
+        if (todo.Current is not { } step) return "Finished";
+        return step.State == TodoState.NeedsYou ? "Needs you: " + step.Text : step.Text;
+    }
+
     private TeammateTooltip TipFor(TPane pane, PanePill pill, TPane lead, long now)
     {
-        if (pane.Run?.Todo?.List is { } todo) return new TeammateTooltip(pill.Name, todo.Current is { } step ? (step.State == TodoState.NeedsYou ? "Needs you: " : "") + step.Text : "Finished", "Click to show");
+        if (pane.Run?.Todo?.List is { } todo) return new TeammateTooltip(pill.Name, NextOf(todo), "Click to show");
         if (pane.Run is { } run) return new TeammateTooltip(pill.Name, RunLabel.Of(pane, run, now).States()[0], "Click to open");
         int index = lead.Teammates.IndexOf(pane);
         string[] keys = index < 0 ? [] : ToggleKeys(index);

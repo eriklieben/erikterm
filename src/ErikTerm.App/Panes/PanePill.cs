@@ -29,6 +29,7 @@ internal sealed class RunPill : PanePill
 {
     /// <summary>The last frame showed a time of it that goes on: in the pill, or in its tooltip.</summary>
     public bool TimeOnScreen;
+    private TodoList? _list;
     private (bool Ended, int? ExitCode, long Second) _shown = (false, null, -1);
 
     /// <summary>"Release 40 · 8 of 10".</summary>
@@ -41,8 +42,6 @@ internal sealed class RunPill : PanePill
         if (list.ToReview > 0) Label += Rendering.RunLabel.Separator + $"{list.ToReview} to review";
         LabelPx = 0; // measure again
     }
-
-    private TodoList? _list;
 
     /// <summary>"pnpm test · 12s", then "pnpm test · exit 1"; built again only when it changes.</summary>
     public void RefreshLabel(in Rendering.RunLabel run)

@@ -6,14 +6,14 @@ using ErikTerm.Core;
 namespace ErikTerm.App.WindowFeatures;
 
 /// <summary>
-/// `erikterm cli todo`: a list of steps in a pane next to the caller's, drawn by erikterm (<see cref="TodoView"/>). A
+/// The CLI's to-do command: a list of steps in a pane next to the caller's, drawn by erikterm (<see cref="TodoView"/>). A
 /// caller has one, which each new list changes; `--close` closes it. It is a <see cref="RunPane"/> in what it isn't:
 /// not saved, not dimmed, closed with its caller, and it can be hidden as a pill. When the user closed a list, it stays
 /// closed until the caller comes with another one (another title).
 /// </summary>
 internal sealed class WindowTodos(IFeatureWindow window, IPaneLauncher launcher, IpcTargets targets, RunPills<Pane> pills, Lock gate)
 {
-    /// <summary>The pane's program (`erikterm cli todo-pane`): it only waits for its terminal to go away.</summary>
+    /// <summary>The pane's program, a hidden CLI command: it only waits for its terminal to go away.</summary>
     public const string PaneCommand = "todo-pane";
 
     /// <summary>The pane's share of the room on the right.</summary>
@@ -40,7 +40,7 @@ internal sealed class WindowTodos(IFeatureWindow window, IPaneLauncher launcher,
         return Open(r, tab, target, new RunPane { Caller = owner, Todo = new TodoView(list, DateTime.Now) }, ownerPane, split);
     }
 
-    /// <summary>The caller's pane, by its process (one outside erikterm names it), and the todo pane it has.</summary>
+    /// <summary>The caller's pane, by its process (one outside erikterm names it), and the to-do pane it has.</summary>
     private (int Owner, Pane? Pane, (Tab Tab, Pane Pane)? Shown) Of(IpcRequest r, Pane target)
     {
         int owner = r.FromPaneId ?? target.Id;
@@ -112,7 +112,7 @@ internal sealed class WindowTodos(IFeatureWindow window, IPaneLauncher launcher,
     {
         if (link.Contains("://", StringComparison.Ordinal) || link.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)) return link;
         string path = link.StartsWith("~/", StringComparison.Ordinal) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), link[2..]) : link;
-        return Path.GetFullPath(path, folder is { Length: > 0 } ? folder : Environment.CurrentDirectory) is var full ? new Uri(full).AbsoluteUri : link;
+        return new Uri(Path.GetFullPath(path, folder is { Length: > 0 } ? folder : Environment.CurrentDirectory)).AbsoluteUri;
     }
 
     /// <summary>Closes a pane from wherever it is: the next pass of the loop takes it out (TermWindow.ReapExitedPanes).</summary>

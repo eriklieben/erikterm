@@ -22,7 +22,7 @@ internal sealed class RunPane
     public string[] Argv { get; init; } = [];
     /// <summary>The caller's PATH: the program is looked up there, and gets it.</summary>
     public string? SearchPath { get; init; }
-    /// <summary>Set: it isn't a command's pane but shows this list (`erikterm cli todo`, WindowFeatures/WindowTodos.cs).</summary>
+    /// <summary>Set: it isn't a command's pane but shows this list (WindowFeatures/WindowTodos.cs).</summary>
     public TodoView? Todo { get; init; }
     /// <summary>One of the panes a caller has on screen one at a time: a command's, that the user didn't keep.</summary>
     public bool TakesTurns => !Pinned && Todo is null;

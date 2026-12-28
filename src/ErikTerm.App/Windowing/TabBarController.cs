@@ -404,7 +404,8 @@ internal sealed class TabBarController(
 
     private void RefreshTitle(Tab tab, long now)
     {
-        var pane = !ReferenceEquals(tab, tabs.Active) ? tab.Focused : window.Temporary is { Root: not null, Home: { } home } ? home : window.Focused;
+        var pane = tab.Focused;
+        if (ReferenceEquals(tab, tabs.Active)) pane = window.Temporary is { Root: not null, Home: { } home } ? home : window.Focused;
         string label = AutoLabel(pane);
         bool automated = false;
         foreach (var leaf in tab.Layout.LeafList) automated |= leaf.Agent.AutomatedBy is not null;

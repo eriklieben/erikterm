@@ -148,11 +148,11 @@ internal sealed class IpcRequest
     public bool NewPane { get; set; }
     /// <summary>run: the pane stays after success too.</summary>
     public bool Keep { get; set; }
-    /// <summary>todo: close the caller's list instead of showing one (<see cref="Text"/>).</summary>
+    /// <summary>The to-do command: close the caller's list instead of showing one (<see cref="Text"/>).</summary>
     public bool Close { get; set; }
     /// <summary>ask --new: write a page to start from; handled before any request.</summary>
     [JsonIgnore] public bool NewPage { get; set; }
-    /// <summary>todo: take this item off the caller's list.</summary>
+    /// <summary>The to-do command: take this item off the caller's list.</summary>
     public string? Remove { get; set; }
     /// <summary>ask: the page's address, which <see cref="Text"/> names; <see cref="State"/>: null, "answered" or "gone".</summary>
     public string? Url { get; set; }

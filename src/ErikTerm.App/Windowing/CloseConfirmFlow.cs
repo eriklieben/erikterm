@@ -123,7 +123,7 @@ internal sealed class CloseConfirmFlow(IWindowHost window, TabList<Tab> tabs)
         if (settings.WindowCloseConfirmation == Config.WindowCloseConfirmation.NeverPrompt) return names;
         foreach (var p in panes)
         {
-            if (p.Exited || p.Run?.Todo is not null) continue; // a todo list ends nothing
+            if (p.Exited || p.Run?.Todo is not null) continue; // a to-do list ends nothing
             string? fg = p.Pty.ForegroundProcessName;
             if (fg is not null && CloseConfirmation.IsSkipped(fg, settings.SkipCloseConfirmationForProcessesNamed)) continue; // skips the /proc argv read
             // agent_status off: Definition stays null, so identify the agent here.

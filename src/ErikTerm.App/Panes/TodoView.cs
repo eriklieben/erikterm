@@ -28,7 +28,7 @@ internal sealed class TodoRow(TodoLine line)
 }
 
 /// <summary>
-/// The todo list a pane shows (`erikterm cli todo`, <see cref="RunPane.Todo"/>), with what moves between one version of it
+/// The to-do list a pane shows (in <see cref="RunPane"/>), with what moves between one version of it
 /// and the next: a step keeps its row by its text, or by its place when the text changed too, so its mark changes where
 /// it is instead of the whole list being drawn anew. Rendering/TodoRenderer.cs draws it. Main thread.
 /// </summary>
@@ -138,10 +138,7 @@ internal sealed class TodoView
 
     public bool IsAnimating(long now)
     {
-        if (Progress.IsAnimating(now)) return true;
-        foreach (var row in Rows)
-            if (row.IsAnimating(now)) return true;
-        return false;
+        return Progress.IsAnimating(now) || Rows.Exists(r => r.IsAnimating(now));
     }
 
     /// <summary>A step is worked on or waits for the user: its mark breathes.</summary>

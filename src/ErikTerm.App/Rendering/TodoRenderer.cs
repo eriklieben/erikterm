@@ -5,7 +5,7 @@ using ErikTerm.Ui;
 
 namespace ErikTerm.App.Rendering;
 
-/// <summary>Which rows of a todo list fit in a pane: the finished steps at the top fold into one line first, then the end is cut.</summary>
+/// <summary>Which rows of a to-do list fit in a pane: the finished steps at the top fold into one line first, then the end is cut.</summary>
 /// <param name="Folded">How many rows from the top one line stands for; 0: none.</param>
 /// <param name="Shown">Rows after those that are drawn.</param>
 /// <param name="Cut">Rows at the end that don't fit, which one line counts.</param>
@@ -33,7 +33,7 @@ internal readonly record struct TodoFit(int Folded, int Shown, int Cut)
 }
 
 /// <summary>
-/// Draws a todo pane (<see cref="TodoView"/>) in place of its terminal's cells: the title with the progress and a bar, the
+/// Draws a to-do pane (<see cref="TodoView"/>) in place of its terminal's cells: the title with the progress and a bar, the
 /// steps with round marks, the current one on a tinted band, and the sections. Text is in the terminal's font and size.
 /// A list that changes moves to its new state; nothing here runs while it stays as it is, but for the mark of a step in
 /// progress, which breathes as an agent's dot does.
@@ -129,7 +129,7 @@ internal static class TodoRenderer
     {
         var line = row.Line;
         if (line.Kind == TodoLineKind.Section) Section(b, view, line, y, h);
-        else if (line.Kind == TodoLineKind.Text) Linked(b, view, line, line.Text, b.Left, y, h, b.Th.Muted);
+        else if (line.Kind == TodoLineKind.Text) Linked(b, view, line, line.Text, (b.Left, y, h), b.Th.Muted);
         else if (line.Review) Review(b, view, row, y, h);
         else if (line.Section == 0) Step(b, view, row, y, h);
         else Job(b, view, row, y, h);
@@ -174,7 +174,7 @@ internal static class TodoRenderer
             right -= w + th.S(10);
         }
         uint rest = Colors.Mix(th.Muted, th.Foreground, state == TodoState.Later ? 0.45f : 0.2f);
-        Linked(b with { Right = right }, view, row.Line, row.Line.Text, x, y, h, Colors.Mix(rest, th.Foreground, weight));
+        Linked(b with { Right = right }, view, row.Line, row.Line.Text, (x, y, h), Colors.Mix(rest, th.Foreground, weight));
     }
 
     /// <summary>Something for the user to look at: a mark they tick off with a click, its text, and where its link goes.</summary>
@@ -192,7 +192,7 @@ internal static class TodoRenderer
             right -= w + b.Th.S(10);
         }
         if (line.Link is null) view.Targets.Add((new RectF(x, y, right - x, h), line, true)); // nothing to open: all of it ticks
-        Linked(b with { Right = right }, view, line, line.Text, x, y, h, line.ToReview ? b.Th.Foreground : b.Th.Muted);
+        Linked(b with { Right = right }, view, line, line.Text, (x, y, h), line.ToReview ? b.Th.Foreground : b.Th.Muted);
     }
 
     /// <summary>The site a link goes to, which its text can't hide; null: no link, or the text is the address itself.</summary>
@@ -204,8 +204,9 @@ internal static class TodoRenderer
     }
 
     /// <summary>Text, which opens the line's link when it has one: in the accent, underlined under the pointer.</summary>
-    private static void Linked(in Brush b, TodoView view, TodoLine line, string text, float x, float y, float h, uint color)
+    private static void Linked(in Brush b, TodoView view, TodoLine line, string text, (float X, float Y, float H) at, uint color)
     {
+        var (x, y, h) = at;
         if (line.Link is null)
         {
             Text(b, text, x, y, h, color, b.Alpha);
@@ -256,14 +257,14 @@ internal static class TodoRenderer
         uint tone = Colors.Mix(b.Th.Muted, b.Th.Foreground, 0.2f + 0.8f * Weight(row, b.Now));
         if (detail is null)
         {
-            Linked(b, view, row.Line, name, x, y, h, tone);
+            Linked(b, view, row.Line, name, (x, y, h), tone);
             return;
         }
         float column = 0, gap = b.Dl.Measure(" ", b.Px) * 2;
         foreach (var l in view.List.Lines)
             if (l.Kind == TodoLineKind.Step && l.Section == row.Line.Section && Split(l.Text) is (var n, not null)) column = MathF.Max(column, b.Dl.Measure(n, b.Px));
         column = MathF.Min(column, (b.Right - x) * 0.45f);
-        Linked(b with { Right = x + column }, view, row.Line, name, x, y, h, tone);
+        Linked(b with { Right = x + column }, view, row.Line, name, (x, y, h), tone);
         Text(b, detail, x + column + gap, y, h, b.Th.Muted, b.Alpha);
     }
 

@@ -5,7 +5,7 @@ using ErikTerm.Core;
 
 namespace ErikTerm.App.Panes;
 
-/// <summary>How a step of a todo list stands.</summary>
+/// <summary>How a step of a to-do list stands.</summary>
 internal enum TodoState
 {
     /// <summary><c>- [ ]</c></summary>
@@ -40,7 +40,7 @@ internal sealed record TodoLine(TodoLineKind Kind, string Text, TodoState State 
 }
 
 /// <summary>
-/// The list `erikterm cli todo` shows: Markdown with a <c># title</c>, steps (<c>- [x] text</c>, see <see cref="TodoState"/>),
+/// The list a to-do pane shows (WindowFeatures/WindowTodos.cs): Markdown with a <c># title</c>, steps (<c>- [x] text</c>, see <see cref="TodoState"/>),
 /// <c>## sections</c> with steps of their own, and other lines as plain text. The steps before the first section are the
 /// list's progress; those in sections are what goes on beside it. A section called Review has what the user should look at,
 /// which only they tick off. A line can have a link: <c>[text](target)</c>, or a web address as it is.
@@ -78,12 +78,10 @@ internal sealed partial class TodoList
         var lines = new List<TodoLine>();
         int section = 0;
         bool review = false;
-        foreach (string raw in problem is null ? markdown.ReplaceLineEndings("\n").Split('\n') : [])
+        foreach (string line in problem is null ? markdown.ReplaceLineEndings("\n").Split('\n').Select(l => CommandLineText.Clean(l)).Where(l => l.Length > 0) : [])
         {
-            string line = CommandLineText.Clean(raw);
-            if (line.Length == 0) continue;
             if (title is null && lines.Count == 0 && line.StartsWith("# ", StringComparison.Ordinal)) title = Plain(line[2..]);
-            else if (line.StartsWith('#') && line.TrimStart('#') is { Length: > 0 } heading && heading[0] == ' ') 
+            else if (line.StartsWith('#') && line.TrimStart('#') is { Length: > 0 } heading && heading[0] == ' ')
             {
                 lines.Add(new TodoLine(TodoLineKind.Section, Plain(heading), Section: ++section));
                 review = ReviewTitle().IsMatch(lines[^1].Text);
@@ -114,15 +112,21 @@ internal sealed partial class TodoList
     public TodoList With(IReadOnlySet<string> reviewed, IReadOnlyList<TodoPage> pages)
     {
         var lines = Lines.ToList();
-        if (pages.Count > 0)
-        {
-            int last = lines.FindLastIndex(l => l.Review), heading = lines.FindIndex(l => l.Kind == TodoLineKind.Section && ReviewTitle().IsMatch(l.Text));
-            int section = last >= 0 ? lines[last].Section : heading >= 0 ? lines[heading].Section : lines.Count(l => l.Kind == TodoLineKind.Section) + 1;
-            if (last < 0 && heading < 0) lines.Add(new TodoLine(TodoLineKind.Section, "Review", Section: section));
-            lines.InsertRange(last >= 0 ? last + 1 : heading >= 0 ? heading + 1 : lines.Count,
-                pages.Select(p => new TodoLine(TodoLineKind.Step, p.Title, Section: section, Link: p.Url, Review: true)));
-        }
+        if (pages.Count > 0) AddTo(lines, pages);
         return Of(Source, Title, lines.ConvertAll(l => l.ToReview && reviewed.Contains(l.Key) ? l with { State = TodoState.Done } : l));
+    }
+
+    private static void AddTo(List<TodoLine> lines, IReadOnlyList<TodoPage> pages)
+    {
+        int after = lines.FindLastIndex(l => l.Review);
+        if (after < 0) after = lines.FindIndex(l => l.Kind == TodoLineKind.Section && ReviewTitle().IsMatch(l.Text));
+        if (after < 0)
+        {
+            after = lines.Count;
+            lines.Add(new TodoLine(TodoLineKind.Section, "Review", Section: lines.Count(l => l.Kind == TodoLineKind.Section) + 1));
+        }
+        int section = lines[after].Section;
+        lines.InsertRange(after + 1, pages.Select(p => new TodoLine(TodoLineKind.Step, p.Title, Section: section, Link: p.Url, Review: true)));
     }
 
     /// <summary>The list without the lines that say <paramref name="text"/>; null when none does. What is left may be <see cref="Empty"/>.</summary>

@@ -58,6 +58,7 @@ internal static class CliParser
     private const string PreviousOption = "previous";
     private const string SplitOption = "split";
     private const string AgentOption = "agent";
+    private const string TitleOption = "title";
     private const string LimitOption = "limit";
     private const string UninstallOption = "uninstall";
     private const string DryRunOption = "dry-run";
@@ -187,7 +188,7 @@ internal static class CliParser
 
     private static readonly HashSet<string> ValueFlags =
         ["socket", PaneIdOption, "percent", "cwd", "start-line", "end-line", "amount", "tab-index", "tab-relative", TabIdOption, FormatOption, WindowIdOption,
-         StateOption, "message", "kind", "passthrough", "with", "branch", "base", AgentOption, "prompt", "agent-args", "model", "effort", "issue", "pr", TimeoutOption, "days", LimitOption, "text", "remove", "title"];
+         StateOption, "message", "kind", "passthrough", "with", "branch", "base", AgentOption, "prompt", "agent-args", "model", "effort", "issue", "pr", TimeoutOption, "days", LimitOption, "text", "remove", TitleOption];
 
     private static readonly HashSet<string> BoolFlags =
         ["left", RightOption, "top", "bottom", HorizontalOption, "no-paste", "escapes", "zoom", "unzoom", "toggle", "help", "new-window", "hook-input",
@@ -229,8 +230,8 @@ internal static class CliParser
         ["run"] = new([PaneIdOption, "left", RightOption, "top", "bottom", HorizontalOption, "percent", "cwd", WaitOption, TimeoutOption, FormatOption, "new-pane", "keep"], 0, 0, true, FillRun),
         ["wait"] = new([PaneIdOption, "text", TimeoutOption, FormatOption], 0, 0, false, FillWait),
         ["todo"] = new([PaneIdOption, "left", RightOption, "top", "bottom", HorizontalOption, "percent", "close", "remove"], 0, 0, false, FillTodo),
-        [AskCli.Command] = new([PaneIdOption, "title", TimeoutOption, "new"], 1, 1, false, FillAsk),
-        [WindowFeatures.WindowTodos.PaneCommand] = new([], 0, 0, false, null), // not in --help: what runs in a todo pane
+        [AskCli.Command] = new([PaneIdOption, TitleOption, TimeoutOption, "new"], 1, 1, false, FillAsk),
+        [WindowFeatures.WindowTodos.PaneCommand] = new([], 0, 0, false, null), // not in --help: what runs in a to-do pane
         ["spawn"] = new([PaneIdOption, "cwd", WindowIdOption, "new-window"], 0, 0, true, FillSpawn),
         ["activate-window"] = new([WindowIdOption], 0, 0, false, FillActivateWindow),
         ["send-text"] = new([PaneIdOption, "no-paste"], 0, 1, false, FillSendText),
@@ -350,7 +351,7 @@ internal static class CliParser
 
     private static string MissingArgumentMessage(string sub)
     {
-        if (sub.EndsWith("title", StringComparison.Ordinal)) return $"'{sub}' needs a TITLE";
+        if (sub.EndsWith(TitleOption, StringComparison.Ordinal)) return $"'{sub}' needs a TITLE";
         return sub switch
         {
             "set-tab-color" => $"'{sub}' needs a COLOR ({string.Join(", ", Config.TabColors.Offered)}, #rrggbb or none)",
@@ -509,7 +510,7 @@ internal static class CliParser
     private static void FillAsk(CommandLine line, IpcRequest r)
     {
         r.Text = line.Positionals[0];
-        r.Title = line.Value("title");
+        r.Title = line.Value(TitleOption);
         r.NewPage = line.Has("new");
         if (r.NewPage && (r.Title is not null || line.Has(TimeoutOption))) throw new CliUsageException("--new takes only a directory");
         FillTimeout(line, r);

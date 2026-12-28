@@ -5,10 +5,13 @@ That is your own pane's id. A command without `--pane-id` acts on your own pane.
 
 ## Rules
 
-- Open a pane only when the task needs one: something that keeps running, or that the user wants to watch. Run ordinary
-  commands the way you always do.
-- For a command the user wants to watch, use `run`: it keeps the focus where it is and tidies up after itself.
-- Open one split and reuse it. Open a second only when both have to run at the same time.
+- Use `run` for every command that you expect to take longer than about ten seconds, such as tests, a build, an install or
+  a deploy, and for what keeps running, such as a server or a log. The user can then watch it, and it needs no question:
+  it leaves the focus where it is, uses one pane again and again, and closes it after success.
+- Run short commands, such as `git status` or a search, the way you always do. The same goes for a command whose output only
+  you need.
+- For anything else open a pane only when the task needs one. Open one split and reuse it, and a second only when both have
+  to run at the same time.
 - Remember the id of every pane you open. Close those panes when you are done, unless the user wants to keep them.
 - Never read, type into or close a pane you didn't open, unless the user asked for that pane. Closing isn't asked
   about, so a wrong id ends somebody's work.
@@ -64,7 +67,8 @@ interrupted. `wait --text` exits with 1 when the program ended without showing t
 
 ## Show a todo list
 
-For a task of several steps that the user follows, or when they ask for a list, keep it in a todo pane next to yours:
+For a task of three steps or more, or when the user asks for a list, keep it in a todo pane next to yours. Do so without being
+asked:
 
 ```sh
 erikterm cli todo <<'END'

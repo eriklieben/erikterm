@@ -28,7 +28,11 @@ internal sealed record AskAnswers(List<AskAnswer> Answers)
         return new AskAnswers(all.ConvertAll(a => new AskAnswer(Clean(a.Key)!, Clean(a.Question), Clean(a.Answer), Clean(a.Note))));
     }
 
-    private static string? Clean(string? text) => text is null || CommandLineText.Clean(text.Length > MaxText ? text[..MaxText] : text) is not { Length: > 0 } clean ? null : clean;
+    private static string? Clean(string? text)
+    {
+        if (text?.Length > MaxText) text = text[..MaxText];
+        return CommandLineText.Clean(text ?? "") is { Length: > 0 } clean ? clean : null;
+    }
 
     /// <summary>"1. corner-house: Yes (a note)", a line each.</summary>
     public string ToText() => string.Concat(Answers.Select((a, i) =>
@@ -41,7 +45,7 @@ internal sealed partial class AskJson : JsonSerializerContext;
 
 /// <summary>
 /// `erikterm cli ask DIR`: serves a page with questions for the user (<see cref="AskServer"/>), puts it in the
-/// caller's todo list, and prints the answers when the user sends them. `--new DIR` writes a page to start from
+/// caller's to-do list, and prints the answers when the user sends them. `--new DIR` writes a page to start from
 /// (contrib/ask), which also works from any other web server, with "Copy answers".
 /// </summary>
 internal static partial class AskCli
@@ -74,7 +78,7 @@ internal static partial class AskCli
         using var stop = new CancellationTokenSource();
         void OnSignal(PosixSignalContext c)
         {
-            c.Cancel = true; // leave the todo list as it should be first
+            c.Cancel = true; // leave the to-do list as it should be first
             stop.Cancel();
         }
         using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, OnSignal);
@@ -88,11 +92,14 @@ internal static partial class AskCli
         if (shown.Css is { } css) Volatile.Write(ref style, [.. style, .. Encoding.UTF8.GetBytes(css)]);
         stderr.WriteLine($"Waiting for the user's answers to \"{title}\": {server.Url}");
         if (shown.Output is { } note) stderr.Write(note);
-        return Wait(server, request, socket, title, root, stop.Token, stdout, stderr);
+        return Wait(server, new Asked(request, socket, title, root), stop.Token, stdout, stderr);
     }
 
-    private static int Wait(AskServer server, IpcRequest request, string socket, string title, string root, CancellationToken stop, TextWriter stdout, TextWriter stderr)
+    private sealed record Asked(IpcRequest Request, string Socket, string Title, string Root);
+
+    private static int Wait(AskServer server, Asked asked, CancellationToken stop, TextWriter stdout, TextWriter stderr)
     {
+        var (request, socket, title, root) = asked;
         AskAnswers answers;
         try
         {
@@ -120,7 +127,7 @@ internal static partial class AskCli
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { stderr.WriteLine($"erikterm cli: the answers aren't saved: {ex.Message}"); }
     }
 
-    /// <summary>Has erikterm show the page in the caller's todo list, or say what became of it.</summary>
+    /// <summary>Has erikterm show the page in the caller's to-do list, or say what became of it.</summary>
     private static IpcResponse? Tell(string socket, IpcRequest from, string title, string url, string? state, out string? problem)
     {
         var tell = new IpcRequest

@@ -423,8 +423,8 @@ itself when the agent next runs, unless the offer is off.
 ## Running commands where you can see them
 
 An agent can run a build, the tests or a dev server in a pane next to its own instead of out of sight, and still get
-the real exit status. An agent with [erikterm's skill](#teaching-agents-to-use-panes) knows how. To have it always do so,
-say it in its instructions file, for example:
+the real exit status. An agent with [erikterm's skill](#teaching-agents-to-use-panes) does this for commands that take
+longer than about ten seconds. If yours forgets it, or has no skill, say it in its instructions file, for example:
 
 ```text
 Run tests and builds with: erikterm cli run --wait -- COMMAND
@@ -441,8 +441,9 @@ details and the exit statuses.
 ### A todo list beside the agent
 
 For a longer task an agent can keep its steps in a pane next to its own: what is done, what it works on and what waits
-for you. An agent with [erikterm's skill](#teaching-agents-to-use-panes) knows how; ask it to *show a todo list*. You can
-hide or close the list yourself, from the palette or with `M` and `Esc`. [Scripting](scripting.md#todo) has the format.
+for you. An agent with [erikterm's skill](#teaching-agents-to-use-panes) does so for a task of
+three steps or more, or when you ask it to *show a todo list*. You can hide or close the list yourself, from the palette or
+with `M` and `Esc`. [Scripting](scripting.md#todo) has the format.
 
 The list also keeps what you should review: links and files you open with a click and tick off. An agent can put a web page
 with questions there too. Your answers go back to it when you press *Send to agent*: see [ask](scripting.md#ask).

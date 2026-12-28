@@ -7,7 +7,7 @@ using ErikTerm.Ui;
 namespace ErikTerm.App.Teammates;
 
 /// <summary>
-/// "Open in a temporary tab" on a pill: the pane, with the command panes and todo list it asked for, gets the whole
+/// "Open in a temporary tab" on a pill: the pane, with the command panes and to-do list it asked for, gets the whole
 /// window under a tab of its own in the bar, and is a pill again as soon as the user goes to another tab or pane. Keeping
 /// the tab (its pin) makes it an ordinary one (Windowing/TabBarController.cs).
 /// <para>
@@ -105,12 +105,14 @@ internal sealed class TemporaryTab<TPane>(ITeammateWindow<TPane> window) where T
 
     private void FadeIn()
     {
-        foreach (var p in window.VisiblePanes())
-        {
-            p.Appear.Snap(0);
-            p.Appear.Set(1, Now, window.Anim);
-        }
+        foreach (var p in window.VisiblePanes()) FadeIn(p);
         window.Redraw();
+    }
+
+    private void FadeIn(TPane pane)
+    {
+        pane.Appear.Snap(0);
+        pane.Appear.Set(1, Now, window.Anim);
     }
 
     /// <summary>Hook after the tab's strips were made: without its lead the pane is an ordinary one of the tab, so nothing is temporary any more.</summary>

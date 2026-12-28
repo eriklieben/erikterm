@@ -1025,7 +1025,7 @@ internal sealed unsafe class TermWindow
             RectF r = pane.Rect.Value(now);
             if (pane.BottomPx > 0) r = r with { H = MathF.Max(0, r.H - pane.BottomPx) }; // the teammate strip, a held pane's exit bar
             if (_paneRenderer.ExtendPadding) _paneRenderer.DrawPadding(_dl, pane, r, PaddingReach(pane, r), _theme, now); // window_padding_color (Rendering/PaddingFill.cs)
-            if (pane.Run?.Todo is not null) TodoRenderer.Draw(_dl, _theme, pane, r, pane == _focused, now); // `erikterm cli todo`
+            if (pane.Run?.Todo is not null) TodoRenderer.Draw(_dl, _theme, pane, r, pane == _focused, now); // a list instead of a terminal
             else _paneRenderer.Draw(_dl, pane, r, _theme, pane == _focused, _windowFocused, now);
         }
         if (_zoomed is not null) return;

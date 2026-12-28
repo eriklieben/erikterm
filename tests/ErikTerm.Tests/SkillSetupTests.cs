@@ -299,7 +299,7 @@ public partial class SkillSetupTests : IDisposable
         string checksum = SkillSetup.Checksum(SkillSetup.Resource(SkillSetup.FileName, "erikterm"));
 
         // Assert: another text needs a higher SkillSetup.Revision (that is what updates the installed files); then change both here
-        await Assert.That((SkillSetup.Revision, checksum)).IsEqualTo((1, "a61e31c6179c8acac82e713a35161bbcd2ae52ccd27f8a4a7461e33573088cc0"));
+        await Assert.That((SkillSetup.Revision, checksum)).IsEqualTo((2, "eb0a89d0338f6aaa1b6f8c944b0aacd431ee0409871133575917590c6c522f5d"));
     }
 
     [Test]
