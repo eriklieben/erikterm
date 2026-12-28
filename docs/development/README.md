@@ -151,6 +151,13 @@ container the window recognised reports a path in that container, which is mappe
 
 **`erikterm ssh`.** Hosts that already have the terminfo entry are recorded in `$XDG_STATE_HOME/erikterm/ssh-terminfo`,
 keyed by the output of `ssh -G`. The install runs over a separate connection without a tty or forwarding.
+With `ssh_shell_integration` a plain login runs `sh -c LAUNCH erikterm-ssh BLOB…` (`Cli/SshShellIntegration.cs`): the
+integration scripts, gzipped and in base64, are in the command line itself, about 14 kB. LAUNCH unpacks the two that the
+user's shell needs into a `mktemp -d` folder and becomes that shell, injected as locally. `ERIKTERM_INJECT_ONCE` names
+the folder: the inject scripts read the integration into a variable and remove the folder at once, and a watcher
+removes it after 30 s if they never ran. The command is only used on a host that has answered the terminfo install,
+which runs `sh -c` the same way, so a host without `sh` gets plain ssh. The scripts get no key and leave OSC 7 out
+there (`__erikterm_remote`): a remote host may have this machine's name.
 
 **Terminfo.** `share/terminfo/erikterm.terminfo` is generated from `src/ErikTerm.Core/TermCapabilities.cs`, the same
 table that answers XTGETTCAP, and a test keeps the two in step.

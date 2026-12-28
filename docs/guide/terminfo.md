@@ -20,7 +20,7 @@ term = "auto"   # xterm-erikterm when it's installed, else xterm-256color; or na
 Use `erikterm ssh` instead of `ssh` (like `kitten ssh`):
 
 ```sh
-erikterm ssh [ssh options] destination [command]
+erikterm ssh [--shell-integration | --no-shell-integration] [ssh options] destination [command]
 ```
 
 The first time you connect to a host, it installs erikterm's entry there in `~/.terminfo` (as root, in the system's
@@ -33,7 +33,8 @@ terminfo directory, since some ncurses builds ignore root's `~/.terminfo`), then
   time.
 - The first time costs one extra connection, without a terminal or port forwarding. It goes where your ssh goes:
   options count wherever ssh reads them, also after the destination (`erikterm ssh host -p 2222`).
-- Nothing else is installed. Shell integration on the remote host is up to you (`contrib/shell/`).
+- Nothing else is installed. Shell integration for the remote shell is a setting of its own:
+  [Shell integration over ssh](shell-integration.md#shell-integration-over-ssh).
 - Outside erikterm it is plain ssh.
 
 In a dev container, `erikterm devcontainer` installs the entry the same way (see

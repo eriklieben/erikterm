@@ -397,6 +397,7 @@ Cmd bindings by default; `SUPER+…` chords can be bound in `[keys]`).
 |---|---|---|
 | In a pane: `erikterm cli list`, `erikterm cli split-pane --right -- <program>`, `erikterm cli send-text --no-paste "echo hi\r"`, `erikterm cli get-text` | Table of panes; a split; text typed; screen text printed. | Windows: run from pwsh in an erikterm pane (it has `ERIKTERM_SOCKET`/`ERIKTERM_PANE`). The exe is a GUI app: pipe output (`erikterm cli list \| Out-String`) if it lands after the prompt. The socket directory's permission checks are Linux-only by design. |
 | `erikterm ssh HOST`, then `echo $TERM`, `infocmp -x xterm-erikterm \| head -2` on the remote; log out and repeat | First time: a note on stderr and `~/.terminfo` on the remote has the entry; `TERM=xterm-erikterm`. Second time: no note (cached in the state directory). A host without `tic`: `TERM=xterm-256color`. | Windows: needs OpenSSH's `ssh.exe` on PATH; ssh runs as a child instead of replacing the process. |
+| `erikterm ssh --shell-integration HOST` with bash, zsh and fish there: run commands, one failing; `ls -d /tmp/erikterm-ssh.*`; split | `Shift+↑/↓` jump between the remote prompts, a failed command gets a red margin bar, the folder is gone, the split opens in the local folder. Your remote prompt and login files work as with `ssh`. | Windows: plain `erikterm ssh`, no integration. |
 
 ### 3.20 About, logs, crashes
 

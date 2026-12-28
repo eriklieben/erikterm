@@ -12,6 +12,8 @@ installs the entry on the host the first time, then runs ssh as usual. Or instal
 erikterm --terminfo | ssh HOST 'mkdir -p ~/.terminfo && tic -x -o ~/.terminfo /dev/stdin'
 ```
 
+`erikterm ssh` can also give the remote shell [shell integration](guide/shell-integration.md#shell-integration-over-ssh).
+
 Or skip the entry and use `term = "xterm-256color"` in `erikterm.toml`. Programs then fall back to plain underlines
 and a few other basics. See [Terminal type and terminfo](guide/terminfo.md).
 

@@ -8,7 +8,7 @@ internal static class Program
     private const string Usage = """
         usage: erikterm [--config-file PATH] [--set KEY=VALUE]... [--class NAME] [--no-restore] [--new-process] [--layout NAME] [--profile NAME] [-e PROGRAM [ARGS...]]
                erikterm cli <subcommand> [options]     (erikterm cli --help)
-               erikterm ssh [ssh options] destination  (ssh with TERM=xterm-erikterm; installs the entry there first)
+               erikterm ssh [ssh options] destination  (ssh with TERM=xterm-erikterm; installs the entry there first; see ssh --help)
                erikterm tmux-shim <tmux arguments>     (what `tmux` runs in a pane with tmux_emulation)
                erikterm mergetool [LOCAL BASE REMOTE MERGED]  (resolve merge conflicts in the terminal)
                erikterm compare <a> <b>                (compare two files in the terminal; a side may be main:src/a.ts)

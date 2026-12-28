@@ -345,6 +345,7 @@ internal static class SettingRules
         ("exit_behavior", Named<ExitBehavior>("expected \"Close\", \"Hold\" or \"CloseOnCleanExit\"", (s, v) => s with { ExitBehavior = v })),
         (PromptConfig.PromptKey, ReadPrompt),
         ("shell_integration", Named<ShellIntegrationMode>("expected \"auto\" or \"off\"", (s, v) => s with { ShellIntegration = v })),
+        ("ssh_shell_integration", Flag((s, v) => s with { SshShellIntegration = v })),
         ("inactive_pane_hsb", (c, key, s) => c.Reader.Hsb(key) is { } hsb ? s with { InactivePaneHsb = hsb } : s),
         ("command_palette_bg_color", Color((s, v) => s with { CommandPaletteBgColor = v })),
         ("command_palette_fg_color", Color((s, v) => s with { CommandPaletteFgColor = v })),

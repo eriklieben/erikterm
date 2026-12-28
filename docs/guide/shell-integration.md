@@ -56,7 +56,7 @@ command's output work as before, but:
 
 That is what happens in a shell you start inside your shell (`bash`, `sudo -s`, `nix develop`), inside tmux, over
 `ssh` and in a container: those shells don't have the key, and `erikterm ssh` and `erikterm devcontainer` never pass
-it on to anything they start. It is also what
+it on to anything they start, also not with [shell integration over ssh](#shell-integration-over-ssh). It is also what
 happens with a copy of the scripts from before the key existed: replace a copy you source by hand with the current
 one. For another shell, your own integration can send the key the same way: `OSC 133 ; C ; key=$ERIKTERM_MARK_KEY ;
 cmdline_url=…` and `OSC 7 ; file://host/path ; key=$ERIKTERM_MARK_KEY`, then unset the variable.
@@ -81,6 +81,40 @@ tmux, and bash-preexec keeps working. In a pane whose shell erikterm started the
 any other shell they send the marks without one.
 
 To use other keys for prompts, rebind them, for example `"CTRL+SHIFT+k" = "ScrollToPrompt(-1)"`.
+
+### Shell integration over ssh
+
+`erikterm ssh` can give the shell on the other machine the integration too, so jumping between prompts, exit statuses,
+the command menus and long-command notices work there. It is off by default:
+
+```toml
+ssh_shell_integration = true   # for every `erikterm ssh`
+```
+
+or for one connection, before ssh's own options (`--no-shell-integration` turns it off for one):
+
+```sh
+erikterm ssh --shell-integration user@host
+```
+
+- It works for bash, zsh and fish, when you log in without a command from inside erikterm on Linux or macOS. On Windows
+  `erikterm ssh` doesn't do it yet and works as without the setting. The setting is read from the config file, so a
+  change counts from the next `erikterm ssh`.
+- **Nothing is installed there and your dotfiles aren't changed.** The scripts travel with the connection you make
+  anyway (no extra connection, no extra password). They are in a private temporary folder until your shell has read
+  them, before your login files run, and are then removed.
+- **You always get your shell.** Another shell, no `mktemp`, `gzip` or `base64`, or no room for the temporary folder:
+  you get your ordinary login shell without the integration. A host where `erikterm ssh` couldn't install its terminfo
+  entry (a read-only home folder, a Windows host) gets plain ssh.
+- ssh is left alone when you give a command, with `-N`, `-T`, `-W`, `-s`, `-f` or `-n`, when its input or output isn't
+  the terminal, and when your ssh configuration sets a `RemoteCommand` or `RequestTTY no` for the host.
+- The remote shell doesn't get [your shell's key](#your-shells-key), so erikterm trusts it no more than any other
+  output: its commands don't go into *Recent Commands* or a layout. It doesn't report its directory either: a split
+  opens in the folder you ran `erikterm ssh` in.
+- ssh runs the shell through a command, and sshd then leaves out its "Last login" line. The message of the day is
+  shown (unless you have a `~/.hushlogin`). Files that every shell reads, such as `~/.zshenv` and fish's `config.fish`,
+  run twice.
+- In tmux on the remote host the marks don't get through, as in a local tmux.
 
 ### Sticky command header
 

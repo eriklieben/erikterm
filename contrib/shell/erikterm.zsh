@@ -49,6 +49,7 @@ __erikterm_urlencode() {
 
 # OSC 7: file://host/path, percent-encoded.
 __erikterm_osc7() {
+  [[ -n ${__erikterm_remote-} ]] && return 0 # over `erikterm ssh`: a folder there is none of erikterm's
   local REPLY
   __erikterm_urlencode "$PWD"
   printf '\e]7;file://%s%s%s\e\\' "${HOST}" "${REPLY}" "${__erikterm_key:+;key=$__erikterm_key}"

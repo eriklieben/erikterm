@@ -23,6 +23,18 @@ if [[ -n ${ERIKTERM_MARK_KEY+X} ]]; then
   builtin unset ERIKTERM_MARK_KEY
 fi
 
+# `erikterm ssh` puts these scripts in a temporary folder on the remote, for this shell alone, and names it here: what is
+# needed is read now and the folder removed, before a startup file can start another program instead.
+__erikterm_inject_text=
+if [[ -n ${ERIKTERM_INJECT_ONCE+X} ]]; then
+  __erikterm_remote=1
+  if [[ ${BASH_SOURCE[0]} == "$ERIKTERM_INJECT_ONCE"/* ]]; then
+    __erikterm_inject_text=$(< "$ERIKTERM_INJECT_ONCE/erikterm.bash")
+    builtin command rm -rf -- "$ERIKTERM_INJECT_ONCE"
+  fi
+  builtin unset ERIKTERM_INJECT_ONCE
+fi
+
 builtin set +o posix
 builtin shopt -u inherit_errexit 2>/dev/null # bash 4.4+ turns it on with posix mode; set +o posix doesn't undo that
 
@@ -44,5 +56,11 @@ else
 fi
 builtin unset __erikterm_inject_f
 
-[[ -r $__erikterm_inject_root/erikterm.bash ]] && builtin source "$__erikterm_inject_root/erikterm.bash"
-builtin unset __erikterm_inject_root
+if [[ -n $__erikterm_inject_text ]]; then
+  __erikterm_inject_load() { builtin eval "$__erikterm_inject_text"; } # a function, for the script's early returns
+  __erikterm_inject_load
+  builtin unset -f __erikterm_inject_load
+elif [[ -r $__erikterm_inject_root/erikterm.bash ]]; then
+  builtin source "$__erikterm_inject_root/erikterm.bash"
+fi
+builtin unset __erikterm_inject_root __erikterm_inject_text
