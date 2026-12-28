@@ -913,8 +913,9 @@ public class ShellIntegrationInjectionTests
             // Act
             await Assert.That(await s.WaitFor("\e]7;file://")).IsTrue();
             await Assert.That(await s.Run("greet", "hi-from-config")).IsTrue();
-            await Assert.That(await s.Run("echo DIRS[$XDG_DATA_DIRS](math 6*7)", "DIRS[]42")).IsTrue();
-            await Assert.That(await s.Run("/usr/bin/env > $HOME/child-env; echo DONE(math 6*7)", "DONE42")).IsTrue();
+            // erikterm's folder is off it again; other vendor configuration, such as Flatpak's, may set the variable anew.
+            await Assert.That(await s.Run("string match -q '*fish-data*' -- \"$XDG_DATA_DIRS\"; or echo GONE(math '6*7')", "GONE42")).IsTrue();
+            await Assert.That(await s.Run("/usr/bin/env > $HOME/child-env; echo DONE(math '6*7')", "DONE42")).IsTrue();
             int code = await ExitCleanly(s);
 
             // Assert
@@ -1439,6 +1440,33 @@ public class ShellIntegrationInjectionTests
 
     [Test]
     [RunOn(OS.Linux)]
+    public async Task RealFish_ShowsTheUsersOwnPrompt()
+    {
+        // Arrange: a prompt with the characters printf and fish treat specially.
+        string fish = RequireShell("fish");
+        string state = NewTempDir(), home = NewTempDir();
+        try
+        {
+            string config = Path.Combine(home, ".config", "fish");
+            Directory.CreateDirectory(config);
+            File.WriteAllText(Path.Combine(config, "config.fish"), "function fish_prompt; echo -n '100% \\n mine> '; end\n");
+            using var s = StartInjected(ShellKind.Fish, fish, state, home, CleanEnv(home));
+
+            // Act
+            bool shown = await s.WaitFor("100% \\n mine> ");
+            string output = s.Output;
+            int code = await ExitCleanly(s);
+
+            // Assert
+            await Assert.That(shown).IsTrue();
+            await Assert.That(output).DoesNotContain("%s");
+            await Assert.That(code).IsEqualTo(0);
+        }
+        finally { DeleteTempDir(state); DeleteTempDir(home); }
+    }
+
+    [Test]
+    [RunOn(OS.Linux)]
     public async Task RealFish_SendsTheKeyAndKeepsItOutOfWhatItStarts()
     {
         // Arrange
@@ -1453,7 +1481,7 @@ public class ShellIntegrationInjectionTests
             await Assert.That(await s.WaitFor("\e]7;file://")).IsTrue();
 
             // Act
-            await Assert.That(await s.Run("/usr/bin/env > $HOME/child-env; echo DONE(math 6*7)", "DONE42")).IsTrue();
+            await Assert.That(await s.Run("/usr/bin/env > $HOME/child-env; echo DONE(math '6*7')", "DONE42")).IsTrue();
             await s.WaitForCount("\e]133;A", 2, 5_000);
             string output = s.Output;
             var t = new ErikTerm.Core.Terminal(200, 40);
