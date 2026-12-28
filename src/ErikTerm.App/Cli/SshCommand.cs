@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using ErikTerm.Config;
 using ErikTerm.Core;
 
 namespace ErikTerm.App.Cli;
@@ -12,18 +13,22 @@ namespace ErikTerm.App.Cli;
 /// so the local entry needn't be installed) goes to the remote over ssh's stdin and is compiled there with
 /// <c>tic -x -o ~/.terminfo</c>; the result is cached per host (and per version of the entry) in the state directory.
 /// Then ssh runs as you asked — exec'd, same arguments — with <c>TERM=xterm-erikterm</c>, or <c>TERM=xterm-256color</c>
-/// when the remote has no <c>tic</c>. Nothing else is installed on the remote (shell integration stays yours to
-/// set up). Outside erikterm it is plain ssh.
+/// when the remote has no <c>tic</c>. Nothing else is installed on the remote; with ssh_shell_integration a plain login
+/// gets shell integration for as long as it lasts (<see cref="SshShellIntegration"/>). Outside erikterm it is plain ssh.
 /// </summary>
 internal static class SshCommand
 {
     public const string Usage = """
-        usage: erikterm ssh [ssh options] destination [command]
+        usage: erikterm ssh [--shell-integration | --no-shell-integration] [ssh options] destination [command]
 
         Runs ssh with TERM=xterm-erikterm, first installing that terminfo entry on the remote (once per host:
         tic -x -o ~/.terminfo, from erikterm's built-in source); without tic there, TERM=xterm-256color.
         Remembered in $XDG_STATE_HOME/erikterm/ssh-terminfo; delete a host's line (or the file) to check again.
         Outside erikterm it runs plain ssh.
+
+        --shell-integration gives the remote bash, zsh or fish erikterm's shell integration for this session (prompt
+        jumping, exit status, command menus), when you log in without a command; nothing stays on the remote. Not on
+        Windows yet. ssh_shell_integration = true in erikterm.toml does so always, --no-shell-integration not this time.
         """;
 
     /// <summary>ssh's options that take an argument (OpenSSH 9: <c>ssh -h</c>).</summary>
@@ -138,6 +143,23 @@ internal static class SshCommand
             }
             if (!InstallDropsFlags.Contains(ch)) kept.Add("-" + ch);
         }
+    }
+
+    /// <summary>Whether one of the single-letter <paramref name="letters"/> is among the options, also inside a cluster (<c>-vN</c>).</summary>
+    public static bool HasOption(IReadOnlyList<string> options, string letters)
+    {
+        for (int i = 0; i < options.Count; i++)
+        {
+            string a = options[i];
+            for (int c = 1; c < a.Length; c++)
+            {
+                if (letters.Contains(a[c])) return true;
+                if (!OptionsWithArgument.Contains(a[c])) continue;
+                ClusterArgument(a, c, options, ref i); // passes over its argument
+                break;
+            }
+        }
+        return false;
     }
 
     private static string? ClusterArgument(string a, int c, IReadOnlyList<string> options, ref int i)
@@ -297,20 +319,25 @@ internal static class SshCommand
 
     /// <summary>
     /// Works out the ssh to run. <paramref name="install"/> runs an install connection (stubbed in tests),
-    /// <paramref name="resolve"/> runs <c>ssh -G</c> (null output: unavailable).
+    /// <paramref name="resolve"/> runs <c>ssh -G</c> (null output: unavailable). <paramref name="shellIntegration"/>: a
+    /// plain login gets shell integration too.
     /// </summary>
     public static Plan Prepare(IReadOnlyList<string> args, string ssh, Func<string, string?> env, string cachePath,
-        Func<IReadOnlyList<string>, string, InstallResult> install, Func<IReadOnlyList<string>, string?> resolve)
+        Func<IReadOnlyList<string>, string, InstallResult> install, Func<IReadOnlyList<string>, string?> resolve,
+        bool shellIntegration = false)
     {
         var a = Split(args);
         List<string> argv = [ssh, .. args];
         bool insideErikterm = env("TERM_PROGRAM") == "erikterm";
         if (a.Destination is null || !insideErikterm) return new Plan(argv, null, null); // ssh's usage / plain ssh
 
+        List<string>? integrated = null;
         string source = TermCapabilities.TerminfoSource();
         string hash = SourceHash(source);
-        string key = CacheKey(a.Destination, resolve(ResolveArgv(ssh, a)));
-        if (Lookup(cachePath, key, hash) is { } cached) return new Plan(argv, TermFor(cached), null);
+        string? resolved = resolve(ResolveArgv(ssh, a));
+        string key = CacheKey(a.Destination, resolved);
+        if (shellIntegration && SshShellIntegration.IsPlainLogin(a, resolved)) integrated = SshShellIntegration.Argv(ssh, args);
+        if (Lookup(cachePath, key, hash) is { } cached) return new Plan(integrated ?? argv, TermFor(cached), null);
 
         var result = install(InstallArgv(ssh, a), source);
         Store(cachePath, key, hash, result);
@@ -320,7 +347,8 @@ internal static class SshCommand
             InstallResult.NoTic => $"erikterm ssh: {a.Destination} has no tic: using TERM=xterm-256color there",
             _ => $"erikterm ssh: couldn't install the terminfo entry on {a.Destination}: using TERM=xterm-256color this time",
         };
-        return new Plan(argv, TermFor(result), note);
+        // A remote that didn't answer the install's sh may not have one (Windows, a menu instead of a shell): plain ssh there.
+        return new Plan(result == InstallResult.Failed ? argv : integrated ?? argv, TermFor(result), note);
     }
 
     public static int Run(IReadOnlyList<string> args)
@@ -330,8 +358,12 @@ internal static class SshCommand
         string? ssh = Integrations.ToolRunner.Find(OperatingSystem.IsWindows() ? "ssh.exe" : "ssh");
         if (ssh is null) { Console.Error.WriteLine("erikterm ssh: ssh isn't on PATH"); return 127; }
 
+        (bool? wanted, args) = SshShellIntegration.TakeFlags(args);
+        // Windows: not yet; its ssh parses a command line of its own, which this one hasn't been tried with.
+        bool integration = !OperatingSystem.IsWindows() && !Console.IsInputRedirected && !Console.IsOutputRedirected
+            && (wanted ?? SshShellIntegration.SettingOn(SettingsLoader.DefaultPath()));
         var plan = Prepare(args, ssh, Environment.GetEnvironmentVariable, DefaultCachePath(Environment.GetEnvironmentVariable),
-            Install, argv => Integrations.ToolRunner.Run(argv, null, 5000) is { Ok: true } r ? r.Stdout : null);
+            Install, argv => Integrations.ToolRunner.Run(argv, null, 5000) is { Ok: true } r ? r.Stdout : null, integration);
         if (plan.Note is { } note) Console.Error.WriteLine(note);
 
         var env = SshEnvironment(Environment.GetEnvironmentVariables(), plan.Term);

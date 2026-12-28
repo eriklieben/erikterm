@@ -24,6 +24,17 @@ fi
 # The integration's directory; before the user's .zshenv can touch anything.
 'builtin' 'typeset' __erikterm_root=${${(%):-%x}:A:h:h}
 
+# `erikterm ssh` puts these scripts in a temporary folder on the remote, for this shell alone, and names it here: what is
+# needed is read now and the folder removed, before an rc file can start another program instead.
+if [[ -n ${ERIKTERM_INJECT_ONCE+X} ]]; then
+  'builtin' 'typeset' -g __erikterm_remote=1
+  if [[ ${ERIKTERM_INJECT_ONCE:A} == "$__erikterm_root" ]]; then
+    'builtin' 'typeset' -g __erikterm_load_text="$(<"$__erikterm_root/erikterm.zsh")"
+    'command' 'rm' '-rf' '--' "$__erikterm_root"
+  fi
+  'builtin' 'unset' 'ERIKTERM_INJECT_ONCE'
+fi
+
 {
   # zsh treats an unset ZDOTDIR as $HOME and skips an unreadable rc file; so do we.
   'builtin' 'typeset' __erikterm_zshenv=${ZDOTDIR-~}/.zshenv
@@ -35,12 +46,16 @@ fi
     __erikterm_load_script=$__erikterm_root/erikterm.zsh
     function __erikterm_deferred_init() {
       builtin emulate -L zsh
-      local script=$__erikterm_load_script
-      builtin unset __erikterm_load_script
+      local script=$__erikterm_load_script text=${__erikterm_load_text-}
+      builtin unset __erikterm_load_script __erikterm_load_text
       local -i others=$(( ${#precmd_functions} - 1 + ${+functions[precmd]} ))
       precmd_functions=(${precmd_functions:#__erikterm_deferred_init})
       local -i sourced_by_user=${+__erikterm_integration}
-      [[ -r $script ]] && builtin source -- "$script"
+      if [[ -n $text ]]; then
+        () { builtin eval "$1" } "$text" # a function, for the script's early returns
+      elif [[ -r $script ]]; then
+        builtin source -- "$script"
+      fi
       # Already sourced by the user's rc (its hooks do the rest), or the script bailed out (real tmux): nothing more to do.
       if (( ! sourced_by_user && ${+functions[__erikterm_osc7]} )); then
         __erikterm_osc7

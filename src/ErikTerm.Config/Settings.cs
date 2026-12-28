@@ -256,6 +256,9 @@ public sealed record Settings
     /// <summary>"auto": the zsh, bash or fish erikterm starts itself gets the integration without any dotfile edits; "off": never.</summary>
     public ShellIntegrationMode ShellIntegration { get; init; } = ShellIntegrationMode.Auto;
 
+    /// <summary><c>erikterm ssh</c> gives the remote bash, zsh or fish the integration too, for the session only. Read by that command.</summary>
+    public bool SshShellIntegration { get; init; }
+
     /// <summary>
     /// TERM for programs: "auto" (default) is xterm-erikterm when that terminfo entry is installed
     /// (scripts/install-terminfo.sh), else xterm-256color; any other value is used as given. Not set on Windows.

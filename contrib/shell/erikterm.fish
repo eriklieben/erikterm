@@ -26,6 +26,7 @@ if status is-interactive
     end
 
     function __erikterm_osc7 --on-variable PWD
+        set -q __erikterm_remote; and return # over `erikterm ssh`: a folder there is none of erikterm's
         set -l key
         set -q __erikterm_key; and set key ";key=$__erikterm_key"
         printf '\e]7;file://%s%s%s\e\\' $hostname (string escape --style=url -- $PWD) "$key"
@@ -57,7 +58,7 @@ if status is-interactive
         function fish_prompt
             if functions -q __erikterm_original_prompt
                 set -l prompt (__erikterm_original_prompt | string collect --no-trim-newlines)
-                printf '\e]133;A\e\\%s\e]133;B\e\\' "$prompt"
+                printf '\e]133;A\e\\\\%s\e]133;B\e\\' "$prompt" # with fewer backslashes printf prints "%s" itself
             else
                 printf '\e]133;A\e\\> \e]133;B\e\\'
             end

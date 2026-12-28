@@ -230,6 +230,8 @@ public static class SettingsCatalog
             "What programs are told this terminal is. auto: xterm-erikterm when its terminfo is installed (undercurl, coloured underlines, true colour in Neovim and tmux), else xterm-256color."),
         Choice(Shell, "shell_integration", "Shell integration", "auto", ["auto", "off"],
             "auto: the zsh, bash, fish or PowerShell erikterm starts reports its prompts, commands and folder (OSC 133 and OSC 7), with no dotfile edits. Jumping between prompts and copying a command's output need it."),
+        Toggle(Shell, "ssh_shell_integration", "Shell integration over ssh", false,
+            "erikterm ssh gives the bash, zsh or fish on the other machine shell integration too, for that session: nothing is installed there. Applies to the next erikterm ssh. Not on Windows yet."),
         InFile(Shell, "prompt", "Shell prompt",
             "[prompt]: the prompt erikterm prompt draws for zsh, bash, fish and PowerShell (eval \"$(erikterm prompt init zsh)\"): preset powerline, chevrons, pills, plain or compact, the segments in order, caps, glyphs, the transient prompt and [prompt.segment.NAME] options."),
         Toggle(Shell, "sticky_command_header", "Sticky command header", true,
