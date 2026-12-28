@@ -191,6 +191,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
         // single_instance: a window in the running erikterm instead (Ipc/LaunchForwarder.cs); --layout: a tab there
         if (!handedOver && !NewProcess && Settings.SingleInstance
             && LaunchForwarder.TryForward(_command, ConfigPath, _config.Overrides, WindowClass, LayoutName, ProfileName)) return 0;
+        FileTableRoom.ReserveInBackground(); // Linux: the 65th open file would hold up the first window
         _accessibility.StartRead(); // Linux: gsettings / the portal while SDL starts
         (Rendering.FontLocator.Current as Rendering.FontconfigLocator)?.Prefetch(Settings.Font); // runs while SDL starts
         _recent.Apply(Settings.RememberCommands); // recent commands and directories
@@ -211,7 +212,6 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             _wakeEvent = Sdl.RegisterEvents(1);
             Rendering.FallbackResolver.Shared.Wake = Wake; // fallback fonts are found off-thread; redraw when one arrives
             _tearOff.IsWayland = Sdl.GetCurrentVideoDriver() == "wayland";
-            _accessibility.ApplyFirst(); // reduce motion, contrast, text size from the system (Host/AccessibilityWatcher.cs)
             _config.SetSystemLight(SystemIsLight()); // color_scheme = { dark, light }: the one for the system, before the first window
             _cursors.Create();
             _quitSignals.Register(); // SIGTERM / SIGHUP save the session
@@ -286,6 +286,9 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
 
     /// <summary>The open windows, which owns which tab, and focus order (ErikTerm.Ui/WindowSet.cs).</summary>
     public WindowSet<TermWindow, Tab> Windows { get; } = new();
+
+    /// <summary>Hook from a window that has its renderer and needs its fonts and colours next: the first one waits for the system's preferences.</summary>
+    public void BeforeWindowLook() => _accessibility.ApplyFirst(); // reduce motion, contrast, text size (Host/AccessibilityWatcher.cs)
 
     /// <summary>Opens a window (throws when SDL or the first pane fails) and makes it the debug script's target.</summary>
     public TermWindow CreateWindow(TermWindow.OpenOptions options, TermWindow? prepared = null)

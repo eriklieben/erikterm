@@ -24,7 +24,7 @@ internal interface IAccessibilityOwner
 /// <see cref="AccessibilityPolicy"/> on top of the configured settings; the config file is never written. A change goes
 /// to the windows like a config reload.
 /// </summary>
-internal sealed class AccessibilityWatcher(IAccessibilityOwner owner) : ISettingsOverlay
+internal sealed class AccessibilityWatcher(IAccessibilityOwner owner, IAccessibilityPreferences? preferences = null) : ISettingsOverlay
 {
     /// <summary>A focus change asks again at most this often.</summary>
     private const int SystemReadIntervalMs = 1000;
@@ -33,12 +33,13 @@ internal sealed class AccessibilityWatcher(IAccessibilityOwner owner) : ISetting
     /// <summary>How long the first window waits for a slow read, so it opens at the right text size.</summary>
     private const int FirstReadWaitMs = 150;
 
-    private readonly IAccessibilityPreferences _preferences = AccessibilityPreferences.ForThisPlatform();
+    private readonly IAccessibilityPreferences _preferences = preferences ?? AccessibilityPreferences.ForThisPlatform();
     private SystemAccessibility _system = SystemAccessibility.Unknown;
     /// <summary>A background read's result, waiting for the main thread (Linux).</summary>
     private SystemAccessibility? _arrived;
     private Task? _reading;
     private long _readAt;
+    private bool _firstApplied;
 
     private static long Now => Environment.TickCount64;
 
@@ -58,9 +59,14 @@ internal sealed class AccessibilityWatcher(IAccessibilityOwner owner) : ISetting
         if (_preferences.ReadsSlowly) ReadInBackground();
     }
 
-    /// <summary>Hook from Run before the first window: the system's answer, waited for briefly when it's slow.</summary>
+    /// <summary>
+    /// Hook from a window before it picks its fonts and colours: for the first one the system's answer, waited for
+    /// briefly when it's slow. Its renderer took longer than the read by then, so there is usually nothing to wait for.
+    /// </summary>
     public void ApplyFirst()
     {
+        if (_firstApplied) return;
+        _firstApplied = true;
         SystemAccessibility? read;
         if (!_preferences.ReadsSlowly) read = _preferences.Read();
         else

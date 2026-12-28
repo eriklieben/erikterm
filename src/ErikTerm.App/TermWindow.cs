@@ -396,6 +396,7 @@ internal sealed unsafe class TermWindow
             _hitTest.Apply(); // borderless: name the drag/resize regions ourselves (Chrome/WindowHitTest.cs)
             _accessibility = WindowAccessibility.Attach(this, _lock, Wake); // UI Automation on Windows
 
+            _app.BeforeWindowLook(); // the system's text size and contrast, read while the renderer was made
             _fonts = new FontSet(_settings.Font, _settings.FontFallback, FontPixels, _settings.LineHeight);
             _atlas = new GlyphAtlas(_renderer, _fonts);
             _dl = new DrawList(_renderer, _atlas, _fonts);
