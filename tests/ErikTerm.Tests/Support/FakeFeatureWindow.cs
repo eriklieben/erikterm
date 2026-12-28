@@ -158,6 +158,7 @@ internal sealed class FakeFeatureWindow : IRecentWindow, IIpcWindow, ITmuxWindow
     public readonly List<(string Tool, Pane Pane, CommandBlock Block)> BlockTools = [];
     public void SearchInCommand(Pane pane, CommandBlock block) => BlockTools.Add(("search", pane, block));
     public void OpenOutputInEditor(Pane pane, CommandBlock block) => BlockTools.Add(("editor", pane, block));
+    public void SendToAgent(Pane pane, CommandBlock block) => BlockTools.Add(("agent", pane, block));
     public void RequestClose(Pane pane) { }
     public void CopyText(string text, string what) { }
     public string? ShortcutText(string action) => null;

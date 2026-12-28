@@ -1,0 +1,8 @@
+<Project>
+  <!-- contrib/skill, embedded so `erikterm cli install-skill` and `erikterm cli skill` (src/ErikTerm.App/Agents/SkillSetup.cs)
+       need no installed files and always match the version. Imported by the app and by the tests. -->
+  <ItemGroup>
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../contrib/skill/SKILL.md" LogicalName="skill/SKILL.md" Visible="false" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../contrib/skill/guide.md" LogicalName="skill/guide.md" Visible="false" />
+  </ItemGroup>
+</Project>

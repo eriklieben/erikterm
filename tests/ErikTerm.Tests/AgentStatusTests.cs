@@ -406,8 +406,8 @@ public class AgentOscTests
         bool parsed = AgentSignals.TryParseProgramStatus(arg, out var r, out _, out _);
 
         // Assert
-        await Assert.That(parsed).IsTrue();
-        await Assert.That(r!.Message).IsNull(); // rejected, not rendered
+        await Assert.That(parsed).IsFalse(); // the whole report, not just its message
+        await Assert.That(r).IsNull();
     }
 
     [Test]

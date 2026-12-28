@@ -527,7 +527,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
 
     // ==== Actions ==============================================================================
 
-    /// <summary>Execute hook for QuickSelect, ScrollToPrompt, SelectCommandOutput, CopyCommandOutput, OpenCommandOutputInEditor.</summary>
+    /// <summary>Execute hook for QuickSelect, ScrollToPrompt, SelectCommandOutput, CopyCommandOutput, OpenCommandOutputInEditor, SendCommandToAgent.</summary>
     public void Execute(ActionSpec action, uint key, ushort mod)
     {
         long now = Now;
@@ -541,6 +541,7 @@ internal sealed class WindowLinks(ILinkWindow window, IPaneInput input, QuickSel
             case "SelectCommandOutput": prompts.SelectLastCommand(copy: false); break;
             case "CopyCommandOutput": prompts.SelectLastCommand(copy: true); break;
             case "OpenCommandOutputInEditor": prompts.OpenLastOutputInEditor(); break;
+            case "SendCommandToAgent": prompts.SendLastToAgent(); break;
         }
     }
 

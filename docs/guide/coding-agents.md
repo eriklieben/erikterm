@@ -31,6 +31,7 @@ agent_waiting_glow = "corner"   # "edge": a waiting pane glows all round its edg
 agent_notifications = true   # false: agents never notify the desktop (they still show in the notification bar)
 agent_urgency = true         # flash the taskbar entry while an agent waits
 agent_statusline_offer = true  # false: never offer to set up Claude Code's or Copilot CLI's status line
+agent_skill_offer = true  # false: never offer to teach an agent to use erikterm's panes
 ```
 
 Claude Code 2.1+ and Codex need no setup. For others, and inside tmux, see [How erikterm knows](#how-erikterm-knows).
@@ -258,16 +259,18 @@ session twice. So Agent Usage doesn't rely on the saved totals alone: when you o
 the agents keep and shows what they say for every day they hold everything for.
 
 - **Claude Code**: each transcript (`~/.claude/projects/*/*.jsonl`) records the session's running cost, durations and cost
-  per model. What a session spent is what those totals grew by, on the day they were written. A fork's carried-over
-  total isn't counted again, and a total that fell to near zero started again, as in the totals above.
+  per model. What a session spent is what those totals grew by. Claude Code may write them only when the session ends, so
+  what the status line saw it spend on earlier days counts on those days. A fork's carried-over total isn't counted
+  again, and a total that fell to near zero started again, as in the totals above.
 - **Copilot CLI**: each model call in `~/.copilot/session-state/*/events.jsonl` has its AI credits, counted as the status
   line does (a credit is a cent) on the day of the call; its time is the model calls' time.
+- A session counts once, also when its project was renamed and the agent's folder for it moved or has links to it.
 - Every profile's folder is read: `~/.claude-*` and `~/.copilot-*` next to the default ones.
 - So an agent you ran in another terminal counts too, and so does a day erikterm wasn't running.
 - A day older than the oldest file is left as it is: the agent may have cleaned up what it came from (Claude Code
   keeps transcripts for 30 days unless told otherwise). What was read from a file stays even when the file is gone. A
-  session erikterm saved a total for whose file is gone, or has no cost in it yet, keeps that total and its models on the
-  day it was last seen.
+  session erikterm saved a total for whose file is gone, or has no cost in it yet, keeps that total and its models, on the
+  days it was seen spending. For what an older erikterm saved, those days are an estimate.
 
 The first time, reading a month of transcripts takes a few seconds (gigabytes of them): the panel shows the saved
 numbers with a blue *updating…* next to Cost, then switches to the files' when they are read. What was read is kept in
@@ -339,20 +342,89 @@ Copilot's cost per model comes from the session's `events.jsonl` (in `~/.copilot
 status box shows its last switch (*Fusion → GPT-5.4 · 09:12*), and the session details list the last few under
 *Switches*.
 
+## Staying awake while agents work
+
+The computer doesn't go to sleep by itself during an agent's turn, so a long one is still running when you come back.
+The screen turns off and locks as usual. A minute after the last agent is done, the computer may sleep again.
+
+```toml
+stay_awake = "plugged-in"    # not while on battery (default); "always": also on battery; "off"
+```
+
+- An agent that waits for your answer doesn't keep the computer awake. Neither does one that has printed nothing for half
+  an hour, or that has been at one turn for eight hours.
+- It needs `agent_status`, and only sees agents in erikterm's own panes.
+- Linux: through `systemd-inhibit`, which has to be there. While an agent works, *Suspend* in a menu may be refused too
+  (`systemctl suspend -i` does it anyway, and `systemd-inhibit --list` shows who is asking); closing a laptop's lid still
+  suspends, unless logind is set up otherwise. macOS: `caffeinate`. Windows: the system's own request.
+
 ## Sending text to an agent
 
 **Send to Agent…** (palette, `SendToAgent`, or *Send Selection to Agent…* in the context menu) pastes the selection,
 or a prompt you type, into an agent in any window. `Enter` jumps there so you can finish it; `Ctrl+Enter` also
 presses Enter and keeps you where you are.
 
+**Send Command to Agent…** (palette, `SendCommandToAgent`, or *Send to Agent…* when you right-click a command's mark in
+the gutter) does the same with a whole command: its command line, exit status, folder and output. Of a long output it
+sends the end, at most 200 lines. Read it before you press Enter: output can hold secrets, or text that tells the agent
+what to do.
+
 A pull request's failed checks go to the pane's agent from its [status box](developer-tools.md#sending-ci-failures-to-the-agent):
 `s` in the expanded box, **CI: Send Failures to Agent** in the palette, or **Send to agent** on the *CI failed* toast.
 erikterm reads the failed logs, shows the message with its line count, and sends it on `Enter`.
 
+## Teaching agents to use panes
+
+A coding agent in an erikterm pane can open a split for a dev server, read what it prints and close it again, through
+[`erikterm cli`](scripting.md#erikterm-cli). It has to know that it can. erikterm teaches it with a *skill*, a small file
+the agent reads when a task calls for it:
+
+- When an agent runs in a pane without the skill, a bar offers to add it: *Install*, *Not Now* (not again until erikterm
+  quits) or *Don't Ask Again* (for that agent; kept in `preferences.json` in erikterm's state folder). It never asks while
+  the agent waits for you, for an agent in a container or over ssh, or right after the
+  [status line offer](#cost-and-context): then it waits for an agent you start later. `agent_skill_offer = false` turns
+  the offer off.
+- **Set Up Agent Skills…** in the palette (action `SetUpAgentSkills`) shows which agents have it and asks before adding or
+  updating it. **Remove Agent Skills…** (`RemoveAgentSkills`) takes it out again; it is there when a skill is installed.
+- `erikterm cli install-skill` does it from a shell, without a running erikterm:
+
+```sh
+erikterm cli install-skill                   # shows the file and where it goes, then asks
+erikterm cli install-skill --agent claude    # or codex, copilot, gemini, droid; without it, all of them
+erikterm cli install-skill --dry-run         # only show
+erikterm cli install-skill --uninstall       # take it out again
+```
+
+`--yes` skips the question, for scripts.
+
+| Agent | File |
+|---|---|
+| Claude Code | `~/.claude/skills/erikterm/SKILL.md`, or under `CLAUDE_CONFIG_DIR` |
+| Codex, Copilot CLI, Gemini CLI, Droid | `~/.agents/skills/erikterm/SKILL.md`: one file they all read, so adding or removing it for one does it for all |
+
+It works in all your projects. OpenCode reads both folders, so either file covers it. Claude Code and Codex notice a new
+skill by themselves; in a Copilot CLI or Gemini CLI session that is already running, enter `/skills reload`.
+
+The file only says when to use erikterm (inside one of its panes) and to run `erikterm cli skill`, which prints the full
+guide. The guide is part of the program, so after an update it matches the new version. Run it yourself to see
+what agents are told: open few panes and reuse them, give the focus back, close what they opened, and leave your other
+panes alone unless you ask.
+
+The skill gives an agent no new rights. [`remote_control`](scripting.md#who-may-read-and-type-into-a-pane) still decides
+which panes it may read and type into, and the agent's own permission prompts stay as they are. With
+`remote_control = "off"` the commands can't work, so erikterm neither offers the skill nor lists it in the palette, except
+to remove it.
+
+erikterm replaces or removes the file only as it wrote it. If you changed it, or the file or its `erikterm` folder is a
+link, it is left alone, and erikterm says so. When the `skills` folder or the one above it is a link, erikterm follows it
+and shows where it leads before it asks. If a new erikterm needs another text in the file, it updates an unchanged one by
+itself when the agent next runs, unless the offer is off.
+
 ## Running commands where you can see them
 
 An agent can run a build, the tests or a dev server in a pane next to its own instead of out of sight, and still get
-the real exit status. Tell it so in its instructions file, for example:
+the real exit status. An agent with [erikterm's skill](#teaching-agents-to-use-panes) knows how. To have it always do so,
+say it in its instructions file, for example:
 
 ```text
 Run tests and builds with: erikterm cli run --wait -- COMMAND
@@ -666,7 +738,7 @@ CI state, and agent.
 
 **Ports.** Programs started in a worktree get `ERIKTERM_PORT_BASE` and `ERIKTERM_PORT_COUNT`: 20 ports between 23000
 and 31999 that belong to that worktree, across restarts. They are set when the program starts; `cd` doesn't change
-them.
+them. [Running Servers…](developer-tools.md#running-servers) lists which ports are in use, and in which tab.
 
 **Aspire.** A running AppHost shows as an `aspire :PORT` pill in its row. To run AppHosts from several worktrees at
 once, use `aspire run --isolated` (which also separates user secrets). A port a host process binds itself should come
@@ -697,7 +769,8 @@ git_conflict_check = true   # warn on a tab when the branch would conflict with 
 
 ## How erikterm knows
 
-1. **Program status:** Claude Code 2.1+ and Codex report their state directly.
+1. **Program status:** Claude Code 2.1+ and Codex report their state directly. Your own programs
+   [can too](#report-a-status-from-your-own-program).
 2. **Hooks**, where that can't arrive (for example inside tmux): merge
    [`contrib/claude/hooks.json`](../../contrib/claude/hooks.json) into `~/.claude/settings.json`. It runs
    `erikterm cli set-agent-status --state waiting|working|done|idle|clear [--message TEXT] [--kind permission|question|auth] [--hook-input]`,
@@ -707,3 +780,34 @@ git_conflict_check = true   # warn on a tab when the branch would conflict with 
 4. **The screen:** each agent's own prompts and spinners.
 
 Agent states aren't saved with the session.
+
+### Report a status from your own program
+
+Any program or script can say what it is doing by printing OSC 7501, the
+[Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (revision 0.4). Its pane then gets
+a dot and a status box, like an agent's:
+
+```sh
+text=$(printf 'Running the slow tests' | base64)
+printf '\033]7501;app=nightly:state=working:progress=60:msg=%s\033\\' "$text"
+./slow-tests.sh
+printf '\033]7501;app=nightly:state=done\033\\'
+```
+
+| Key | Value |
+|---|---|
+| `state` | `idle`, `working`, `blocked` (needs you), `done` or `error`; `clear` takes the status away |
+| `kind` | what `blocked` waits for: `permission`, `question` or `auth` |
+| `progress` | 0 to 100, with `working` or `blocked` |
+| `app` | the program's name: up to 32 letters, digits and `_ . + -` |
+| `title`, `msg` | one line of text in base64, up to 192 and 2048 bytes |
+| `id` | for a program with several tasks: the task this is about |
+
+- Every report replaces the previous one with the same `id`, so repeat what should stay.
+- Ids can be paths: `build/test` belongs to `build`. Clearing `build` clears `build/test` too, and a task without an
+  `app` has the one of the task above it, or else of the report without an `id`.
+- `working` and `blocked` end when the shell's prompt returns ([shell integration](shell-integration.md)) or the
+  pane's program exits. `done` and `error` stay until they are replaced or cleared.
+- A report with an invalid `id`, text with control characters (a line break, a tab) or a value that is too long is
+  ignored completely.
+- A pane keeps 64 tasks. After that, a new one replaces the one that was updated longest ago.

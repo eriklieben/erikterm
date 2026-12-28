@@ -61,6 +61,41 @@ public class LinkTests
     }
 
     [Test]
+    public async Task Ctrl_click_on_an_image_opens_the_systems_app_and_not_the_editor()
+    {
+        // Arrange
+        await using var run = AppRun.Start(new Scenario
+        {
+            Config = "editor_open = \"split\"",
+            Script = """
+                wait-file:printed
+                mouse:2,0
+                ctrl:1
+                sleep:400
+                cellclick:2,0
+                ctrl:0
+                sleep:800
+                wait-file:done
+                close-window
+                """,
+        });
+        string image = Path.Combine(run.Directory, "cwd", "shot.png");
+        File.WriteAllBytes(image, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13]);
+
+        // Act
+        await run.TypeAsync(PrintLink(FileUri(image), "shot.png"));
+        await run.WaitForTextAsync("end of link");
+        run.Release("printed");
+        await Wait.UntilAsync(() => run.Calls.Any(c => c.StartsWith(Platform.Opener, StringComparison.Ordinal)), "the opener started for the image");
+
+        // Assert
+        await Assert.That(run.Calls.Single(c => c.StartsWith(Platform.Opener, StringComparison.Ordinal))).Contains("shot.png");
+        await Assert.That(run.Calls.Any(c => c.StartsWith("editor", StringComparison.Ordinal))).IsFalse();
+        run.Release("done");
+        await Checks.CleanExitAsync(run);
+    }
+
+    [Test]
     public async Task Ctrl_click_on_a_file_link_to_a_program_never_runs_it()
     {
         // Arrange: editor_open = "system" hands files to the opener, which would run a program.

@@ -3,9 +3,12 @@ using ErikTerm.App.Agents;
 using ErikTerm.App.Integrations;
 using ErikTerm.App.Panes;
 using ErikTerm.App.Search;
+using ErikTerm.App.Tabs;
 using ErikTerm.App.Ui;
+using ErikTerm.App.WindowFeatures;
 using ErikTerm.App.Worktrees;
 using ErikTerm.Core;
+using ErikTerm.Pty;
 using ErikTerm.Ui;
 using ErikTerm.Ui.AgentStatus;
 
@@ -155,6 +158,37 @@ internal sealed class ProcessPanes(WindowSet<TermWindow, Tab> windows)
             return true;
         }
         return false;
+    }
+
+    // ---- Running servers ---------------------------------------------------------------------------------------
+
+    /// <summary>Every window's panes whose program runs, by window and tab, named as the agents overview names them.</summary>
+    public List<ServerPane> ServerPanes()
+    {
+        var all = new List<ServerPane>();
+        bool manyWindows = LiveWindows() > 1;
+        for (int i = 0; i < windows.Count; i++)
+        {
+            var w = windows[i];
+            if (w.CloseRequested) continue;
+            ((ITabSync)w).SyncTabs();
+            var tabs = w.Tabs.Items;
+            for (int t = 0; t < tabs.Count; t++)
+            {
+                string place = manyWindows ? $"Window {w.Id} · Tab {t + 1}" : $"Tab {t + 1}";
+                foreach (var pane in tabs[t].Layout.LeafList)
+                    if (!pane.Exited) all.Add(new ServerPane(new PaneProcess(pane.Id, pane.Pty.ProcessId, pane.Pty.SessionId), place));
+            }
+        }
+        return all;
+    }
+
+    /// <summary>Shows the pane with that id in the window that has it and raises that window when it's another one; false when it is gone.</summary>
+    public bool JumpToPane(int paneId)
+    {
+        if (Find(paneId, out _, out _) is not { } pane) return false;
+        JumpToAgentPane(pane);
+        return true;
     }
 
     // ---- Worktrees ---------------------------------------------------------------------------------------------

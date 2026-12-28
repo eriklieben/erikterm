@@ -92,7 +92,7 @@ internal sealed class ActionDispatcher(
                 window.SendInput(window.Focused, sendString);
                 broadcast.Text(sendString); // Windowing/WindowBroadcast.cs
                 break;
-            case "QuickSelect" or "ScrollToPrompt" or "SelectCommandOutput" or "CopyCommandOutput" or "OpenCommandOutputInEditor":
+            case "QuickSelect" or "ScrollToPrompt" or "SelectCommandOutput" or "CopyCommandOutput" or "OpenCommandOutputInEditor" or "SendCommandToAgent":
                 window.ExecuteShellAction(action, key, mod); // WindowFeatures/WindowLinks.cs
                 break;
             case "ActivateCopyMode" or "VimMode" or "SwapPane" or "RotatePanes" or "EqualizePanes" or "MovePaneToNewTab" or "MovePaneToEdge" or "PaneLayout":
@@ -145,8 +145,8 @@ internal sealed class ActionDispatcher(
             case "NewTabWithProfile" or "SplitHorizontalWithProfile" or "SplitVerticalWithProfile" or "SwitchPaneProfile":
                 window.RunProfileAction(name, arg.Trim('\'', '"').Trim()); // a profile name may hold a comma (WindowFeatures/WindowProfiles.cs)
                 break;
-            case "AgentsOverview" or "AgentUsage" or "AgentUsageSettings" or "AgentSessions" or "SendToAgent" or "ToggleAgentStatus" or "ToggleAgentStatusShown" or "SetUpAgentStatusLines": window.RunAgentAction(name); break; // Agents/WindowAgents.cs
-            case "NewAgentWorktree" or "ShowWorktrees" or "FinishWorktree" or "CleanUpWorktrees" or "Inbox" or "GitHubInbox": window.RunWorktreeAction(name); break; // Worktrees/WindowWorktrees.cs, WindowFeatures/WindowInbox.cs
+            case "AgentsOverview" or "AgentUsage" or "AgentUsageSettings" or "AgentSessions" or "SendToAgent" or "ToggleAgentStatus" or "ToggleAgentStatusShown" or "SetUpAgentStatusLines" or "SetUpAgentSkills" or "RemoveAgentSkills": window.RunAgentAction(name); break; // Agents/WindowAgents.cs
+            case "NewAgentWorktree" or "ShowWorktrees" or "FinishWorktree" or "CleanUpWorktrees" or "Inbox" or "GitHubInbox" or "RunningServers": window.RunWorktreeAction(name); break; // Worktrees/WindowWorktrees.cs, WindowFeatures/WindowInbox.cs, WindowServers.cs
             case "CompareWithMain": window.OpenReview(firstArg == "Pick"); break; // WindowFeatures/WindowReview.cs
             case "ToggleAgentPane": window.RunTeammateToggle(firstArg); break; // Teammates/WindowTeammates.cs
             case "ToggleRunPane": window.ToggleRunPane(); break; // Teammates/RunPills.cs

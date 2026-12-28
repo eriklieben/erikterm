@@ -93,7 +93,7 @@ public sealed partial class Terminal
         s.KeyboardMain = main.Count > 0 ? main : null;
         s.KeyboardAlt = alt.Count > 0 ? alt : null;
         s.UserVars = _userVars.All.Count > 0 ? new Dictionary<string, string>(_userVars.All) : null;
-        s.ProgramStatus = _signals.Records.Count > 0 ? _signals.Records.ToList() : null;
+        s.ProgramStatus = _signals.ReportedRecords.ToList() is { Count: > 0 } status ? status : null;
     }
 
     /// <summary>The DEC private modes that differ from a new terminal's.</summary>
@@ -201,7 +201,7 @@ public sealed partial class Terminal
         if (s.Title is { } title && title != Title) SetProgramTitle(title); // not the built-in title: a program set it
         SetWorkingDirectory(s.WorkingDirectoryUri, s.WorkingDirectoryFromShell);
         if (s.UserVars is { } vars) _userVars.Load(vars);
-        if (s.ProgramStatus is { Count: > 0 } status) _signals.Load(status.Where(r => r is not null));
+        if (s.ProgramStatus is { Count: > 0 } status) _signals.Load(status.Where(r => r is { Id: not null, App: not null }));
     }
 
     private void RestoreDecModes(TerminalSnapshot s)

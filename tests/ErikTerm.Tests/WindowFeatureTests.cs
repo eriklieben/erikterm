@@ -915,7 +915,7 @@ public class WindowPromptsTests
 
         // Assert
         await Assert.That(menu.Select(i => i.Label)).IsEquivalentTo(
-            ["Run Again", "Copy Command", "Copy Output", "", "Search in This Command…", "Open Output in Editor"], CollectionOrdering.Matching);
+            ["Run Again", "Copy Command", "Copy Output", "", "Search in This Command…", "Open Output in Editor", "Send to Agent…"], CollectionOrdering.Matching);
         await Assert.That(menu.Where(i => !i.IsSeparator).All(i => i.Enabled)).IsTrue();
     }
 
@@ -968,9 +968,10 @@ public class WindowPromptsTests
         // Act
         menu.Single(i => i.Label == "Search in This Command…").Run!();
         menu.Single(i => i.Label == "Open Output in Editor").Run!();
+        menu.Single(i => i.Label == "Send to Agent…").Run!();
 
         // Assert
-        await Assert.That(window.BlockTools).IsEquivalentTo([("search", pane, block), ("editor", pane, block)], CollectionOrdering.Matching);
+        await Assert.That(window.BlockTools).IsEquivalentTo([("search", pane, block), ("editor", pane, block), ("agent", pane, block)], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -1047,7 +1048,8 @@ public class WindowPromptsTests
         await Assert.That(added).Contains("Scroll to Previous Prompt=ScrollToPrompt(-1)");
         await Assert.That(added).Contains("Search in Command…=SearchInCommand");
         await Assert.That(added).Contains("Open Command Output in Editor=OpenCommandOutputInEditor");
-        await Assert.That(added.Count).IsEqualTo(7);
+        await Assert.That(added).Contains("Send Command to Agent…=SendCommandToAgent");
+        await Assert.That(added.Count).IsEqualTo(8);
     }
 }
 
@@ -1289,6 +1291,34 @@ public class WindowEditorTests
             await Assert.That(File.Exists(link.Value)).IsTrue();
             await Assert.That(SameFile(link.Value, Path.Combine(dir, "src", "parser.c"))).IsTrue();
             await Assert.That(link.Line).IsEqualTo(3);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Test]
+    [Arguments("shot.png", new byte[] { 0x89, 0x50, 0x4E, 0x47, 0, 0 }, "Click to open in its app", "Open File")]
+    [Arguments("notes.txt", new byte[] { 0x68, 0x69 }, "Click to edit in a split", null)]
+    public async Task OnlyTextIsOfferedInTheEditor(string name, byte[] content, string hint, string? menu)
+    {
+        // Arrange
+        string dir = Directory.CreateTempSubdirectory("erikterm-links-").FullName;
+        string path = Path.Combine(dir, name);
+        await File.WriteAllBytesAsync(path, content);
+        using var window = new FakeFeatureWindow(new Settings { EditorOpen = "split" });
+        using var pane = TestPanes.Spawn(workingDirectory: dir);
+        var editor = New(window);
+        var link = ErikTerm.App.Integrations.SmartLink.File(path, 0, 0);
+        var items = new List<ErikTerm.App.Ui.ContextMenu.Item>();
+
+        try
+        {
+            // Act
+            string action = editor.SmartLinkAction(link);
+            editor.AddMenuItems(items, pane, link);
+
+            // Assert
+            await Assert.That(action).IsEqualTo(hint);
+            await Assert.That(items[0].Label == "Open File").IsEqualTo(menu is not null);
         }
         finally { Directory.Delete(dir, recursive: true); }
     }

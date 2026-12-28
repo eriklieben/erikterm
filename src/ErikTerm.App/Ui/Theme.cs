@@ -259,6 +259,7 @@ internal static class Icons
     public const int Folder = 0xEA83;      // recent directories
     public const int Rerun = 0xEBC0;       // run a command again
     public const int Snippet = 0xEB66;
+    public const int Server = 0xEB50;      // running servers
     public const int Send = 0xEC0F;        // send to agent
     public const int Broadcast = 0xEAAD;
     public const int CloudDownload = 0xEAC2;

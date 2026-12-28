@@ -8,7 +8,8 @@ public enum ProgramState : byte { Idle, Working, Done, Blocked, Error }
 
 /// <summary>
 /// One OSC 7501 record: <c>state=working:app=claude-code[:id=…][:kind=permission][:progress=40][:title=b64][:msg=b64]</c>.
-/// <see cref="Id"/> is "" for the program's main record; subagents and background tasks carry their own.
+/// <see cref="Id"/> is "" for the program's main record; subagents and background tasks carry their own, a path whose
+/// '/' makes one record the child of another. <see cref="App"/> is "" when neither the record nor one above it names one.
 /// Title and message are decoded, checked plain text (never markup).
 /// </summary>
 public sealed record ProgramStatusRecord(string App, string Id, ProgramState State, string? Kind, int? Progress, string? Title, string? Message);
@@ -36,61 +37,37 @@ public static class AgentSignals
 
     /// <summary>
     /// What an OSC 7501 record asks for. <paramref name="clear"/> is set for <c>state=clear</c> (then
-    /// <paramref name="clearId"/> is the id to drop, or null for all of them). Returns false for malformed input.
+    /// <paramref name="clearId"/> is the id to drop, with everything below it, or null for all of them). Returns false
+    /// for a report to ignore: no known state, an id that isn't one, a limit exceeded or text that can't be shown.
     /// </summary>
     public static bool TryParseProgramStatus(ReadOnlySpan<byte> arg, out ProgramStatusRecord? record, out bool clear, out string? clearId)
     {
         record = null;
         clear = false;
         clearId = null;
-        var fields = new StatusFields();
-        foreach (var range in arg.Split((byte)':'))
-        {
-            var field = arg[range];
-            int eq = field.IndexOf((byte)'=');
-            if (eq > 0) fields.Set(field[..eq], field[(eq + 1)..]);
-        }
-        if (fields.State is null) return false;
-        if (fields.State == "clear")
+        if (!ProgramStatusFields.TryRead(arg, out var fields) || !fields.TryGetId(out string? id)) return false;
+        if (!fields.TryGetText(out string? title, out string? message)) return false;
+        if (fields.State.SequenceEqual("clear"u8))
         {
             clear = true;
-            clearId = fields.Id;
+            clearId = id;
             return true;
         }
         if (ParseProgramState(fields.State) is not { } s) return false;
-        int? progress = s is ProgramState.Working or ProgramState.Blocked ? fields.Progress : null;
-        string? kind = s == ProgramState.Blocked ? fields.Kind : null;
-        record = new ProgramStatusRecord(fields.App ?? "", fields.Id ?? "", s, kind, progress, fields.Title, fields.Msg);
+        int? progress = s is ProgramState.Working or ProgramState.Blocked ? fields.ProgressOrNull() : null;
+        string? kind = s == ProgramState.Blocked ? fields.KindOrNull() : null;
+        record = new ProgramStatusRecord(fields.AppOrEmpty(), id ?? "", s, kind, progress, title, message);
         return true;
     }
 
-    /// <summary>The values of an OSC 7501 record's <c>key=value</c> fields; unknown keys are ignored.</summary>
-    private struct StatusFields
+    private static ProgramState? ParseProgramState(ReadOnlySpan<byte> state)
     {
-        public string? State, App, Id, Kind, Title, Msg;
-        public int? Progress;
-
-        public void Set(ReadOnlySpan<byte> key, ReadOnlySpan<byte> value)
-        {
-            if (key.SequenceEqual("state"u8)) State = Ascii(value, 16);
-            else if (key.SequenceEqual("app"u8)) App = Ascii(value, 64);
-            else if (key.SequenceEqual("id"u8)) Id = Ascii(value, 64);
-            else if (key.SequenceEqual("kind"u8)) Kind = Ascii(value, 32);
-            else if (key.SequenceEqual("progress"u8) && int.TryParse(value, out int p)) Progress = Math.Clamp(p, 0, 100);
-            else if (key.SequenceEqual("title"u8)) Title = DecodeText(value, MaxTitleChars);
-            else if (key.SequenceEqual("msg"u8)) Msg = DecodeText(value, MaxMessageChars);
-        }
+        if (state.SequenceEqual("idle"u8)) return ProgramState.Idle;
+        if (state.SequenceEqual("working"u8)) return ProgramState.Working;
+        if (state.SequenceEqual("done"u8)) return ProgramState.Done;
+        if (state.SequenceEqual("blocked"u8)) return ProgramState.Blocked;
+        return state.SequenceEqual("error"u8) ? ProgramState.Error : null;
     }
-
-    private static ProgramState? ParseProgramState(string state) => state switch
-    {
-        "idle" => ProgramState.Idle,
-        "working" => ProgramState.Working,
-        "done" => ProgramState.Done,
-        "blocked" => ProgramState.Blocked,
-        "error" => ProgramState.Error,
-        _ => null,
-    };
 
     /// <summary>
     /// OSC 9 payload: iTerm2's notification (<c>OSC 9 ; text</c>; Claude Code sends "title: message"), unless it's
@@ -204,13 +181,29 @@ public static class AgentSignals
 
     // ---- Text hygiene -------------------------------------------------------------------------
 
-    /// <summary>Base64 → UTF-8 text, refused (null) when it holds control characters; bidi overrides are removed.</summary>
-    public static string? DecodeText(ReadOnlySpan<byte> b64, int maxChars)
+    /// <summary>
+    /// A program status text: base64 (its padding is optional) → one line of UTF-8, at most <paramref name="maxBytes"/>
+    /// decoded. False when it isn't that or holds control characters; bidi and invisible characters are removed.
+    /// </summary>
+    internal static bool TryDecodeStatusText(ReadOnlySpan<byte> b64, int maxBytes, out string? text)
     {
-        string? text = DecodeBase64(b64);
-        if (text is null) return null;
-        if (text.Any(char.IsControl)) return null; // per spec: reject, don't try to render it
-        return Clean(text, maxChars);
+        text = null;
+        if (b64.IsEmpty) return true;
+        string? decoded = DecodeBase64(Padded(b64));
+        if (decoded is null || decoded.Any(char.IsControl) || Encoding.UTF8.GetByteCount(decoded) > maxBytes) return false;
+        text = Clean(decoded, maxBytes + 1); // within the limit: never shortened here
+        return true;
+    }
+
+    /// <summary>Base64 with the '=' its sender left out.</summary>
+    private static ReadOnlySpan<byte> Padded(ReadOnlySpan<byte> b64)
+    {
+        int missing = -b64.Length & 3;
+        if (missing == 0 || b64[^1] == (byte)'=') return b64;
+        var padded = new byte[b64.Length + missing];
+        b64.CopyTo(padded);
+        padded.AsSpan(b64.Length).Fill((byte)'=');
+        return padded;
     }
 
     private static string? DecodeBase64(ReadOnlySpan<byte> b64)
@@ -224,7 +217,7 @@ public static class AgentSignals
 
     /// <summary>
     /// Plain one-line display text: control characters become spaces, bidi embedding/override/isolate controls
-    /// (which could make a message read backwards) are dropped, runs of spaces collapse, and it's capped. Null if empty.
+    /// (which could make a message read backwards) and invisible characters are dropped, runs of spaces collapse, and it's capped. Null if empty.
     /// </summary>
     public static string? Clean(string s, int maxChars)
     {
@@ -232,7 +225,7 @@ public static class AgentSignals
         bool space = false;
         foreach (char c in s)
         {
-            if (c is >= '\u202a' and <= '\u202e' or >= '\u2066' and <= '\u2069' or '\u200e' or '\u200f' or '\u061c') continue;
+            if (IsHiddenFormatting(c)) continue;
             bool ws = char.IsControl(c) || char.IsWhiteSpace(c);
             if (ws) { space = sb.Length > 0; continue; }
             if (space) { sb.Append(' '); space = false; }
@@ -242,6 +235,11 @@ public static class AgentSignals
         if (sb.Length >= maxChars) { sb.Length = maxChars - 1; sb.Append('…'); }
         return sb.Length == 0 ? null : sb.ToString();
     }
+
+    /// <summary>Bidi controls and characters that show nothing. Not the joiners (U+200C, U+200D): emoji and some scripts need them.</summary>
+    private static bool IsHiddenFormatting(char c) =>
+        c is >= '\u202a' and <= '\u202e' or >= '\u2060' and <= '\u206f' or '\u200b' or '\u200e' or '\u200f' or '\u061c'
+            or '\u00ad' or '\ufeff' or >= '\ufff9' and <= '\ufffb';
 
     private static string? Ascii(ReadOnlySpan<byte> v, int max)
     {

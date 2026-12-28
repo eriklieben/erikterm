@@ -620,12 +620,25 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
 
     // ---- Polling ----------------------------------------------------------------------------------
 
-    /// <summary>A coding agent runs in a pane of the tab you see (its id, its state), every poll: the status line offer (Agents/WindowStatusLines.cs).</summary>
-    public Action<string, AgentState>? AgentSeen { get; set; }
+    /// <summary>A coding agent runs in a pane of the tab you see, every poll: the status line and skill offers (Agents/WindowStatusLines.cs, WindowSkills.cs).</summary>
+    public Action<AgentSighting>? AgentSeen { get; set; }
+
+    /// <summary>Numbers each start of an agent in the pane, and reports the ones in the tab you see.</summary>
+    private void Sighted(AgentPane a, AgentDefinition? def, bool activeTab)
+    {
+        if (def?.Id != a.RunOf)
+        {
+            a.RunOf = def?.Id;
+            if (def is not null) a.Run = OfferTurns.Process.NextRun();
+        }
+        if (activeTab && def is not null) AgentSeen?.Invoke(new AgentSighting(def.Id, a.State, a.Run, a.AgentInFront));
+    }
 
     private void Poll(int tabIndex, TPane pane, bool activeTab, long now)
     {
         var a = pane.Agent;
+        if (pane.Exited) // kept open (exit_behavior): what its program was still doing is over
+            lock (gate) pane.Term.ClearProgramStatus(transientOnly: true);
         Identify(pane, a, now);
         var def = a.Definition;
         bool signals;
@@ -641,7 +654,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         var obs = new AgentObservation(def is not null, a.Heuristic, a.TitleState, a.LastOutputAt, a.LastInputAt, seen);
         var transition = a.Tracker.Update(obs, now);
         if (transition is { } t) OnTransition(tabIndex, pane, t, seen, now);
-        if (activeTab && def is not null) AgentSeen?.Invoke(def.Id, a.State);
+        Sighted(a, def, activeTab);
         _sessions.Poll(a, transition is not null, now); // the session id for "Resume N agents", when the status line doesn't say
         if (_models.Poll(a, transition is not null, now)) ModelsChanged(a);
     }
@@ -1424,6 +1437,12 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         string? selection;
         var focused = window.Focused;
         lock (gate) selection = focused.Selection?.Text(focused.Term);
+        OpenSend(selection, selection is { Length: > 0 } ? $"{selection.EnumerateRunes().Count()} characters" : "");
+    }
+
+    /// <summary>Asks for an agent and pastes <paramref name="selection"/> into its input (none: asks for a message too). <paramref name="what"/> names it.</summary>
+    public void OpenSend(string? selection, string what)
+    {
         var targets = Targets();
         if (targets.Count == 0)
         {
@@ -1452,7 +1471,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         window.CloseMenu(now);
         window.OpenPalette(list, new CommandPalette.Options
         {
-            Placeholder = hasText ? $"Send {selection!.EnumerateRunes().Count()} characters to…" : "Choose an agent…",
+            Placeholder = hasText ? $"Send {what} to…" : "Choose an agent…",
             Noun = targets.Count == 1 ? "agent" : "agents", Hints = hasText ? AgentPaletteHints.Picker : AgentPaletteHints.Choose,
         }, now);
     }

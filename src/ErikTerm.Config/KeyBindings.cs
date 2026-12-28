@@ -184,6 +184,7 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["ScrollToPrompt"] = ["-1", "1"],
         ["SelectCommandOutput"] = null,
         ["CopyCommandOutput"] = null,
+        ["SendCommandToAgent"] = null, // a command, its exit status and output into an agent's input
         ["OpenCommandOutputInEditor"] = null, // a command's output as a file in the editor, read-only
         ["ShowAbout"] = null,
         ["AgentsOverview"] = null,
@@ -193,6 +194,8 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["ToggleAgentStatus"] = null,      // expand or collapse the focused pane's agent status box (Ui/AgentCornerBox.cs)
         ["ToggleAgentStatusShown"] = null, // show or hide every pane's agent status box, until erikterm quits
         ["SetUpAgentStatusLines"] = null,  // add erikterm's status line to Claude Code's and Copilot CLI's settings (Agents/WindowStatusLines.cs)
+        ["SetUpAgentSkills"] = null,       // the skill that teaches agents erikterm's panes, in their personal skills folder (Agents/WindowSkills.cs)
+        ["RemoveAgentSkills"] = null,
         ["NewAgentWorktree"] = null,
         ["ShowWorktrees"] = null,
         ["FinishWorktree"] = null,
@@ -200,6 +203,7 @@ public readonly record struct ActionSpec(string Name, string? Arg)
         ["CleanUpWorktrees"] = null,
         ["Inbox"] = null, // Issues & PRs: review requests, your pull requests, assigned issues and work items (Ui/InboxOverlay.cs)
         ["GitHubInbox"] = null, // the same, by its first name (kept for existing bindings)
+        ["RunningServers"] = null, // the ports programs in the panes listen on (App/WindowFeatures/WindowServers.cs)
         ["NotificationsPanel"] = null,
         ["ClearNotifications"] = null,
         ["ToggleDesktopNotifications"] = null,

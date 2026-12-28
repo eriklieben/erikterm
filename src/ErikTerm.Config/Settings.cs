@@ -74,6 +74,9 @@ public enum AgentStatusBox
 /// </summary>
 public enum UpdateRestartMode { Ask, Never }
 
+/// <summary>stay_awake: whether the computer is kept from sleeping while an agent works.</summary>
+public enum StayAwakeMode { PluggedIn, Always, Off }
+
 /// <summary>
 /// wezterm's window_close_confirmation: AlwaysPrompt asks before closing a pane, tab or window in which something other
 /// than a shell runs (a program, a coding agent even when idle); NeverPrompt closes at once.
@@ -358,6 +361,8 @@ public sealed record Settings
     public AgentStatusBox AgentStatusBox { get; init; } = AgentStatusBox.Collapsed;
     /// <summary>Offer to set up erikterm's status line when Claude Code or GitHub Copilot CLI runs without it.</summary>
     public bool AgentStatuslineOffer { get; init; } = true;
+    /// <summary>Offer to install the skill that teaches an agent erikterm's panes when it runs without it.</summary>
+    public bool AgentSkillOffer { get; init; } = true;
     /// <summary>Where a waiting agent's pane glows: its corner, or all round its edges.</summary>
     public AgentWaitingGlow AgentWaitingGlow { get; init; } = AgentWaitingGlow.Corner;
     /// <summary>Desktop notification (notify-send) / toast when an agent waits or finishes out of sight.</summary>
@@ -448,6 +453,8 @@ public sealed record Settings
     public int AutomationMaxRunning { get; init; }
     /// <summary>automation_quiet_hours: "22:00-07:00", when scheduled runs are skipped; null: none.</summary>
     public string? AutomationQuietHours { get; init; }
+    /// <summary>stay_awake: the computer doesn't sleep by itself while an agent works, unless it runs on battery (or always, or never).</summary>
+    public StayAwakeMode StayAwake { get; init; } = StayAwakeMode.PluggedIn;
     /// <summary>automation_on_battery: false skips scheduled runs while the computer runs on battery.</summary>
     public bool AutomationOnBattery { get; init; } = true;
     /// <summary>automation_digest: "08:00", when one notification sums up the runs since the last one; null: none.</summary>

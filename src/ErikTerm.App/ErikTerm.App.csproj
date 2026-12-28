@@ -3,6 +3,7 @@
   <Import Project="$(MSBuildThisFileDirectory)../../build/BuildInfo.targets" />
   <Import Project="$(MSBuildThisFileDirectory)../../build/AppIcon.props" />
   <Import Project="$(MSBuildThisFileDirectory)../../build/ShellIntegration.props" />
+  <Import Project="$(MSBuildThisFileDirectory)../../build/AgentSkill.props" />
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <RootNamespace>ErikTerm.App</RootNamespace>

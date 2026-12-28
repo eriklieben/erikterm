@@ -7,7 +7,11 @@ namespace ErikTerm.Core;
 /// </summary>
 internal sealed class ProgramSignals(TerminalReplies replies)
 {
-    private readonly Dictionary<(string App, string Id), ProgramStatusRecord> _programStatus = [];
+    private const int MaxRecords = 64; // the fewest the protocol allows a terminal to keep
+
+    private readonly Dictionary<string, (ProgramStatusRecord Record, long Updated)> _programStatus = []; // by id
+    private long _updates;
+    private List<ProgramStatusRecord>? _shown;
     private readonly List<TerminalNotification> _notifications = [];
     private AgentSignals.KittyNotifications? _kitty99;
 
@@ -17,8 +21,14 @@ internal sealed class ProgramSignals(TerminalReplies replies)
     /// <summary>Bumped whenever a program status record, a notification or the progress changes.</summary>
     public int Version { get; private set; }
 
-    /// <summary>Current OSC 7501 records (main record has Id ""). Read under the terminal's lock.</summary>
-    public IReadOnlyCollection<ProgramStatusRecord> Records => _programStatus.Values;
+    /// <summary>
+    /// Current OSC 7501 records (main record has Id ""), each with the app of the nearest record above it when it names
+    /// none itself. Read under the terminal's lock.
+    /// </summary>
+    public IReadOnlyCollection<ProgramStatusRecord> Records => _shown ??= [.. _programStatus.Values.Select(entry => WithApp(entry.Record))];
+
+    /// <summary>The records as they were reported, for a snapshot.</summary>
+    public IEnumerable<ProgramStatusRecord> ReportedRecords => _programStatus.Values.Select(entry => entry.Record);
 
     /// <summary>
     /// OSC 9 ; 4 progress: state 0 none, 1 normal, 2 error, 3 indeterminate, 4 paused; value 0–100. Cleared by
@@ -42,12 +52,10 @@ internal sealed class ProgramSignals(TerminalReplies replies)
     /// </summary>
     public void ClearStatus(bool transientOnly)
     {
-        if (_programStatus.Count == 0) return;
+        int before = _programStatus.Count;
         if (!transientOnly) _programStatus.Clear();
-        else
-            foreach (var key in _programStatus.Keys.Where(k => _programStatus[k].State is ProgramState.Working or ProgramState.Blocked).ToList())
-                _programStatus.Remove(key);
-        Version++;
+        else RemoveWhere(r => r.State is ProgramState.Working or ProgramState.Blocked);
+        if (_programStatus.Count != before) StatusChanged();
     }
 
     public void Osc7501(ReadOnlySpan<byte> arg)
@@ -60,31 +68,53 @@ internal sealed class ProgramSignals(TerminalReplies replies)
         }
         if (!AgentSignals.TryParseProgramStatus(arg, out var record, out bool clear, out string? clearId)) return;
         if (clear) RemoveProgramStatus(clearId);
-        else if (!StoreProgramStatus(record!)) return;
-        Version++;
+        else StoreProgramStatus(record!);
+        StatusChanged();
     }
 
     /// <summary>Takes the records a snapshot carried (TerminalSnapshot).</summary>
     public void Load(IEnumerable<ProgramStatusRecord> records)
     {
         foreach (var r in records) StoreProgramStatus(r);
+        StatusChanged();
+    }
+
+    private void StatusChanged()
+    {
+        _shown = null;
         Version++;
     }
 
-    /// <summary>Drops the records with an id, or all of them when it is null.</summary>
+    /// <summary>Drops the record with an id and those below it (<c>build</c> takes <c>build/test</c> along), or all of them when it is null.</summary>
     private void RemoveProgramStatus(string? id)
     {
-        if (id is null) { _programStatus.Clear(); return; }
-        foreach (var key in _programStatus.Keys.ToList())
-            if (key.Id == id) _programStatus.Remove(key);
+        if (id is null) _programStatus.Clear();
+        else RemoveWhere(r => r.Id == id || (r.Id.StartsWith(id, StringComparison.Ordinal) && r.Id[id.Length] == '/'));
     }
 
-    /// <summary>Stores a record; false when the table is full and it isn't an update of one already there.</summary>
-    private bool StoreProgramStatus(ProgramStatusRecord record)
+    private void RemoveWhere(Predicate<ProgramStatusRecord> match)
     {
-        if (_programStatus.Count >= 64 && !_programStatus.ContainsKey((record.App, record.Id))) return false;
-        _programStatus[(record.App, record.Id)] = record;
-        return true;
+        foreach (var (id, entry) in _programStatus)
+            if (match(entry.Record)) _programStatus.Remove(id);
+    }
+
+    /// <summary>Stores a record in place of the one with its id; a new one in a full table takes the place of the one updated longest ago.</summary>
+    private void StoreProgramStatus(ProgramStatusRecord record)
+    {
+        if (_programStatus.Count >= MaxRecords && !_programStatus.ContainsKey(record.Id))
+            _programStatus.Remove(_programStatus.MinBy(entry => entry.Value.Updated).Key);
+        _programStatus[record.Id] = (record, ++_updates);
+    }
+
+    private ProgramStatusRecord WithApp(ProgramStatusRecord record)
+    {
+        string id = record.Id, app = record.App;
+        while (app.Length == 0 && id.Length > 0)
+        {
+            id = id[..Math.Max(0, id.LastIndexOf('/'))]; // the record above; the main record in the end
+            if (_programStatus.TryGetValue(id, out var above)) app = above.Record.App;
+        }
+        return app.Length == record.App.Length ? record : record with { App = app };
     }
 
     public void Osc9(ReadOnlySpan<byte> arg)
@@ -123,6 +153,6 @@ internal sealed class ProgramSignals(TerminalReplies replies)
     {
         _programStatus.Clear();
         Progress = default;
-        Version++;
+        StatusChanged();
     }
 }

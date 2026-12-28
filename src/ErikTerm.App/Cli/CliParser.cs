@@ -21,12 +21,14 @@ internal sealed class CliInvocation
     public bool HookInput { get; init; }
     /// <summary>statusline --passthrough CMD: run the user's own status line command and print its output.</summary>
     public string? Passthrough { get; init; }
-    /// <summary>install-statusline --agent: claude, copilot or all (the default).</summary>
+    /// <summary>install-statusline --agent: claude, copilot or all (the default); install-skill: one of SkillAgent's, or all.</summary>
     public string? Agent { get; init; }
-    /// <summary>install-statusline --uninstall: take erikterm's status line out again.</summary>
+    /// <summary>install-statusline, install-skill --uninstall: take erikterm's status line or skill out again.</summary>
     public bool Uninstall { get; init; }
-    /// <summary>install-statusline --dry-run: only say what would change.</summary>
+    /// <summary>install-statusline, install-skill --dry-run: only say what would change.</summary>
     public bool DryRun { get; init; }
+    /// <summary>install-skill --yes: go ahead without the question.</summary>
+    public bool Yes { get; init; }
     /// <summary>rebuild-usage --days: how many days back (today included).</summary>
     public int Days { get; init; } = CliParser.RebuildDays;
     /// <summary>rebuild-usage --apply: write the rebuilt days (without it, only show them).</summary>
@@ -57,6 +59,8 @@ internal static class CliParser
     private const string SplitOption = "split";
     private const string AgentOption = "agent";
     private const string LimitOption = "limit";
+    private const string UninstallOption = "uninstall";
+    private const string DryRunOption = "dry-run";
     private const string TimeoutOption = "timeout";
     private const string WaitOption = "wait";
 
@@ -158,6 +162,11 @@ internal static class CliParser
                                                       set up erikterm's status line in Claude Code's and GitHub Copilot
                                                       CLI's settings.json (another one keeps working inside it), or take
                                                       it out again; needs no running erikterm
+          install-skill [--agent claude|codex|copilot|gemini|droid|all] [--uninstall] [--dry-run] [--yes]
+                                                      teach coding agents to use erikterm's panes: puts a small skill in
+                                                      their personal skills folder, or takes it out again. Shows what it
+                                                      would do and asks (--yes: doesn't); needs no running erikterm
+          skill                                       print the guide that skill points the agents to
 
         Exit status: 0 on success, 1 on any error (with a message on stderr). wait-for-state also exits 2 on
         timeout and 3 when the pane is unknown or closed. run --wait and wait exit with the program's own status
@@ -171,7 +180,7 @@ internal static class CliParser
 
     private static readonly HashSet<string> BoolFlags =
         ["left", RightOption, "top", "bottom", HorizontalOption, "no-paste", "escapes", "zoom", "unzoom", "toggle", "help", "new-window", "hook-input",
-         PreviousOption, "counter-clockwise", "tab", SplitOption, "background", "uninstall", "dry-run", "apply", "full", WaitOption, "new-pane", "keep"];
+         PreviousOption, "counter-clockwise", "tab", SplitOption, "background", UninstallOption, DryRunOption, "yes", "apply", "full", WaitOption, "new-pane", "keep"];
 
     /// <summary>What a subcommand adds to the request once its arguments have passed <see cref="CheckAgainstSpec"/>.</summary>
     private delegate void FillRequest(CommandLine line, IpcRequest request);
@@ -228,7 +237,9 @@ internal static class CliParser
         ["set-agent-status"] = new([PaneIdOption, StateOption, "message", "kind", "hook-input"], 0, 1, false, FillAgentStatus),
         ["statusline"] = new([PaneIdOption, "passthrough"], 0, 0, false, FillStatusline),
         ["rebuild-usage"] = new(["days", "apply"], 0, 0, false, FillRebuildUsage),
-        ["install-statusline"] = new([AgentOption, "uninstall", "dry-run"], 0, 0, false, FillInstallStatusline),
+        ["install-statusline"] = new([AgentOption, UninstallOption, DryRunOption], 0, 0, false, FillInstallStatusline),
+        [InstallSkill] = new([AgentOption, UninstallOption, DryRunOption, "yes"], 0, 0, false, FillInstallSkill),
+        [Skill] = new([], 0, 0, false, null),
         ["with-env"] = new([], 1, 32, true, FillWithEnv), // not in --help: how a worktree launch gives the agent an automation's profile on Windows
         ["swap-pane"] = new([PaneIdOption, "with", PreviousOption], 0, 0, false, FillSwap),
         ["rotate-panes"] = new([PaneIdOption, TabIdOption, "counter-clockwise"], 0, 0, false, FillRotate),
@@ -243,6 +254,9 @@ internal static class CliParser
     public static readonly string[] Layouts = ["even-horizontal", "even-vertical", "main-vertical", "main-horizontal", "tiled", "even"];
 
     public static IEnumerable<string> CommandNames => Commands.Keys;
+
+    /// <summary>The options <paramref name="command"/> accepts, without the dashes (besides --socket and --help).</summary>
+    public static IReadOnlyList<string> OptionsOf(string command) => Commands[command].Flags;
 
     /// <exception cref="CliUsageException">The arguments don't make sense; the message says why.</exception>
     public static CliInvocation Parse(IReadOnlyList<string> args)
@@ -261,7 +275,8 @@ internal static class CliParser
         {
             Request = r, Socket = socket, Format = line.Format, ReadStdin = line.ReadStdin,
             HookInput = line.Has("hook-input"), Passthrough = line.Value("passthrough"),
-            Agent = sub == InstallStatusline ? line.Value(AgentOption) : null, Uninstall = line.Has("uninstall"), DryRun = line.Has("dry-run"),
+            Agent = sub is InstallStatusline or InstallSkill ? line.Value(AgentOption) : null, Uninstall = line.Has(UninstallOption), DryRun = line.Has(DryRunOption),
+            Yes = line.Has("yes"),
             Days = line.Int("days") ?? RebuildDays, Apply = line.Has("apply"),
             Limit = line.Int(LimitOption), Full = line.Has("full"), Wait = line.Has(WaitOption),
         };
@@ -423,6 +438,15 @@ internal static class CliParser
     {
         if (line.Value(AgentOption) is { } agent && !StatuslineAgents.Contains(agent))
             throw new CliUsageException($"--agent: expected claude, copilot or all, got '{agent}'");
+    }
+
+    /// <summary>The subcommand that installs the agents' skill, and the one that prints its guide (both local).</summary>
+    public const string InstallSkill = "install-skill", Skill = "skill";
+
+    private static void FillInstallSkill(CommandLine line, IpcRequest _)
+    {
+        if (line.Value(AgentOption) is { } agent and not "all" && !Array.Exists(SkillAgent.All, a => a.Flag == agent))
+            throw new CliUsageException($"--agent: expected {string.Join(", ", SkillAgent.All.Select(a => a.Flag))} or all, got '{agent}'");
     }
 
     private static void FillSplit(CommandLine line, IpcRequest r)
