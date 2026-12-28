@@ -249,7 +249,8 @@ ticked in the lists that come after, until its text or link changes. The next `t
 - Hide it with `M` while it has the focus, or *Hide Todo List* in the palette (`ToggleTodoPane`). A pill below the caller's
   pane, such as *Release 40 · 2 of 4*, shows it again with a click.
 - Close it with `Esc`, or *Close Todo List* in the palette (`CloseTodoPane`). It then stays closed: the same list doesn't
-  open again, one with another title does.
+  open again, one with another title does. While a page of [`ask`](#ask) in it still waits for your answers it becomes a
+  pill instead, such as *Waiting for you · 1 to review*, and closes once you have answered. Closing the pill closes it at once.
 - It closes with the pane it belongs to, and isn't saved with the session.
 
 `get-text --pane-id ID` gives the list as text.

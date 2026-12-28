@@ -326,6 +326,23 @@ public sealed class AskTests : IDisposable
     }
 
     [Test]
+    public async Task A_list_waits_until_every_page_has_its_answers()
+    {
+        // Arrange
+        var bridge = new TodoPage("Bridge", "http://127.0.0.1:4001/y/");
+        var view = new TodoView(List("- [x] Push"), DateTime.UnixEpoch, [Houses, bridge]);
+
+        // Act
+        var first = view.WaitsOn;
+        view.Answered(Houses, 1000, 0, DateTime.UnixEpoch);
+        var second = view.WaitsOn;
+        view.Answered(bridge, 1000, 0, DateTime.UnixEpoch);
+
+        // Assert
+        await Assert.That((first, second, view.WaitsOn)).IsEqualTo((Houses, bridge, null));
+    }
+
+    [Test]
     public async Task An_item_of_the_list_itself_is_removed_by_the_text_it_shows()
     {
         // Arrange

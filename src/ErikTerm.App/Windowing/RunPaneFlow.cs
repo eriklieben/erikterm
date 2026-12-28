@@ -187,7 +187,9 @@ internal sealed class RunPaneFlow(IWindowHost window, Lock gate, Action<Pane> ru
         switch (hint)
         {
             case RunHint.Again: runAgain(pane); break;
-            case RunHint.Close: window.ClosePane(pane); break;
+            case RunHint.Close:
+                if (!window.HideWaitingTodo(pane)) window.ClosePane(pane);
+                break;
             case RunHint.Minimize: window.MinimizeRun(pane); break;
             case RunHint.Keep:
                 run.Pinned = true;

@@ -2510,6 +2510,7 @@ internal sealed unsafe class TermWindow
     bool IWindowIntegrations.RunDropScriptStep(string kind, string arg, long now) =>
         _drop.RunScriptStep(kind, arg, now) || _github.RunScriptStep(kind, arg) || _ci.RunScriptStep(kind, arg) || _inbox.RunScriptStep(kind, now);
     bool IWindowIntegrations.MinimizeRun(Pane pane) => _teammates.Runs.Minimize(pane);
+    bool IWindowIntegrations.HideWaitingTodo(Pane pane) => _teammates.Runs.HideWaiting(pane);
     void IWindowIntegrations.ToggleRunPane() => _teammates.Runs.Toggle();
     void IWindowIntegrations.ToggleTodoPane() => _teammates.Runs.ToggleTodo();
     void IWindowIntegrations.OpenLink(Pane pane, string uri) => _links.OpenLink(pane, uri);

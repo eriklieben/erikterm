@@ -63,6 +63,7 @@ internal sealed class WindowTodos(IFeatureWindow window, IPaneLauncher launcher,
             else if (r.State == "answered") todo.Answered(page, Now, window.Theme.AnimationMs, DateTime.Now);
             else if (todo.Pages.Remove(page)) todo.Show(todo.Base, Now, window.Theme.AnimationMs, DateTime.Now);
             if (todo.List.Lines.Count == 0) return Close(shown, ownerPane);
+            if (todo is { ClosesLater: true, WaitsOn: null } && pane.LayoutAside) return CloseForUser(shown.Value.Tab, pane, todo, css);
             Write(pane, todo.List);
             return new IpcResponse { Ok = true, PaneId = pane.Id, Css = css };
         }
@@ -106,6 +107,15 @@ internal sealed class WindowTodos(IFeatureWindow window, IPaneLauncher launcher,
         if (targets.IsActive(tab)) launcher.ClosePane(pane);
         else End(pane);
         return IpcResponse.Success();
+    }
+
+    /// <summary>The user closed the list while a page waited, and nothing does now. A list of only pages may open for the next one.</summary>
+    private IpcResponse CloseForUser(Tab tab, Pane pane, TodoView todo, string css)
+    {
+        todo.ClosedByProgram = todo.Base.Lines.Count == 0;
+        if (targets.IsActive(tab)) launcher.ClosePane(pane);
+        else End(pane);
+        return new IpcResponse { Ok = true, Css = css };
     }
 
     /// <summary>The address of a link in a list: a path becomes a file: URL, so it opens as any link to a file does.</summary>
