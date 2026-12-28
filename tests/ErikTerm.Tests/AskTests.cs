@@ -176,6 +176,22 @@ public sealed class AskTests : IDisposable
         await Assert.That(AskCli.TitleOf(Encoding.UTF8.GetString(AskCli.Resource("index.html")))).IsEqualTo("What this is about");
     }
 
+    [Test]
+    [Arguments("ask", true)]
+    [Arguments("todo", true)]
+    [Arguments("get-text", true)]
+    [Arguments("run", true)]
+    [Arguments("list", false)]
+    [Arguments(null, false)]
+    public async Task What_agents_read_and_write_is_utf8_on_windows(string? command, bool expected)
+    {
+        // Act
+        bool utf8 = CliMain.IsForAgents(command);
+
+        // Assert
+        await Assert.That(utf8).IsEqualTo(expected);
+    }
+
     // ---- In the todo list -----------------------------------------------------------------------
 
     private static readonly TodoPage Houses = new("Two houses", "http://127.0.0.1:4000/x/");

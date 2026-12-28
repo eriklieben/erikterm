@@ -140,8 +140,8 @@ internal static class RepoBadge
         if (m.PrText is not null)
         {
             uint prColor = m.Draft ? th.Muted : Colors.Mix(th.PanelFg, th.Accent, 0.35f);
-            x += Piece(p with { Px = p.Px * 0.92f }, PullRequestIcon, m.PrText, prColor, x, th.Accent, th.S(2));
-            if (m.Checks != CheckState.None) x += th.S(4);
+            x += Piece(p with { Px = p.Px * 0.92f }, PullRequestIcon, m.PrText, prColor, x, th.Accent, th.S(5));
+            if (m.Checks != CheckState.None) x += th.S(7);
         }
         x += CheckGlyph(in p, m.Checks, x);
         return x - start;
@@ -177,8 +177,9 @@ internal static class RepoBadge
         if (icon != 0)
         {
             uint glyphRgb = iconRgb == 0 ? rgb : iconRgb;
-            float adv = p.Draw ? dl.Glyph(icon, x, p.Baseline, p.Px, glyphRgb, p.Alpha) : dl.Atlas.Get(icon, FontStyle.Regular, p.Px).Advance;
-            x += adv + iconGap;
+            var glyph = dl.Atlas.Get(icon, FontStyle.Regular, p.Px);
+            if (p.Draw) dl.Glyph(icon, x, p.Baseline, p.Px, glyphRgb, p.Alpha);
+            x += MathF.Max(glyph.Advance, glyph.Left + glyph.Width) + iconGap; // most icons are wider than the cell they count for
         }
         x += p.Draw ? dl.Text(text, x, p.Baseline, p.Px, rgb, p.Alpha) : dl.Measure(text, p.Px);
         return x - start;
@@ -187,7 +188,7 @@ internal static class RepoBadge
     // ---- Pane pill ------------------------------------------------------------------------------
 
     /// <summary>Height of the pane pill.</summary>
-    public static float PillHeight(Theme th) => MathF.Round(th.UiPx * 0.82f * 2.0f);
+    public static float PillHeight(Theme th) => MathF.Round(th.UiPx * 0.82f * 2.2f);
 
     /// <summary>
     /// The full badge as a floating pill at <paramref name="at"/> (its right edge and top); <paramref name="spin"/> is the
@@ -196,7 +197,7 @@ internal static class RepoBadge
     public static float DrawPill(DrawList dl, Theme th, RepoBadgeModel m, in PillAnchor at, float a, long spin)
     {
         float px = th.UiPx * 0.82f;
-        float h = PillHeight(th), padX = th.S(10);
+        float h = PillHeight(th), padX = th.S(13);
         float content = Full(new Pass(dl, th, 0, px, a, spin, Draw: false), m, 0);
         float w = MathF.Round(content + padX * 2);
         if (w > at.MaxWidth || a <= 0.001f) return w > at.MaxWidth ? 0 : w;
@@ -224,7 +225,7 @@ internal static class RepoBadge
         {
             if (text is null) return;
             X += First ? Gap : Tight;
-            X += Piece(in Pass, icon, text, rgb, X, iconGap: icon != 0 ? Pass.Th.S(3) : 0);
+            X += Piece(in Pass, icon, text, rgb, X, iconGap: icon != 0 ? Pass.Th.S(5) : 0);
             First = false;
         }
     }
@@ -232,9 +233,9 @@ internal static class RepoBadge
     private static float Full(in Pass p, RepoBadgeModel m, float x)
     {
         var th = p.Th;
-        float start = x, gap = th.S(8);
-        x += Piece(in p, m.Detached ? CommitIcon : BranchIcon, m.Branch.Length > 40 ? m.BranchShort : m.Branch, th.PanelFg, x, th.Accent, th.S(4));
-        var pen = new PillPen { Pass = p, X = x, Gap = gap, Tight = th.S(4), First = true };
+        float start = x, gap = th.S(14);
+        x += Piece(in p, m.Detached ? CommitIcon : BranchIcon, m.Branch.Length > 40 ? m.BranchShort : m.Branch, th.PanelFg, x, th.Accent, th.S(6));
+        var pen = new PillPen { Pass = p, X = x, Gap = gap, Tight = th.S(10), First = true };
         pen.Add(m.AheadText, th.Accent);
         pen.Add(m.BehindText, th.Accent);
         pen.First = true;
@@ -249,7 +250,7 @@ internal static class RepoBadge
         {
             x += gap;
             if (p.Draw) p.Dl.Rect(new RectF(MathF.Round(x - gap / 2), p.Baseline - p.Px * 0.75f, MathF.Max(1, th.S(1)), p.Px * 0.85f), th.Border, p.Alpha);
-            x += th.S(2);
+            x += th.S(3);
             x += Checks(in p, m, x);
             if (m.Draft) x += gap + Piece(p with { Px = p.Px * 0.92f }, 0, "draft", th.Muted, x + gap);
         }

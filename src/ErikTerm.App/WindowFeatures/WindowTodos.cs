@@ -15,6 +15,7 @@ internal sealed class WindowTodos(IFeatureWindow window, IPaneLauncher launcher,
 {
     /// <summary>The pane's program, a hidden CLI command: it only waits for its terminal to go away.</summary>
     public const string PaneCommand = "todo-pane";
+    public const string Command = "todo";
 
     /// <summary>The pane's share of the room on the right.</summary>
     private const int DefaultPercent = 40;
