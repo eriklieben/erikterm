@@ -57,7 +57,7 @@ if status is-interactive
         function fish_prompt
             if functions -q __erikterm_original_prompt
                 set -l prompt (__erikterm_original_prompt | string collect --no-trim-newlines)
-                printf '\e]133;A\e\\%s\e]133;B\e\\' "$prompt"
+                printf '\e]133;A\e\\\\%s\e]133;B\e\\' "$prompt" # with fewer backslashes printf prints "%s" itself
             else
                 printf '\e]133;A\e\\> \e]133;B\e\\'
             end

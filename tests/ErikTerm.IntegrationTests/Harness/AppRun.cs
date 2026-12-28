@@ -361,7 +361,9 @@ internal sealed class AppRun : IAsyncDisposable
                 {
                     using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                     using var reader = new StreamReader(stream);
-                    return reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).ToArray();
+                    string text = reader.ReadToEnd();
+                    text = text[..(text.LastIndexOf('\n') + 1)]; // a line still being written: its name is there, its arguments aren't yet
+                    return text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).ToArray();
                 }
                 catch (IOException) when (attempt < 20)
                 {
