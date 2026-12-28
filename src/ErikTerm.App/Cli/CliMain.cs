@@ -25,23 +25,6 @@ internal static class CliMain
         return Run(args, stdin, stdout, Console.Error, Environment.GetEnvironmentVariable);
     }
 
-    /// <summary>The commands an agent works with, whose text is any text: what a pane shows, a list, the user's answers.</summary>
-    internal static bool IsForAgents(string? command) => RunCli.Handles(command) || command is "get-text" or WindowFeatures.WindowTodos.Command or AskCli.Command;
-
-    /// <summary>
-    /// Those on Windows: what an agent or script reads from a pipe or file, or writes to one, is UTF-8, not the console's code page.
-    /// Text for a console itself goes through the console, which knows its own encoding.
-    /// </summary>
-    private static int RunForAgent(IReadOnlyList<string> args)
-    {
-        using var stdin = Console.IsInputRedirected ? new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) : null;
-        using var stdout = Console.IsOutputRedirected ? Utf8(Console.OpenStandardOutput()) : null;
-        using var stderr = Console.IsErrorRedirected ? Utf8(Console.OpenStandardError()) : null;
-        return Run(args, stdin ?? Console.In, stdout ?? Console.Out, stderr ?? Console.Error, Environment.GetEnvironmentVariable);
-
-        static StreamWriter Utf8(Stream stream) => new(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true };
-    }
-
     public static int Run(IReadOnlyList<string> args, TextReader stdin, TextWriter stdout, TextWriter stderr,
         Func<string, string?> env, TimeSpan? timeout = null)
     {
@@ -93,6 +76,23 @@ internal static class CliMain
 
         WriteResult(inv, response, stdout);
         return CliExit.Ok;
+    }
+
+    /// <summary>The commands an agent works with, whose text is any text: what a pane shows, a list, the user's answers.</summary>
+    internal static bool IsForAgents(string? command) => RunCli.Handles(command) || command is "get-text" or WindowFeatures.WindowTodos.Command or AskCli.Command;
+
+    /// <summary>
+    /// Those on Windows: what an agent or script reads from a pipe or file, or writes to one, is UTF-8, not the console's code page.
+    /// Text for a console itself goes through the console, which knows its own encoding.
+    /// </summary>
+    private static int RunForAgent(IReadOnlyList<string> args)
+    {
+        using var stdin = Console.IsInputRedirected ? new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) : null;
+        using var stdout = Console.IsOutputRedirected ? Utf8(Console.OpenStandardOutput()) : null;
+        using var stderr = Console.IsErrorRedirected ? Utf8(Console.OpenStandardError()) : null;
+        return Run(args, stdin ?? Console.In, stdout ?? Console.Out, stderr ?? Console.Error, Environment.GetEnvironmentVariable);
+
+        static StreamWriter Utf8(Stream stream) => new(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true };
     }
 
     /// <summary>The commands that need no running erikterm (statusline uses one when there is); null for the others.</summary>

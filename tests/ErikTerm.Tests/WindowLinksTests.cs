@@ -11,7 +11,7 @@ namespace ErikTerm.Tests;
 /// another computer and programs are refused with a toast. Only links that end in a refusal are opened here, so no
 /// test ever starts the system opener or an editor.
 /// </summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class WindowLinksTests
 {
@@ -36,7 +36,7 @@ public class WindowLinksTests
         string dir = Directory.CreateTempSubdirectory("etlinkopen").FullName;
         string tool = Path.Combine(dir, "tool");
         File.WriteAllText(tool, "#!/bin/sh\n");
-        File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return (dir, tool);
     }
 

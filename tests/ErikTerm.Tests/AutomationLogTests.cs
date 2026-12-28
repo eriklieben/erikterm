@@ -81,7 +81,8 @@ public class AutomationLogTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // file modes
+    [RunOn(OS.Linux | OS.MacOS)] // file modes
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task The_log_is_private_from_its_first_line_and_stays_so_when_it_is_trimmed()
     {
         // Arrange

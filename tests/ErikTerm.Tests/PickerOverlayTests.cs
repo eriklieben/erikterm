@@ -6,7 +6,7 @@ using ErikTerm.Ui;
 namespace ErikTerm.Tests;
 
 /// <summary>Quick select's labels: which key picks which match, pasting, opening, and vim's hints.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class QuickSelectTests
 {
@@ -253,7 +253,7 @@ public class QuickSelectTests
 }
 
 /// <summary>The pane picker: a letter per pane, single and multiple picks.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class PaneSelectTests
 {

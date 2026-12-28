@@ -26,7 +26,7 @@ internal sealed class GitTrap : IDisposable
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, $"#!/bin/sh\ntouch '{_marker}'\nexit {exitCode}\n");
-        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
     public void Reset() => File.Delete(_marker);
@@ -295,7 +295,7 @@ public class GitHardeningBareRepositoryTests
 /// Real git against throwaway repositories that are set up to start a program (<see cref="GitTrap"/>) through their own
 /// configuration: erikterm's git calls must not start it. Each test then runs plain git once, to show the trap was live.
 /// </summary>
-[RunOn(OS.Linux | OS.MacOs)] // the traps are shell commands
+[RunOn(OS.Linux | OS.MacOS)] // the traps are shell commands
 public class GitHardeningTrapTests
 {
     private static TempRepo Committed()

@@ -49,7 +49,7 @@ Step 'tests' {
 $log = New-TemporaryFile
 try {
     Step 'analyzers' {
-        dotnet build src/ErikTerm.App -p:Quality=true --no-incremental -nologo -v q -clp:NoSummary | Tee-Object -FilePath $log
+        dotnet build src/ErikTerm.App -p:Quality=true --no-incremental -nologo -v m -clp:NoSummary | Tee-Object -FilePath $log
     }
     $python = if (Get-Command python3 -ErrorAction Ignore) { 'python3' } else { 'python' }
     Step 'method complexity' { & $python scripts/check-complexity.py $log build/complexity-baseline.txt }

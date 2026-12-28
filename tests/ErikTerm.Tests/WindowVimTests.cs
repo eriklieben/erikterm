@@ -223,7 +223,7 @@ public class WindowVimTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // /bin/sh stands in for the editor
+    [RunOn(OS.Linux | OS.MacOS)] // /bin/sh stands in for the editor
     public async Task ACommandsOutputOpensInTheEditorFromAFileOnlyYouCanRead()
     {
         // Arrange: "make" printed two lines; an editor that exists everywhere stands in for $EDITOR

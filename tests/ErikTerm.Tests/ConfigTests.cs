@@ -330,7 +330,7 @@ public class ConfigLinkTargetTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task SymlinkedConfigResolvesToTheRepoFile()
     {
         // Arrange
@@ -350,7 +350,7 @@ public class ConfigLinkTargetTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task BrokenSymlinkHasNoTarget()
     {
         // Arrange

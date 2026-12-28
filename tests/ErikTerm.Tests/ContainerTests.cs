@@ -388,7 +388,7 @@ public class ContainerTests
         var c = new PaneContainer(ContainerExec.Parse(["podman", "--connection", "box", "exec", "-it", "-u", "dev", "c", "zsh"])!, Info(), null);
 
         // Act
-        string[] argv = c.ShellCommand("/usr/bin/erikterm", "/workspaces/app/src", shellIntegration: true);
+        string[] argv = c.ShellCommand("/usr/bin/erikterm", "/workspaces/app/src", shellIntegration: true)!;
 
         // Assert
         await Assert.That(argv).IsEquivalentTo(new[]

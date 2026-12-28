@@ -599,7 +599,7 @@ public class GitTrustAutomationTests
 }
 
 /// <summary>The question on the window's bar, the pill's menu and the palette, with a window that has real panes.</summary>
-[RunOn(OS.Linux | OS.MacOs), NotInParallel(Isolation.Processes)] // panes with a real shell
+[RunOn(OS.Linux | OS.MacOS), NotInParallel(Isolation.Processes)] // panes with a real shell
 public class GitTrustWindowTests
 {
     private sealed class Fixture : IDisposable

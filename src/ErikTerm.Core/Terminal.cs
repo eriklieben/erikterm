@@ -1258,102 +1258,137 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
 
     // ---- Parser callbacks: CSI ----------------------------------------------------------------------
 
-#pragma warning disable S3776 // one flat dispatch on the hottest path; splitting it adds calls per sequence
+    /// <summary>The sequences programs draw with, first; the rest is in methods of its own, so these cost no more for it.</summary>
     private void CsiDispatch(CsiParams p, ReadOnlySpan<byte> inter, byte priv, byte final)
-#pragma warning restore S3776
     {
-        if (priv == 0 && inter.IsEmpty)
+        if (priv != 0 || !inter.IsEmpty) { CsiMarked(p, inter, priv, final); return; }
+        int n = p.Get(0, 1);
+        switch ((char)final)
         {
-            int n = p.Get(0, 1);
-#pragma warning disable S1479 // one case per CSI final byte: the compiler makes it a jump table on the hottest path, a lookup table would add an indirect call per sequence
-            switch ((char)final)
-#pragma warning restore S1479
-            {
-                case '@': InsertChars(n); break;
-                case 'A': CursorUp(n); break;
-                case 'B': case 'e': CursorDown(n); break;
-                case 'C': case 'a': CursorForward(n); break;
-                case 'D': CursorBack(n); break;
-                case 'E': CursorDown(n); _x = 0; break;
-                case 'F': CursorUp(n); _x = 0; break;
-                case 'G': case '`': SetColumn(n - 1); break;
-                case 'H': case 'f': CursorPosition(p.Get(0, 1), p.Get(1, 1)); break;
-                case 'I': TabForward(n); break;
-                case 'J': EraseDisplay(p.Raw(0)); break;
-                case 'K': EraseLine(p.Raw(0)); break;
-                case 'L': InsertLines(n); break;
-                case 'M': DeleteLines(n); break;
-                case 'P': DeleteChars(n); break;
-                case 'S': ScrollUpRegion(_top, _bottom, n, allowScrollback: _top == 0); break;
-                case 'T': ScrollDownRegion(_top, _bottom, n); break;
-                case 'X': EraseChars(n); break;
-                case 'Z': TabBack(n); break;
-                case 'b': Repeat(n); break;
-                case 'c':
-                    if (p.Raw(0) == 0) Respond("\e[?62;4;22c"u8); // 4 = sixel
-                    break;
-                case 'd': SetRow(n - 1); break;
-                case 'g': TabClear(p.Raw(0)); break;
-                case 'h':
-                    for (int i = 0; i < p.Count; i++) SetAnsiMode(p[i], true);
-                    break;
-                case 'l':
-                    for (int i = 0; i < p.Count; i++) SetAnsiMode(p[i], false);
-                    break;
-                case 'm': Sgr(p); break;
-                case 'n': DeviceStatus(p.Raw(0)); break;
-                case 'r': SetMargins(p.Get(0, 1), p.Get(1, _rows)); break;
-                case 't': WindowOps(p); break; // title stack, sizes
-                case 's': SaveCursor(); break;
-                case 'u': RestoreCursor(); break;
-                default: Unhandled?.Csi(p, inter, priv, final); break;
-            }
-            return;
+            case 'm': Sgr(p); break;
+            case 'H': CursorPosition(p.Get(0, 1), p.Get(1, 1)); break;
+            case '@': InsertChars(n); break;
+            case 'A': CursorUp(n); break;
+            case 'B': CursorDown(n); break;
+            case 'C': CursorForward(n); break;
+            case 'D': CursorBack(n); break;
+            case 'G': SetColumn(n - 1); break;
+            case 'J': EraseDisplay(p.Raw(0)); break;
+            case 'K': EraseLine(p.Raw(0)); break;
+            case 'L': InsertLines(n); break;
+            case 'M': DeleteLines(n); break;
+            case 'P': DeleteChars(n); break;
+            case 'S': ScrollUpRegion(_top, _bottom, n, allowScrollback: _top == 0); break;
+            case 'T': ScrollDownRegion(_top, _bottom, n); break;
+            case 'X': EraseChars(n); break;
+            case 'b': Repeat(n); break;
+            case 'd': SetRow(n - 1); break;
+            case 'r': SetMargins(p.Get(0, 1), p.Get(1, _rows)); break;
+            default: CsiRare(p, n, final); break;
         }
+    }
 
-        if (priv == '?')
+    /// <summary>The other sequences without a private marker or an intermediate.</summary>
+    private void CsiRare(CsiParams p, int n, byte final)
+    {
+        switch ((char)final)
         {
-            if (inter.IsEmpty && final == 'h') { for (int i = 0; i < p.Count; i++) SetDecMode(p[i], true); }
-            else if (inter.IsEmpty && final == 'l') { for (int i = 0; i < p.Count; i++) SetDecMode(p[i], false); }
-            else if (inter.Length == 1 && inter[0] == '$' && final == 'p') ReportDecMode(p.Raw(0));
-            else if (inter.IsEmpty && final == 'u') Respond(Encoding.ASCII.GetBytes($"\e[?{(int)KeyboardFlags}u"));
-            else if (inter.IsEmpty && final == 'n') DecDeviceStatus(p.Raw(0));
-            else Unhandled?.Csi(p, inter, priv, final);
-            return;
+            case 'E': CursorDown(n); _x = 0; break;
+            case 'F': CursorUp(n); _x = 0; break;
+            case 'I': TabForward(n); break;
+            case 'Z': TabBack(n); break;
+            case '`': SetColumn(n - 1); break;
+            case 'a': CursorForward(n); break;
+            case 'e': CursorDown(n); break;
+            case 'f': CursorPosition(p.Get(0, 1), p.Get(1, 1)); break;
+            case 'c':
+                if (p.Raw(0) == 0) Respond("\e[?62;4;22c"u8); // 4 = sixel
+                break;
+            case 'g': TabClear(p.Raw(0)); break;
+            case 'h' or 'l':
+                for (int i = 0; i < p.Count; i++) SetAnsiMode(p[i], final == 'h');
+                break;
+            case 'n': DeviceStatus(p.Raw(0)); break;
+            case 't': WindowOps(p); break; // title stack, sizes
+            case 's': SaveCursor(); break;
+            case 'u': RestoreCursor(); break;
+            default: Unhandled?.Csi(p, default, 0, final); break;
         }
+    }
 
-        // Kitty keyboard protocol: push / pop / set the progressive enhancement flags.
-        if (final == 'u' && inter.IsEmpty)
+    /// <summary>The sequences with a private marker (<paramref name="priv"/>) or an intermediate.</summary>
+    private void CsiMarked(CsiParams p, ReadOnlySpan<byte> inter, byte priv, byte final)
+    {
+        bool known = (char)priv switch
         {
-            switch ((char)priv)
-            {
-                case '>': KeyboardStack.Push(p.Raw(0)); return;
-                case '<': KeyboardStack.Pop(p.Get(0, 1)); return;
-                case '=': KeyboardStack.Set(p.Raw(0), p.Get(1, 1)); return;
-            }
-        }
+            '?' => CsiQuestion(p, inter, final),
+            '>' => CsiGreater(p, inter, final),
+            '<' => CsiLess(p, inter, final),
+            '=' => CsiEquals(p, inter, final),
+            '\0' => CsiIntermediate(p, inter, final),
+            _ => false,
+        };
+        if (!known) Unhandled?.Csi(p, inter, priv, final);
+    }
 
-        if (priv == '>')
+    private bool CsiQuestion(CsiParams p, ReadOnlySpan<byte> inter, byte final)
+    {
+        if (inter.Length == 1 && inter[0] == '$' && final == 'p') { ReportDecMode(p.Raw(0)); return true; }
+        if (!inter.IsEmpty) return false;
+        switch ((char)final)
         {
-            if (final == 'c') Respond("\e[>1;10;0c"u8);
-            else if (final == 'q') Respond("\eP>|erikterm 0.1\e\\"u8); // XTVERSION
-            else Unhandled?.Csi(p, inter, priv, final);
-            return;
+            case 'h' or 'l':
+                for (int i = 0; i < p.Count; i++) SetDecMode(p[i], final == 'h');
+                return true;
+            case 'u': Respond(Encoding.ASCII.GetBytes($"\e[?{(int)KeyboardFlags}u")); return true;
+            case 'n': DecDeviceStatus(p.Raw(0)); return true;
+            default: return false;
         }
+    }
 
-        if (priv == '=' && inter.IsEmpty && final == 'c')
-        {
-            if (p.Raw(0) == 0) Respond("\eP!|00000000\e\\"u8); // DA3: unit id
-            return;
-        }
+    // Kitty keyboard protocol (final 'u'): push / pop / set the progressive enhancement flags.
 
-        if (priv == 0 && inter.Length == 1)
+    private bool CsiGreater(CsiParams p, ReadOnlySpan<byte> inter, byte final)
+    {
+        switch ((char)final)
         {
-            if (inter[0] == ' ' && final == 'q') { SetCursorStyle(p.Raw(0)); return; }
-            if (inter[0] == '$' && final == 'p') { ReportAnsiMode(p.Raw(0)); return; } // ANSI DECRQM
-            if (inter[0] == '!' && final == 'p') { SoftReset(); return; }
+            case 'u' when inter.IsEmpty: KeyboardStack.Push(p.Raw(0)); return true;
+            case 'c': Respond("\e[>1;10;0c"u8); return true;
+            case 'q': Respond("\eP>|erikterm 0.1\e\\"u8); return true; // XTVERSION
+            default: return false;
         }
-        Unhandled?.Csi(p, inter, priv, final);
+    }
+
+    private bool CsiLess(CsiParams p, ReadOnlySpan<byte> inter, byte final)
+    {
+        if (final != 'u' || !inter.IsEmpty) return false;
+        KeyboardStack.Pop(p.Get(0, 1));
+        return true;
+    }
+
+    private bool CsiEquals(CsiParams p, ReadOnlySpan<byte> inter, byte final)
+    {
+        if (!inter.IsEmpty) return false;
+        switch ((char)final)
+        {
+            case 'u': KeyboardStack.Set(p.Raw(0), p.Get(1, 1)); return true;
+            case 'c':
+                if (p.Raw(0) == 0) Respond("\eP!|00000000\e\\"u8); // DA3: unit id
+                return true;
+            default: return false;
+        }
+    }
+
+    private bool CsiIntermediate(CsiParams p, ReadOnlySpan<byte> inter, byte final)
+    {
+        if (inter.Length != 1) return false;
+        switch ((char)inter[0], (char)final)
+        {
+            case (' ', 'q'): SetCursorStyle(p.Raw(0)); return true;
+            case ('$', 'p'): ReportAnsiMode(p.Raw(0)); return true; // ANSI DECRQM
+            case ('!', 'p'): SoftReset(); return true;
+            default: return false;
+        }
     }
 
     // ---- Parser callbacks: OSC ----------------------------------------------------------------------
@@ -1818,9 +1853,8 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
 
     // ---- SGR ----------------------------------------------------------------------------------
 
-#pragma warning disable S3776 // one flat switch over SGR codes on the hottest path; splitting it adds calls per parameter
+    /// <summary>Colors and the attributes in every other line of output; the rest is <see cref="SgrAttribute"/>, so these cost no more for it.</summary>
     private void Sgr(CsiParams p)
-#pragma warning restore S3776
     {
         if (p.Count == 0) { _fg = _bg = _ulColor = 0; _attr = 0; return; }
 
@@ -1832,52 +1866,55 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
                 case 0: _fg = _bg = _ulColor = 0; _attr = 0; break;
                 case 1: _attr |= CellAttributes.Bold; break;
                 case 2: _attr |= CellAttributes.Dim; break;
-                case 3: _attr |= CellAttributes.Italic; break;
-                case 4:
-                    // 4:0 none, 4:1 single, 4:2 double, 4:3 curly, 4:4 dotted, 4:5 dashed; unknown styles are ignored.
-                    if (i + 1 < p.Count && p.IsSub(i + 1))
-                    {
-                        int style = p[i + 1];
-                        if (style <= (int)UnderlineStyle.Dashed) _attr = CellStyle.WithUnderline(_attr, (UnderlineStyle)style);
-                    }
-                    else _attr = CellStyle.WithUnderline(_attr, UnderlineStyle.Single);
-                    break;
-                case 5: case 6: _attr |= CellAttributes.Blink; break;
-                case 7: _attr |= CellAttributes.Inverse; break;
-                case 8: _attr |= CellAttributes.Hidden; break;
-                case 9: _attr |= CellAttributes.Strike; break;
-                case 21: _attr = CellStyle.WithUnderline(_attr, UnderlineStyle.Double); break; // ECMA-48 (kitty, VTE, wezterm)
                 case 22: _attr &= ~(CellAttributes.Bold | CellAttributes.Dim); break;
-                case 23: _attr &= ~CellAttributes.Italic; break;
-                case 24: _attr = CellStyle.WithUnderline(_attr, UnderlineStyle.None); break;
-                case 25: _attr &= ~CellAttributes.Blink; break;
-                case 27: _attr &= ~CellAttributes.Inverse; break;
-                case 28: _attr &= ~CellAttributes.Hidden; break;
-                case 29: _attr &= ~CellAttributes.Strike; break;
                 case >= 30 and <= 37: _fg = TermColor.Indexed(v - 30); break;
-                case 38:
-                    if (TryParseExtendedColor(p, ref i, out uint fg)) _fg = fg;
-                    break;
+                case 38: _fg = ExtendedColor(p, ref i, _fg); break;
                 case 39: _fg = TermColor.Default; break;
                 case >= 40 and <= 47: _bg = TermColor.Indexed(v - 40); break;
-                case 48:
-                    if (TryParseExtendedColor(p, ref i, out uint bg)) _bg = bg;
-                    break;
+                case 48: _bg = ExtendedColor(p, ref i, _bg); break;
                 case 49: _bg = TermColor.Default; break;
-                case 53: _attr |= CellAttributes.Overline; break;
-                case 55: _attr &= ~CellAttributes.Overline; break;
-                case 58:
-                    if (TryParseExtendedColor(p, ref i, out uint ul)) _ulColor = ul;
-                    break;
+                case 58: _ulColor = ExtendedColor(p, ref i, _ulColor); break;
                 case 59: _ulColor = TermColor.Default; break;
                 case >= 90 and <= 97: _fg = TermColor.Indexed(v - 90 + 8); break;
                 case >= 100 and <= 107: _bg = TermColor.Indexed(v - 100 + 8); break;
+                case 4 when i + 1 < p.Count && p.IsSub(i + 1): SetUnderline(p[i + 1]); break;
+                default: _attr = SgrAttribute(_attr, v); break;
             }
 #pragma warning disable S127 // SGR parameters have variable length, so the index is what walks them
             while (i + 1 < p.Count && p.IsSub(i + 1)) i++; // skip unconsumed sub-parameters
 #pragma warning restore S127
         }
     }
+
+    /// <summary>4:0 none, 4:1 single, 4:2 double, 4:3 curly, 4:4 dotted, 4:5 dashed; unknown styles are ignored.</summary>
+    private void SetUnderline(int style)
+    {
+        if (style <= (int)UnderlineStyle.Dashed) _attr = CellStyle.WithUnderline(_attr, (UnderlineStyle)style);
+    }
+
+    /// <summary><paramref name="attr"/> after SGR <paramref name="code"/>; the same when that isn't an attribute's.</summary>
+    private static CellAttributes SgrAttribute(CellAttributes attr, int code) => code switch
+    {
+        3 => attr | CellAttributes.Italic,
+        4 => CellStyle.WithUnderline(attr, UnderlineStyle.Single),
+        5 or 6 => attr | CellAttributes.Blink,
+        7 => attr | CellAttributes.Inverse,
+        8 => attr | CellAttributes.Hidden,
+        9 => attr | CellAttributes.Strike,
+        21 => CellStyle.WithUnderline(attr, UnderlineStyle.Double), // ECMA-48 (kitty, VTE, wezterm)
+        23 => attr & ~CellAttributes.Italic,
+        24 => CellStyle.WithUnderline(attr, UnderlineStyle.None),
+        25 => attr & ~CellAttributes.Blink,
+        27 => attr & ~CellAttributes.Inverse,
+        28 => attr & ~CellAttributes.Hidden,
+        29 => attr & ~CellAttributes.Strike,
+        53 => attr | CellAttributes.Overline,
+        55 => attr & ~CellAttributes.Overline,
+        _ => attr,
+    };
+
+    /// <summary>The color after 38, 48 or 58; <paramref name="now"/> when there is none.</summary>
+    private static uint ExtendedColor(CsiParams p, ref int i, uint now) => TryParseExtendedColor(p, ref i, out uint color) ? color : now;
 
     /// <summary>Parses 38;5;n / 38;2;r;g;b and the colon forms 38:5:n / 38:2:[cs]:r:g:b.</summary>
     private static bool TryParseExtendedColor(CsiParams p, ref int i, out uint color)

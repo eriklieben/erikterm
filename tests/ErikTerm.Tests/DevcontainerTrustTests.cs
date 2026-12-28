@@ -582,7 +582,8 @@ public class DevcontainerTrustTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // file modes
+    [RunOn(OS.Linux | OS.MacOS)] // file modes
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task The_file_is_the_users_alone()
     {
         // Arrange

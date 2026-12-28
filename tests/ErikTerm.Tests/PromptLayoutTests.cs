@@ -297,7 +297,7 @@ public partial class PromptLayoutTests
         await Assert.That(row[fill..right].Distinct().Count()).IsEqualTo(1);
         await Assert.That(row[..fill].TrimEnd()).EndsWith(Path.GetFileName(tmp.Path));
         await Assert.That(row[right..].TrimStart()).IsEqualTo("14:02");
-        await Assert.That(row).HasLength(39);
+        await Assert.That(row).Length().IsEqualTo(39);
         await Assert.That(elsewhere).DoesNotContain("7502;right");
     }
 

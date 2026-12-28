@@ -168,7 +168,7 @@ public class PromptLinkKeyTests
 }
 
 /// <summary>The panes as a prompt's caller is looked up in them, with real processes.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class PromptCallerPaneTests
 {
@@ -278,7 +278,7 @@ public class PromptClickLimitTests
 }
 
 /// <summary>A click on a part of the prompt, in a window: whose links count, and what a folder's click needs.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class PromptFolderClickTests
 {
@@ -360,7 +360,7 @@ public class PromptFolderClickTests
 }
 
 /// <summary>The sockets a prompt asks: this user's own, in a folder that is this user's alone.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Sockets)]
 [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
 public class PromptSocketCheckTests
@@ -577,7 +577,7 @@ public class GitLinesTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task A_link_to_something_that_never_ends_gives_no_lines()
     {
         // Arrange
@@ -632,7 +632,7 @@ public class GitLinesTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task A_worktrees_git_file_that_is_a_link_to_something_endless_is_no_repository()
     {
         // Arrange

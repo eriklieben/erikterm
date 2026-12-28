@@ -26,5 +26,10 @@
     <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)build/sonar-way.globalconfig" />
     <PackageReference Include="SonarAnalyzer.CSharp" Version="10.38.0.16364" PrivateAssets="all" IncludeAssets="analyzers" />
   </ItemGroup>
+  <!-- Without a warning the log doesn't show whether the analyzers ran: the scripts that read it look for this line. -->
+  <Target Name="ReportQuality" AfterTargets="CoreCompile" Condition="'$(Quality)' == 'true'">
+    <ItemGroup><SonarAnalyzerInUse Include="@(Analyzer)" Condition="'%(Filename)' == 'SonarAnalyzer.CSharp'" /></ItemGroup>
+    <Message Importance="high" Condition="'@(SonarAnalyzerInUse)' != ''" Text="quality analyzers: on" />
+  </Target>
 
 </Project>

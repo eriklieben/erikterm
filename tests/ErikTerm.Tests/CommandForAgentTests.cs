@@ -63,7 +63,7 @@ public class CommandForAgentTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task The_last_two_hundred_lines_are_read_from_the_pane()
     {
         // Arrange

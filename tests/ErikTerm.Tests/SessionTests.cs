@@ -1352,7 +1352,7 @@ public class SessionTabTitleTests
 }
 
 /// <summary>The directory a pane's capture keeps (<see cref="ErikTerm.App.Panes.Pane.SessionDirectory"/>), with real shells (sh: no OSC 7).</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class SessionPaneDirectoryTests
 {

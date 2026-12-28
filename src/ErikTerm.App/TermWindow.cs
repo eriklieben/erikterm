@@ -1028,11 +1028,15 @@ internal sealed unsafe class TermWindow
             if (pane.Run?.Todo is not null) TodoRenderer.Draw(_dl, _theme, pane, r, pane == _focused, now); // a list instead of a terminal
             else _paneRenderer.Draw(_dl, pane, r, _theme, pane == _focused, _windowFocused, now);
         }
-        if (_zoomed is not null) return;
+        if (_zoomed is null) DrawDividers(now);
+    }
 
-        // Dividers: the tab bar line's hairline (Ui/TabBar.cs), centred in the gap and running the split's full length;
-        // one reaching the panes' top joins the line under the tab bar. The hovered/dragged one grows thicker and
-        // turns the accent color.
+    /// <summary>
+    /// The tab bar line's hairline (Ui/TabBar.cs), centred in the gap and running the split's full length; one reaching
+    /// the panes' top joins the line under the tab bar. The hovered/dragged one grows thicker and turns the accent color.
+    /// </summary>
+    private void DrawDividers(long now)
+    {
         float glow = _dividerGlow.Value(now);
         var c = ContentBounds();
         float lineBottom = _tabCtl.Shown && _notifications.ReserveTop == 0 ? c.Y - _floating.Lift - TabBar.BelowLine(_theme) : c.Y;

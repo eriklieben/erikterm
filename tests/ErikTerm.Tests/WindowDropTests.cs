@@ -7,7 +7,7 @@ using ErikTerm.Config;
 namespace ErikTerm.Tests;
 
 /// <summary>Files and text dropped on a pane (through the debug script's drop steps, which feed the same handler as SDL's events).</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class WindowDropTests
 {
@@ -193,7 +193,7 @@ public class WindowDropTests
 }
 
 /// <summary>Which pane or tab an IPC request names in a window.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class IpcTargetsTests
 {

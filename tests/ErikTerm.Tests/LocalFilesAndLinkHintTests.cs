@@ -48,7 +48,7 @@ public class StateFolderRuleTests
 }
 
 /// <summary>The state folder is the user's alone, whichever part of erikterm makes it first, and so is what they write into it.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 public class StateFolderTests
 {
     private const UnixFileMode UserOnlyFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
@@ -256,7 +256,7 @@ public class MergeSavePathTests
 }
 
 /// <summary>The merge tool's save with real files: inside the work tree, through a temporary file of its own.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 public class MergeSaveTests
 {
     private static readonly byte[] Resolved = "resolved\n"u8.ToArray();
@@ -350,7 +350,7 @@ public class MergeSaveTests
         await Assert.That(File.ReadAllBytes(target).SequenceEqual(Resolved)).IsTrue();
         await Assert.That(new FileInfo(target).LinkTarget).IsNull();
         await Assert.That(File.Exists(elsewhere)).IsFalse();
-        await Assert.That(Directory.EnumerateFileSystemEntries(work).Select(Path.GetFileName).Order()).IsEquivalentTo([Path.GetFileName(waiting), "file.txt"]);
+        await Assert.That(Directory.EnumerateFileSystemEntries(work).Select(f => Path.GetFileName(f)!).Order()).IsEquivalentTo([Path.GetFileName(waiting), "file.txt"]);
     }
 
     [Test]
@@ -412,7 +412,7 @@ public class ReviewRevisionRuleTests
 }
 
 /// <summary>The review in a real repository whose configuration names programs of its own, which nobody has trusted.</summary>
-[RunOn(OS.Linux | OS.MacOs)] // the filter is a shell command
+[RunOn(OS.Linux | OS.MacOS)] // the filter is a shell command
 [NotInParallel(Isolation.Processes)]
 public class ReviewUntrustedRepositoryTests
 {
@@ -918,7 +918,7 @@ public class ReviewWorkTreeNoteTests
 }
 
 /// <summary>The review's own look at the work tree, in a real repository whose configuration names a content filter nobody has trusted.</summary>
-[RunOn(OS.Linux | OS.MacOs)] // the filter is a shell command
+[RunOn(OS.Linux | OS.MacOS)] // the filter is a shell command
 [NotInParallel(Isolation.Processes)]
 public class ReviewUntrustedWorkTreeTests
 {

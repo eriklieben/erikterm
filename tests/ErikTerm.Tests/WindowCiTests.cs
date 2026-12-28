@@ -183,7 +183,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task Azure_DevOps_checks_that_fail_while_you_look_elsewhere_toast_with_open_and_send()
     {
         // Arrange
@@ -207,7 +207,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     [Arguments(false, 1)]
     [Arguments(true, 0)]
     public async Task Azure_DevOps_checks_that_pass_toast_with_open_only_unless_you_look_at_them(bool looking, int toasts)
@@ -232,7 +232,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task GitHub_checks_ending_leave_the_toast_to_the_tab_badge()
     {
         // Arrange
@@ -253,7 +253,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task Without_azs_extension_or_a_sign_in_the_hint_says_how_once_per_host()
     {
         // Arrange
@@ -280,7 +280,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // the window's panes are real ptys running /bin/sh (TestPanes)
+    [RunOn(OS.Linux | OS.MacOS)] // the window's panes are real ptys running /bin/sh (TestPanes)
     public async Task A_scan_keeps_a_made_up_track_on_its_pane_and_cifake_off_takes_it_away()
     {
         // Arrange
@@ -304,7 +304,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task Main_passed_leaves_after_eight_seconds_on_screen_and_the_part_fades_out()
     {
         // Arrange
@@ -325,7 +325,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task Main_passed_waits_while_the_window_is_in_the_background()
     {
         // Arrange
@@ -342,7 +342,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task A_failed_merge_build_leaves_once_it_was_seen_and_its_box_is_closed()
     {
         // Arrange
@@ -366,7 +366,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task Only_a_failed_merge_build_is_marked_seen()
     {
         // Arrange
@@ -381,7 +381,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task A_log_without_a_command_or_a_CI_link_opens_nothing_but_counts_as_seen()
     {
         // Arrange
@@ -399,7 +399,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task The_ring_spins_while_checks_run_and_not_once_they_settled_or_with_animations_off()
     {
         // Arrange
@@ -426,7 +426,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task The_palette_offers_stop_following_for_a_merges_build_and_refresh_asks_again_now()
     {
         // Arrange
@@ -451,7 +451,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task Without_git_status_neither_host_is_on_and_an_unknown_branch_feeds_no_badge()
     {
         // Arrange
@@ -478,7 +478,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task A_watched_PR_whose_checks_passed_merges_once_you_said_yes_to_the_command()
     {
         // Arrange
@@ -506,7 +506,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task A_watched_PR_whose_checks_failed_sends_them_to_the_idle_agent_without_asking()
     {
         // Arrange
@@ -542,7 +542,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task W_on_an_open_PR_asks_to_watch_it_and_on_a_watched_one_stops_watching()
     {
         // Arrange
@@ -571,7 +571,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task The_palette_watches_an_open_PR_and_stops_a_watched_one()
     {
         // Arrange
@@ -599,7 +599,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task Cancel_or_close_on_the_question_doesnt_watch()
     {
         // Arrange
@@ -623,7 +623,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task A_PR_whose_merge_method_cant_be_worked_out_isnt_watched_and_says_why()
     {
         // Arrange
@@ -643,7 +643,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task A_merge_the_host_refuses_stops_the_watch_and_says_why()
     {
         // Arrange
@@ -663,7 +663,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task A_watched_PR_behind_its_base_asks_the_idle_agent_to_bring_it_up_to_date()
     {
         // Arrange
@@ -685,7 +685,7 @@ public class WindowCiScanTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task A_watched_PR_whose_checks_fail_without_an_agent_stops_with_the_reason()
     {
         // Arrange

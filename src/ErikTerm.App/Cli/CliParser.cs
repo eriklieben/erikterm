@@ -53,6 +53,8 @@ internal static class CliParser
     private const string FormatOption = "format";
     internal const string TableFormat = "table";
     private const string StateOption = "state";
+    private const string PercentOption = "percent";
+    private const string BottomOption = "bottom";
     private const string RightOption = "right";
     private const string HorizontalOption = "horizontal";
     private const string PreviousOption = "previous";
@@ -188,11 +190,11 @@ internal static class CliParser
         """;
 
     private static readonly HashSet<string> ValueFlags =
-        ["socket", PaneIdOption, "percent", "cwd", "start-line", "end-line", "amount", "tab-index", "tab-relative", TabIdOption, FormatOption, WindowIdOption,
+        ["socket", PaneIdOption, PercentOption, "cwd", "start-line", "end-line", "amount", "tab-index", "tab-relative", TabIdOption, FormatOption, WindowIdOption,
          StateOption, "message", "kind", "passthrough", "with", "branch", "base", AgentOption, "prompt", "agent-args", "model", "effort", "issue", "pr", TimeoutOption, "days", LimitOption, "text", "remove", TitleOption];
 
     private static readonly HashSet<string> BoolFlags =
-        ["left", RightOption, "top", "bottom", HorizontalOption, "no-paste", "escapes", "zoom", "unzoom", "toggle", "help", "new-window", "hook-input",
+        ["left", RightOption, "top", BottomOption, HorizontalOption, "no-paste", "escapes", "zoom", "unzoom", "toggle", "help", "new-window", "hook-input",
          PreviousOption, "counter-clockwise", "tab", SplitOption, "background", UninstallOption, DryRunOption, "yes", "apply", "full", WaitOption, "new-pane", "keep", "close", "new"];
 
     /// <summary>What a subcommand adds to the request once its arguments have passed <see cref="CheckAgainstSpec"/>.</summary>
@@ -227,10 +229,10 @@ internal static class CliParser
     private static readonly Dictionary<string, CommandSpec> Commands = new()
     {
         ["list"] = new([FormatOption], 0, 0, false, FillFormat),
-        ["split-pane"] = new([PaneIdOption, "left", RightOption, "top", "bottom", HorizontalOption, "percent", "cwd"], 0, 0, true, FillSplit),
-        ["run"] = new([PaneIdOption, "left", RightOption, "top", "bottom", HorizontalOption, "percent", "cwd", WaitOption, TimeoutOption, FormatOption, "new-pane", "keep"], 0, 0, true, FillRun),
+        ["split-pane"] = new([PaneIdOption, "left", RightOption, "top", BottomOption, HorizontalOption, PercentOption, "cwd"], 0, 0, true, FillSplit),
+        ["run"] = new([PaneIdOption, "left", RightOption, "top", BottomOption, HorizontalOption, PercentOption, "cwd", WaitOption, TimeoutOption, FormatOption, "new-pane", "keep"], 0, 0, true, FillRun),
         ["wait"] = new([PaneIdOption, "text", TimeoutOption, FormatOption], 0, 0, false, FillWait),
-        ["todo"] = new([PaneIdOption, "left", RightOption, "top", "bottom", HorizontalOption, "percent", "close", "remove"], 0, 0, false, FillTodo),
+        ["todo"] = new([PaneIdOption, "left", RightOption, "top", BottomOption, HorizontalOption, PercentOption, "close", "remove"], 0, 0, false, FillTodo),
         [AskCli.Command] = new([PaneIdOption, TitleOption, TimeoutOption, "new"], 1, 1, false, FillAsk),
         [WindowFeatures.WindowTodos.PaneCommand] = new([], 0, 0, false, null), // not in --help: what runs in a to-do pane
         ["spawn"] = new([PaneIdOption, "cwd", WindowIdOption, "new-window"], 0, 0, true, FillSpawn),
@@ -468,7 +470,7 @@ internal static class CliParser
 
     private static void FillSplit(CommandLine line, IpcRequest r)
     {
-        string[] sides = ["left", RightOption, "top", "bottom", HorizontalOption];
+        string[] sides = ["left", RightOption, "top", BottomOption, HorizontalOption];
         var given = sides.Where(line.Has).ToList();
         if (given.Count > 1) throw new CliUsageException("give only one of --left, --right, --top, --bottom");
         r.Direction = given.FirstOrDefault() switch
@@ -478,7 +480,7 @@ internal static class CliParser
             "top" => "Up",
             _ => "Down",
         };
-        r.Percent = line.Int("percent");
+        r.Percent = line.Int(PercentOption);
         if (r.Percent is < 1 or > 99) throw new CliUsageException("--percent must be between 1 and 99");
         r.Cwd = CwdFlag(line.Flags);
         r.Argv = line.Program is { Length: > 0 } ? line.Program : null;
@@ -490,7 +492,7 @@ internal static class CliParser
         if (line.Program is not { Length: > 0 }) throw new CliUsageException("'run' needs -- and the program to run");
         if (!line.Has(WaitOption) && (line.Has(TimeoutOption) || line.Has(FormatOption))) throw new CliUsageException("--timeout and --format need --wait");
         FillSplit(line, r);
-        if (!line.Flags.Keys.Any(f => f is "left" or RightOption or "top" or "bottom" or HorizontalOption)) r.Direction = null;
+        if (!line.Flags.Keys.Any(f => f is "left" or RightOption or "top" or BottomOption or HorizontalOption)) r.Direction = null;
         r.Cwd ??= CallerDirectory();
         r.NewPane = line.Has("new-pane");
         r.Keep = line.Has("keep");
@@ -501,7 +503,7 @@ internal static class CliParser
     private static void FillTodo(CommandLine line, IpcRequest r)
     {
         FillSplit(line, r);
-        if (!line.Flags.Keys.Any(f => f is "left" or RightOption or "top" or "bottom" or HorizontalOption)) r.Direction = null;
+        if (!line.Flags.Keys.Any(f => f is "left" or RightOption or "top" or BottomOption or HorizontalOption)) r.Direction = null;
         r.Close = line.Has("close");
         r.Remove = line.Value("remove");
         if (r.Close && r.Remove is not null) throw new CliUsageException("--close and --remove don't go together");

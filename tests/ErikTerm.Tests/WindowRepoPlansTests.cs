@@ -7,7 +7,7 @@ using ErikTerm.Ui;
 namespace ErikTerm.Tests;
 
 /// <summary>Visible git plans: the split each one runs in, its guards, the next step, and the bar when it stops or finishes.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class WindowRepoPlansTests
 {

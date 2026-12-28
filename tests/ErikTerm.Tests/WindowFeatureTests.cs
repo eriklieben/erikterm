@@ -14,7 +14,7 @@ using ErikTerm.Ui;
 namespace ErikTerm.Tests;
 
 /// <summary>Snippets from the palette and SendSnippet: what is typed into the focused pane.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class WindowSnippetsTests
 {
@@ -127,7 +127,7 @@ public class WindowSnippetsTests
 }
 
 /// <summary>Recent commands and directories: the palette's entries, running again, going to a directory, and collecting them.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class WindowRecentTests
 {
@@ -597,7 +597,7 @@ public class WindowRecentTests
 }
 
 /// <summary>Tool tabs, launch tabs and splits: what is spawned, where it goes, and what happens when it can't start.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class WindowLaunchesTests
 {
@@ -782,7 +782,7 @@ public class WindowLaunchesTests
 }
 
 /// <summary>Prompt marks: jumping between prompts, and what the keys do without shell integration.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class WindowPromptsTests
 {
@@ -1054,7 +1054,7 @@ public class WindowPromptsTests
 }
 
 /// <summary>OSC 52 clipboard writes: the policy on each terminal, asking in the info bar, answering and expiring.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class WindowOsc52Tests
 {
@@ -1245,7 +1245,7 @@ public class WindowOsc52Tests
 }
 
 /// <summary>File links (path:line printed by a compiler): which directory a relative path is resolved against.</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [NotInParallel(Isolation.Processes)]
 public class WindowEditorTests
 {

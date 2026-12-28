@@ -38,7 +38,7 @@ step() {
 }
 
 quality_build() {
-    dotnet build src/ErikTerm.App -p:Quality=true --no-incremental -nologo -v q -clp:NoSummary | tee "$log"
+    dotnet build src/ErikTerm.App -p:Quality=true --no-incremental -nologo -v m -clp:NoSummary | tee "$log"
 }
 
 step "tests" dotnet test --project tests/ErikTerm.Tests

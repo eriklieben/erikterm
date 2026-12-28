@@ -41,7 +41,7 @@ public class PromptWindowsTerminalTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     [Arguments("bash", "plain folder", true)]
     [Arguments("bash", "esc\u001b]52;c;QUJD\u0007folder", false)]
     [Arguments("bash", "bel\u0007folder", false)]

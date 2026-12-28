@@ -61,7 +61,7 @@ public class BellAttentionSettingTests
 /// A program's bell (BEL) you can't see: a bell on its tab until you open the tab, and an unfocused window asks for
 /// attention (bell_attention; Notifications/WindowOutputAlerts.cs).
 /// </summary>
-[RunOn(OS.Linux | OS.MacOs)] // real panes (TestPanes)
+[RunOn(OS.Linux | OS.MacOS)] // real panes (TestPanes)
 public class BellAttentionTests : IDisposable
 {
     private const long T0 = 1_000_000;

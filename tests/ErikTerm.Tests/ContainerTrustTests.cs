@@ -206,8 +206,9 @@ public class ContainerTrustTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // the stand-in engine is a /bin/sh script
+    [RunOn(OS.Linux | OS.MacOS)] // the stand-in engine is a /bin/sh script
     [NotInParallel(Isolation.Processes)]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task TheEngineIsOnlyAskedAboutAPlainName()
     {
         // Arrange: a stand-in engine that notes each call and answers with one container
@@ -358,7 +359,7 @@ public class ContainerTrustTests
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task ThisProcessRunsAsItsOwnUserAndOneThatIsGoneDoesnt()
     {
         // Act

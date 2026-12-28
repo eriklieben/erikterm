@@ -185,21 +185,7 @@ internal sealed class TabBar
     {
         string title = tab.Title;
         bool active = tab.Active;
-        while (_cursor < _items.Count && _items[_cursor].Closing && _items[_cursor].Id != id) _cursor++;
-        int index = -1;
-        for (int i = _cursor; i < _items.Count; i++)
-            if (_items[i].Id == id && !_items[i].Closing) { index = i; break; }
-        Item it;
-        if (index < 0)
-        {
-            it = new Item { Id = id };
-            _items.Insert(_cursor, it);
-        }
-        else
-        {
-            it = _items[index];
-            if (index != _cursor) { _items.RemoveAt(index); _items.Insert(_cursor, it); }
-        }
+        var it = AtCursor(id);
         _cursor++;
         it.Seen = true;
         it.Title = title;
@@ -220,6 +206,22 @@ internal sealed class TabBar
         it.Icon = tab.Icon;
         it.AlertColor = tab.AlertColor;
         it.Bell = tab.Bell;
+    }
+
+    /// <summary>The item of tab <paramref name="id"/>, moved or made at the cursor (past the ones that are closing there).</summary>
+    private Item AtCursor(int id)
+    {
+        while (_cursor < _items.Count && _items[_cursor].Closing && _items[_cursor].Id != id) _cursor++;
+        for (int i = _cursor; i < _items.Count; i++)
+        {
+            var found = _items[i];
+            if (found.Id != id || found.Closing) continue;
+            if (i != _cursor) { _items.RemoveAt(i); _items.Insert(_cursor, found); }
+            return found;
+        }
+        var made = new Item { Id = id };
+        _items.Insert(_cursor, made);
+        return made;
     }
 
     public void EndSync(long now)

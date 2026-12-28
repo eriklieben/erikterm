@@ -440,22 +440,7 @@ internal sealed class TabBarController(
         {
             bar.AnimateProgress = progress.AnimateProgress; // Windowing/WindowProgress.cs
             var items = tabs.Items;
-            for (int i = 0; i < items.Count; i++) // by index: foreach over the IReadOnlyList would box its enumerator every frame
-            {
-                var tab = items[i];
-                bool active = ReferenceEquals(tab, tabs.Active);
-                var temporary = active ? window.Temporary.Root : null;
-                bar.Set(tab.Id, new TabBar.TabState
-                {
-                    Title = tab.Title, Active = active && temporary is null, Activity = tab.Activity, Agent = tab.AgentState,
-                    Badge = window.TabRepoBadge(tab), // git/GitHub badge (WindowFeatures/WindowIntegrations.cs)
-                    Color = tabColors.ColorOf(tab), Progress = tab.Progress, Attention = NeedsAttention(tab), Container = tab.InContainer, Automated = tab.Automated, Icon = tab.Focused?.Profile?.Icon, // Tabs/WindowTabColors.cs, Windowing/WindowProgress.cs, Tabs/WindowTabSwitcher.cs
-                    AlertColor = tab.AlertMark is { } mark ? ErikTerm.Config.TabColors.Resolve(mark, window.Scheme) : null, // Notifications/WindowOutputAlerts.cs
-                    Bell = tab.BellMark,
-                }, now);
-                if (temporary is not null)
-                    bar.Set(TemporaryTab<Pane>.BarId, new TabBar.TabState { Title = window.Temporary.Title, Active = true, Temporary = true, Agent = temporary.Agent.State }, now);
-            }
+            for (int i = 0; i < items.Count; i++) Declare(items[i], now); // by index: foreach over the IReadOnlyList would box its enumerator every frame
         }
         bar.EndSync(now);
 
@@ -468,6 +453,24 @@ internal sealed class TabBarController(
         bar.Draw(dl, theme, rect, now);
         // The hairline under it, across the whole window (one, not per pane), over the panes' glows.
         if (shown) dl.Rect(TabBar.Line(theme, rect.X, rect.Y, rect.W, pad.Top), theme.Foreground, TabBar.LineAlpha);
+    }
+
+    /// <summary>Tells the bar about <paramref name="tab"/>, and about the temporary tab beside it when that is open.</summary>
+    private void Declare(Tab tab, long now)
+    {
+        bool active = ReferenceEquals(tab, tabs.Active);
+        var temporary = active ? window.Temporary.Root : null;
+        bar.Set(tab.Id, new TabBar.TabState
+        {
+            Title = tab.Title, Active = active && temporary is null, Activity = tab.Activity, Agent = tab.AgentState,
+            Badge = window.TabRepoBadge(tab), // git/GitHub badge (WindowFeatures/WindowIntegrations.cs)
+            Color = tabColors.ColorOf(tab), Progress = tab.Progress, Attention = NeedsAttention(tab), // Tabs/WindowTabColors.cs, Windowing/WindowProgress.cs
+            Container = tab.InContainer, Automated = tab.Automated, Icon = tab.Focused?.Profile?.Icon, // Tabs/WindowTabSwitcher.cs
+            AlertColor = tab.AlertMark is { } mark ? ErikTerm.Config.TabColors.Resolve(mark, window.Scheme) : null, // Notifications/WindowOutputAlerts.cs
+            Bell = tab.BellMark,
+        }, now);
+        if (temporary is not null)
+            bar.Set(TemporaryTab<Pane>.BarId, new TabBar.TabState { Title = window.Temporary.Title, Active = true, Temporary = true, Agent = temporary.Agent.State }, now);
     }
 
     public void BeginRename()

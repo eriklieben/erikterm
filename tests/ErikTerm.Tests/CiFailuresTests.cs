@@ -489,7 +489,7 @@ public class CiSendWindowTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // the window's panes are real ptys running /bin/sh (TestPanes)
+    [RunOn(OS.Linux | OS.MacOS)] // the window's panes are real ptys running /bin/sh (TestPanes)
     public async Task The_palettes_send_opens_the_box_asks_and_Enter_types_the_message_into_the_agent()
     {
         // Arrange
@@ -522,7 +522,7 @@ public class CiSendWindowTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task Without_an_agent_or_a_failure_there_is_nothing_to_send()
     {
         // Arrange
@@ -543,7 +543,7 @@ public class CiSendWindowTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task A_send_dropped_while_the_logs_are_read_stays_dropped()
     {
         // Arrange
@@ -561,7 +561,7 @@ public class CiSendWindowTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task An_agent_that_waits_for_an_answer_or_left_gets_nothing()
     {
         // Arrange
@@ -585,7 +585,7 @@ public class CiSendWindowTests : IDisposable
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)] // real ptys
+    [RunOn(OS.Linux | OS.MacOS)] // real ptys
     public async Task The_CI_failed_toast_gets_a_send_button_that_opens_the_question_in_the_agents_pane()
     {
         // Arrange

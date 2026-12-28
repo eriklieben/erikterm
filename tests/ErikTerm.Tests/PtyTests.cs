@@ -6,7 +6,7 @@ using ErikTerm.Pty;
 namespace ErikTerm.Tests;
 
 /// <summary>Drives /bin/sh through a Unix98 pty: Linux and macOS (skipped on Windows).</summary>
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
 [NotInParallel(Isolation.Processes)]
 public class PtyTests
