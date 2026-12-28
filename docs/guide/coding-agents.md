@@ -420,6 +420,24 @@ link, it is left alone, and erikterm says so. When the `skills` folder or the on
 and shows where it leads before it asks. If a new erikterm needs another text in the file, it updates an unchanged one by
 itself when the agent next runs, unless the offer is off.
 
+## Running commands where you can see them
+
+An agent can run a build, the tests or a dev server in a pane next to its own instead of out of sight, and still get
+the real exit status. An agent with [erikterm's skill](#teaching-agents-to-use-panes) knows how. To have it always do so,
+say it in its instructions file, for example:
+
+```text
+Run tests and builds with: erikterm cli run --wait -- COMMAND
+Start servers with: erikterm cli run -- COMMAND   (prints a pane id)
+and wait for them with: erikterm cli wait --pane-id ID --text "ready" --timeout 30s
+Read a pane's output with: erikterm cli get-text --pane-id ID
+```
+
+The pane closes by itself after success and stays after a failure. An agent, its subagents included, has one such pane on
+screen at a time; what it runs next to that shows as a pill below the agent's pane, and a click opens it. The runs of an
+agent-team teammate that is a pill itself stay hidden with it. [Scripting](scripting.md#run-and-wait) has the
+details and the exit statuses.
+
 ## What did this agent change?
 
 Each time an agent starts a turn (it goes from idle or done to working), erikterm records the files of the pane's git

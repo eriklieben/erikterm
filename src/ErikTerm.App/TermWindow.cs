@@ -517,7 +517,7 @@ internal sealed unsafe class TermWindow
     /// Without a <paramref name="command"/> the pane runs <paramref name="profile"/>, else the default profile, else
     /// default_prog or the platform's shell (Profiles/ProfileCatalog.cs).
     /// </summary>
-    private Pane SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare = null, bool fromTmux = false, ShellProfile? profile = null)
+    private Pane SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare = null, bool fromTmux = false, ShellProfile? profile = null, string? searchPath = null)
     {
         int cols = Math.Max(2, area.W / _fonts.CellWidth), rows = Math.Max(1, area.H / _fonts.CellHeight);
         if (command is null) profile ??= DefaultProfile();
@@ -525,6 +525,7 @@ internal sealed unsafe class TermWindow
         string[] argv = command?.ToArray() ?? profile?.Argv ?? _settings.DefaultProg?.ToArray() ?? DefaultShellCommand();
         var env = ChildEnvironment();
         if (profile is not null) foreach (var (k, v) in profile.Environment) env[k] = v;
+        if (searchPath is not null) env["PATH"] = searchPath; // `erikterm cli run`: the caller's
         _app.AddIpcEnvironment(env, _tmux.Emulation); // ERIKTERM_SOCKET / ERIKTERM_PANE, tmux emulation (App.Ipc.cs)
         if (cwd is not null && !Directory.Exists(cwd)) cwd = null;
         Worktrees.WorktreePorts.Shared.AddEnvironment(env, cwd); // ERIKTERM_PORT_BASE / ERIKTERM_PORT_COUNT
@@ -537,7 +538,7 @@ internal sealed unsafe class TermWindow
         prepare?.Invoke(term);
         var pty = Pty.Pty.Spawn(new PtyOptions
         {
-            Program = spawnArgv[0],
+            Program = RunProgram.Find(spawnArgv[0], searchPath),
             Arguments = spawnArgv,
             Environment = env,
             WorkingDirectory = cwd,
@@ -596,6 +597,8 @@ internal sealed unsafe class TermWindow
             TmuxTitle = live.TmuxTitle, LaunchedAgent = live.LaunchedAgent,
             Teammate = live.Teammate is { } t ? new Teammate { LeadId = t.LeadId, Name = t.Name, Team = t.Team, AgentId = t.AgentId, Color = t.Color, Parked = t.Parked, Confirmed = t.Confirmed } : null,
         };
+        pane.RunsMinimized = live.RunsMinimized;
+        live.Run?.ApplyTo(pane); // still a command pane (Panes/RunPane.cs)
         pane.TrustMarkKey(live.MarkKey); // its shell goes on sending the key it was started with
         if (live.ExitCode is int code) pane.PresetExitCode(code);
         pane.Agent.HandedOverAt = Now; // its status comes back without notifying again (Agents/WindowAgents.cs)
@@ -770,7 +773,7 @@ internal sealed unsafe class TermWindow
 
         foreach (var (pane, rect) in _paneRects)
         {
-            var r = _zoomed is not null && pane == _zoomed ? bounds : rect;
+            var r = RunFrame.Place(pane, _zoomed is not null && pane == _zoomed ? bounds : rect, _theme, _fonts.CellHeight); // a command pane's frame
             pane.Target = r;
             if (duration > 0) pane.Rect.Set(r, now, duration); else pane.Rect.Snap(r);
             // The grid leaves out the teammate strip at the bottom of a lead (Teammates/WindowTeammates.cs).
@@ -845,6 +848,7 @@ internal sealed unsafe class TermWindow
         _broadcast.Tick(); // Windowing/WindowBroadcast.cs
         _recording.Tick(now); // the REC pills' clocks, recorded programs that exited (Recording/WindowRecording.cs)
         _commandTimer.Tick(now); // the running commands' times (Panes/WindowCommandTimer.cs)
+        _exitHold.Runs.Tick(now); // command panes' times and countdowns (Windowing/RunPaneFlow.cs)
         _worktrees.Tick(now); // Worktrees/WindowWorktrees.cs
         _servers.Tick(now); // while its list is open: another look at the ports (WindowFeatures/WindowServers.cs)
         _paneSearch.Tick(); // results of the search across panes (Search/WindowPaneSearch.cs)
@@ -1060,9 +1064,9 @@ internal sealed unsafe class TermWindow
         {
             var anim = pane.Rect.Value(now);
             if (d.Split.Axis == SplitAxis.Horizontal && rect.Right == d.Rect.X && rect.Y >= d.Bounds.Y && rect.Bottom <= d.Bounds.Bottom)
-                return target with { X = anim.Right };
+                return target with { X = anim.Right + pane.FrameRoom.Right };
             if (d.Split.Axis == SplitAxis.Vertical && rect.Bottom == d.Rect.Y && rect.X >= d.Bounds.X && rect.Right <= d.Bounds.Right)
-                return target with { Y = anim.Bottom };
+                return target with { Y = anim.Bottom + pane.FrameRoom.Bottom };
         }
         return target;
     }
@@ -1189,6 +1193,7 @@ internal sealed unsafe class TermWindow
                 SetHoverDivider(null, now);
                 _tabBar.HandleMouseLeave();
                 _floating.MouseLeave(now); // the caption buttons' hover; the chrome goes back in (Chrome/FloatingChrome.cs)
+                _exitHold.Runs.PointerAt(-1, -1);
                 _links.Hover(false, -1, -1, now); // WindowFeatures/WindowLinks.cs
                 break;
 
@@ -1341,6 +1346,7 @@ internal sealed unsafe class TermWindow
         pane.Scroll.Snap(); // typing returns to the live screen at once
         pane.Cursor.Touch(Now);
         pane.Agent.LastInputAt = Now; // its echo isn't agent work (Agents/WindowAgents.cs)
+        pane.Run?.NoteInput(() => pane.Pty.ForegroundProcessName);
         WriteInput(pane, Encoding.UTF8.GetBytes(text));
     }
 
@@ -1443,6 +1449,7 @@ internal sealed unsafe class TermWindow
 
     private void OnMouseMove(float x, float y, long now)
     {
+        _exitHold.Runs.PointerAt(x, y);
         if (OverlayMouseMove(x, y, now)) return;
         if (BarsAndPillsMouseMove(x, y, now)) return;
         if (DragMouseMove(x, y, now)) return;
@@ -2079,6 +2086,7 @@ internal sealed unsafe class TermWindow
     internal int FloodFrameWakeMs(long now) => _frames.WakeMs(now);
     internal int ProgressWakeMs(long now) => _progress.WakeMs(now);
     internal int RecordingWakeMs(long now) => _recording.WakeMs(now);
+    internal int RunPaneWakeMs(long now) => _exitHold.Runs.WakeMs(now);
     internal int CommandTimerWakeMs(long now) => _commandTimer.WakeMs(now);
     internal int ScreensaverWakeMs(long now) => _screensaver.WakeMs(now);
     internal int TeammateWakeMs(long now) => _teammates.WakeMs(now);
@@ -2227,6 +2235,7 @@ internal sealed unsafe class TermWindow
     {
         var env = ChildEnvironment();
         if (pane.Profile is { } profile) foreach (var (k, v) in profile.Environment) env[k] = v;
+        if (pane.Run?.SearchPath is { } path) env["PATH"] = path; // `erikterm cli run`: the caller's
         _app.AddIpcEnvironment(env, _tmux.Emulation, pane.Id); // the same ERIKTERM_PANE / TMUX_PANE as before
         Worktrees.WorktreePorts.Shared.AddEnvironment(env, cwd);
         return env;
@@ -2479,6 +2488,8 @@ internal sealed unsafe class TermWindow
     // ghfake (made-up CI states) and inboxfake (a made-up inbox) ride along with the drag-and-drop steps, as before.
     bool IWindowIntegrations.RunDropScriptStep(string kind, string arg, long now) =>
         _drop.RunScriptStep(kind, arg, now) || _github.RunScriptStep(kind, arg) || _ci.RunScriptStep(kind, arg) || _inbox.RunScriptStep(kind, now);
+    bool IWindowIntegrations.MinimizeRun(Pane pane) => _teammates.Runs.Minimize(pane);
+    void IWindowIntegrations.ToggleRunPane() => _teammates.Runs.Toggle();
     bool IWindowIntegrations.RunTeammateScriptStep(string kind, string arg, long now) => _teammates.RunScriptStep(kind, arg, now, this);
     void IWindowIntegrations.RunShellScriptStep(string kind, string arg, long now) => _links.RunScriptStep(kind, arg, now);
 
@@ -2704,6 +2715,9 @@ internal sealed unsafe class TermWindow
         return PaneById(id);
     }
 
+    /// <summary>`erikterm cli wait --text` reads one of this window's panes (WindowFeatures/WindowPaneAccess.cs).</summary>
+    internal IpcResponse CheckReading(IpcRequest r, Pane pane, Func<IpcResponse> run) => _paneAccess.Check(r, pane, PaneAccessKind.Read, run);
+
     // ==== Hooks into the feature classes ===========================================================
 
     /// <summary>`erikterm cli` requests (WindowFeatures/WindowIpc.cs).</summary>
@@ -2884,11 +2898,12 @@ internal sealed unsafe class TermWindow
 
     // ---- Panes: launching, input, pointer ----
 
-    Pane IPaneLauncher.SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare, bool fromTmux, ShellProfile? profile) =>
-        SpawnPane(command, cwd, area, prepare, fromTmux, profile);
+    Pane IPaneLauncher.SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare, bool fromTmux, ShellProfile? profile, string? searchPath) =>
+        SpawnPane(command, cwd, area, prepare, fromTmux, profile, searchPath);
     Pane? IPaneLauncher.Split(SplitAxis axis, IReadOnlyList<string>? command, string? cwd, bool focus, Action<Terminal>? prepare, ShellProfile? profile) =>
         Split(axis, command, cwd, focus, prepare, profile);
     bool IPaneLauncher.RespawnPane(Pane pane, string[] argv, string? cwd, string? banner) => _exitHold.RespawnPane(pane, argv, cwd, banner); // Windowing/ExitHoldFlow.cs
+    bool IPaneLauncher.RunInPane(Pane pane, RunPane run, string? cwd) => _exitHold.RunInPane(pane, run, cwd); // Windowing/ExitHoldFlow.cs
     void IPaneLauncher.ClosePane(Pane pane) => ClosePane(pane);
     void IPaneLauncher.SpawnTabIn(string? cwd, string[]? command, ShellProfile? profile) => _tabCtl.SpawnTabIn(cwd, command, profile);
     void IPaneLauncher.SwitchTo(Tab from, Tab to, int dir) => _tabCtl.SwitchTo(from, to, dir);
@@ -3039,6 +3054,10 @@ internal sealed unsafe class TermWindow
     Pane ITeammateWindow<Pane>.SpawnTeammate(string[]? argv, string? cwd, RectI area) => SpawnPane(argv, cwd, area, fromTmux: true);
     void ITeammateWindow<Pane>.ResizeBackgroundTabs() => _backgroundTabs.Resize(ContentBounds(), _tabCtl.Outgoing);
     bool ITeammateWindow<Pane>.SizeTerminal(Pane pane, RectI r, int strip) => SizeTerminal(pane, r, strip);
+
+    RectI ITeammateWindow<Pane>.PlacePane(Pane pane, RectI r) => RunFrame.Place(pane, r, _theme, _fonts.CellHeight);
+    bool ITeammateWindow<Pane>.IsPaneOpen(int id) => LivePanes.IsOpen(id);
+    RectI ITeammateWindow<Pane>.ContentBounds() => ContentBounds();
 
     void ITeammateWindow<Pane>.ParkedResized(Pane pane, bool background)
     {

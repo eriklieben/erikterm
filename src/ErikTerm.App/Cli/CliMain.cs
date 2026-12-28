@@ -15,6 +15,7 @@ internal static class CliMain
 
     public static int Run(IReadOnlyList<string> args)
     {
+        if (OperatingSystem.IsWindows() && RunCli.Handles(Subcommand(args))) return RunForAgent(args);
         if (!OperatingSystem.IsWindows() || !IsStatusline(args))
             return Run(args, Console.In, Console.Out, Console.Error, Environment.GetEnvironmentVariable);
         // An agent reads the status line as UTF-8; Windows' console streams use the code page, which garbles a prompt theme's glyphs.
@@ -22,6 +23,19 @@ internal static class CliMain
         using var stdin = new StreamReader(Console.OpenStandardInput(), utf8);
         using var stdout = new StreamWriter(Console.OpenStandardOutput(), utf8);
         return Run(args, stdin, stdout, Console.Error, Environment.GetEnvironmentVariable);
+    }
+
+    /// <summary>
+    /// run and wait on Windows: what an agent or script reads from a pipe or file is UTF-8, not the console's code page.
+    /// Text for a console itself goes through the console, which knows its own encoding.
+    /// </summary>
+    private static int RunForAgent(IReadOnlyList<string> args)
+    {
+        using var stdout = Console.IsOutputRedirected ? Utf8(Console.OpenStandardOutput()) : null;
+        using var stderr = Console.IsErrorRedirected ? Utf8(Console.OpenStandardError()) : null;
+        return Run(args, Console.In, stdout ?? Console.Out, stderr ?? Console.Error, Environment.GetEnvironmentVariable);
+
+        static StreamWriter Utf8(Stream stream) => new(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true };
     }
 
     public static int Run(IReadOnlyList<string> args, TextReader stdin, TextWriter stdout, TextWriter stderr,
@@ -36,7 +50,7 @@ internal static class CliMain
         {
             stderr.WriteLine($"erikterm cli: {ex.Message}");
             stderr.WriteLine("Run 'erikterm cli --help' for usage.");
-            return CliExit.Failed;
+            return RunCli.Handles(Subcommand(args)) ? RunExit.ErikTermFailed : CliExit.Failed;
         }
         if (inv.Help)
         {
@@ -46,10 +60,16 @@ internal static class CliMain
         if (RunLocal(inv, stdin, stdout, stderr, env) is { } exit) return exit;
 
         string? socket = ResolveSocket(inv, env, out bool ownInstance);
-        if (socket is null) return ReportNoInstance(stderr, env);
+        bool runs = RunCli.Handles(inv.Request.Command);
+        if (socket is null)
+        {
+            int failed = ReportNoInstance(stderr, env);
+            return runs ? RunExit.ErikTermFailed : failed;
+        }
 
         var request = inv.Request;
         ApplyCallerContext(inv, stdin, env, ownInstance);
+        if (runs) return RunCli.Run(inv, socket, new RunCli.Streams(stdout, stderr), env);
 
         IpcResponse response;
         try
@@ -85,12 +105,15 @@ internal static class CliMain
     };
 
     /// <summary>Whether the subcommand is <c>statusline</c> (after an optional <c>--socket PATH</c>).</summary>
-    public static bool IsStatusline(IReadOnlyList<string> args)
+    public static bool IsStatusline(IReadOnlyList<string> args) => Subcommand(args) == "statusline";
+
+    /// <summary>The subcommand (after an optional <c>--socket PATH</c>), also of a command line that doesn't parse; null: none there.</summary>
+    private static string? Subcommand(IReadOnlyList<string> args)
     {
         int i = 0;
         if (args.Count > 0 && args[0] == "--socket") i = 2;
         else if (args.Count > 0 && args[0].StartsWith("--socket=", StringComparison.Ordinal)) i = 1;
-        return i < args.Count && args[i] == "statusline";
+        return i < args.Count ? args[i] : null;
     }
 
     /// <summary>How long to wait for the reply: the commands that are answered late wait for what they asked for.</summary>

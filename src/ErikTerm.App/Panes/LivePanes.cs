@@ -15,6 +15,9 @@ internal static class LivePanes
 
     public static void Remove(Pane pane) => s_panes.TryRemove(new KeyValuePair<int, Pane>(pane.Id, pane));
 
+    /// <summary>Whether pane <paramref name="id"/> is open, in any window.</summary>
+    public static bool IsOpen(int id) => s_panes.ContainsKey(id);
+
     /// <summary>
     /// The pane process <paramref name="pid"/> runs in, among the panes whose program still runs; null: in none. Safe on
     /// any thread.

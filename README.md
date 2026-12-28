@@ -60,6 +60,15 @@ resume your agents after a restart.
 
 <img src="docs/media/agents.webp" width="900" alt="Several coding agents in three tabs change state; the agents overview lists the waiting one first and jumps to it">
 
+### Watch your agents run commands
+
+With `erikterm cli run`, an agent runs the tests or a dev server in a temporary pane beside it and gets the real exit
+status. The pane closes by itself after success and stays after a failure, so you can read what went wrong. erikterm
+offers to teach Claude Code, Codex, GitHub Copilot CLI and others how to use its panes with a
+[small skill](docs/guide/coding-agents.md#teaching-agents-to-use-panes).
+
+<img src="docs/media/run-pane.webp" width="900" alt="A coding session on the left; on the right a pane with a dashed frame shows a failed test run with exit status 1 and the keys to run it again, close it or keep it">
+
 ### Review a branch before you merge
 
 `erikterm review` shows a branch's changes side by side, with noise such as whitespace dimmed, and tells you whether
@@ -93,17 +102,20 @@ Programs can show images inline with the kitty graphics protocol, iTerm2 images 
   pick panes by letter, broadcast input, and restore your session after a restart.
 - **Shell profiles:** right-click + for a tab with PowerShell, a WSL distribution, fish or a profile of your own, with
   its own folder, variables and colors.
+- **Agents, day to day:** send a failed command and its output to an agent from the command's menu, and keep the
+  computer awake while an agent works.
 - **Shell integration:** jump between prompts, see which commands failed, and click file paths to open them in Neovim
-  at the right line.
+  at the right line, or in your image viewer when it's a picture.
 - **Shell prompt:** `erikterm prompt` gives zsh, bash, fish and PowerShell a fast prompt in your scheme's colours,
   with git, .NET and Node.js, in erikterm and in any other terminal. One line in `~/.zshrc` or `$PROFILE` sets it up:
   see [Shell prompt](docs/guide/prompt.md#setting-it-up).
 - **Developer tools:** the git branch and status of every pane, and GitHub pull request and CI status, right in the
-  tab bar. `erikterm devcontainer` opens a shell in a dev container (docker or podman), and splits follow it there.
+  tab bar. **Running Servers…** lists the dev servers in your panes with their ports, and opens them in the browser.
+  `erikterm devcontainer` opens a shell in a dev container (docker or podman), and splits follow it there.
 - **Rendering:** HarfBuzz shaping with ligatures, colour emoji, and box drawing that fills the cell at any line height.
 - **Modern protocols:** the kitty keyboard protocol, synchronised output, OSC 8 links, OSC 52 clipboard, styled
   underlines and desktop notifications.
-- **Scriptable:** `erikterm cli` controls panes, tabs and windows, and a built-in tmux emulation lets Claude Code's
+- **Scriptable:** `erikterm cli` controls panes, tabs and windows, runs a command in a pane and waits for it, and a built-in tmux emulation lets Claude Code's
   agent teams open their panes in erikterm.
 
 ## Install

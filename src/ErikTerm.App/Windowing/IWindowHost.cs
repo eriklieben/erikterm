@@ -94,6 +94,9 @@ internal interface IWindowIntegrations
     int TeammateStripHeight(Pane pane, RectI r);
     void SizeParkedTeammates(LayoutTree<Pane> layout, RectI bounds, bool background);
     bool SizeTerminal(Pane pane, RectI r, int strip);
+    /// <summary>A command pane becomes a pill below its caller (Teammates/RunPills.cs); false when it has none.</summary>
+    bool MinimizeRun(Pane pane);
+    void ToggleRunPane();
 
     // Debug script steps
     bool RunDropScriptStep(string kind, string arg, long now);

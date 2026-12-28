@@ -16,13 +16,13 @@ New to erikterm? Start with the [README](../README.md) to install it, then [Pane
 - [Developer tools](guide/developer-tools.md): git and GitHub status, Neovim, running servers, dev containers, drag and drop.
 - [Compare and merge](guide/compare-and-merge.md): side-by-side review and conflict resolution.
 - [Recording panes](guide/recording.md): record a pane to an asciicast file and play it back, for demos and bug reports.
-- [Coding agents](guide/coding-agents.md): agent status, permission prompts, worktrees and resuming.
+- [Coding agents](guide/coding-agents.md): agent status, permission prompts, commands in visible panes, the erikterm skill, staying awake, worktrees and resuming.
 - [Notifications](guide/notifications.md): info bars, the notification panel and desktop notifications.
 - [Images](guide/images.md): kitty graphics, iTerm2 and sixel images.
 - [Terminal type and terminfo](guide/terminfo.md): TERM and the terminfo entry.
 - [Configuration](guide/configuration.md): the config file and its options.
 - [Color schemes](guide/themes/README.md): the built-in schemes, their origins, accents and contrast.
-- [Scripting](guide/scripting.md): `erikterm cli`, the tmux emulation and Neovim splits.
+- [Scripting](guide/scripting.md): `erikterm cli`, running a command and waiting for it, the tmux emulation and Neovim splits.
 - [Compatibility](guide/compatibility.md): the escape sequences and protocols erikterm supports.
 - [Accessibility](guide/accessibility.md): contrast, text size, motion and the cursor; screen readers on Windows (new).
 - [FAQ](faq.md): ssh and TERM, how erikterm compares, where settings live, resetting, telemetry (none).

@@ -1,6 +1,7 @@
 using ErikTerm.App.Agents;
 using ErikTerm.App.Ipc;
 using ErikTerm.App.Panes;
+using ErikTerm.App.Rendering;
 using ErikTerm.App.Tabs;
 using ErikTerm.App.Teammates;
 using ErikTerm.App.Vim;
@@ -30,6 +31,8 @@ internal sealed class WindowIpc(IIpcWindow window, IPaneLauncher launcher, IPane
 {
     private static long Now => Environment.TickCount64;
 
+    private readonly WindowRuns _runs = new(window, launcher, targets, handlers.Teammates.Runs); // WindowFeatures/WindowRuns.cs
+
     // ==== Requests =============================================================================
 
     public IpcResponse Handle(IpcRequest r)
@@ -40,6 +43,7 @@ internal sealed class WindowIpc(IIpcWindow window, IPaneLauncher launcher, IPane
             return r.Command switch
             {
                 "split-pane" => SplitPane(r),
+                "run" => _runs.Run(r, (x, run) => SplitPane(x, run: run)),
                 "spawn" => IpcSpawnTab(r),
                 "send-text" => handlers.PaneAccess.Check(r, targets.Target(r).Pane, PaneAccessKind.Type, () => IpcSendText(r)), // WindowPaneAccess.cs
                 "get-text" => handlers.PaneAccess.Check(r, targets.Target(r).Pane, PaneAccessKind.Read, () => IpcGetText(r)),
@@ -131,29 +135,31 @@ internal sealed class WindowIpc(IIpcWindow window, IPaneLauncher launcher, IPane
         };
     }
 
-    /// <summary>split-pane; also a worktree launch's split next to a pane (<paramref name="echo"/>: its setup's echo).</summary>
-    public IpcResponse SplitPane(IpcRequest r, Action<Terminal>? echo = null)
+    /// <summary>split-pane; also a worktree launch's split next to a pane (<paramref name="echo"/>: its setup's echo), and `run`'s (<paramref name="run"/>).</summary>
+    public IpcResponse SplitPane(IpcRequest r, Action<Terminal>? echo = null, RunPane? run = null)
     {
         var (tab, target) = targets.Target(r);
         if (r.Cwd is { } cwd && !Directory.Exists(cwd)) throw new IpcException($"no such directory: {cwd}");
         var dir = IpcDirection(r.Direction ?? "Down");
         var axis = dir is Direction.Left or Direction.Right ? SplitAxis.Horizontal : SplitAxis.Vertical;
         bool newFirst = dir is Direction.Left or Direction.Up;
-        var targetRect = target.Target;
+        var targetRect = run is null ? target.Target : handlers.Teammates.Runs.RoomOf(tab.Layout, target);
         double share = IpcSplitShare(r, axis, targetRect); // the new pane's share
         double ratio = newFirst ? share : 1 - share; // LayoutTree's ratio is the first child's share
         // Claude Code's agent-team teammates: parked as pills below the lead (Teammates/WindowTeammates.cs).
         if (handlers.Teammates.AddSplit(r, window.Tabs.IndexOf(tab), target, axis, newFirst, ratio) is { } parked) return parked;
 
         bool background = r.NoFocus && !targets.IsActive(tab); // tmux -d: a split in another tab stays there
-        if (!background) IpcPrepareForegroundSplit(tab);
+        bool minimized = run is { Pill.Parked: true };
+        if (!background && !minimized) IpcPrepareForegroundSplit(tab);
         var (first, _, second) = LayoutTree<Pane>.SplitRect(targetRect, axis, ratio, window.Gap);
         var area = newFirst ? first : second;
-        var pane = launcher.SpawnPane(r.Argv, r.Cwd ?? target.StartDirectory(window.Settings.DefaultCwd), area, echo, fromTmux: r.Tmux);
-        pane.CreatedByTmux = r.Tmux;
-        pane.OpenedBy = r.FromPaneId;
-        if (r.Tmux && r.Argv is { } argv) pane.TmuxTitle = Tmux.TmuxSession.TitleFromCommand(argv);
-        if (background) return IpcFinishBackgroundSplit(tab, target, pane, axis, newFirst, ratio, area);
+        var pane = SpawnSplit(r, r.Cwd ?? target.StartDirectory(window.Settings.DefaultCwd), area, echo, run);
+        if (background || minimized)
+        {
+            tab.Layout.Split(target, pane, axis, newFirst, ratio);
+            return FinishUnseenSplit(pane, area);
+        }
         window.Layout.Split(target, pane, axis, newFirst, ratio);
 
         // Grows out of the target's far edge, as interactive splits do.
@@ -166,18 +172,30 @@ internal sealed class WindowIpc(IIpcWindow window, IPaneLauncher launcher, IPane
         return new IpcResponse { Ok = true, PaneId = pane.Id };
     }
 
+    private Pane SpawnSplit(IpcRequest r, string? cwd, RectI area, Action<Terminal>? echo, RunPane? run)
+    {
+        var grid = run is null ? area : RunFrame.Inner(area, RunFrame.Room(area, window.Theme, window.CellHeight)); // its frame takes room
+        var pane = launcher.SpawnPane(r.Argv, cwd, grid, echo, fromTmux: r.Tmux, searchPath: run?.SearchPath);
+        pane.Run = run;
+        pane.CreatedByTmux = r.Tmux;
+        pane.OpenedBy = r.FromPaneId;
+        if (r.Tmux && r.Argv is { } argv) pane.TmuxTitle = Tmux.TmuxSession.TitleFromCommand(argv);
+        return pane;
+    }
+
     private void IpcPrepareForegroundSplit(Tab tab)
     {
         IpcShowTab(tab);
         if (window.Zoomed is not null) window.SetZoom(null);
     }
 
-    private IpcResponse IpcFinishBackgroundSplit(Tab tab, Pane target, Pane pane, SplitAxis axis, bool newFirst, double ratio, RectI area)
+    /// <summary>In a background tab, or a pill (which may be new on screen, so the active tab is laid out as well).</summary>
+    private IpcResponse FinishUnseenSplit(Pane pane, RectI area)
     {
-        tab.Layout.Split(target, pane, axis, newFirst, ratio);
         pane.Rect.Snap(area);
         pane.Focus.Snap(0);
-        launcher.ResizeBackgroundTabs();
+        if (pane.LayoutHidden) window.ApplyLayout(animate: true); // background tabs too
+        else launcher.ResizeBackgroundTabs();
         return new IpcResponse { Ok = true, PaneId = pane.Id };
     }
 

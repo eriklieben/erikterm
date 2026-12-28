@@ -108,7 +108,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
         _config = new ProcessConfig(configPath, overrides, this, _accessibility, pathChosen: configPathChosen);
         _panes = new ProcessPanes(Windows);
         _socket = new ControlSocket(Wake, () => _config.Settings);
-        _ipc = new IpcRequests(this, _config, _panes, Inbox, AutomationIpc);
+        _ipc = new IpcRequests(this, _config, _panes, Inbox, AutomationIpc, PaneAccess, Lock);
         _handleIpc = _ipc.Handle;
         _session = new SessionKeeper(SessionStore.DefaultPath(WindowClass), CaptureSession);
         _quitSignals = new QuitSignals(() => { _quit = true; Wake(); });
@@ -447,7 +447,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             _tearOff.Tick(Now);
             TickClipboard();
             TickWindows();
-            _ipc.CheckPaneWaits(Now); // wait-for-state
+            _ipc.CheckPaneWaits(Now); // wait-for-state, wait
             _session.Tick(Now); // debounced session save
             _recent.Tick(Now);
             _agentUsage.Tick(Now);
@@ -468,7 +468,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
         int timeout = _pacer.ScanWindows(count, now, out bool animating, out bool sync, out bool screenshot);
         int wait = LoopWaitMs(animating, sync, screenshot, now, lastEventAt);
         timeout = Math.Min(Math.Min(Math.Min(wait, timeout), _tearOff.WakeMs(now)), _pacer.UnpacedWakeMs);
-        return Math.Min(timeout, _ipc.WakeMs(now)); // a wait-for-state --timeout
+        return Math.Min(timeout, _ipc.WakeMs(now)); // the --timeout of a wait-for-state or wait
     }
 
     private int LoopWaitMs(bool animating, bool sync, bool screenshot, long now, long lastEventAt)

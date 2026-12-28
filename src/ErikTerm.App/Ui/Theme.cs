@@ -218,6 +218,7 @@ internal static class Icons
     public const int ZoomIn = 0xEB4C;      // screen-full
     public const int ZoomOut = 0xEB4D;     // screen-normal
     public const int Terminal = 0xEA85;
+    public const int Play = 0xEB2C;        // a command that runs (Rendering/RunFrame.cs)
     public const int Color = 0xEB5C;       // palette
     public const int Window = 0xEB7F;
     public const int Gear = 0xEB51;

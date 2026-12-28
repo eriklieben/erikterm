@@ -10,7 +10,7 @@ using ErikTerm.Ui.AgentStatus;
 namespace ErikTerm.Tests;
 
 /// <summary>Agent-team teammates without a window: parking and opening panes, the tmux requests that make them, and the pills' hit test.</summary>
-public class WindowTeammatesTests
+public partial class WindowTeammatesTests
 {
     private sealed class FakePane(int id) : ITeammatePane<FakePane>
     {
@@ -19,7 +19,14 @@ public class WindowTeammatesTests
         public int Id { get; } = id;
         public Terminal Term { get; } = new(10, 4, 10);
         public string Label => "pane";
-        public bool LayoutHidden => Teammate is { Parked: true };
+        public bool LayoutHidden => Teammate is { Parked: true } || LayoutAside;
+        public bool LayoutAside => Run is { Pill.Parked: true };
+        public List<FakePane> StripPanes { get; } = [];
+        public RunPane? Run { get; set; }
+        public bool Held { get; set; }
+        public int? ExitCode { get; set; }
+        public long ProgramMs(long now) => 12_000;
+        public bool RunsMinimized { get; set; }
         public Teammate? Teammate { get; set; }
         public List<FakePane> Teammates { get; } = [];
         public int StripPx { get; set; }
@@ -72,6 +79,10 @@ public class WindowTeammatesTests
         public FakePane SpawnTeammate(string[]? argv, string? cwd, RectI area) { Spawned.Add((argv, cwd, area)); return new FakePane(NextPaneId++); }
         public void ResizeBackgroundTabs() => BackgroundResizes++;
         public bool SizeTerminal(FakePane pane, RectI r, int strip) => ResizeReport;
+        public readonly HashSet<int> Open = [];
+        public RectI PlacePane(FakePane pane, RectI r) => r;
+        public bool IsPaneOpen(int id) => Open.Contains(id) || FindPane(id) is not null;
+        public RectI ContentBounds() => new(0, 0, 800, 600);
         public void ParkedResized(FakePane pane, bool background) => Resized.Add((pane, background));
         public void DropZoom(long now) => Zoomed = null;
         public void PointerCursor() => Pointers++;

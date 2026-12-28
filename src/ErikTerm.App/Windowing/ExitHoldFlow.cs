@@ -21,6 +21,10 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
 {
     public const string MessageKey = "exit";
     private bool _overExitBar;
+    private RunPaneFlow? _runs;
+
+    /// <summary>The panes `erikterm cli run` opened, which end, look and close in their own way (Windowing/RunPaneFlow.cs).</summary>
+    public RunPaneFlow Runs => _runs ??= new RunPaneFlow(window, gate, RestartPane);
 
     private static long Now => Environment.TickCount64;
 
@@ -35,6 +39,12 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
         if (window.ContinueWorktreeLaunch(pane)) return true; // setup, agent, shell (Worktrees/WindowWorktrees.cs)
         if (window.ContinueRepoPlan(pane)) return true; // visible git steps (WindowFeatures/WindowRepoPlans.cs)
         if (pane.Held) return true;
+        RememberEnd(pane);
+        if (pane.Run is not null && !pane.CloseOnExit)
+        {
+            Runs.Hold(pane);
+            return true;
+        }
         bool mustClose = pane.CloseOnExit || pane.CreatedByTmux || pane.Teammate is not null;
         if (!ExitHold.ShouldHold(window.Settings.ExitBehavior, mustClose, pane.ExitCode)) return false;
         pane.Held = true;
@@ -44,6 +54,14 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
         return true;
     }
 
+    /// <summary>For `erikterm cli wait`, which may ask once the pane has closed; of a command pane its last output too.</summary>
+    private void RememberEnd(Pane pane)
+    {
+        ClosedText? text = null;
+        if (pane.Run is { Orphaned: false }) lock (gate) text = ClosedText.Of(pane.Term); // else nobody is left to ask for it
+        EndedPrograms.Shared.Add(new EndedProgram(pane.Id, pane.ProgramNumber, pane.ExitCode, pane.ProgramMs(Now), pane.Run is not null, pane.OpenedBy) { Text = text });
+    }
+
     /// <summary>
     /// The room a held pane's exit bar takes off its rows: the bar and a gap above it as wide as the window's bottom
     /// padding (at least <see cref="InfoBar.MinGap"/>), like the other bars (<see cref="InfoBar.Reserve"/>). 0 when not
@@ -51,7 +69,7 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
     /// </summary>
     public int BarHeightFor(Pane pane, RectI r, int strip)
     {
-        if (!pane.Held) return 0;
+        if (!pane.Held || pane.Run is not null) return 0; // a command pane's frame has its last line
         var theme = window.Theme;
         int h = InfoBar.Reserve(theme, window.ScaledPadding().Bottom);
         return h * 3 > r.H - strip ? 0 : h; // a tiny pane keeps its rows; the bar covers its bottom instead
@@ -103,6 +121,11 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
     private void RestartPane(Pane pane)
     {
         if (!window.Layout.Contains(pane) && window.FindPane(pane.Id) is null) return; // closed meanwhile
+        if (pane.Run is { } run)
+        {
+            RunInPane(pane, run.Again(), pane.LaunchCwd);
+            return;
+        }
         pane.WorktreeLaunch = null; // the user's restart replaces what a worktree launch still had to start
         pane.RepoPlan = null;       // likewise a plan: Restart Pane is a shell in that directory
         var settings = window.Settings;
@@ -110,14 +133,28 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
         RespawnPane(pane, argv, ExitHold.RestartDirectory(pane.WorkingDirectory, pane.LaunchCwd, settings.DefaultCwd));
     }
 
-    /// <summary>Runs <paramref name="argv"/> as the pane's program, keeping its place and output; false (and a toast) when it can't be started.</summary>
-    public bool RespawnPane(Pane pane, string[] argv, string? cwd, string? banner = null)
+    /// <summary>`erikterm cli run` in a command pane it opened before, or its command again: the output starts from an empty screen.</summary>
+    public bool RunInPane(Pane pane, RunPane run, string? cwd)
     {
+        if (!Respawn(pane, run.Argv, cwd, ClearScrollback, run)) return false;
+        pane.LaunchArgv = run.Argv;
+        return true;
+    }
+
+    private const string ClearScrollback = "\e[3J";
+
+    /// <summary>
+    /// Runs <paramref name="argv"/> as the pane's program, keeping its place and output; false (and a toast) when it
+    /// can't be started. A command pane becomes an ordinary one: something else runs there now.
+    /// </summary>
+    public bool RespawnPane(Pane pane, string[] argv, string? cwd, string? banner = null) => Respawn(pane, argv, cwd, banner, run: null);
+
+    private bool Respawn(Pane pane, string[] argv, string? cwd, string? banner, RunPane? run)
+    {
+        var runBefore = pane.Run;
+        pane.Run = run;
         var env = window.PaneEnvironment(pane, cwd); // the same ERIKTERM_PANE / TMUX_PANE as before, and its profile's variables
-        // The default shell or the pane's profile started again (Restart Pane, a worktree launch's shell step); agents and
-        // tools are started as they are.
-        bool shell = argv.AsSpan().SequenceEqual(Profiles.ProfileCatalog.Shared.DefaultShell(window.Settings))
-            || (pane.Profile is { } profile && argv.AsSpan().SequenceEqual(profile.Argv));
+        bool shell = run is null && IsShellOf(pane, argv);
         string? markKey = shell ? window.AddMarkKey(env) : null;
         string[] spawnArgv = shell ? window.WithShellIntegration(argv, env) : argv;
 
@@ -131,18 +168,19 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
         {
             pty = Pty.Pty.Spawn(new PtyOptions
             {
-                Program = spawnArgv[0], Arguments = spawnArgv, Environment = env, WorkingDirectory = cwd, Columns = cols, Rows = rows,
+                Program = RunProgram.Find(spawnArgv[0], run?.SearchPath), Arguments = spawnArgv, Environment = env, WorkingDirectory = cwd, Columns = cols, Rows = rows,
             });
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException)
         {
-            if (wasHeld) { pane.Held = true; window.ApplyLayout(animate: false); }
+            (pane.Run, pane.Held) = (runBefore, wasHeld);
+            if (wasHeld || runBefore is not null) window.ApplyLayout(animate: false);
             window.Toast(ToastKind.Error, "Couldn't restart the pane", ex.Message);
             return false;
         }
         pty.Resize(cols, rows, pane.Target.W, pane.Target.H - pane.BottomPx);
         lock (gate) pane.Term.TerminalName = env.TryGetValue("TERM", out var termName) ? termName : Core.TermCapabilities.BaseEntry;
-        pane.Respawn(pty, gate, window.Wake, keepOutput: true, banner, markKey); // Panes/Pane.cs
+        pane.Respawn(pty, gate, window.Wake, keepOutput: run is null, banner, markKey); // Panes/Pane.cs
         pane.LaunchCwd = cwd;
         pane.ExitBar?.Remove(MessageKey, Now);
         pane.Agent.Pgid = -2; // identify the new program (Agents/WindowAgents.cs)
@@ -151,6 +189,14 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
         return true;
     }
 
+    /// <summary>
+    /// The default shell or the pane's profile started again (Restart Pane, a worktree launch's shell step); agents and
+    /// tools are started as they are.
+    /// </summary>
+    private bool IsShellOf(Pane pane, string[] argv) =>
+        argv.AsSpan().SequenceEqual(Profiles.ProfileCatalog.Shared.DefaultShell(window.Settings))
+        || (pane.Profile is { } profile && argv.AsSpan().SequenceEqual(profile.Argv));
+
     // ---- Input --------------------------------------------------------------------------------
 
     /// <summary>Hook from OnKeyDown: on the focused held pane, Enter restarts and Esc closes (plain keys only).</summary>
@@ -158,6 +204,7 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
     {
         var focused = window.Focused;
         if (!focused.Held || (mod & (Sdl.KMOD_CTRL | Sdl.KMOD_SHIFT | Sdl.KMOD_LALT | Sdl.KMOD_GUI)) != 0) return false;
+        if (focused.Run is { } run) return Runs.KeyDown(focused, run, key);
         if (window.RepoPlanKeyDown(focused, key)) return true; // WindowFeatures/WindowRepoPlans.cs
         if (key is Sdl.K_RETURN or Sdl.K_KP_ENTER) { RestartPane(focused); return true; }
         if (key == Sdl.K_ESCAPE) { window.ClosePane(focused); return true; }
@@ -168,6 +215,7 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
     public bool MouseMove(float x, float y)
     {
         if (window.PointerBusy) return false;
+        if (Runs.MouseMove(x, y)) return true;
         bool over = false, control = false, changed = false;
         foreach (var pane in window.VisiblePanes())
         {
@@ -184,12 +232,13 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
     /// <summary>Hook from OnMouseDown: a click on an exit bar (its buttons, or the bar itself) doesn't reach the grid.</summary>
     public bool MouseDown(float x, float y)
     {
+        if (Runs.MouseDown(x, y)) return true;
         foreach (var pane in window.VisiblePanes())
         {
             if (pane.ExitBar is not { } bar || !pane.Held) continue;
             AdoptBar(pane);
             if (!bar.HandleMouseDown(x, y)) continue;
-            window.Focus(pane);
+            if (window.Layout.Contains(pane)) window.Focus(pane); // not when the click closed it
             return true;
         }
         return false;
@@ -200,6 +249,7 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
     /// <summary>Hook from DrawOverlays, after the teammate strips: the bars of held panes on screen.</summary>
     public void Draw(DrawList dl, Theme theme, List<Pane> visible, long now)
     {
+        Runs.Draw(dl, theme, visible, now);
         foreach (var pane in visible)
         {
             if (pane.ExitBar is not { } bar || !bar.IsVisible(now)) continue;

@@ -22,7 +22,7 @@ public static class LayoutMoves
     /// </summary>
     public static T? SwapWithNext<T>(this LayoutTree<T> tree, T pane, int offset = 1) where T : class
     {
-        var leaves = tree.LeafList;
+        var leaves = tree.LeafList.Where(p => p is not ILayoutLeaf { LayoutAside: true }).ToList();
         int i = leaves.IndexOf(pane);
         if (i < 0 || leaves.Count < 2) return null;
         int n = leaves.Count;
@@ -36,6 +36,13 @@ public static class LayoutMoves
     /// rest shift on (vim's Ctrl-w r, tmux rotate-window -D); counter-clockwise the other way (Ctrl-w R).
     /// </summary>
     public static bool Rotate<T>(this LayoutTree<T> tree, bool clockwise) where T : class
+    {
+        bool rotated = false;
+        tree.Arrange(() => rotated = RotateAll(tree, clockwise));
+        return rotated;
+    }
+
+    private static bool RotateAll<T>(LayoutTree<T> tree, bool clockwise) where T : class
     {
         var leaves = tree.LeafList;
         int n = leaves.Count;

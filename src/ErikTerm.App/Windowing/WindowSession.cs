@@ -229,14 +229,15 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
         {
             if (tab.Layout is null) continue;
             // Agent-team teammates are ephemeral: the lead's Claude Code makes new ones (Teammates/WindowTeammates.cs).
-            int zoomed = SessionLayout.LeafIndex(tab.Layout, tab.Zoomed, IsTeammate);
+            // So are command panes (Panes/RunPane.cs).
+            int zoomed = SessionLayout.LeafIndex(tab.Layout, tab.Zoomed, IsTemporary);
             captured.Tabs.Add(new SessionTab
             {
                 Title = tab.SessionTitle,
                 Color = tab.Color,
-                Focused = Math.Max(0, SessionLayout.LeafIndex(tab.Layout, tab.Focused, IsTeammate)),
+                Focused = Math.Max(0, SessionLayout.LeafIndex(tab.Layout, tab.Focused, IsTemporary)),
                 Zoomed = zoomed >= 0 ? zoomed : null,
-                Layout = SessionLayout.Capture(tab.Layout, p => CapturePane(p, includeScrollback ? window.Settings.RestoreScrollbackLines : 0), IsTeammate),
+                Layout = SessionLayout.Capture(tab.Layout, p => CapturePane(p, includeScrollback ? window.Settings.RestoreScrollbackLines : 0), IsTemporary),
             });
         }
         return captured;
@@ -254,8 +255,8 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
         {
             Title = tab.SessionTitle,
             Color = tab.Color,
-            Focused = Math.Max(0, SessionLayout.LeafIndex(layout, focused, IsTeammate)),
-            Layout = SessionLayout.Capture(layout, p => CapturePane(p, scrollbackLines), IsTeammate),
+            Focused = Math.Max(0, SessionLayout.LeafIndex(layout, focused, IsTemporary)),
+            Layout = SessionLayout.Capture(layout, p => CapturePane(p, scrollbackLines), IsTemporary),
         };
     }
 
@@ -270,7 +271,8 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
         foreach (var p in panes) if (p != tab.Focused) p.Focus.Snap(0);
     }
 
-    private static bool IsTeammate(Pane p) => p.Teammate is not null;
+    /// <summary>Not saved: an agent-team teammate, and a command pane (`erikterm cli run`) the user didn't keep.</summary>
+    private static bool IsTemporary(Pane p) => p.Teammate is not null || p.Run is { Pinned: false };
 
     /// <summary>The foreground program is the pane's profile itself (wsl, say): the profile brings it back, not restore_programs.</summary>
     internal static bool IsProfileProgram(Pane pane, string foreground) =>
@@ -318,6 +320,7 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
             ExitCode = pane.Exited ? pane.ExitCode : null,
             LaunchedAgent = pane.LaunchedAgent?.ToList(),
             MarkKey = pane.MarkKey,
+            Run = Upgrade.HandoffRun.Of(pane), RunsMinimized = pane.RunsMinimized,
             Teammate = pane.Teammate is { } t ? new HandoffTeammate
             {
                 LeadId = t.LeadId, Name = t.Name, Team = t.Team, AgentId = t.AgentId, Color = t.Color, Parked = t.Parked, Confirmed = t.Confirmed,
@@ -332,6 +335,7 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
     {
         var settings = window.Settings;
         var saved = new SessionPane { Cwd = pane.SessionDirectory, Profile = pane.Profile?.Name };
+        if (pane.Run is { Pinned: false }) return saved; // the only pane left of its tab: the tab comes back, not the run or its output
         saved.Container = window.CaptureContainer(pane); // WindowFeatures/WindowContainers.cs
         if (saved.Container is null && pane.Pty.ForegroundProcessName is { } fg && !RestorePrograms.IsShell(fg) && !IsProfileProgram(pane, fg))
             saved.Program = RestorePrograms.Capture(fg, pane.Pty.ForegroundArguments(), settings.RestorePrograms, pane.LaunchedAgent); // Worktrees/WindowWorktrees.cs

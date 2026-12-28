@@ -143,6 +143,15 @@ internal sealed class IpcRequest
     public string? Placement { get; set; }
     /// <summary>wait-for-state: how long to wait; null = until the state is reached or the pane closes.</summary>
     public long? TimeoutMs { get; set; }
+    // ---- run and wait (WindowFeatures/WindowRuns.cs, Host/ProgramWaiting.cs) ----
+    /// <summary>run: open a new pane even when one of the caller's could be used again.</summary>
+    public bool NewPane { get; set; }
+    /// <summary>run: the pane stays after success too.</summary>
+    public bool Keep { get; set; }
+    /// <summary>run: the caller's PATH, where the program is looked up.</summary>
+    public string? SearchPath { get; set; }
+    /// <summary>wait: which of the pane's programs (what run answered); null = the one that runs now, or ran last.</summary>
+    public int? Program { get; set; }
     /// <summary>
     /// prompt: the shell's state to draw the prompt from (Prompt/PromptService.cs). report-usage: present when the CLI wants
     /// the status line drawn by the instance (its cwd and PATH), in the reply's output.
@@ -184,6 +193,26 @@ internal sealed class PromptQuery
 internal static class CliExit
 {
     public const int Ok = 0, Failed = 1, TimedOut = 2, PaneGone = 3;
+}
+
+/// <summary>
+/// Exit statuses of <c>erikterm cli run</c> and <c>wait</c>, which otherwise exit with the program's own status: the
+/// ones `timeout` and `docker run` use, so they stay clear of what programs return.
+/// </summary>
+internal static class RunExit
+{
+    public const int TimedOut = 124, ErikTermFailed = 125, Interrupted = 130;
+}
+
+/// <summary>What <c>run --wait</c> and <c>wait</c> print with --format json.</summary>
+internal sealed class RunResult
+{
+    public int PaneId { get; set; }
+    /// <summary>The program's status; null when the wait was for a text.</summary>
+    public int? ExitStatus { get; set; }
+    public long? DurationMs { get; set; }
+    /// <summary>wait --text: the line it is in.</summary>
+    public string? Matched { get; set; }
 }
 
 /// <summary>An agent's session usage, from its status line (see AgentUsage).</summary>
@@ -284,6 +313,13 @@ internal sealed class IpcResponse
     public List<AutomationInfo>? Automations { get; set; }
     /// <summary>inbox: the pull requests, issues and work items of Issues &amp; PRs (Integrations/Inbox.cs).</summary>
     public InboxReport? Inbox { get; set; }
+    /// <summary>run: which of the pane's programs it started.</summary>
+    public int? Program { get; set; }
+    /// <summary>wait: the program's exit status and how long it ran.</summary>
+    public int? ExitStatus { get; set; }
+    public long? DurationMs { get; set; }
+    /// <summary>wait --text: the line the text is in.</summary>
+    public string? Matched { get; set; }
     /// <summary>The CLI's exit status for this failure; null = <see cref="CliExit.Failed"/>.</summary>
     public int? ExitCode { get; set; }
     /// <summary>Not sent as JSON: a raw prompt reply is written as this text alone, and the connection closed (PromptQuery.Raw).</summary>
@@ -356,7 +392,7 @@ internal sealed class PaneInfo
     public string? Agent { get; set; }
     /// <summary>Its state: waiting / working / done / idle (null without an agent).</summary>
     public string? AgentStatus { get; set; }
-    /// <summary>An agent-team teammate's pane kept running hidden as a pill (tmux_agent_panes = "pills").</summary>
+    /// <summary>It keeps running hidden, as a pill: an agent-team teammate's (tmux_agent_panes = "pills"), or a minimized command pane.</summary>
     public bool Parked { get; set; }
 }
 
@@ -393,6 +429,7 @@ internal sealed class PaneSize
 [JsonSerializable(typeof(List<AgentInfo>))]
 [JsonSerializable(typeof(List<AutomationInfo>))]
 [JsonSerializable(typeof(InboxReport))]
+[JsonSerializable(typeof(RunResult))]
 internal sealed partial class IpcJson : JsonSerializerContext
 {
     /// <summary>Indented, for <c>list --format json</c>.</summary>

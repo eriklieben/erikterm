@@ -187,13 +187,15 @@ internal sealed class FakeFeatureWindow : IRecentWindow, IIpcWindow, ITmuxWindow
     public void SetTabFocused(int tabIndex, Pane pane) => Tabs.Items[tabIndex].Focused = pane;
     public Pane SpawnTeammate(string[]? argv, string? cwd, RectI area) => SpawnPane(argv, cwd, area, fromTmux: true);
     public bool SizeTerminal(Pane pane, RectI r, int strip) => false;
+    public RectI PlacePane(Pane pane, RectI r) => r;
+    public bool IsPaneOpen(int id) => LivePanes.IsOpen(id);
     public void ParkedResized(Pane pane, bool background) => Calls.Add("ParkedResized");
     public void DropZoom(long now) => ActiveTab.Zoomed = null;
 
     // ---- IPaneLauncher -------------------------------------------------------------------------
 
     public Pane SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare = null, bool fromTmux = false,
-        ErikTerm.App.Profiles.ShellProfile? profile = null)
+        ErikTerm.App.Profiles.ShellProfile? profile = null, string? searchPath = null)
     {
         if (SpawnFails is { } ex) throw ex;
         Spawned.Add((command, cwd));
@@ -217,6 +219,15 @@ internal sealed class FakeFeatureWindow : IRecentWindow, IIpcWindow, ITmuxWindow
     {
         Calls.Add("Respawn " + string.Join(' ', argv));
         return !RespawnFails;
+    }
+    /// <summary>The runs started in a command pane that was there already.</summary>
+    public readonly List<(Pane Pane, RunPane Run, string? Cwd)> RunsInPanes = [];
+    public bool RunInPane(Pane pane, RunPane run, string? cwd)
+    {
+        if (RespawnFails) return false;
+        RunsInPanes.Add((pane, run, cwd));
+        (pane.Run, pane.Held) = (run, false);
+        return true;
     }
     public void ClosePane(Pane pane) => Calls.Add("ClosePane " + pane.Id);
     public void SpawnTabIn(string? cwd, string[]? command = null, ErikTerm.App.Profiles.ShellProfile? profile = null)

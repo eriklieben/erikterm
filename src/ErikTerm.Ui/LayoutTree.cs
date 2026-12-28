@@ -8,6 +8,11 @@ namespace ErikTerm.Ui;
 public interface ILayoutLeaf
 {
     bool LayoutHidden { get; }
+    /// <summary>
+    /// Hidden, and no part of the tab's arrangement either (a minimized command pane): presets, rotating and resizing
+    /// treat the tree as if it weren't there, and so does the size of other hidden panes.
+    /// </summary>
+    bool LayoutAside => false;
 }
 
 /// <summary>
@@ -192,42 +197,101 @@ public sealed class LayoutTree<T> where T : class
 
     /// <summary>
     /// The rectangles of the shown panes (hidden leaves take no room: see <see cref="ILayoutLeaf"/>), or with
-    /// <paramref name="includeHidden"/> of every pane as if none were hidden — where a hidden pane would be.
+    /// <paramref name="includeHidden"/> of every pane as if none were hidden — where a hidden pane would be
+    /// (but not of those set aside).
     /// </summary>
-    public void Layout(RectI bounds, int gap, List<(T Pane, RectI Rect)> panes, List<Divider>? dividers = null, bool includeHidden = false)
+    public void Layout(RectI bounds, int gap, List<(T Pane, RectI Rect)> panes, List<Divider>? dividers = null, bool includeHidden = false) =>
+        Layout(bounds, gap, panes, includeHidden ? s_notAside : s_shown, dividers);
+
+    /// <summary>The rectangles as they would be if exactly the panes <paramref name="shown"/> says took room.</summary>
+    public void Layout(RectI bounds, int gap, List<(T Pane, RectI Rect)> panes, Func<T, bool> shown, List<Divider>? dividers = null)
     {
         panes.Clear();
         dividers?.Clear();
-        Walk(Root, bounds, gap, panes, dividers, includeHidden);
+        Walk(Root, bounds, new Walked(gap, panes, dividers, shown));
     }
 
-    private static void Walk(Node n, RectI r, int gap, List<(T, RectI)> panes, List<Divider>? dividers, bool all)
+    private static readonly Func<T, bool> s_shown = p => !IsHidden(p), s_notAside = p => !IsAside(p);
+
+    private readonly record struct Walked(int Gap, List<(T Pane, RectI Rect)> Panes, List<Divider>? Dividers, Func<T, bool> Shown);
+
+    private static void Walk(Node n, RectI r, in Walked into)
     {
         if (n.IsLeaf)
         {
-            if (all || !IsHidden(n.Pane!)) panes.Add((n.Pane!, r));
+            if (into.Shown(n.Pane!)) into.Panes.Add((n.Pane!, r));
             return;
         }
-        if (!all)
+        bool first = Any(n.First!, into.Shown), second = Any(n.Second!, into.Shown);
+        if (!first || !second)
         {
-            bool a1 = Shows(n.First!), b1 = Shows(n.Second!);
-            if (!a1 || !b1)
+            if (first) Walk(n.First!, r, into);
+            else if (second) Walk(n.Second!, r, into);
+            return;
+        }
+        var (a, d, b) = SplitRect(r, n.Axis, n.Ratio, into.Gap);
+        into.Dividers?.Add(new Divider(n, d, r));
+        Walk(n.First!, a, into);
+        Walk(n.Second!, b, into);
+    }
+
+    private static bool Any(Node n, Func<T, bool> pane) => n.IsLeaf ? pane(n.Pane!) : Any(n.First!, pane) || Any(n.Second!, pane);
+
+    private static bool IsAside(T pane) => pane is ILayoutLeaf { LayoutAside: true };
+
+    /// <summary>Whether every leaf of the subtree is set aside (<see cref="ILayoutLeaf.LayoutAside"/>).</summary>
+    public static bool Aside(Node n) => !Any(n, s_notAside);
+
+    /// <summary>
+    /// Runs <paramref name="arrange"/> on the tree without the panes that are set aside, then puts each back beside the
+    /// pane it was next to, on the same side and with the same share.
+    /// </summary>
+    public void Arrange(Action arrange)
+    {
+        var aside = LeafList.Where(IsAside).ToList();
+        if (aside.Count == 0 || aside.Count == LeafList.Count)
+        {
+            arrange();
+            return;
+        }
+        var places = aside.ConvertAll(TakeAside);
+        try { arrange(); }
+        finally
+        {
+            for (int i = places.Count - 1; i >= 0; i--)
             {
-                if (a1) Walk(n.First!, r, gap, panes, dividers, all);
-                else if (b1) Walk(n.Second!, r, gap, panes, dividers, all);
-                return;
+                var (pane, beside, slot) = places[i];
+                Split(beside, pane, slot.Axis, slot.First, slot.Ratio);
             }
         }
-        var (a, d, b) = SplitRect(r, n.Axis, n.Ratio, gap);
-        dividers?.Add(new Divider(n, d, r));
-        Walk(n.First!, a, gap, panes, dividers, all);
-        Walk(n.Second!, b, gap, panes, dividers, all);
+    }
+
+    private (T Pane, T Beside, Slot Slot) TakeAside(T pane)
+    {
+        var slot = SlotOf(pane)!.Value;
+        var node = Find(pane)!;
+        T? beside;
+        do
+        {
+            var parent = node.Parent!; // some pane isn't aside, so one is found before the root's parent
+            beside = FirstNotAside(ReferenceEquals(parent.First, node) ? parent.Second! : parent.First!);
+            node = parent;
+        }
+        while (beside is null);
+        Remove(pane);
+        return (pane, beside, slot);
+    }
+
+    private static T? FirstNotAside(Node n)
+    {
+        if (!n.IsLeaf) return FirstNotAside(n.First!) ?? FirstNotAside(n.Second!);
+        return IsAside(n.Pane!) ? null : n.Pane;
     }
 
     private static bool IsHidden(T pane) => pane is ILayoutLeaf { LayoutHidden: true };
 
     /// <summary>Whether any leaf of the subtree is shown (takes room).</summary>
-    public static bool Shows(Node n) => n.IsLeaf ? !IsHidden(n.Pane!) : Shows(n.First!) || Shows(n.Second!);
+    public static bool Shows(Node n) => Any(n, s_shown);
 
     /// <summary>The smallest subtree holding all of <paramref name="panes"/> (null when one isn't in the tree).</summary>
     public Node? CommonAncestor(IReadOnlyList<T> panes)

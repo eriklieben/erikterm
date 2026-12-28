@@ -17,8 +17,8 @@ internal sealed record ClosedTab(SessionTab Saved, int Index, string Label);
 /// Reopen Closed Pane (ReopenClosedPane): the pane or tab you closed last comes back where it was, as session restore
 /// would rebuild it: the same profile and folder (or container, or restore_programs program), with the text it showed
 /// above a fresh prompt. The program that ran is gone; for a coding agent the resume pill offers its session. Only
-/// closes you asked for are remembered (Close Pane, Close Tab, a tab's ×): a pane whose program exited, a teammate
-/// and erikterm's own tool splits are not. The list lives in memory, per window, and is never saved.
+/// closes you asked for are remembered (Close Pane, Close Tab, a tab's ×): a pane whose program exited, a teammate,
+/// a command pane (`erikterm cli run`) and erikterm's own tool splits are not. The list lives in memory, per window, and is never saved.
 /// </summary>
 internal sealed class WindowReopen(IWindowHost window, TabList<Tab> tabs, TabBarController tabCtl, WindowSession session)
 {
@@ -58,8 +58,8 @@ internal sealed class WindowReopen(IWindowHost window, TabList<Tab> tabs, TabBar
         _closed.Remember(new ClosedTab(session.CaptureTab(tab, ScrollbackLines), tabs.IndexOf(tab), tab.CustomTitle ?? Label(focused)));
     }
 
-    /// <summary>A pane that a shell in its folder can stand in for: not a teammate, not one of erikterm's own tool splits.</summary>
-    private static bool IsReopened(Pane pane) => pane.Teammate is null && !pane.CloseOnExit;
+    /// <summary>A pane that a shell in its folder can stand in for: not a teammate, a command pane or one of erikterm's own tool splits.</summary>
+    private static bool IsReopened(Pane pane) => pane.Teammate is null && pane.Run is not { Pinned: false } && !pane.CloseOnExit;
 
     /// <summary>"zsh in ~/src/shop": the program in front and the pane's folder.</summary>
     private static string Label(Pane pane)

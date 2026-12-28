@@ -111,6 +111,11 @@ internal sealed class PaneAccessPolicy
         return now;
     }
 
+    /// <summary>Whether <paramref name="r"/> may use <paramref name="target"/> without a question (<see cref="PaneAccessRules.Allowed"/>).</summary>
+    public bool Allows(Config.Settings s, Ipc.IpcRequest r, PaneAccessTarget target) =>
+        PaneAccessRules.Allowed(s.RemoteControl, AgentsAllowed(s.RemoteControlAgents), r.FromPaneId, r.FromAgent, r.FromReview,
+            r.FromPaneId is { } from && IsTrusted(from), target);
+
     public bool IsTrusted(int paneId) => _trusted.Contains(paneId);
     public void Trust(int paneId) => _trusted.Add(paneId);
 }
@@ -147,12 +152,8 @@ internal sealed class WindowPaneAccess(IFeatureWindow window, InfoBar infoBar, P
     /// </summary>
     public IpcResponse Check(IpcRequest r, Pane target, PaneAccessKind kind, Func<IpcResponse> run)
     {
-        var s = window.Settings;
-        bool trusted = r.FromPaneId is { } from && policy.IsTrusted(from);
-        if (PaneAccessRules.Allowed(s.RemoteControl, policy.AgentsAllowed(s.RemoteControlAgents), r.FromPaneId, r.FromAgent, r.FromReview,
-                trusted, new PaneAccessTarget(target.Id, target.Teammate?.LeadId, target.OpenedBy)))
-            return run();
-        return Ask(r, target, kind, run);
+        var pane = new PaneAccessTarget(target.Id, target.Teammate?.LeadId, target.OpenedBy);
+        return policy.Allows(window.Settings, r, pane) ? run() : Ask(r, target, kind, run);
     }
 
     private IpcResponse Ask(IpcRequest r, Pane target, PaneAccessKind kind, Func<IpcResponse> run)

@@ -7,11 +7,12 @@ That is your own pane's id. A command without `--pane-id` acts on your own pane.
 
 - Open a pane only when the task needs one: something that keeps running, or that the user wants to watch. Run ordinary
   commands the way you always do.
+- For a command the user wants to watch, use `run`: it keeps the focus where it is and tidies up after itself.
 - Open one split and reuse it. Open a second only when both have to run at the same time.
 - Remember the id of every pane you open. Close those panes when you are done, unless the user wants to keep them.
 - Never read, type into or close a pane you didn't open, unless the user asked for that pane. Closing isn't asked
   about, so a wrong id ends somebody's work.
-- A new pane takes the keyboard focus. Give it back at once, as shown below.
+- A pane from `split-pane` or `spawn` takes the keyboard focus. Give it back at once, as shown below.
 - A command in another pane runs outside your own sandbox and permission prompts. Don't run anything there that you
   wouldn't be allowed to run yourself.
 - Start another coding agent only when the user asks for one.
@@ -37,7 +38,33 @@ erikterm cli list --format json      # every pane: pane_id, title, cwd, size
 erikterm cli agents --format json    # coding agents: state, last message
 ```
 
+## Run a command in a pane
+
+```sh
+erikterm cli run --wait -- npm test                   # prints the pane id, status and time; exits with that status
+erikterm cli run --wait --timeout 10m -- npm test     # stop waiting after 10 minutes: exit status 124
+erikterm cli get-text --pane-id 7 --start-line -200   # then read what it printed
+```
+
+Everything after `--` is one program with its arguments; shell syntax needs `-- sh -c '...'`. Tests can take longer than
+your own command limit: give `--timeout` a little less, and go on waiting with `erikterm cli wait --pane-id 7`.
+
+After success the pane closes by itself in 5 seconds; after a failure it stays for the user to read, and your next `run`
+uses it again. You can still read the output of a pane that closed. `--keep` leaves it open after success.
+
+A server keeps running, so start it without `--wait` and wait for the line that says it is ready:
+
+```sh
+erikterm cli run -- npm run dev                                      # prints the pane id, for example 8
+erikterm cli wait --pane-id 8 --text "ready in" --timeout 30s        # exits with 0 once that text is there
+```
+
+Exit statuses that aren't the program's: 124 the time ran out (the program goes on), 125 erikterm couldn't do it, 130
+interrupted. `wait --text` exits with 1 when the program ended without showing the text. Each comes with a message.
+
 ## Open a pane
+
+For an interactive shell, or a program the user will type into:
 
 Both commands print the new pane's id. They take the focus, so follow them with `activate-pane`, which without an id
 goes back to your own pane.
@@ -55,12 +82,12 @@ erikterm cli activate-pane
 Everything after `--` is a program to run instead of the shell:
 
 ```sh
-erikterm cli split-pane --bottom --percent 30 -- npm run dev
-erikterm cli split-pane --right -- sh -c 'cd web && npm test'    # shell syntax needs a shell
+erikterm cli split-pane --bottom --percent 30 -- htop
+erikterm cli split-pane --right -- sh -c 'cd web && npm init'    # shell syntax needs a shell
 ```
 
-A pane normally closes when its program ends, and its text is gone with it. To read the output afterwards, open a shell
-and type the command into it.
+Such a pane normally closes when its program ends, and its text is gone with it. Use `run` when you need the output or
+the exit status afterwards.
 
 Don't use `spawn --new-window`: erikterm doesn't count a new window's pane as one you opened, so it asks the user before
 you can read it.
@@ -89,8 +116,8 @@ erikterm cli get-text --pane-id 7                       # what is on the screen
 erikterm cli get-text --pane-id 7 --start-line -200     # and 200 lines of scrollback
 ```
 
-A command you have just typed may still be running. Look again after a moment, and don't take a screen without an error
-for success.
+A command you have just typed may still be running, and a screen without an error doesn't mean success. When the result
+matters, use `run --wait`.
 
 ## Wait for an agent
 
@@ -105,7 +132,7 @@ erikterm cli wait-for-state --pane-id 7 --state done,waiting --timeout 10m
 - `idle`, `working`, `none` (no agent there) and `exit` (the pane's program ended) can be waited for too.
 
 It exits with 2 when the time is up, and with 3 when the pane is unknown or closed. It says nothing about whether an
-ordinary command succeeded.
+ordinary command succeeded: that is what `run --wait` is for.
 
 ## Close what you opened
 

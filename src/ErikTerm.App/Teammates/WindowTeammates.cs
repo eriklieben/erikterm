@@ -17,7 +17,8 @@ namespace ErikTerm.App.Teammates;
 /// list-panes, capture-pane, send-keys, resize-pane … all answer as tmux would), and shows as a pill in a strip along
 /// the bottom of its lead's pane — the lead's grid gives up those pixels and gets a real resize. Clicking a pill (or its
 /// palette entry, or ToggleAgentPane(n)) opens the teammate as a split beside the lead; its own strip has its pill again,
-/// whose ✕ parks it. kill-pane / the teammate exiting removes the pill. A teammate whose lead is gone (closed, moved to
+/// whose ✕ parks it. The strip also has the pills of the pane's minimized command panes (<see cref="Runs"/>), with any
+/// tmux_agent_panes. kill-pane / the teammate exiting removes the pill. A teammate whose lead is gone (closed, moved to
 /// another tab) opens as an ordinary split. Teammates aren't saved with the session.
 /// <para>
 /// Tabs are named by index, as in <see cref="IWindowPanes{TPane}"/>. TermWindow forwards its hook points here: layout,
@@ -28,7 +29,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
 {
     private readonly List<(TPane Pane, RectI Rect)> _parkedRects = [];
     private readonly List<TPane> _pillOrder = []; // scratch: a strip's pills, opened first, when they don't all fit
-    private Teammate? _hoverPill;
+    private PanePill? _hoverPill;
     // The hovered pill's pane, its lead and strip, and when the pointer got there: the tooltip shows after TooltipDelayMs.
     private TPane? _hoverPane, _hoverLead;
     private long _hoverAt;
@@ -42,6 +43,9 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
 
     private static long Now => Environment.TickCount64;
 
+    /// <summary>The command panes of `erikterm cli run`: which are pills, opening and minimizing them.</summary>
+    public RunPills<TPane> Runs { get; } = new(window);
+
     private bool Pills => window.Settings.TmuxAgentPanes == TmuxAgentPanes.Pills;
 
     // ==== Layout ===============================================================================
@@ -51,18 +55,30 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     private static readonly Func<TPane, Teammate?> PaneTeammate = p => p.Teammate;
     private static readonly Func<TPane, List<TPane>> PaneTeammates = p => p.Teammates;
     private static readonly Func<TPane, bool> PaneOpen = p => !p.LayoutHidden;
-    private static readonly Func<TPane, bool> PaneWaiting = p => p.Agent.State == AgentState.Waiting;
+    private static readonly Func<TPane, bool> PaneWaiting = p =>
+        p.Agent.State == AgentState.Waiting || RunPills<TPane>.HasFailed(p) || (RunPills<TPane>.ToShowOn(p) is { } run && RunPills<TPane>.HasFailed(run));
+
+    private static PanePill? PillOf(TPane pane) => (PanePill?)pane.Teammate ?? pane.Run?.Pill;
 
     /// <summary>
     /// Rebuilds each lead's teammate list (layout order) for one tab. A teammate without its lead in the tab is an
     /// orphan and opens; with tmux_agent_panes = "split" every teammate shows. Runs before laying the tab out.
     /// </summary>
-    public void Sync(LayoutTree<TPane> layout) => TeamRoster.Sync(layout.LeafList, TeamPaneId, PaneTeammate, PaneTeammates, Pills);
+    public void Sync(LayoutTree<TPane> layout)
+    {
+        TeamRoster.Sync(layout.LeafList, TeamPaneId, PaneTeammate, PaneTeammates, Pills);
+        foreach (var p in layout.LeafList)
+        {
+            p.StripPanes.Clear();
+            p.StripPanes.AddRange(p.Teammates);
+        }
+        Runs.Sync(layout);
+    }
 
-    /// <summary>Height of the strip at the bottom of a lead, which holds the pills of all its teammates, opened ones too.</summary>
+    /// <summary>Height of the strip at the bottom of a pane, which holds the pills of all its teammates, opened ones too, and of its minimized command panes.</summary>
     public int StripHeightFor(TPane pane, RectI r)
     {
-        if (!Pills || pane.Teammates.Count == 0) return 0;
+        if (pane.StripPanes.Count == 0) return 0;
         int h = (int)MathF.Round(window.Theme.S(31));
         return h * 3 > r.H ? 0 : h; // a tiny pane keeps its rows
     }
@@ -75,13 +91,17 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         if (!any) return;
         layout.Layout(bounds, window.LayoutGap, _parkedRects, includeHidden: true);
         foreach (var (pane, r) in _parkedRects)
+            if (pane.LayoutHidden) SizeHidden(pane, r);
+        Runs.SizeMinimized(layout, bounds, SizeHidden);
+        _parkedRects.Clear();
+
+        void SizeHidden(TPane pane, RectI rect)
         {
-            if (!pane.LayoutHidden) continue;
+            var r = window.PlacePane(pane, rect);
             pane.Target = r;
             pane.Rect.Snap(r);
             if (window.SizeTerminal(pane, r, 0)) window.ParkedResized(pane, background);
         }
-        _parkedRects.Clear();
     }
 
     // ==== tmux requests ========================================================================
@@ -207,8 +227,8 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     /// <summary>Shows a parked teammate as a split beside its lead (it grows out of its pill) and focuses it.</summary>
     public void Open(TPane pane)
     {
+        if (pane.LayoutAside) { Runs.Open(pane); return; }
         if (pane.Teammate is not { Parked: true } t || !window.Layout.Contains(pane)) return;
-        t.Parked = false;
         // Agents give teammates 70% of the width (tmux -l 70%, resize-pane -x 30% on the lead): next to the lead, a fair
         // half is nicer. Only the split between the two moves.
         if (window.FindPane(t.LeadId) is { } lead && window.Layout.CommonAncestor([lead, pane]) is { IsLeaf: false } split)
@@ -216,13 +236,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
             bool leadFirst = window.Layout.Find(lead) is { } ln && IsUnder(ln, split.First!);
             if (leadFirst ? split.Ratio < 0.5 : split.Ratio > 0.5) split.Ratio = 0.5;
         }
-        if (window.Zoomed is not null) window.SetZoom(null);
-        var from = t.PillRect.W > 0 ? t.PillRect : new RectF(pane.Target.X, pane.Target.Y, 1, 1);
-        pane.Rect.Snap(from);
-        pane.Appear.Snap(0);
-        pane.Appear.Set(1, Now, window.Anim * 1.5f);
-        pane.Focus.Snap(0);
-        window.ApplyLayout(animate: true);
+        RunPills<TPane>.Reveal(window, pane, t);
         window.Focus(pane);
 
         static bool IsUnder(LayoutTree<TPane>.Node n, LayoutTree<TPane>.Node ancestor)
@@ -238,14 +252,19 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         if (pane.Teammate is not { Parked: false, LeadId: > 0 } t || !Pills || !window.Layout.Contains(pane)) return;
         t.Parked = true;
         t.Hover.Snap(0);
-        if (window.Zoomed == pane) window.DropZoom(Now);
-        if (window.Focused == pane) window.Focus(window.FindPane(t.LeadId) is { } lead && window.Layout.Contains(lead) ? lead : TeamRoster.FirstShown(window.Layout) ?? pane);
+        // Its command panes hide with it (RunPills.Sync), so the focus and the zoom leave them too.
+        if (window.Zoomed is { } zoomed && HidesWith(zoomed, pane)) window.DropZoom(Now);
+        if (HidesWith(window.Focused, pane)) window.Focus(window.FindPane(t.LeadId) is { } lead && window.Layout.Contains(lead) ? lead : TeamRoster.FirstShown(window.Layout) ?? pane);
         window.ApplyLayout(animate: true);
     }
 
+    private static bool HidesWith(TPane shown, TPane teammate) =>
+        ReferenceEquals(shown, teammate) || (shown.Run is { Pinned: false } run && run.Caller == teammate.Id);
+
     private void Toggle(TPane pane)
     {
-        if (pane.LayoutHidden) Open(pane);
+        if (pane.Run is not null) Runs.ToggleOne(pane);
+        else if (pane.LayoutHidden) Open(pane);
         else Park(pane);
     }
 
@@ -293,6 +312,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     /// <summary>Palette entries (hook from BuildCommands): one per teammate of the current lead.</summary>
     public void AddCommands(List<Command> list)
     {
+        Runs.AddCommands(list);
         if (CurrentLead() is not { } lead) return;
         for (int i = 0; i < lead.Teammates.Count; i++)
         {
@@ -326,12 +346,12 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         return TmuxTeammates.ColorValue(t.Color, ansi) ?? window.Theme.Accent;
     }
 
-    /// <summary>Hook from DrawOverlays: the strips of the visible leads and opened teammates.</summary>
+    /// <summary>Hook from DrawOverlays: the strips of the visible panes that have pills.</summary>
     public void DrawStrips(DrawList dl, long now)
     {
         _moreButtons.Clear();
         _overflowing.Clear();
-        if (!Pills) return;
+        _hoverLead = null; // found again below, unless the hovered pill's pane is gone
         var th = window.Theme;
         foreach (var pane in window.VisiblePanes())
         {
@@ -347,7 +367,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
             float compact = full > room ? PillsWidth(dl, pane, compact: true) : full;
             var fit = PillFit.Choose(full, compact, room);
             float width = fit.Compact ? compact : full;
-            var pills = pane.Teammates;
+            var pills = pane.StripPanes;
             int first = 0;
             if (fit.Overflow) // some end up behind "+N": the opened ones first (their ✕ stays in reach), then the waiting ones
             {
@@ -361,7 +381,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
             DrawPills(dl, pane, pills, first, x, new PillRow(strip, fit.Compact, a, now));
             _pillOrder.Clear();
             dl.PopClip();
-            if (_hoverPane is { } hp && pane.Teammates.Contains(hp)) _hoverLead = pane;
+            if (_hoverPane is { } hp && pane.StripPanes.Contains(hp)) _hoverLead = pane;
         }
         DrawTooltip(dl, now);
     }
@@ -375,11 +395,8 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         if (_hoverPill is not { PillRect.W: > 0 } t || _hoverPane is not { } pane || _hoverLead is not { } lead || now - _hoverAt < TooltipDelayMs) return;
         var th = window.Theme;
         float a = Math.Clamp((now - _hoverAt - TooltipDelayMs) / (float)TooltipFadeMs, 0, 1);
-        int index = lead.Teammates.IndexOf(pane);
-        string[] keys = index < 0 ? [] : ToggleKeys(index);
-        var state = pane.Agent.State;
-        var tip = TeammateTooltip.For(t.Name, state == AgentState.None ? null : AgentStateText.Describe(state, pane.Agent.Tracker.Kind),
-            pane.Agent.UsageText, t.Parked, keys.Length > 0 ? string.Join("+", keys) : null, now - pane.Agent.Tracker.Since);
+        var tip = TipFor(pane, t, lead, now);
+        if (t is RunPill timed) timed.TimeOnScreen |= pane.Run!.CloseAt is not null || !pane.Held;
 
         float px = PillPx, pad = th.S(10), gap = th.S(4);
         var m = dl.MetricsFor(px);
@@ -394,20 +411,33 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         var panel = new RectF(x, y, pw, ph);
         Widgets.FloatingPanel(dl, th, panel, th.S(8), a);
         float b = y + pad + m.Ascender;
-        dl.Text(tip.Title, x + pad, b, px, Colors.Mix(th.PanelFg, TeammateColor(t), 0.55f), a, FontStyle.Bold);
+        dl.Text(tip.Title, x + pad, b, px, Colors.Mix(th.PanelFg, PillColor(pane), 0.55f), a, FontStyle.Bold);
         if (tip.Detail is { } detail)
         {
             b += lineH;
-            dl.Text(detail, x + pad, b, px, state == AgentState.Waiting ? th.Danger : th.PanelFg, a);
+            dl.Text(detail, x + pad, b, px, PaneWaiting(pane) ? th.Danger : th.PanelFg, a);
         }
         dl.Text(tip.Hint, x + pad, b + lineH, px, th.Muted, a);
+    }
+
+    private TeammateTooltip TipFor(TPane pane, PanePill pill, TPane lead, long now)
+    {
+        if (pane.Run is { } run) return new TeammateTooltip(pill.Name, RunLabel.Of(pane, run, now).States()[0], "Click to open");
+        int index = lead.Teammates.IndexOf(pane);
+        string[] keys = index < 0 ? [] : ToggleKeys(index);
+        var state = pane.Agent.State;
+        var tip = TeammateTooltip.For(pill.Name, state == AgentState.None ? null : AgentStateText.Describe(state, pane.Agent.Tracker.Kind),
+            pane.Agent.UsageText, pill.Parked, keys.Length > 0 ? string.Join("+", keys) : null, now - pane.Agent.Tracker.Since);
+        if (RunPills<TPane>.ToShowOn(pane) is not { Run: { } itsRun } shown) return tip;
+        string text = $"{itsRun.Command} · {(shown.Held ? RunLabel.Of(shown, itsRun, now).States()[^1] : "running")}";
+        return tip with { Detail = tip.Detail is { } detail ? $"{detail} · {text}" : text };
     }
 
     /// <param name="first">The first pill shown (the strip scrolled with the wheel); the ones before it are hidden as well.</param>
     private void DrawPills(DrawList dl, TPane lead, List<TPane> list, int first, float x, PillRow row)
     {
         int shown = first;
-        while (shown < list.Count && DrawPill(dl, list[shown], list[shown].Teammate!, ref x, row)) shown++;
+        while (shown < list.Count && DrawPill(dl, list[shown], ref x, row)) shown++;
         var (strip, _, alpha, _) = row;
         // Hidden: the ones scrolled past (before first) and the ones that didn't fit (from shown on).
         int hidden = first + list.Count - shown;
@@ -415,8 +445,8 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         for (int i = 0; i < list.Count; i++)
         {
             if (i >= first && i < shown) continue;
-            list[i].Teammate!.PillRect = default;
-            waiting |= list[i].Agent.State == AgentState.Waiting;
+            PillOf(list[i])!.PillRect = default;
+            waiting |= PaneWaiting(list[i]);
         }
         if (hidden > 0) DrawMore(dl, lead, hidden, waiting, x, strip, alpha);
     }
@@ -436,7 +466,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         return false;
     }
 
-    /// <summary>"+N" for the pills that don't fit: a button that lists them; red when one of them waits for the user.</summary>
+    /// <summary>"+N" for the pills that don't fit: a button that lists them; red when one of them waits for the user or failed.</summary>
     private void DrawMore(DrawList dl, TPane lead, int hidden, bool waiting, float x, RectF strip, float alpha)
     {
         var th = window.Theme;
@@ -456,14 +486,13 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     /// <summary>The "+N" button under (x, y): its lead.</summary>
     private TPane? MoreAt(float x, float y)
     {
-        if (!Pills) return null;
         foreach (var (lead, r) in _moreButtons)
             if (r.Contains(x, y)) return lead;
         return null;
     }
 
-    /// <summary>Clicking "+N": a menu of the teammates without a pill on screen; picking one opens it (or parks an opened one).</summary>
-    private void OpenMoreMenu(TPane lead, float x, float y) => OpenTeamMenu(lead, TeamRoster.WithoutPill(lead.Teammates, PaneHasPill), x, y);
+    /// <summary>Clicking "+N": a menu of the panes without a pill on screen; picking one opens it (or parks an opened one).</summary>
+    private void OpenMoreMenu(TPane lead, float x, float y) => OpenTeamMenu(lead, TeamRoster.WithoutPill(lead.StripPanes, PaneHasPill), x, y);
 
     /// <summary>A menu of <paramref name="panes"/> (the +N list, or ShowTeammates' whole team): a click or Enter opens or parks one.</summary>
     private void OpenTeamMenu(TPane lead, IEnumerable<TPane> panes, float x, float y)
@@ -471,7 +500,11 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         var items = new List<ContextMenu.Item>();
         foreach (var p in panes)
         {
-            var t = p.Teammate!;
+            if (p.Teammate is not { } t)
+            {
+                if (p.Run is { } run) items.Add(new ContextMenu.Item($"{run.Command} · {RunLabel.Of(p, run, Now).States()[^1]}", Icons.SplitRight, null, () => IfInLayout(p, Toggle)));
+                continue;
+            }
             string state = p.Agent.State == AgentState.None ? "" : " · " + AgentStateText.Describe(p.Agent.State, p.Agent.Tracker.Kind);
             int index = lead.Teammates.IndexOf(p);
             string[] keys = ToggleKeys(index);
@@ -484,6 +517,13 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     /// <summary>Right click on a pill: open or focus and park it, copy its name, or end it (asking first, like closing a pane).</summary>
     private void OpenPillMenu(TPane pane, float x, float y)
     {
+        if (pane.Run is { } run)
+        {
+            window.OpenMenu([new("Open beside its caller", Icons.SplitRight, null, () => IfInLayout(pane, Open)),
+                new("Copy command", Icons.Copy, null, () => window.CopyText(run.Command, "Command")), ContextMenu.Item.Separator,
+                new("Close…", Icons.Error, null, () => IfInLayout(pane, window.RequestClose))], x, y);
+            return;
+        }
         if (pane.Teammate is not { } t) return;
         string? shortcut = PillShortcut(t, pane);
         var items = new List<ContextMenu.Item>();
@@ -524,7 +564,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         if (window.Layout.Contains(pane) && !pane.LayoutHidden) window.Focus(pane);
     }
 
-    private static readonly Func<TPane, bool> PaneHasPill = p => p.Teammate!.PillRect.W > 0;
+    private static readonly Func<TPane, bool> PaneHasPill = p => PillOf(p)!.PillRect.W > 0;
 
     private float PillPx => window.Theme.UiPx * 0.78f;
 
@@ -532,8 +572,8 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     private float PillsWidth(DrawList dl, TPane pane, bool compact)
     {
         float total = 0;
-        var list = pane.Teammates;
-        for (int i = 0; i < list.Count; i++) total += PillWidth(dl, list[i], list[i].Teammate!, compact) + window.Theme.S(6);
+        var list = pane.StripPanes;
+        for (int i = 0; i < list.Count; i++) total += PillWidth(dl, list[i], PillOf(list[i])!, compact) + window.Theme.S(6);
         return MathF.Max(0, total - window.Theme.S(6));
     }
 
@@ -541,11 +581,12 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     private float MaxNameWidth => MathF.Round(window.Theme.S(150));
 
     /// <param name="compact">Just the name: the dot shows the state (the strip has no room for the full labels).</param>
-    private float PillWidth(DrawList dl, TPane pane, Teammate t, bool compact)
+    private float PillWidth(DrawList dl, TPane pane, PanePill t, bool compact)
     {
         var th = window.Theme;
         float px = PillPx;
-        t.RefreshLabel(pane.Agent.State, pane.Agent.Tracker.Kind);
+        if (t is RunPill run) run.RefreshLabel(RunLabel.Of(pane, pane.Run!, Now));
+        else pane.Teammate!.RefreshLabel(pane.Agent.State, pane.Agent.Tracker.Kind);
 #pragma warning disable S1244 // A cache key: t.LabelPx is exactly the last px, and any difference means measure again.
         if (t.LabelPx != px)
 #pragma warning restore S1244
@@ -557,23 +598,27 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
             t.StateWidth = MathF.Max(0, t.LabelWidth - dl.Measure(t.Name, px));
         }
         float text = compact ? t.NameWidth : t.NameWidth + t.StateWidth;
-        return MathF.Round(th.S(9) + MathF.Round(th.S(7)) + th.S(6) + text + th.S(7) + MathF.Round(px * 1.1f) + th.S(7));
+        if (RunPills<TPane>.ToShowOn(pane) is not null) text += PillIcon + th.S(5);
+        return MathF.Round(th.S(9) + MarkWidth(t) + th.S(6) + text + th.S(7) + PillIcon + th.S(7));
     }
+
+    private float PillIcon => MathF.Round(PillPx * 1.1f);
+
+    /// <summary>What a pill starts with: a teammate's state is a dot, a command's an icon (▶ ✓ ✗), which reads without color.</summary>
+    private float MarkWidth(PanePill t) => t is RunPill ? PillIcon : MathF.Round(window.Theme.S(7));
 
     /// <summary>A lead's pill strip as one draw sees it: its rectangle, whether pills show just names, the opacity and the time.</summary>
     private readonly record struct PillRow(RectF Strip, bool Compact, float Alpha, long Time);
 
-    /// <summary>One pill: status dot, name in the teammate's color, state, and ⊞ (open) / ✕ (park). False when it doesn't fit.</summary>
-    private bool DrawPill(DrawList dl, TPane pane, Teammate t, ref float x, PillRow row)
+    /// <summary>One pill: status, name in its color, state, and ⊞ (open) / ✕ (park). False when it doesn't fit.</summary>
+    private bool DrawPill(DrawList dl, TPane pane, ref float x, PillRow row)
     {
-        var (strip, compact, alpha, now) = row;
+        var strip = row.Strip;
         var th = window.Theme;
-        float px = PillPx;
-        var state = pane.Agent.State;
-        float w = PillWidth(dl, pane, t, compact);
+        var t = PillOf(pane)!;
+        float w = PillWidth(dl, pane, t, row.Compact);
         float h = MathF.Min(MathF.Round(th.S(19)), MathF.Round(strip.H - th.S(7)));
-        float dot = MathF.Round(th.S(7));
-        float icon = MathF.Round(px * 1.1f);
+        if (t is RunPill timed) timed.TimeOnScreen = false;
         if (!PillFit.Fits(x, w, strip.Right - th.S(6)))
         {
             t.PillRect = default;
@@ -585,28 +630,70 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         if (ReferenceEquals(_hoverPill, t)) _hoverStrip = strip;
         x += w + th.S(6);
 
-        uint tc = TeammateColor(t);
+        DrawPillIn(dl, pane, t, row);
+        return true;
+    }
+
+    private void DrawPillIn(DrawList dl, TPane pane, PanePill t, PillRow row)
+    {
+        var (_, compact, alpha, now) = row;
+        var th = window.Theme;
+        var r = t.PillRect;
+        float px = PillPx, h = r.H;
+        uint tc = PillColor(pane);
         bool open = !t.Parked;
         float hover = ReferenceEquals(_hoverPill, t) ? t.Hover.Value(now) : 0;
         uint bg = Colors.Mix(th.PanelBg, tc, open ? 0.26f + 0.08f * hover : 0.10f + 0.12f * hover);
         float borderMix = open ? 0.85f : 0.40f + 0.35f * hover;
-        uint border = state == AgentState.Waiting ? th.Danger : Colors.Mix(th.PanelBg, tc, borderMix);
+        uint border = pane.Agent.State == AgentState.Waiting && t is Teammate ? th.Danger : Colors.Mix(th.PanelBg, tc, borderMix);
         dl.Panel(r, h / 2, bg, 0.96f * alpha, border, alpha);
         dl.PushClip(r);
-        float cx = r.X + th.S(9) + dot / 2, cy = r.Y + h / 2;
-        if (state == AgentState.None) dl.RoundRect(new RectF(MathF.Round(cx - dot / 2), MathF.Round(cy - dot / 2), dot, dot), dot / 2, tc, 0.9f * alpha);
-        else AgentBadge.Dot(dl, th, state, new AgentBadge.DotSpot(cx, cy, dot), alpha, now);
-        float tx = r.X + th.S(9) + dot + th.S(6);
         float b = Widgets.Baseline(dl, px, r.Y, h);
-        // The name in the teammate's color, " · working" muted: one cached string, drawn in two colors.
+        DrawMark(dl, pane, t, new PillMark(r.X + th.S(9), r.Y + h / 2, b, alpha, now));
+        float tx = r.X + th.S(9) + MarkWidth(t) + th.S(6);
+        // The name in the pill's color, " · working" muted: one cached string, drawn in two colors.
         int nameLen = Math.Min(t.Name.Length, t.Label.Length);
-        tx += DrawSpan(dl, t.ShortName, tx, b, px, Colors.Mix(th.PanelFg, tc, 0.55f), alpha);
-        if (!compact) DrawSpan(dl, t.Label.AsSpan(nameLen), tx, b, px, th.Muted, alpha);
+        var (name, state) = TextColors(pane, tc, bg);
+        tx += DrawSpan(dl, t.ShortName, tx, b, px, name, alpha);
+        if (!compact) tx += DrawSpan(dl, t.Label.AsSpan(nameLen), tx, b, px, state, alpha);
+        if (t is RunPill drawn) drawn.TimeOnScreen = !compact && !pane.Held;
+        if (RunPills<TPane>.ToShowOn(pane) is { } run)
+        {
+            var (icon, color) = RunPills<TPane>.Look(th, run);
+            dl.Glyph(icon, tx + th.S(5), b, px, color, alpha);
+        }
         int glyph = open ? Icons.Close : Icons.SplitRight;
         float ga = open ? 0.55f + 0.45f * hover : 0.25f + 0.6f * hover;
-        dl.Glyph(glyph, r.Right - th.S(7) - icon, b, px, open ? th.PanelFg : tc, ga * alpha);
+        dl.Glyph(glyph, r.Right - th.S(7) - PillIcon, b, px, open ? th.PanelFg : tc, ga * alpha);
         dl.PopClip();
-        return true;
+    }
+
+    /// <summary>A pill's name and state. A command's state is a time or an exit status, there to be read: 4.5:1 on the pill, in light themes too.</summary>
+    private (uint Name, uint State) TextColors(TPane pane, uint pill, uint background)
+    {
+        var th = window.Theme;
+        if (pane.Teammate is not null) return (Colors.Mix(th.PanelFg, pill, 0.55f), th.Muted);
+        return (Contrast.Adjust(th.PanelFg, background, 4.5f), Contrast.Adjust(RunPills<TPane>.HasFailed(pane) ? th.Danger : th.Muted, background, 4.5f));
+    }
+
+    private uint PillColor(TPane pane) => pane.Teammate is { } t ? TeammateColor(t) : RunPills<TPane>.Look(window.Theme, pane).Color;
+
+    /// <summary>Where a pill's mark goes: its left edge, the pill's middle and the text's baseline.</summary>
+    private readonly record struct PillMark(float X, float Middle, float Baseline, float Alpha, long Time);
+
+    private void DrawMark(DrawList dl, TPane pane, PanePill t, PillMark at)
+    {
+        var th = window.Theme;
+        if (t is RunPill)
+        {
+            var (icon, color) = RunPills<TPane>.Look(th, pane);
+            dl.Glyph(icon, at.X, at.Baseline, PillPx, color, at.Alpha);
+            return;
+        }
+        float dot = MarkWidth(t), cx = at.X + dot / 2;
+        if (pane.Agent.State == AgentState.None)
+            dl.RoundRect(new RectF(MathF.Round(cx - dot / 2), MathF.Round(at.Middle - dot / 2), dot, dot), dot / 2, PillColor(pane), 0.9f * at.Alpha);
+        else AgentBadge.Dot(dl, th, pane.Agent.State, new AgentBadge.DotSpot(cx, at.Middle, dot), at.Alpha, at.Time);
     }
 
     /// <summary>Draws part of a string without allocating one for it.</summary>
@@ -643,9 +730,8 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
     // ==== Input ================================================================================
 
     /// <summary>The pill under (x, y) on screen, and its pane.</summary>
-    private (TPane Pane, Teammate Pill)? PillAt(float x, float y)
+    private (TPane Pane, PanePill Pill)? PillAt(float x, float y)
     {
-        if (!Pills) return null;
         foreach (var pane in window.VisiblePanes())
         {
             if (pane.StripPx <= 0) continue;
@@ -656,20 +742,19 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         return null;
     }
 
-    private static (TPane Pane, Teammate Pill)? PillIn(TPane pane, float x, float y)
+    private static (TPane Pane, PanePill Pill)? PillIn(TPane pane, float x, float y)
     {
-        foreach (var p in pane.Teammates)
+        foreach (var p in pane.StripPanes)
         {
-            var pill = p.Teammate!;
+            var pill = PillOf(p)!;
             if (pill.PillRect.W > 0 && pill.PillRect.Contains(x, y)) return (p, pill);
         }
         return null;
     }
 
-    /// <summary>Whether (x, y) is on a teammate strip (clicks there don't reach the program or start a selection).</summary>
+    /// <summary>Whether (x, y) is on a strip (clicks there don't reach the program or start a selection).</summary>
     private bool OnStrip(float x, float y)
     {
-        if (!Pills) return false;
         foreach (var pane in window.VisiblePanes())
         {
             var t = pane.Target;
@@ -708,7 +793,7 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         return false;
     }
 
-    /// <summary>Hook from OnMouseDown: a click on a pill opens or parks that teammate.</summary>
+    /// <summary>Hook from OnMouseDown: a click on a pill opens or parks that teammate, or opens that command pane.</summary>
     public bool MouseDown(byte button, float x, float y)
     {
         if (MoreAt(x, y) is { } lead)
@@ -729,13 +814,13 @@ internal sealed class WindowTeammates<TPane>(ITeammateWindow<TPane> window) wher
         return OnStrip(x, y);
     }
 
-    /// <summary>Debug script steps: <c>pillhover:N</c> moves the pointer onto the current lead's n-th pill (0: off it), <c>pillclick:N</c> clicks it.</summary>
+    /// <summary>Debug script steps: <c>pillhover:N</c> moves the pointer onto the n-th pill of the current lead, else of the tab's first pane with a strip (0: off it), <c>pillclick:N</c> clicks it.</summary>
     public bool RunScriptStep(string kind, string arg, long now, IScriptPointer pointer)
     {
         if (kind is not ("pillhover" or "pillclick")) return false;
-        if (CurrentLead() is not { } lead || !int.TryParse(arg, out int n) || n < 0 || n > lead.Teammates.Count) return true;
+        if ((CurrentLead() ?? window.Layout.LeafList.Find(p => p.StripPanes.Count > 0)) is not { } lead || !int.TryParse(arg, out int n) || n < 0 || n > lead.StripPanes.Count) return true;
         if (n == 0) { MouseMove(-1, -1, now); return true; }
-        var r = lead.Teammates[n - 1].Teammate!.PillRect;
+        var r = PillOf(lead.StripPanes[n - 1])!.PillRect;
         if (r.W <= 0) return true;
         float x = r.X + r.W / 2, y = r.Y + r.H / 2;
         if (kind == "pillclick") pointer.ScriptClick(x, y, now); // moves there first, like the mouse would

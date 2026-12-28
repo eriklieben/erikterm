@@ -51,13 +51,15 @@ internal interface IFeatureWindow : IWindowPanes<Pane>, IWindowChrome
 /// <summary>Starting programs: panes, splits and tabs of the window.</summary>
 internal interface IPaneLauncher
 {
-    /// <summary>A new pane's terminal and program, not yet in a layout; throws when the program can't start.</summary>
+    /// <summary>A new pane's terminal and program, not yet in a layout; throws when the program can't start. <paramref name="searchPath"/>: the PATH the program is looked up on and gets, instead of erikterm's.</summary>
     /// <summary>Without a command: <paramref name="profile"/>, else the default profile, else default_prog or the shell.</summary>
-    Pane SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare = null, bool fromTmux = false, Profiles.ShellProfile? profile = null);
+    Pane SpawnPane(IReadOnlyList<string>? command, string? cwd, RectI area, Action<Terminal>? prepare = null, bool fromTmux = false, Profiles.ShellProfile? profile = null, string? searchPath = null);
     /// <summary>A split next to the focused pane; null (and a toast) when it couldn't start.</summary>
     Pane? Split(SplitAxis axis, IReadOnlyList<string>? command = null, string? cwd = null, bool focus = true, Action<Terminal>? prepare = null, Profiles.ShellProfile? profile = null);
     /// <summary>Starts a program in the pane (the running one is hung up); false when it couldn't start. <paramref name="banner"/>: a line written before it.</summary>
     bool RespawnPane(Pane pane, string[] argv, string? cwd, string? banner = null);
+    /// <summary>`erikterm cli run` in one of the caller's command panes, whose program ended; false when it couldn't start.</summary>
+    bool RunInPane(Pane pane, RunPane run, string? cwd);
     void ClosePane(Pane pane);
     /// <summary>A new tab whose shell (or <paramref name="profile"/>) starts in <paramref name="cwd"/>, or that runs <paramref name="command"/>.</summary>
     void SpawnTabIn(string? cwd, string[]? command = null, Profiles.ShellProfile? profile = null);
