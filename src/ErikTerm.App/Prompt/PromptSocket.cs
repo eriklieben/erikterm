@@ -32,7 +32,7 @@ internal static class PromptSocket
         {
             int leftMs = (int)(timeout - Stopwatch.GetElapsedTime(start)).TotalMilliseconds;
             if (leftMs <= 0) return null;
-            socket.ReceiveTimeout = leftMs;
+            if (!socket.Poll(leftMs * 1000, SelectMode.SelectRead)) return null; // not ReceiveTimeout: macOS refuses it once the other side hung up
             int n = socket.Receive(buffer.AsSpan(length));
             if (n == 0) return Answer(buffer.AsSpan(0, length));
             length += n;
