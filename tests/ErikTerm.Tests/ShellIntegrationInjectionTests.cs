@@ -515,6 +515,7 @@ public class ShellIntegrationInjectionTests
         ["TERM_PROGRAM"] = "erikterm",
         ["USER"] = "test",
         ["LANG"] = "C.UTF-8",
+        ["skip_global_compinit"] = "1", // Ubuntu's /etc/zsh/zshrc: its compinit asks a question when system folders are writable, as on GitHub's runners
     };
 
     private static Session StartInjected(ShellKind kind, string shellPath, string state, string home, Dictionary<string, string> env, params string[] extra)
