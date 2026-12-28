@@ -96,6 +96,8 @@ internal interface IWindowIntegrations
     bool SizeTerminal(Pane pane, RectI r, int strip);
     /// <summary>A command pane becomes a pill below its caller (Teammates/RunPills.cs); false when it has none.</summary>
     bool MinimizeRun(Pane pane);
+    /// <summary>Hides a to-do list that is closed while a page in it waits for the user (Teammates/RunPills.cs); false: it can close.</summary>
+    bool HideWaitingTodo(Pane pane);
     void ToggleRunPane();
     void ToggleTodoPane();
     void CloseTodoPane();

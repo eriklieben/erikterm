@@ -203,6 +203,38 @@ public class TodoTests
         await Checks.CleanExitAsync(run);
     }
 
+    [Test]
+    public async Task A_list_closed_while_a_page_waits_becomes_a_pill_and_closes_with_the_answers()
+    {
+        // Arrange
+        await using var run = AppRun.Start(new Scenario
+        {
+            Env = Env, Config = "initial_cols = 150\ninitial_rows = 34",
+            Script = "wait-file:asked\naction:ActivatePaneDirection(Right)\nsleep:300\nkey:escape\nsleep:600\nshot:pill.bmp\nwait-file:done\nclose-window",
+        });
+        string caller = (await run.WaitForPanesAsync(p => p.Length == 1))[0].Int("pane_id").ToString(), cwd = Path.Combine(run.Directory, "cwd");
+        await run.CliAsync("send-text", "--no-paste", "--pane-id", caller,
+            "\"$ET\" cli ask --new page && \"$ET\" cli ask --title 'Two houses' page > answers.tmp 2> asked.txt; mv answers.tmp answers.txt\r");
+        string url = "";
+        await Wait.UntilAsync(() => (url = Address(Path.Combine(cwd, "asked.txt"))).Length > 0, "the page never opened", 30_000);
+        await run.WaitForPanesAsync(p => p.Length == 2);
+
+        // Act
+        run.Release("asked");
+        await Checks.RenderedAsync(run, "pill.bmp");
+        var closed = await run.PanesAsync();
+        using var http = new HttpClient();
+        using var post = new HttpRequestMessage(HttpMethod.Post, url + "answers") { Content = new StringContent("{\"answers\":[{\"key\":\"corner\",\"answer\":\"Yes\"}]}", System.Text.Encoding.UTF8, "application/json") };
+        post.Headers.Add("Origin", new Uri(url).GetLeftPart(UriPartial.Authority));
+        using var reply = await http.SendAsync(post);
+
+        // Assert
+        await Assert.That(closed.Length).IsEqualTo(2); // still there, as a pill
+        await run.WaitForPanesAsync(p => p.Length == 1);
+        run.Release("done");
+        await Checks.CleanExitAsync(run);
+    }
+
     private static string Address(string file)
     {
         if (!File.Exists(file)) return "";

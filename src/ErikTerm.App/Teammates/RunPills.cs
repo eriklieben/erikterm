@@ -112,11 +112,23 @@ internal sealed class RunPills<TPane>(ITeammateWindow<TPane> window) where TPane
         var layout = window.Layout;
         if (pane.Run is not { Pill: { Parked: false } pill } run || !layout.Contains(pane) || Caller(layout, pane) is not { } caller) return false;
         pill.Parked = true;
+        if (run.Todo is { } todo) todo.ClosesLater = false;
         pill.Hover.Snap(0);
         if (run.TakesTurns) caller.RunsMinimized = true;
         if (window.Zoomed == pane) window.DropZoom(Now);
         if (window.Focused == pane) window.Focus(caller.LayoutHidden ? TeamRoster.FirstShown(layout) ?? caller : caller);
         window.ApplyLayout(animate: true);
+        return true;
+    }
+
+    /// <summary>
+    /// The user closes a to-do list with a page that waits for answers: nothing else would show that a program waits, so
+    /// the list becomes a pill instead. True then; false when it can close. Closing the pill closes it.
+    /// </summary>
+    public bool HideWaiting(TPane pane)
+    {
+        if (pane.Run?.Todo is not { WaitsOn: not null } todo || !Minimize(pane)) return false;
+        todo.ClosesLater = true;
         return true;
     }
 
@@ -265,6 +277,7 @@ internal sealed class RunPills<TPane>(ITeammateWindow<TPane> window) where TPane
 
     public static (int Icon, uint Color) Look(Theme th, TPane pane) => pane switch
     {
+        { Run.Todo.WaitsOn: not null } => (Icons.Eye, th.Warning),
         { Run.Todo.List: { } list } => (Icons.Check, list.Current?.State switch { null => th.Success, TodoState.NeedsYou => th.Warning, _ => th.Accent }),
         { Held: false } => (Icons.Play, th.Accent),
         { ExitCode: 0 } => (Icons.Check, th.Success),

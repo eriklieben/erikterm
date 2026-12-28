@@ -54,6 +54,10 @@ internal sealed class TodoView
     public (TodoLine Line, bool Tick)? Hover { get; set; }
     /// <summary>Closed by the program it belongs to, not by the user: the next list may open again.</summary>
     public bool ClosedByProgram { get; set; }
+    /// <summary>The first of the <see cref="Pages"/> on which a program waits for the user's answers; null: none.</summary>
+    public TodoPage? WaitsOn => Pages.Find(p => !Reviewed.Contains(p.Key));
+    /// <summary>The user closed it while a page waited (<see cref="WaitsOn"/>): it is hidden, and closes once nothing waits any more.</summary>
+    public bool ClosesLater { get; set; }
 
     /// <param name="pages">Review pages, after a restart that keeps the shells; <paramref name="reviewed"/>: and what the user ticked off.</param>
     public TodoView(TodoList list, DateTime at, IEnumerable<TodoPage>? pages = null, IEnumerable<string>? reviewed = null)

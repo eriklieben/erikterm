@@ -69,7 +69,7 @@ internal sealed class HandoffRun
     public bool Pinned { get; set; }
 
     private Panes.TodoView? TodoAgain() => Todo is null ? null
-        : new Panes.TodoView(Panes.TodoList.Parse(Todo, out _) ?? Panes.TodoList.Empty, DateTime.Now, TodoPages, TodoReviewed);
+        : new Panes.TodoView(Panes.TodoList.Parse(Todo, out _) ?? Panes.TodoList.Empty, DateTime.Now, TodoPages, TodoReviewed) { ClosesLater = TodoClosesLater };
 
     /// <summary>A to-do pane: its list, as the Markdown it came from.</summary>
     public string? Todo { get; set; }
@@ -77,6 +77,8 @@ internal sealed class HandoffRun
     public string[]? TodoReviewed { get; set; }
     /// <summary>Review pages that wait for the user.</summary>
     public List<Panes.TodoPage>? TodoPages { get; set; }
+    /// <summary>The user closed it while a page waited (TodoView.ClosesLater).</summary>
+    public bool TodoClosesLater { get; set; }
     /// <summary>A pill in its caller's strip.</summary>
     public bool Minimized { get; set; }
     public long StartedAt { get; set; }
@@ -92,6 +94,7 @@ internal sealed class HandoffRun
             StartedAt = pane.ProgramStartedAt, EndedAt = pane.ProgramEndedAt,
             Todo = run.Todo?.Base.Source,
             TodoPages = run.Todo is { Pages: { Count: > 0 } pages } ? pages : null,
+            TodoClosesLater = run.Todo is { ClosesLater: true },
             TodoReviewed = run.Todo is { Reviewed: { Count: > 0 } done } ? [.. done] : null,
         };
     }
