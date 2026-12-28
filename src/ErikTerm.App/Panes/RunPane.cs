@@ -60,8 +60,11 @@ internal sealed class RunPane
     public bool IsFor(int? caller) => caller is not null && Caller == caller && !Pinned && !ShellUsed;
 
     /// <summary>How long (ms) it stays after <paramref name="exitCode"/> before it closes by itself (run_close_after, run_close_failed_after); null: it stays.</summary>
-    public long? CloseAfter(int? exitCode, Settings settings) =>
-        Keep || Pinned ? null : (exitCode == 0 ? settings.RunCloseAfterSeconds : settings.RunCloseFailedAfterSeconds) * 1000L;
+    public long? CloseAfter(int? exitCode, Settings settings)
+    {
+        if (Keep || Pinned) return null;
+        return (exitCode == 0 ? settings.RunCloseAfterSeconds : settings.RunCloseFailedAfterSeconds) * 1000L;
+    }
 
     /// <summary>
     /// The countdown, asked on every pass of the event loop: true when the pane should close now.
