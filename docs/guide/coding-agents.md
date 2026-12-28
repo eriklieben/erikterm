@@ -433,7 +433,7 @@ and wait for them with: erikterm cli wait --pane-id ID --text "ready" --timeout 
 Read a pane's output with: erikterm cli get-text --pane-id ID
 ```
 
-The pane closes by itself after success and stays after a failure. An agent, its subagents included, has one such pane on
+The pane closes by itself after success and stays after a failure ([both can be changed](scripting.md#run-and-wait)). An agent, its subagents included, has one such pane on
 screen at a time; what it runs next to that shows as a pill below the agent's pane, and a click opens it. The runs of an
 agent-team teammate that is a pill itself stay hidden with it. [Scripting](scripting.md#run-and-wait) has the
 details and the exit statuses.

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using ErikTerm.App.Integrations;
 using ErikTerm.App.Native;
 using ErikTerm.App.Notifications;
 using ErikTerm.App.Panes;
@@ -267,10 +268,9 @@ internal sealed class ProcessNotifications(IWindowOwner owner, ProcessConfig con
     private sealed class NotifySend(ProcessNotifications process) : IDesktopNotifier
     {
         private int _waiting;
-        private bool? _onPath;
         private volatile bool _failed; // set by a send on a pool thread
 
-        public bool Available => !_failed && (_onPath ??= !OperatingSystem.IsWindows() && FindOnPath("notify-send"));
+        public bool Available => !_failed && !OperatingSystem.IsWindows() && ToolRunner.Has("notify-send");
 
         public void Send(int paneId, string title, string markupBody, bool urgent)
         {
@@ -293,9 +293,9 @@ internal sealed class ProcessNotifications(IWindowOwner owner, ProcessConfig con
         private void Start(int paneId, string title, string markupBody, bool urgent)
         {
             bool wait = Volatile.Read(ref _waiting) < 3;
-#pragma warning disable S4036 // Deliberately resolved through the user's PATH (it lives elsewhere on NixOS etc.); erikterm starts the user's shell and tools with that same PATH.
-            var psi = new ProcessStartInfo("notify-send") { UseShellExecute = false, RedirectStandardOutput = wait, RedirectStandardError = true };
-#pragma warning restore S4036
+            // By its full path from the user's PATH: Process.Start with a bare name looks beside erikterm itself first.
+            if (ToolRunner.Find("notify-send") is not { } program) return;
+            var psi = new ProcessStartInfo(program) { UseShellExecute = false, RedirectStandardOutput = wait, RedirectStandardError = true };
             psi.ArgumentList.Add("--app-name=erikterm");
             psi.ArgumentList.Add("--icon=utilities-terminal");
             psi.ArgumentList.Add(urgent ? "--urgency=critical" : "--urgency=normal");
@@ -333,12 +333,6 @@ internal sealed class ProcessNotifications(IWindowOwner owner, ProcessConfig con
             {
                 _failed = true;
             }
-        }
-
-        private static bool FindOnPath(string exe)
-        {
-            string[] path = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
-            return path.Any(dir => File.Exists(Path.Combine(dir, exe)));
         }
     }
 }

@@ -134,6 +134,7 @@ internal sealed class SettingsScreen : ITuiScreen
 
     private void StepNumber(SettingInfo info, int direction)
     {
+        if (direction < 0 && _file.IsNever(info)) return; // "never" is not a number to go down from
         double value = Math.Round((_file.CurrentNumber(info) + direction * info.Step) / info.Step) * info.Step;
         value = Math.Clamp(Math.Round(value, 6), info.Min, info.Max);
         Set(info, TomlEditor.Literal(value));
@@ -156,6 +157,7 @@ internal sealed class SettingsScreen : ITuiScreen
 
     private void CommitNumber(SettingInfo info, string typed)
     {
+        if (info.OrNever && typed.Equals(SettingInfo.Never, StringComparison.OrdinalIgnoreCase)) { Set(info, TomlEditor.Literal(SettingInfo.Never)); return; }
         if (!double.TryParse(typed.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double number)) { Fail($"\"{typed}\" isn't a number"); return; }
         if (number < info.Min || number > info.Max) { Fail($"{info.Label} goes from {TomlEditor.Literal(info.Min)} to {TomlEditor.Literal(info.Max)}"); return; }
         Set(info, TomlEditor.Literal(number));

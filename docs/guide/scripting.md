@@ -129,6 +129,14 @@ than 60 columns each; `--left`, `--right`, `--top`, `--bottom` and `--percent N`
 - After **success** (status 0) it closes by itself in 5 seconds, counting down in its frame. It waits while it has the
   focus, the pointer is over it, or its text is selected or scrolled back. `--keep` leaves it open.
 - After a **failure** it stays until you close it, the next `run` uses it, or the pane that ran it closes.
+- Both times are settings, in seconds; `"never"` leaves the pane open. A failed pane with a time counts down and waits
+  for you in the same way, and its output can still be read afterwards:
+
+  ```toml
+  run_close_after = 5               # after success
+  run_close_failed_after = "never"  # after a failure; 30 closes it after half a minute
+  ```
+
 - The last line has the keys, which also work with a click: `Enter` runs the command again, `Esc` closes the pane, and
   `K` keeps it: from then on it is an ordinary pane, with an unbroken frame.
 - The next `run` from the same pane uses its command pane again once the program there has ended, starting with an
@@ -143,7 +151,7 @@ Hover over a pill for the whole command, and click it to open its pane; the one 
 - To minimize a command pane yourself, also while its program runs, click `–` at the end of its top line, press `M` in
   its last line, or use *Minimize or Open Command Pane* in the palette (`ToggleRunPane` in [`[keys]`](keys.md#rebinding-keys)).
   The caller's next runs then start as pills too, until you open one.
-- The pill of a successful run goes away after the same 5 seconds, not with `--keep`. A failed one stays, as its pane would.
+- The pill of a successful run goes away after the same time, not with `--keep`. A failed one stays or goes as its pane would.
 - With a side (`--right` and so on) the new pane is shown there, and the one on screen becomes a pill. The new one still
   starts as a pill when you minimized the caller's last one, or are in the one on screen. `--new-pane` only
   says not to use a pane again.

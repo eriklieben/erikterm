@@ -117,6 +117,28 @@ public class RunTests
     }
 
     [Test]
+    public async Task With_a_time_for_failures_a_failed_run_closes_too_and_can_still_be_read()
+    {
+        // Arrange
+        await using var run = AppRun.Start(new Scenario { Env = Env, Config = "run_close_failed_after = 2", Script = CloseWindow });
+        var caller = (await run.WaitForPanesAsync(p => p.Length == 1))[0];
+        var typed = new Typed(run);
+
+        // Act
+        string ran = await typed.RunAsync("\"$ET\" cli run --wait -- sh -c 'echo went-wrong; exit 3'");
+        string pane = (await run.PanesAsync()).Single(p => p.Int("pane_id") != caller.Int("pane_id")).Int("pane_id").ToString();
+        var after = await run.WaitForPanesAsync(p => p.Length == 1);
+        string output = await typed.RunAsync("\"$ET\" cli get-text --pane-id " + pane);
+
+        // Assert
+        await Assert.That(ran).EndsWith("exit=3\n");
+        await Assert.That(after[0].Int("pane_id")).IsEqualTo(caller.Int("pane_id"));
+        await Assert.That(output).Contains("went-wrong");
+        run.Release("done");
+        await Checks.CleanExitAsync(run);
+    }
+
+    [Test]
     public async Task The_countdown_waits_for_the_user_and_K_or_keep_makes_a_pane_stay()
     {
         // Arrange: the script moves into the first run's pane, which must outlive its five seconds, and keeps it.

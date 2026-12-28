@@ -227,16 +227,18 @@ public class PaneFeatureTests
                 sleep:3500
                 shot:bar.bmp
                 unfocus
-                sleep:4500
+                shot:away.bmp
                 wait-file:done
                 close-window
                 """,
         });
 
         // Act: the first pane prints after the split has taken focus, then again once the window is unfocused.
-        await run.TypeAsync("sleep 3; echo 'error: first'; sleep 4; echo '3 tests FAILED'");
+        await run.TypeAsync("sleep 3; echo 'error: first'; until [ -e away ]; do sleep 0.2; done; echo '3 tests FAILED'");
         await run.WaitForTextAsync("sleep 3");
         run.Release("typed");
+        await run.WaitForFileAsync("away.bmp");
+        await File.WriteAllTextAsync(Path.Combine(run.Directory, "cwd", "away"), "");
 
         // Assert: the bar shows the first; the desktop gets only the second (the window had focus for the first).
         var before = await Checks.RenderedAsync(run, "before.bmp");

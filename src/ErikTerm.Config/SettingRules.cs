@@ -54,6 +54,17 @@ internal static class SettingRules
     private static Rule Whole(double min, double max, Func<Settings, int, Settings> set) =>
         Number(min, max, (s, value) => set(s, (int)value));
 
+    /// <summary>Whole seconds, or "never" (null).</summary>
+    private static Rule SecondsOrNever(Func<Settings, int?, Settings> set) =>
+        (c, key, s) =>
+        {
+            c.Root.TryGet(key, out var raw, out _);
+            if (raw is not string word) return Whole(0, 86_400, (settings, value) => set(settings, value))(c, key, s);
+            if (Canonical(word) == SettingInfo.Never) return set(s, null);
+            c.Reader.Warn(key, "expected a number of seconds or \"never\"");
+            return s;
+        };
+
     private static Rule Words(Func<Settings, List<string>, Settings> set) =>
         (c, key, s) => c.Reader.StringList(key) is { } value ? set(s, value) : s;
 
@@ -343,6 +354,8 @@ internal static class SettingRules
         ("set_environment_variables", (c, key, s) => c.Reader.StringTable(key) is { } env ? s with { SetEnvironmentVariables = env } : s),
         ("term", Checked(IsTerminalName, term => $"\"{term}\" isn't a terminal name (use \"auto\", \"xterm-256color\" or \"xterm-erikterm\")", (s, v) => s with { Term = v })),
         ("exit_behavior", Named<ExitBehavior>("expected \"Close\", \"Hold\" or \"CloseOnCleanExit\"", (s, v) => s with { ExitBehavior = v })),
+        ("run_close_after", SecondsOrNever((s, v) => s with { RunCloseAfterSeconds = v })),
+        ("run_close_failed_after", SecondsOrNever((s, v) => s with { RunCloseFailedAfterSeconds = v })),
         (PromptConfig.PromptKey, ReadPrompt),
         ("shell_integration", Named<ShellIntegrationMode>("expected \"auto\" or \"off\"", (s, v) => s with { ShellIntegration = v })),
         ("inactive_pane_hsb", (c, key, s) => c.Reader.Hsb(key) is { } hsb ? s with { InactivePaneHsb = hsb } : s),

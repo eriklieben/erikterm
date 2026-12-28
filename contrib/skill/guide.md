@@ -50,7 +50,7 @@ Everything after `--` is one program with its arguments; shell syntax needs `-- 
 your own command limit: give `--timeout` a little less, and go on waiting with `erikterm cli wait --pane-id 7`.
 
 After success the pane closes by itself in 5 seconds; after a failure it stays for the user to read, and your next `run`
-uses it again. You can still read the output of a pane that closed. `--keep` leaves it open after success.
+uses it again. The user can change both times in the settings. You can still read the output of a pane that closed. `--keep` leaves it open after success.
 
 A server keeps running, so start it without `--wait` and wait for the line that says it is ready:
 

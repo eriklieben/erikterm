@@ -111,6 +111,9 @@ internal sealed class SettingsFile
         _ => double.TryParse(info.Default, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : info.Min,
     };
 
+    /// <summary>A number setting that is "never" now, by the file or by default.</summary>
+    public bool IsNever(SettingInfo info) => info.OrNever && string.Equals(ValueText(info).Trim(), SettingInfo.Never, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The values a choice offers; color_scheme's are the schemes there are.</summary>
     public IReadOnlyList<string> ChoicesOf(SettingInfo info) => info.Key == "color_scheme" ? _host.SchemeNames() : info.Choices;
 

@@ -705,6 +705,29 @@ public class SettingsScreenTests
     }
 
     [Test]
+    public async Task ANumberThatCanBeNeverTakesTheWord()
+    {
+        // Arrange
+        var host = new MemoryHost("run_close_after = 5\n");
+        var screen = At(host, "run_close_after");
+
+        // Act
+        screen.OnKey(new KeyEvent(TuiKey.Enter));
+        screen.OnKey(KeyEvent.CtrlOf('u'));
+        foreach (char c in "never") screen.OnKey(KeyEvent.OfChar(c));
+        screen.OnKey(new KeyEvent(TuiKey.Enter));
+        string typed = host.Text;
+        screen.OnKey(new KeyEvent(TuiKey.Left));
+        string down = host.Text;
+        screen.OnKey(new KeyEvent(TuiKey.Right));
+
+        // Assert: there is nothing below never, and up starts counting
+        await Assert.That(typed).IsEqualTo("run_close_after = \"never\"\n");
+        await Assert.That(down).IsEqualTo(typed);
+        await Assert.That(host.Text).IsEqualTo("run_close_after = 6\n");
+    }
+
+    [Test]
     public async Task ACommaIsADecimalPointToo()
     {
         // Arrange

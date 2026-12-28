@@ -1,5 +1,6 @@
 using ErikTerm.App.Integrations;
 using ErikTerm.App.Session;
+using ErikTerm.Config;
 using ErikTerm.Core;
 using ErikTerm.Ui;
 
@@ -7,15 +8,12 @@ namespace ErikTerm.App.Panes;
 
 /// <summary>
 /// What makes a pane a command pane: `erikterm cli run` opened it (WindowFeatures/WindowRuns.cs) for the pane its
-/// caller runs in. It is temporary. Once its program has ended with status 0 it closes by itself after
-/// <see cref="CloseAfterMs"/>; with another status it stays until the user closes it, the next `run` of the same caller
-/// uses it again, or the caller's pane closes. Windowing/RunPaneFlow.cs acts on this. Main thread.
+/// caller runs in. It is temporary. Once its program has ended it closes by itself after <see cref="CloseAfter"/>, which
+/// is by default 5 seconds after status 0 and never after another one; until then it stays until the user closes it, the
+/// next `run` of the same caller uses it again, or the caller's pane closes. Windowing/RunPaneFlow.cs acts on this. Main thread.
 /// </summary>
 internal sealed class RunPane
 {
-    /// <summary>How long a pane whose program ended well stays before it closes.</summary>
-    public const int CloseAfterMs = 5000;
-
     /// <summary>The pane whose program asked for the run (known by its process); null: a program outside erikterm.</summary>
     public int? Caller { get; init; }
     /// <summary>The program and its arguments, as given.</summary>
@@ -61,22 +59,26 @@ internal sealed class RunPane
     /// <summary>Whether a next `run` from pane <paramref name="caller"/> may use this pane, once its program has ended.</summary>
     public bool IsFor(int? caller) => caller is not null && Caller == caller && !Pinned && !ShellUsed;
 
-    /// <summary>Whether it closes by itself after <paramref name="exitCode"/>.</summary>
-    public bool ClosesAfter(int? exitCode) => exitCode == 0 && !Keep && !Pinned;
+    /// <summary>How long (ms) it stays after <paramref name="exitCode"/> before it closes by itself (run_close_after, run_close_failed_after); null: it stays.</summary>
+    public long? CloseAfter(int? exitCode, Settings settings)
+    {
+        if (Keep || Pinned) return null;
+        return (exitCode == 0 ? settings.RunCloseAfterSeconds : settings.RunCloseFailedAfterSeconds) * 1000L;
+    }
 
     /// <summary>
     /// The countdown, asked on every pass of the event loop: true when the pane should close now.
     /// <paramref name="inUse"/> (it has the focus, the pointer is over it, its text is selected or scrolled back) stops
-    /// it, and it starts again from the full time afterwards.
+    /// it, and it starts again from the full time, <paramref name="after"/> ms, afterwards.
     /// </summary>
-    public bool CountDown(long now, bool inUse)
+    public bool CountDown(long now, long after, bool inUse)
     {
         if (inUse)
         {
             CloseAt = null;
             return false;
         }
-        CloseAt ??= now + CloseAfterMs;
+        CloseAt ??= now + after;
         return now >= CloseAt;
     }
 
