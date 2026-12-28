@@ -27,6 +27,13 @@ button:hover:enabled { border-color: var(--accent); }
 .ask-answer input { flex: 1 1 200px; min-width: 0; padding: 0 12px; }
 .ask-answer [aria-pressed=true] { background: var(--ok); border-color: var(--ok); color: var(--on); font-weight: 600; }
 .ask-answer .no[aria-pressed=true] { background: var(--bad); border-color: var(--bad); }
+[hidden] { display: none !important; }
+.ask-images { display: flex; flex-wrap: wrap; gap: 10px; }
+.ask-images > div { position: relative; margin-top: 12px; }
+.ask-images img { display: block; height: 96px; max-width: 220px; object-fit: cover; border: 1px solid var(--line); border-radius: 8px; }
+.ask-images button { position: absolute; top: 4px; right: 4px; min-height: 28px; width: 28px; padding: 0; line-height: 1; border-radius: 50%; }
+.ask-problem { color: var(--bad); }
+.ask-drop { outline: 2px dashed var(--accent); outline-offset: 4px; }
 .ask-send { background: var(--accent); border-color: var(--accent); color: var(--on); font-weight: 600; }
 .ask-send:disabled { background: var(--panel); border-color: var(--line); color: var(--muted); cursor: default; }
 .ask-copy { width: 100%; margin-top: 12px; font: .9rem/1.5 ui-monospace, monospace; background: var(--panel); color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }

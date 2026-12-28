@@ -130,8 +130,11 @@ erikterm cli ask questions
 It puts the page in your todo list under `Review`, and waits. When the user sends the answers it prints them, one line for each
 question (`1. NAME: Yes (their note)`), and ends. They are also in `questions/answers.json`, for when you couldn't wait.
 
+- The user can add images to a question, such as a screenshot of what they mean. Each comes on a line below the answer
+  (`   image: /path/questions/answers/NAME-1.png`): look at it before you act on the answer.
 - The HTML is yours: change the layout and style, or write a page of your own. Only the way back is fixed. With controls of
-  your own, load `ask.js` and call `erikterm.send({ NAME: "answer" })` once, with all the answers.
+  your own, load `ask.js` and call `erikterm.send({ NAME: "answer" })` once, with all the answers, or
+  `erikterm.send([{ key: "NAME", answer: "No", note: "...", images: [file] }])`.
 - Tell the user in your reply that the page waits for them, and what it is about.
 - "no answer" is not a yes. Ask again about what you need.
 - When you have the answers and acted on them, take the page off the list: `erikterm cli todo --remove "PAGE TITLE"`.

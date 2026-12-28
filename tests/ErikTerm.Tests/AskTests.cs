@@ -130,10 +130,103 @@ public sealed class AskTests : IDisposable
         // Assert
         await Assert.That(new[] { elsewhere, unnamed, form, nonsense, good }.Select(r => (int)r.StatusCode)).IsEquivalentTo([403, 403, 415, 400, 200]);
         await Assert.That(still).IsFalse();
-        await Assert.That(answers.ToText()).StartsWith("1. corner: Yes\n2. quay: No (too");
-        await Assert.That(answers.ToText()).EndsWith("\n3. roof: no answer\n");
-        await Assert.That(answers.ToText().Any(c => char.IsControl(c) && c != '\n')).IsFalse();
-        await Assert.That(answers.ToText().Count(c => c == '\n')).IsEqualTo(3); // a note can't look like another answer
+        await Assert.That(answers.ToText("/page")).StartsWith("1. corner: Yes\n2. quay: No (too");
+        await Assert.That(answers.ToText("/page")).EndsWith("\n3. roof: no answer\n");
+        await Assert.That(answers.ToText("/page").Any(c => char.IsControl(c) && c != '\n')).IsFalse();
+        await Assert.That(answers.ToText("/page").Count(c => c == '\n')).IsEqualTo(3); // a note can't look like another answer
+    }
+
+    private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+
+    private static HttpRequestMessage Image(AskServer server, string question, byte[] bytes, string? origin = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, server.Url + "images?" + Uri.EscapeDataString(question)) { Content = new ByteArrayContent(bytes) };
+        request.Headers.Add("Origin", origin ?? OriginOf(server));
+        return request;
+    }
+
+    [Test]
+    public async Task An_image_is_saved_next_to_the_page_and_its_path_goes_with_the_answer()
+    {
+        // Arrange
+        using var server = Serve();
+        byte[] large = [.. Png, .. new byte[AskServer.MaxBody * 2]]; // far more than answers may be
+
+        // Act
+        string first = await (await _http.SendAsync(Image(server, "quay", large))).Content.ReadAsStringAsync();
+        string second = await (await _http.SendAsync(Image(server, "quay", Png))).Content.ReadAsStringAsync();
+        await _http.SendAsync(Post(server.Url + "answers", OriginOf(server),
+            $$"""{"answers":[{"key":"quay","answer":"No","note":"like this","images":["{{first}}","{{second}}","../outside.txt",null]},{"key":"roof","images":[]}]}"""));
+        var answers = await server.Answers.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Assert
+        string site = Path.Combine(_dir, "site");
+        await Assert.That((first, second)).IsEqualTo(("answers/quay-1.png", "answers/quay-2.png"));
+        await Assert.That((await File.ReadAllBytesAsync(Path.Combine(site, first))).AsSpan().SequenceEqual(large)).IsTrue();
+        await Assert.That(answers.ToText(site)).IsEqualTo($"1. quay: No (like this)\n   image: {Path.Combine(site, "answers", "quay-1.png")}\n   image: {Path.Combine(site, "answers", "quay-2.png")}\n2. roof: no answer\n");
+    }
+
+    [Test]
+    public async Task Only_its_own_page_can_add_an_image_and_only_an_image()
+    {
+        // Arrange
+        using var server = Serve();
+
+        // Act
+        var elsewhere = await _http.SendAsync(Image(server, "quay", Png, "https://evil.example"));
+        var script = await _http.SendAsync(Image(server, "quay", "<svg onload=alert(1)>"u8.ToArray()));
+        var path = await _http.SendAsync(Image(server, "../../x y", Png));
+
+        // Assert
+        await Assert.That(((int)elsewhere.StatusCode, (int)script.StatusCode)).IsEqualTo((403, 415));
+        await Assert.That(await path.Content.ReadAsStringAsync()).IsEqualTo("answers/------x-y-1.png");
+        await Assert.That(Directory.GetFiles(Path.Combine(_dir, "site", "answers")).Length).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task There_is_an_end_to_the_images()
+    {
+        // Arrange
+        using var server = Serve();
+        for (int i = 0; i < AskServer.MaxImages; i++) await _http.SendAsync(Image(server, "", Png));
+
+        // Act
+        var more = await _http.SendAsync(Image(server, "", Png));
+
+        // Assert
+        await Assert.That((int)more.StatusCode).IsEqualTo(413);
+    }
+
+    [Test]
+    [ExcludeOn(TUnit.Core.Enums.OS.Windows)] // making a link needs a right there
+    public async Task Images_do_not_follow_a_link_out_of_the_folder()
+    {
+        // Arrange
+        using var server = Serve();
+        string other = Directory.CreateDirectory(Path.Combine(_dir, "other")).FullName;
+        Directory.CreateSymbolicLink(Path.Combine(_dir, "site", AskServer.ImageFolder), other);
+
+        // Act
+        var reply = await _http.SendAsync(Image(server, "quay", Png));
+
+        // Assert
+        await Assert.That((int)reply.StatusCode).IsEqualTo(403);
+        await Assert.That(Directory.GetFiles(other)).IsEmpty();
+    }
+
+    [Test]
+    [Arguments("FFD8FFE0", ".jpg")]
+    [Arguments("474946383961", ".gif")]
+    [Arguments("52494646000000005745425056503820", ".webp")]
+    [Arguments("5249464600000000574156456D7420", null)]
+    [Arguments("", null)]
+    public async Task An_image_is_known_by_its_first_bytes(string hex, string? expected)
+    {
+        // Act
+        string? extension = AskServer.ImageExtension(Convert.FromHexString(hex));
+
+        // Assert
+        await Assert.That(extension).IsEqualTo(expected);
     }
 
     [Test]

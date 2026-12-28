@@ -11,7 +11,9 @@ using ErikTerm.Core;
 namespace ErikTerm.App.Cli;
 
 /// <summary>One answer of a page of questions.</summary>
-internal sealed record AskAnswer(string Key, string? Question, string? Answer, string? Note);
+/// <param name="Images">What the user added to it, saved next to the page: "answers/corner-house-1.png".</param>
+internal sealed record AskAnswer(string Key, string? Question, string? Answer, string? Note,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<string>? Images = null);
 
 /// <summary>What a page of questions sends (contrib/ask/ask.js), and what answers.json has.</summary>
 internal sealed record AskAnswers(List<AskAnswer> Answers)
@@ -25,8 +27,12 @@ internal sealed record AskAnswers(List<AskAnswer> Answers)
         try { read = JsonSerializer.Deserialize(json, AskJson.Default.AskAnswers); }
         catch (JsonException) { return null; }
         if (read?.Answers is not { Count: > 0 and <= MaxAnswers } all || all.Exists(a => a is null || Clean(a.Key) is null)) return null;
-        return new AskAnswers(all.ConvertAll(a => new AskAnswer(Clean(a.Key)!, Clean(a.Question), Clean(a.Answer), Clean(a.Note))));
+        return new AskAnswers(all.ConvertAll(a => new AskAnswer(Clean(a.Key)!, Clean(a.Question), Clean(a.Answer), Clean(a.Note), a.Images)));
     }
+
+    /// <summary>With only the images that are in <paramref name="saved"/>: a page can't name another file.</summary>
+    public AskAnswers WithImagesIn(IReadOnlySet<string> saved) =>
+        new(Answers.ConvertAll(a => a with { Images = a.Images?.FindAll(i => i is not null && saved.Contains(i)) is { Count: > 0 } own ? own : null }));
 
     private static string? Clean(string? text)
     {
@@ -34,9 +40,21 @@ internal sealed record AskAnswers(List<AskAnswer> Answers)
         return CommandLineText.Clean(text ?? "") is { Length: > 0 } clean ? clean : null;
     }
 
-    /// <summary>"1. corner-house: Yes (a note)", a line each.</summary>
-    public string ToText() => string.Concat(Answers.Select((a, i) =>
-        string.Create(CultureInfo.InvariantCulture, $"{i + 1}. {a.Key}: {a.Answer ?? "no answer"}{(a.Note is { } note ? $" ({note})" : "")}\n")));
+    /// <summary>"1. corner-house: Yes (a note)", a line each, and one below it for each image: "   image: /home/me/page/answers/corner-house-1.png".</summary>
+    /// <param name="root">The page's folder.</param>
+    public string ToText(string root)
+    {
+        var text = new StringBuilder();
+        for (int i = 0; i < Answers.Count; i++)
+        {
+            var a = Answers[i];
+            text.Append(CultureInfo.InvariantCulture, $"{i + 1}. {a.Key}: {a.Answer ?? "no answer"}");
+            if (a.Note is { } note) text.Append(CultureInfo.InvariantCulture, $" ({note})");
+            text.Append('\n');
+            foreach (string image in a.Images ?? []) text.Append(CultureInfo.InvariantCulture, $"   image: {Path.GetFullPath(Path.Combine(root, image))}\n");
+        }
+        return text.ToString();
+    }
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]
@@ -113,7 +131,7 @@ internal static partial class AskCli
             return ex is TimeoutException ? RunExit.TimedOut : RunExit.Interrupted;
         }
         stdout.WriteLine($"The user answered \"{title}\":");
-        stdout.Write(answers.ToText());
+        stdout.Write(answers.ToText(root));
         stdout.Flush();
         Save(Path.Combine(root, AnswersFile), answers, stderr);
         Tell(socket, request, title, server.Url, "answered", out _);
