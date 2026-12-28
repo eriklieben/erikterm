@@ -146,7 +146,7 @@ internal sealed class ActionDispatcher(
                 window.RunProfileAction(name, arg.Trim('\'', '"').Trim()); // a profile name may hold a comma (WindowFeatures/WindowProfiles.cs)
                 break;
             case "AgentsOverview" or "AgentUsage" or "AgentUsageSettings" or "AgentSessions" or "SendToAgent" or "ToggleAgentStatus" or "ToggleAgentStatusShown" or "SetUpAgentStatusLines": window.RunAgentAction(name); break; // Agents/WindowAgents.cs
-            case "NewAgentWorktree" or "ShowWorktrees" or "FinishWorktree" or "CleanUpWorktrees" or "Inbox" or "GitHubInbox": window.RunWorktreeAction(name); break; // Worktrees/WindowWorktrees.cs, WindowFeatures/WindowInbox.cs
+            case "NewAgentWorktree" or "ShowWorktrees" or "FinishWorktree" or "CleanUpWorktrees" or "Inbox" or "GitHubInbox" or "RunningServers": window.RunWorktreeAction(name); break; // Worktrees/WindowWorktrees.cs, WindowFeatures/WindowInbox.cs, WindowServers.cs
             case "CompareWithMain": window.OpenReview(firstArg == "Pick"); break; // WindowFeatures/WindowReview.cs
             case "ToggleAgentPane": window.RunTeammateToggle(firstArg); break; // Teammates/WindowTeammates.cs
             case "ShowTeammates": window.RunTeammateToggle(Teammates.WindowTeammates<Panes.Pane>.ListArg); break;

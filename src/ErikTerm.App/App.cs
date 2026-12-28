@@ -803,6 +803,8 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     internal List<PaneSearchTarget<Pane>> PaneSearchTargets(TermWindow origin) => _panes.SearchTargets(origin);
     internal bool RevealSearchHit(Pane pane, PaneSearchQuery query, SearchMatch match) => _panes.RevealSearchHit(pane, query, match);
     internal bool JumpToReview(string root) => _panes.JumpToReview(root);
+    internal List<WindowFeatures.ServerPane> ServerPanes() => _panes.ServerPanes();
+    internal bool JumpToPane(int paneId) => _panes.JumpToPane(paneId);
 
     /// <summary>The process's notification center, in step with the current settings (Host/ProcessNotifications.cs).</summary>
     public NotificationCenter Notifications => _notifications.Center;

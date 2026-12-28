@@ -492,6 +492,42 @@ pr_watch_fix_rounds = 3      # 0: never send to the agent; failures stop the wat
 A watch lasts only while erikterm runs and isn't saved: after a restart, start it again. It belongs to the pane that
 started it, whose agent gets the fixes.
 
+## Running servers
+
+**Running Servers…** (palette; the `RunningServers` action, unbound by default) lists the TCP ports that programs in
+your panes are listening on, in every window and tab of this erikterm: the program, its port, its tab and its
+directory, which tells the dev servers of several [worktrees](coding-agents.md#worktrees) apart.
+
+| Key | |
+|---|---|
+| `Enter` or a click | open `http://localhost:PORT` in the browser |
+| `g` | go to the pane it runs in |
+| `c` | copy the address |
+| `↑` `↓`, `j` `k`, `Tab` | move through the list |
+| `r` | look again now |
+| `Esc` | close |
+
+```toml
+[keys]
+"CTRL+ALT+p" = "RunningServers"
+```
+
+**all interfaces** on the right means that other computers on your network may reach the server too (a firewall can
+still stop them); an address there means that it listens on that address. Without either, only this computer can. A
+server that isn't on `localhost` is opened and copied with its own address, such as `http://192.0.2.5:8080`; a
+link-local IPv6 address can only be copied, as browsers can't open one.
+
+The list looks when you open it and every two seconds until you close it, never in the background. It shows ports of
+programs that run on this computer, as your user, and that were started in a pane:
+
+- A server that detached itself completely (a daemon: a session of its own, and the process that started it is gone)
+  no longer belongs to a pane and isn't listed. With `setsid`, `npm run` or a process manager that still runs in
+  between, it is. On Windows that means: on the pane's console, or started by a program that is.
+- Servers on the other side of `ssh`, in a container or in WSL aren't listed, nor are ports docker publishes. A port
+  that `ssh -L` forwards is: `ssh` itself listens on it, here.
+- Servers started with `sudo` run as another user and aren't listed.
+- The browser is always sent to `http://`; for a server that speaks only HTTPS, change the address there.
+
 ## Commits and issues
 
 In a git repository, commit hashes are links: `Ctrl+click` opens `git show` in a split (through `delta` when
