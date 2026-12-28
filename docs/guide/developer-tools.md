@@ -13,13 +13,17 @@ up from the pane's directory, then the repository root.
 `nvim +line` (or `$VISUAL` / `$EDITOR`) in a split. Right-click for *Open in Neovim*, *Open in New Split* and *Copy
 path:line*.
 
+Only text opens in the editor. An image, a PDF, an archive or any other file that isn't text opens in the app your system
+has for it (`xdg-open` on Linux, so `xdg-mime default imv.desktop image/png` changes which). The file's content decides,
+not its name. An SVG opens as an image, unless the path has a line number. *Open in New Split* always uses the editor.
+
 ```toml
 editor_open = "nvim"   # or "split", "system", "none"
 ```
 
 `file://` hyperlinks a program prints (OSC 8) open the same way, at the line their fragment gives (`#L12`). See
-[Hyperlinks](shell-integration.md#hyperlinks-osc-8). With `"system"`, files that would run as programs are never
-opened. A file whose name holds a control character opens in a split of its own, never in the running Neovim, and on
+[Hyperlinks](shell-integration.md#hyperlinks-osc-8). Files that would run as programs are never handed to
+an app. A file whose name holds a control character opens in a split of its own, never in the running Neovim, and on
 Windows a path on a network server (`\\server\share\…`) is not a link: see
 [Link security](shell-integration.md#link-security).
 

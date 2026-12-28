@@ -1293,6 +1293,34 @@ public class WindowEditorTests
         finally { Directory.Delete(dir, recursive: true); }
     }
 
+    [Test]
+    [Arguments("shot.png", new byte[] { 0x89, 0x50, 0x4E, 0x47, 0, 0 }, "Click to open in its app", "Open File")]
+    [Arguments("notes.txt", new byte[] { 0x68, 0x69 }, "Click to edit in a split", null)]
+    public async Task OnlyTextIsOfferedInTheEditor(string name, byte[] content, string hint, string? menu)
+    {
+        // Arrange
+        string dir = Directory.CreateTempSubdirectory("erikterm-links-").FullName;
+        string path = Path.Combine(dir, name);
+        await File.WriteAllBytesAsync(path, content);
+        using var window = new FakeFeatureWindow(new Settings { EditorOpen = "split" });
+        using var pane = TestPanes.Spawn(workingDirectory: dir);
+        var editor = New(window);
+        var link = ErikTerm.App.Integrations.SmartLink.File(path, 0, 0);
+        var items = new List<ErikTerm.App.Ui.ContextMenu.Item>();
+
+        try
+        {
+            // Act
+            string action = editor.SmartLinkAction(link);
+            editor.AddMenuItems(items, pane, link);
+
+            // Assert
+            await Assert.That(action).IsEqualTo(hint);
+            await Assert.That(items[0].Label == "Open File").IsEqualTo(menu is not null);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
     /// <summary>Whether two paths name the same file, whatever links lie on the way to it.</summary>
     private static bool SameFile(string a, string b) =>
         string.Equals(RealPath(a), RealPath(b), OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);

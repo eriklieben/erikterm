@@ -181,7 +181,7 @@ the erikterm prompt do. erikterm opens them by what they point at:
 - **`file://` links to this machine** open in your editor, like a detected file path: the Neovim running in the tab,
   else a split, as `editor_open` says (see [File links](developer-tools.md#file-links)). A line in the fragment
   (`#L12`, `#L12C5`, `#12`) or at the end of the path (`file:///src/app.c:12:5`) opens the file at that line. A link to
-  a directory opens your file manager. With `editor_open = "none"`, files go to the system opener.
+  a directory opens your file manager, and a file that isn't text, such as an image, the app your system has for it. With `editor_open = "none"`, files go to the system opener.
 - **`file://` links that name another computer** (`file://buildhost/…`) are never opened: the file isn't here.
 
 ### Link security
@@ -191,7 +191,7 @@ Anything can print a link: a program, a file you `cat`, a remote host over `ssh`
 - **Programs never start from a link.** erikterm won't hand the system opener a file that would run: executables,
   scripts and installers on Windows (`.exe`, `.bat`, `.cmd`, `.ps1`, `.com`, `.scr`, `.msi`, `.lnk`, … and everything
   in `PATHEXT`); on Linux and macOS, files with an execute bit, `.desktop` entries, app bundles and Terminal scripts.
-  A toast says why instead. This holds for `editor_open = "system"` too.
+  A toast says why instead. This holds for file paths in output too.
 - **Hover shows the real target** of `https` and `file` links, so text that looks like a prompt can't hide where a
   link goes. The hint starts with the scheme and the host the link leads to, and a target too long for the pane loses
   its middle, not its end. Of a host too long to show, the end stays whole: the registered name and what follows it. A

@@ -342,7 +342,7 @@ public static class SettingsCatalog
             "A command run in a new worktree before the agent starts, such as pnpm install. A table sets one per repository."),
 
         Choice(Files, "editor_open", "Ctrl+click on path:line", "nvim", ["nvim", "split", "system", "none"],
-            "nvim: a Neovim already running in the tab, else a split. split: your editor in a split. system: the app your system opens the file with."),
+            "nvim: a Neovim already running in the tab, else a split. split: your editor in a split. system: the app your system opens the file with. Images and other files that aren't text always open in that app."),
         Toggle(Files, "drop_files", "Drop files on a pane", true, "Pastes their paths, quoted for the shell."),
         Toggle(Files, "mouse_hide_while_typing", "Hide the pointer while typing", false,
             "Typing hides the mouse pointer, so it doesn't sit on the text you are reading. Moving the mouse brings it back."),
