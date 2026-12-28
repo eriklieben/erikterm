@@ -829,6 +829,24 @@ public class WindowAgentsTests
     }
 
     [Test]
+    public async Task A_command_is_pasted_without_enter_and_the_question_names_it()
+    {
+        // Arrange
+        var target = new FakePane(2);
+        _process.Panes = () => [new AgentPaneRef<FakePane>(target, 0, new AgentCandidate(2, "Claude", false, 7, 100))];
+        _pane.Selection = SelectAll(_pane, "something else");
+        _sut.OpenSend("make failed", "the command and its output");
+
+        // Act
+        _window.Palette![0].RunWith!.Invoke(RunModifiers.None);
+
+        // Assert
+        await Assert.That(_window.PaletteOptions!.Placeholder).IsEqualTo("Send the command and its output to…");
+        await Assert.That(_window.Sent.Single().Text).Contains("make failed").And.DoesNotContain("something else");
+        await Assert.That(_window.Sent.Single().Text).DoesNotEndWith("\r");
+    }
+
+    [Test]
     public async Task Without_a_selection_the_palette_becomes_a_prompt()
     {
         // Arrange

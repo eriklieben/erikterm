@@ -92,7 +92,7 @@ internal sealed class ActionDispatcher(
                 window.SendInput(window.Focused, sendString);
                 broadcast.Text(sendString); // Windowing/WindowBroadcast.cs
                 break;
-            case "QuickSelect" or "ScrollToPrompt" or "SelectCommandOutput" or "CopyCommandOutput" or "OpenCommandOutputInEditor":
+            case "QuickSelect" or "ScrollToPrompt" or "SelectCommandOutput" or "CopyCommandOutput" or "OpenCommandOutputInEditor" or "SendCommandToAgent":
                 window.ExecuteShellAction(action, key, mod); // WindowFeatures/WindowLinks.cs
                 break;
             case "ActivateCopyMode" or "VimMode" or "SwapPane" or "RotatePanes" or "EqualizePanes" or "MovePaneToNewTab" or "MovePaneToEdge" or "PaneLayout":

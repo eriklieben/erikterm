@@ -220,6 +220,7 @@ skip_close_confirmation_for_processes_named = ["bash", "sh", "zsh", "fish", "tmu
 #   ToggleFullScreen, ToggleTransparency, SendString("..."), QuickSelect, ScrollToPrompt(-1|1),
 #   SendAgentNewline (Shift+Enter: ESC CR to Claude Code while the kitty keyboard protocol is off, else the key as usual),
 #   SelectCommandOutput, CopyCommandOutput, OpenCommandOutputInEditor (a command's output as a file in $EDITOR),
+#   SendCommandToAgent (a command and its output into an agent's input),
 #   SearchInCommand (the search bar limited to one command and its output),
 #   ActivateCopyMode (vim mode, Ctrl+Shift+X; also VimMode),
 #   SwapPane(Next|Previous), RotatePanes(Clockwise|CounterClockwise), EqualizePanes, MovePaneToNewTab,

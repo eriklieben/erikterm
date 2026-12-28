@@ -2848,6 +2848,12 @@ internal sealed unsafe class TermWindow
     void ILinkWindow.OpenMenu(List<ContextMenu.Item> items, float x, float y) => _menu.Open(items, x, y, _theme, Now);
     void ICommandBlockTools.SearchInCommand(Pane pane, CommandBlock block) => _windowSearch.OpenIn(pane, block); // Windowing/WindowSearch.cs
     void ICommandBlockTools.OpenOutputInEditor(Pane pane, CommandBlock block) => _vim.OpenOutput(pane, block); // Vim/WindowVim.cs
+    void ICommandBlockTools.SendToAgent(Pane pane, CommandBlock block)
+    {
+        string text;
+        lock (_lock) text = Integrations.CommandForAgent.Of(pane, block);
+        _agents.OpenSend(text, "the command and its output"); // Agents/WindowAgents.cs
+    }
 
     void IIpcWindow.SetTitleUntilProgramSets(string title)
     {

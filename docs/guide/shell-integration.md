@@ -127,10 +127,11 @@ Right-click the left margin beside a command, on its mark or anywhere along its 
 | *Copy Output* | selects and copies what the command printed |
 | *Search in This Command…* | opens the search bar limited to this command (see [The search bar](keys.md#the-search-bar)) |
 | *Open Output in Editor* | opens what the command printed as a file in your editor, read-only |
+| *Send to Agent…* | puts the command, its exit status and its output in a coding agent's input (see [Sending text to an agent](coding-agents.md#sending-text-to-an-agent)) |
 
 A click with the left button still selects the output.
 
-*Open Command Output in Editor* in the palette (action `OpenCommandOutputInEditor`, unbound) does the last entry for
+*Open Command Output in Editor* in the palette (action `OpenCommandOutputInEditor`, unbound) does that entry for
 the command under the selection or, when you scrolled back, in the middle of the pane, else the last one that printed
 something. The output goes to the Neovim running in the tab, else to a split with `$VISUAL` / `$EDITOR` (Neovim when
 neither is set), as `go` does in [vim mode](vim-mode.md). The file is written to `$XDG_RUNTIME_DIR/erikterm/exports`

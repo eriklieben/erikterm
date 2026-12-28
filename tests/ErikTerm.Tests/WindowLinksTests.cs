@@ -159,6 +159,21 @@ public class WindowLinksTests
     }
 
     [Test]
+    public async Task The_send_command_action_hands_the_last_command_to_the_agents()
+    {
+        // Arrange
+        using var window = new FakeFeatureWindow(text: MakeRan);
+        var links = New(window);
+
+        // Act
+        links.Execute(new ActionSpec("SendCommandToAgent", null), 0, 0);
+
+        // Assert
+        await Assert.That(window.BlockTools.Single().Tool).IsEqualTo("agent");
+        await Assert.That(window.BlockTools.Single().Block.Command).IsEqualTo("make");
+    }
+
+    [Test]
     public async Task Ctrl_click_on_an_osc8_link_to_another_computer_is_refused()
     {
         // Arrange

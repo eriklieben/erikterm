@@ -915,7 +915,7 @@ public class WindowPromptsTests
 
         // Assert
         await Assert.That(menu.Select(i => i.Label)).IsEquivalentTo(
-            ["Run Again", "Copy Command", "Copy Output", "", "Search in This Command…", "Open Output in Editor"], CollectionOrdering.Matching);
+            ["Run Again", "Copy Command", "Copy Output", "", "Search in This Command…", "Open Output in Editor", "Send to Agent…"], CollectionOrdering.Matching);
         await Assert.That(menu.Where(i => !i.IsSeparator).All(i => i.Enabled)).IsTrue();
     }
 
@@ -968,9 +968,10 @@ public class WindowPromptsTests
         // Act
         menu.Single(i => i.Label == "Search in This Command…").Run!();
         menu.Single(i => i.Label == "Open Output in Editor").Run!();
+        menu.Single(i => i.Label == "Send to Agent…").Run!();
 
         // Assert
-        await Assert.That(window.BlockTools).IsEquivalentTo([("search", pane, block), ("editor", pane, block)], CollectionOrdering.Matching);
+        await Assert.That(window.BlockTools).IsEquivalentTo([("search", pane, block), ("editor", pane, block), ("agent", pane, block)], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -1047,7 +1048,8 @@ public class WindowPromptsTests
         await Assert.That(added).Contains("Scroll to Previous Prompt=ScrollToPrompt(-1)");
         await Assert.That(added).Contains("Search in Command…=SearchInCommand");
         await Assert.That(added).Contains("Open Command Output in Editor=OpenCommandOutputInEditor");
-        await Assert.That(added.Count).IsEqualTo(7);
+        await Assert.That(added).Contains("Send Command to Agent…=SendCommandToAgent");
+        await Assert.That(added.Count).IsEqualTo(8);
     }
 }
 

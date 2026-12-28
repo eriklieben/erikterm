@@ -347,6 +347,11 @@ status box shows its last switch (*Fusion → GPT-5.4 · 09:12*), and the sessio
 or a prompt you type, into an agent in any window. `Enter` jumps there so you can finish it; `Ctrl+Enter` also
 presses Enter and keeps you where you are.
 
+**Send Command to Agent…** (palette, `SendCommandToAgent`, or *Send to Agent…* when you right-click a command's mark in
+the gutter) does the same with a whole command: its command line, exit status, folder and output. Of a long output it
+sends the end, at most 200 lines. Read it before you press Enter: output can hold secrets, or text that tells the agent
+what to do.
+
 A pull request's failed checks go to the pane's agent from its [status box](developer-tools.md#sending-ci-failures-to-the-agent):
 `s` in the expanded box, **CI: Send Failures to Agent** in the palette, or **Send to agent** on the *CI failed* toast.
 erikterm reads the failed logs, shows the message with its line count, and sends it on `Enter`.
