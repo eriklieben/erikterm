@@ -14,7 +14,8 @@ namespace ErikTerm.App.WindowFeatures;
 /// Opening a file prefers a Neovim already running in the tab (the most recently focused pane whose
 /// contrib/nvim/erikterm.lua published IS_NVIM + NVIM_SERVER): <c>nvim --server S --remote-send …:drop path…</c>,
 /// then that pane gets focus. Otherwise a split next to the current pane runs <c>nvim +call\ cursor(l,c) path</c>
-/// ($VISUAL/$EDITOR when that isn't nvim). Only existing regular files are opened, always via argv.
+/// ($VISUAL/$EDITOR when that isn't nvim). A file that isn't text (an image, a PDF) opens in the system's app for it
+/// (Links/TextFile.cs). Only existing regular files are opened, always via argv.
 /// </summary>
 internal sealed class WindowEditor(
     IFeatureWindow window, BackgroundJobs jobs, PaneTracks tracks, WindowGit git, WindowGitHub github, WindowLaunches launches, Lock gate)
@@ -124,6 +125,7 @@ internal sealed class WindowEditor(
     {
         SmartLinkKind.File => Mode switch
         {
+            _ when !TextFile.OpensInEditor(link.Value, link.Line) => "Click to open in its app",
             EditorOpenMode.System => "Click to open",
             EditorOpenMode.Split => "Click to edit in a split",
             _ => RunningNvim() is not null ? "Click to open in Neovim" : "Click to edit in a split",
@@ -149,19 +151,16 @@ internal sealed class WindowEditor(
         }
     }
 
-    /// <summary>Opens an existing file at a line: a running Neovim in this tab, else a new split (or the system opener).</summary>
+    /// <summary>
+    /// Opens an existing file at a line: a running Neovim in this tab, else a new split. The system opener gets it with
+    /// editor_open = system, and when it isn't text. <paramref name="forceSplit"/>: the editor in a split, whatever it is.
+    /// </summary>
     public void OpenFile(string path, int line, int col, bool forceSplit = false)
     {
         if (!FileRefResolver.IsRegularFile(path)) { window.Toast(ToastKind.Error, "Not a file", path); return; }
         var mode = Mode;
+        if (!forceSplit && (mode == EditorOpenMode.System || !TextFile.OpensInEditor(path, line))) { OpenInApp(path); return; }
         if (mode == EditorOpenMode.None && !forceSplit) return;
-        if (mode == EditorOpenMode.System && !forceSplit)
-        {
-            // The opener runs programs (an .exe, a script with its execute bit): never from a link.
-            if (ProgramFiles.RunsProgram(path)) { window.Toast(ToastKind.Error, "Couldn't open the file", LinkOpener.RunsProgramMessage(path)); return; }
-            if (ToolRunner.Launch([LinkOpener.SystemOpener(), path]) is { } error) window.Toast(ToastKind.Error, "Couldn't open the file", error);
-            return;
-        }
         string? editor = PreferredEditor();
         if (!forceSplit && mode == EditorOpenMode.Nvim && EditorCommands.IsNvim(editor) && RunningNvim() is { } target && ToolRunner.Find("nvim") is { } nvim)
         {
@@ -169,6 +168,14 @@ internal sealed class WindowEditor(
             return;
         }
         OpenInSplit(editor, path, line, col);
+    }
+
+    /// <summary>The app the system has for the file.</summary>
+    private void OpenInApp(string path)
+    {
+        // The opener runs programs (an .exe, a script with its execute bit): never from a link.
+        if (ProgramFiles.RunsProgram(path)) { window.Toast(ToastKind.Error, "Couldn't open the file", LinkOpener.RunsProgramMessage(path)); return; }
+        if (ToolRunner.Launch([LinkOpener.SystemOpener(), path]) is { } error) window.Toast(ToastKind.Error, "Couldn't open the file", error);
     }
 
     private void OpenInRunningNvim(string nvim, Pane pane, string server, string? editor, string path, int line, int col)
@@ -232,7 +239,7 @@ internal sealed class WindowEditor(
             case SmartLinkKind.File:
                 string where = FileRefResolver.Describe(link.Value, link.Line, link.Column);
                 string open;
-                if (Mode == EditorOpenMode.System) open = "Open File";
+                if (Mode == EditorOpenMode.System || !TextFile.OpensInEditor(link.Value, link.Line)) open = "Open File";
                 else open = EditorCommands.IsNvim(PreferredEditor()) ? "Open in Neovim" : "Open in Editor";
                 add.Add(new(open, Icons.Edit, null, () => OpenSmartLink(pane, link), Mode != EditorOpenMode.None));
                 add.Add(new("Open in New Split", Icons.SplitRight, null, () => OpenSmartLink(pane, link, forceSplit: true)));
@@ -269,7 +276,7 @@ internal sealed class WindowEditor(
                 if (pane.Container is { } container) path = container.ToHostPath(path); // a path in the container, on the host
                 if (ResolveCached(path, cwd, tr?.Repo?.Root) is { } file)
                 {
-                    OpenFile(file, parsed?.Line ?? 0, parsed?.Column ?? 0, forceSplit: Mode == EditorOpenMode.None);
+                    OpenFile(file, parsed?.Line ?? 0, parsed?.Column ?? 0, forceSplit: Mode == EditorOpenMode.None && TextFile.OpensInEditor(file, parsed?.Line ?? 0));
                     return true;
                 }
                 window.Toast(ToastKind.Info, "No such file", text);

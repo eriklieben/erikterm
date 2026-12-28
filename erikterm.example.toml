@@ -182,7 +182,7 @@ worktree_open_in = "tab"                          # New Agent Worktree: "tab" or
 git_conflict_check = true                         # a warning on a tab when merge-tree predicts a conflict with the default branch (rate-limited, only when HEAD or the target moved)
 # git_worktree_setup = "pnpm install"             # run in a new worktree before the agent, visibly in the pane; a failure skips the agent
 # (per repository, as a table: [git_worktree_setup] then  my-app = "pnpm install"  and  "*" = "make deps"  for any other)
-editor_open = "nvim"                 # Ctrl+click on path:line → "nvim" (a running Neovim in the tab, else a split), "split", "system", "none"
+editor_open = "nvim"                 # Ctrl+click on path:line → "nvim" (a running Neovim in the tab, else a split), "split", "system", "none"; images and other files that aren't text open in the system's app
 drop_files = true                    # dropping files on a pane pastes their shell-quoted paths
 mouse_hide_while_typing = false      # true: typing hides the mouse pointer until you move the mouse
 selection_word_characters = "_-./~:@#%+=?&"   # punctuation a double-click takes as part of a word, next to letters and digits
