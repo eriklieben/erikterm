@@ -5,15 +5,14 @@ using ErikTerm.Ui;
 
 namespace ErikTerm.App.Rendering;
 
-/// <summary>Which rows of a to-do list fit in a pane: the finished steps at the top fold into one line first, then the end is cut.</summary>
+/// <summary>How a to-do list lies in a pane: when it doesn't fit, the finished steps at the top fold into one line first.</summary>
 /// <param name="Folded">How many rows from the top one line stands for; 0: none.</param>
-/// <param name="Shown">Rows after those that are drawn.</param>
-/// <param name="Cut">Rows at the end that don't fit, which one line counts.</param>
-internal readonly record struct TodoFit(int Folded, int Shown, int Cut)
+/// <param name="Height">What the list then takes; more than there is room for: it scrolls.</param>
+internal readonly record struct TodoFit(int Folded, float Height)
 {
     /// <param name="heights">The rows' heights.</param>
     /// <param name="over">How many rows at the top are finished steps.</param>
-    /// <param name="line">The height of the line that stands for folded or cut rows.</param>
+    /// <param name="line">The height of the line that stands for folded rows.</param>
     public static TodoFit Of(IReadOnlyList<float> heights, int over, float line, float room)
     {
         float total = heights.Sum();
@@ -23,12 +22,7 @@ internal readonly record struct TodoFit(int Folded, int Shown, int Cut)
             total -= heights[folded] - (folded == 0 ? line : 0);
             folded++;
         }
-        if (folded == 1) { folded = 0; total = heights.Sum(); } // one line for one step says less than the step
-        if (total <= room) return new TodoFit(folded, heights.Count - folded, 0);
-        float used = (folded > 0 ? line : 0) + line; // that last one is the line that counts the rest
-        int shown = 0;
-        while (folded + shown < heights.Count && used + heights[folded + shown] <= room) used += heights[folded + shown++];
-        return new TodoFit(folded, shown, heights.Count - folded - shown);
+        return folded == 1 ? new TodoFit(0, heights.Sum()) : new TodoFit(folded, total); // one line for one step says less than the step
     }
 }
 
@@ -104,25 +98,54 @@ internal static class TodoRenderer
         float cell = b.Line, foldHeight = MathF.Round(cell * 1.35f);
         int over = 0;
         while (over < rows.Count && rows[over].Line is { Kind: TodoLineKind.Step, Section: 0 } l && TodoList.IsOver(l.State)) over++;
-        var fit = TodoFit.Of(rows.ConvertAll(r => HeightOf(r.Line, cell)), over, foldHeight, room);
-        float y = top;
-        if (fit.Folded > 0)
+        var heights = rows.ConvertAll(r => HeightOf(r.Line, cell));
+        var fit = TodoFit.Of(heights, over, foldHeight, room);
+        view.Scroll.Row = cell;
+        bool moved = view.Scroll.Layout(heights.Sum(), fit.Height, room, b.Now);
+        int folded = view.Scroll.Unfolded ? 0 : fit.Folded;
+        float offset = MathF.Round(view.Scroll.Offset(b.Now)), y = top;
+        var area = new RectF(b.Left - b.Th.S(14), top, b.Right - b.Left + 2 * b.Th.S(14), room);
+        b.Dl.PushClip(area);
+        if (folded > 0)
         {
-            Mark(b, TodoState.Done, y, foldHeight, MarkSize(b), b.Alpha);
-            Text(b, string.Create(CultureInfo.InvariantCulture, $"{fit.Folded} steps finished"), TextLeft(b), y, foldHeight, b.Th.Muted, b.Alpha);
+            Mark(b, TodoState.Done, y - offset, foldHeight, MarkSize(b), b.Alpha);
+            Text(b, string.Create(CultureInfo.InvariantCulture, $"{folded} steps finished"), TextLeft(b), y - offset, foldHeight, b.Th.Muted, b.Alpha);
             y += foldHeight;
         }
-        for (int i = fit.Folded; i < fit.Folded + fit.Shown; i++)
+        for (int i = folded; i < rows.Count; i++)
         {
             var row = rows[i];
-            float h = HeightOf(row.Line, cell), place = y - origin;
-            if (row.Y.Target < 0) row.Y.Snap(place);
+            float place = y - origin;
+            if (row.Y.Target < 0 || moved) row.Y.Snap(place);
             else row.Y.Set(place, b.Now, b.Th.AnimationMs * 1.5f);
-            Row(b with { Alpha = b.Alpha * row.Appear.Value(b.Now) }, view, row, MathF.Round(origin + row.Y.Value(b.Now)), h);
-            y += h;
+            float at = MathF.Round(origin + row.Y.Value(b.Now)) - offset;
+            if (at < area.Bottom && at + heights[i] > area.Y) Row(b with { Alpha = b.Alpha * row.Appear.Value(b.Now) }, view, row, at, heights[i]);
+            y += heights[i];
         }
-        foreach (var row in rows.Take(fit.Folded).Concat(rows.Skip(fit.Folded + fit.Shown))) row.Y.Snap(-1); // placed anew when it shows again
-        if (fit.Cut > 0) Text(b, string.Create(CultureInfo.InvariantCulture, $"+{fit.Cut} more"), b.Left, y, foldHeight, b.Th.Muted, b.Alpha);
+        foreach (var row in rows.Take(folded)) row.Y.Snap(-1); // placed anew when it shows again
+        b.Dl.PopClip();
+        KeepInside(view, area);
+        if (view.Scroll.Needed) Thumb(b, area, offset, y - top);
+    }
+
+    /// <summary>What is scrolled out of view can't be clicked.</summary>
+    private static void KeepInside(TodoView view, RectF area)
+    {
+        for (int i = view.Targets.Count - 1; i >= 0; i--)
+        {
+            var (rect, line, tick) = view.Targets[i];
+            float y0 = MathF.Max(rect.Y, area.Y), y1 = MathF.Min(rect.Bottom, area.Bottom);
+            if (y1 <= y0) view.Targets.RemoveAt(i);
+            else view.Targets[i] = (rect with { Y = y0, H = y1 - y0 }, line, tick);
+        }
+    }
+
+    /// <summary>The part of the list that is in view, on the pane's right edge: that there is more, and where.</summary>
+    private static void Thumb(in Brush b, RectF area, float offset, float height)
+    {
+        float w = MathF.Max(2, MathF.Round(b.Th.S(4))), h = MathF.Min(area.H, MathF.Max(b.Th.S(24), area.H * area.H / height));
+        float y = area.Y + (area.H - h) * Math.Clamp(offset / MathF.Max(1, height - area.H), 0, 1);
+        b.Dl.RoundRect(new RectF(area.Right - w - b.Th.S(1), MathF.Round(y), w, h), w / 2, b.Th.Foreground, 0.3f * b.Alpha);
     }
 
     private static void Row(in Brush b, TodoView view, TodoRow row, float y, float h)

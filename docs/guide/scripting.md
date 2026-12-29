@@ -245,7 +245,9 @@ ticked in the lists that come after, until its text or link changes. The next `t
 - Call it again with the whole list to change it: the pane stays, and only what changed moves. A caller has one list.
 - It never takes the focus. It opens on the right, or below when that would leave less than 60 columns each; the sides and
   `--percent N` (40 by default) work as for `split-pane`.
-- When the list doesn't fit, the finished steps at the top fold into one line.
+- When the list doesn't fit, the finished steps at the top fold into one line. What still doesn't fit scrolls with the
+  mouse wheel, or with the arrows, `Page Up`, `Page Down`, `Home` and `End` while the pane has the focus. Scrolling up
+  past the folded line shows the finished steps again.
 - Hide it with `M` while it has the focus, or *Hide Todo List* in the palette (`ToggleTodoPane`). A pill below the caller's
   pane, such as *Release 40 · 2 of 4*, shows it again with a click.
 - Close it with `Esc`, or *Close Todo List* in the palette (`CloseTodoPane`). It then stays closed: the same list doesn't

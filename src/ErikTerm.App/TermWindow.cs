@@ -1811,7 +1811,7 @@ internal sealed unsafe class TermWindow
         if (_quickSelect.IsOpen || _paneSelect.IsOpen) return true;
         if (_tabBar.HandleWheel(lines, precise, x, y)) { _redraw = true; return true; } // an overflowing tab bar scrolls (Ui/TabBar.cs)
         if (_teammates.HandleWheel(lines, x, y)) return true; // an overflowing teammate strip scrolls (Teammates/WindowTeammates.cs)
-        return false;
+        return _exitHold.Runs.Wheel(precise != 0 ? precise : lines, x, y); // a to-do list scrolls (Windowing/RunPaneFlow.cs)
     }
 
     private void ReportWheel(Pane pane, int lines, float x, float y)

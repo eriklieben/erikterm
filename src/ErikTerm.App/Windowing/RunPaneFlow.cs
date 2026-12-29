@@ -160,14 +160,45 @@ internal sealed class RunPaneFlow(IWindowHost window, Lock gate, Action<Pane> ru
 
     // ---- Input --------------------------------------------------------------------------------
 
-    /// <summary>The focused to-do list: Esc closes it, M hides it. Whatever else is typed there goes nowhere (TermWindow.WriteInput).</summary>
+    /// <summary>The focused to-do list: Esc closes it, M hides it, the arrows and page keys scroll it. Whatever else is typed there goes nowhere (TermWindow.WriteInput).</summary>
     public bool TodoKeyDown(Pane pane, RunPane run, uint key)
     {
         if (key == Sdl.K_ESCAPE) Do(pane, run, RunHint.Close);
         else if (key == 'm' && run.Pill.LeadId > 0) Do(pane, run, RunHint.Minimize);
+        else if (ScrollStep(run.Todo!.Scroll, key) is { } step) Scroll(run.Todo, step);
         else return false;
         return true;
     }
+
+    /// <summary>How far a key scrolls a list; null: it isn't one that does.</summary>
+    private static float? ScrollStep(TodoScroll scroll, uint key) => key switch
+    {
+        Sdl.K_UP => -scroll.Row,
+        Sdl.K_DOWN => scroll.Row,
+        Sdl.K_PAGEUP => scroll.Row - scroll.Page,
+        Sdl.K_PAGEDOWN => scroll.Page - scroll.Row,
+        Sdl.K_HOME => -EndOfList,
+        Sdl.K_END => EndOfList,
+        _ => null,
+    };
+
+    /// <summary>Further than any list is long.</summary>
+    private const float EndOfList = 1e6f;
+
+    private void Scroll(TodoView todo, float by)
+    {
+        if (todo.Scroll.By(by, Environment.TickCount64, window.SmoothScrolling ? window.AnimationMs : 0)) window.Redraw();
+    }
+
+    /// <summary>Hook from OnWheel: a to-do list under the pointer scrolls, by <paramref name="notches"/> (parts of one from a trackpad), up when positive.</summary>
+    public bool Wheel(float notches, float x, float y)
+    {
+        if (window.VisiblePanes().Find(p => p.Run?.Todo is not null && p.Target.Contains(x, y))?.Run?.Todo is not { } todo) return false;
+        Scroll(todo, -notches * WheelRows * todo.Scroll.Row);
+        return true;
+    }
+
+    private const int WheelRows = 3;
 
     /// <summary>The focused pane, its program ended: Enter runs it again, Esc closes it, K keeps it, M minimizes it.</summary>
     public bool KeyDown(Pane pane, RunPane run, uint key)
