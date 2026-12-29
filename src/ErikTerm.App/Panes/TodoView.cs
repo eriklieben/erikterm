@@ -44,6 +44,8 @@ internal sealed class TodoView
     public List<TodoRow> Rows { get; private set; }
     /// <summary>The part of the list's steps that is over, 0 to 1.</summary>
     public Tween Progress;
+    /// <summary>How far it is scrolled, when it is longer than its pane.</summary>
+    public TodoScroll Scroll { get; } = new();
     /// <summary>When the list last changed, in local time.</summary>
     public DateTime ChangedAt { get; private set; }
     /// <summary>What the user ticked off, by <see cref="TodoLine.Key"/>: it stays so in the lists that come after.</summary>
@@ -142,7 +144,7 @@ internal sealed class TodoView
 
     public bool IsAnimating(long now)
     {
-        return Progress.IsAnimating(now) || Rows.Exists(r => r.IsAnimating(now));
+        return Progress.IsAnimating(now) || Scroll.IsAnimating(now) || Rows.Exists(r => r.IsAnimating(now));
     }
 
     /// <summary>A step is worked on or waits for the user: its mark breathes.</summary>

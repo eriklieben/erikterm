@@ -156,10 +156,10 @@ public class TodoListTests
     }
 
     [Test]
-    [Arguments(100f, 0, 10, 0)] // all of it
-    [Arguments(80f, 3, 7, 0)]   // three finished steps in one line
-    [Arguments(40f, 6, 2, 2)]   // all six, and the end is cut
-    public async Task Finished_steps_fold_first_and_then_the_end_is_cut(float room, int folded, int shown, int cut)
+    [Arguments(100f, 0, 100f)] // all of it
+    [Arguments(80f, 3, 80f)]   // three finished steps in one line
+    [Arguments(40f, 6, 50f)]   // all six, and the rest scrolls
+    public async Task Finished_steps_fold_first_and_then_the_list_scrolls(float room, int folded, float height)
     {
         // Arrange: ten rows, the first six finished
         float[] heights = [.. Enumerable.Repeat(10f, 10)];
@@ -168,7 +168,67 @@ public class TodoListTests
         var fit = TodoFit.Of(heights, over: 6, line: 10, room);
 
         // Assert
-        await Assert.That(fit).IsEqualTo(new TodoFit(folded, shown, cut));
+        await Assert.That(fit).IsEqualTo(new TodoFit(folded, height));
+    }
+
+    /// <summary>A list of 200 pixels, 150 with its finished steps folded, in <paramref name="room"/>.</summary>
+    private static TodoScroll Scrolled(float room, params float[] by)
+    {
+        var scroll = new TodoScroll();
+        scroll.Layout(all: 200, folded: 150, room, now: 0);
+        foreach (float delta in by)
+        {
+            scroll.By(delta, now: 0, ms: 0);
+            scroll.Layout(all: 200, folded: 150, room, now: 0);
+        }
+        return scroll;
+    }
+
+    [Test]
+    [Arguments(100f, new[] { 30f }, 30f, false)]
+    [Arguments(100f, new[] { 1000f }, 50f, false)]         // to the end and no further
+    [Arguments(100f, new[] { 30f, -20f }, 10f, false)]
+    [Arguments(100f, new[] { -10f }, 40f, true)]           // past the folded line: the steps are there, 50 more above
+    [Arguments(100f, new[] { -1000f }, 0f, true)]
+    [Arguments(100f, new[] { -1000f, 1000f }, 50f, false)] // back at the end they fold again
+    [Arguments(170f, new[] { 10f }, 0f, false)]            // folded it fits: nothing below
+    [Arguments(170f, new[] { -10f }, 20f, true)]
+    public async Task Scrolling_stops_at_the_ends_and_unfolds_the_finished_steps(float room, float[] by, float offset, bool unfolded)
+    {
+        // Act
+        var scroll = Scrolled(room, by);
+
+        // Assert
+        await Assert.That((scroll.Offset(0), scroll.Unfolded)).IsEqualTo((offset, unfolded));
+    }
+
+    [Test]
+    public async Task A_list_that_gets_shorter_doesnt_stay_scrolled_past_its_end()
+    {
+        // Arrange
+        var scroll = Scrolled(100, 50);
+
+        // Act
+        scroll.Layout(all: 120, folded: 120, room: 100, now: 0);
+        float shorter = scroll.Offset(0);
+        scroll.Layout(all: 80, folded: 80, room: 100, now: 0);
+
+        // Assert
+        await Assert.That((shorter, scroll.Offset(0), scroll.Needed)).IsEqualTo((20f, 0f, false));
+    }
+
+    [Test]
+    public async Task Unfolding_is_told_once_so_the_rows_dont_glide()
+    {
+        // Arrange
+        var scroll = Scrolled(100);
+
+        // Act
+        scroll.By(-10, now: 0, ms: 0);
+        bool first = scroll.Layout(200, 150, 100, now: 0), second = scroll.Layout(200, 150, 100, now: 0);
+
+        // Assert
+        await Assert.That((first, second)).IsEqualTo((true, false));
     }
 
     [Test]

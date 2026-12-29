@@ -25,6 +25,46 @@ public class TodoTests
     }
 
     [Test]
+    public async Task A_list_that_is_longer_than_its_pane_scrolls()
+    {
+        // Arrange: thirty steps, eight of them finished, in a pane of twenty lines
+        await using var run = AppRun.Start(new Scenario
+        {
+            Env = Env,
+            Config = "initial_cols = 150\ninitial_rows = 20",
+            Script = """
+                wait-file:open
+                sleep:700
+                shot:top.bmp
+                action:ActivatePaneDirection(Right)
+                key:end
+                sleep:500
+                shot:end.bmp
+                key:home
+                sleep:500
+                shot:home.bmp
+                wait-file:done
+                close-window
+                """,
+        });
+        string caller = (await run.WaitForPanesAsync(p => p.Length == 1))[0].Int("pane_id").ToString();
+        string list = "# Long\n" + string.Concat(Enumerable.Range(1, 30).Select(i => $"- [{(i <= 8 ? 'x' : ' ')}] Step {i}\n"));
+
+        // Act
+        string opened = await TodoAsync(run, list, caller);
+        run.Release("open");
+        await run.WaitForFileAsync("home.bmp");
+
+        // Assert
+        await Assert.That(opened).IsEqualTo("exit=0\n");
+        var end = await Checks.RenderedAsync(run, "end.bmp");
+        await Checks.DifferAsync(await Checks.RenderedAsync(run, "top.bmp"), end, because: "the last steps are in view");
+        await Checks.DifferAsync(end, await Checks.RenderedAsync(run, "home.bmp"), because: "the first steps are, unfolded");
+        run.Release("done");
+        await Checks.CleanExitAsync(run);
+    }
+
+    [Test]
     public async Task A_list_opens_beside_its_caller_changes_in_place_hides_and_closes()
     {
         // Arrange
