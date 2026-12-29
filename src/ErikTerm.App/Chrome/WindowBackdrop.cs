@@ -49,14 +49,26 @@ internal sealed class WindowBackdrop(IWindowSurface window)
 
     /// <summary>
     /// Hook from the window's focus change. Windows draws acrylic only for the active window and fills an inactive one
-    /// with a flat gray instead, which hides everything a translucent window was showing. While it is in the
-    /// background the window stays see-through without the blur; the blur comes back with the focus.
+    /// with a flat gray instead. Without the blur the sharp window behind makes the text hard to read, so meanwhile
+    /// the window is solid (<see cref="OpacityFor"/>), unless window_unfocused_opacity says otherwise; the blur comes
+    /// back with the focus.
     /// </summary>
     public void UpdateForFocus(bool focused)
     {
         if (!OperatingSystem.IsWindows() || Resolve() != WindowsDwm.Backdrop.Acrylic) return;
         if (Sdl.Hwnd(window.SdlWindow) is var hwnd && hwnd == 0) return;
         WindowsDwm.SetBackdrop(hwnd, focused ? WindowsDwm.Backdrop.Acrylic : WindowsDwm.Backdrop.None);
+    }
+
+    /// <summary>How solid the window's background is now.</summary>
+    public float Opacity(bool focused) =>
+        Opaque ? 1 : OpacityFor(window.Settings, focused, OperatingSystem.IsWindows() && Resolve() == WindowsDwm.Backdrop.Acrylic);
+
+    /// <summary>The configured opacity; <paramref name="losesBlur"/>: the blur goes when the window isn't <paramref name="focused"/>.</summary>
+    internal static float OpacityFor(Settings settings, bool focused, bool losesBlur)
+    {
+        if (focused) return (float)settings.WindowBackgroundOpacity;
+        return (float)(settings.WindowUnfocusedOpacity ?? (losesBlur ? 1 : settings.WindowBackgroundOpacity));
     }
 
     /// <summary>Whether anything would show through: the configured opacity, unless Toggle Transparency is on.</summary>

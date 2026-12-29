@@ -124,6 +124,8 @@ public static class SettingsCatalog
 
         Number(Window, "window_background_opacity", "Background opacity", 1, new(0, 1, 0.05, ""),
             "0 is fully clear, 1 is solid. The blur behind it comes from your compositor; on Windows, Backdrop asks for it."),
+        Number(Window, "window_unfocused_opacity", "Background opacity, unfocused", 1, new(0, 1, 0.05, ""),
+            "The same while another window has the keyboard. Not set: solid on Windows with acrylic, which blurs only behind the active window; elsewhere as Background opacity."),
         Number(Window, "text_background_opacity", "Text background opacity", 1, new(0, 1, 0.05, ""),
             "For cells a program paints with its own background, such as a CLI's input box. At 1 they stay solid on a see-through window; lower it to let the transparency through."),
         Choice(Window, "window_blur", "Backdrop", "auto", ["auto", "none", "acrylic", "mica"],

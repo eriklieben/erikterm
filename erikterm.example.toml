@@ -51,6 +51,9 @@ window_background_opacity = 1.0      # 0.0 (clear) .. 1.0 (opaque); blur comes f
 window_blur = "auto"                 # Windows only: what DWM paints behind the see-through pixels.
                                      # "auto" = acrylic while the window is see-through, nothing when
                                      # it is opaque; also "none", "acrylic" (live blur) and "mica"
+# window_unfocused_opacity = 1.0     # the same while another window has the keyboard. Not set: solid on
+                                     # Windows with acrylic (Windows blurs only behind the active window),
+                                     # elsewhere as window_background_opacity
 text_background_opacity = 1.0        # opacity of cells that have their own background color
 window_decorations = "RESIZE"        # "NONE" for a borderless window. On Windows and macOS a borderless
                                      # window draws its own chrome: the tab bar slides in at the top edge,

@@ -329,6 +329,7 @@ internal static class SettingRules
         ("colors", Elsewhere),
         ("bold_brightens_ansi_colors", Flag((s, v) => s with { BoldBrightensAnsiColors = v })),
         ("window_background_opacity", Number(0, 1, (s, v) => s with { WindowBackgroundOpacity = v })),
+        ("window_unfocused_opacity", Number(0, 1, (s, v) => s with { WindowUnfocusedOpacity = v })),
         ("text_background_opacity", Number(0, 1, (s, v) => s with { TextBackgroundOpacity = v })),
         ("default_cursor_style", Lenient<CursorStyle>($"expected one of {string.Join(", ", Enum.GetNames<CursorStyle>())}", (s, v) => s with { DefaultCursorStyle = v })),
         ("cursor_blink_rate", Whole(0, 10_000, (s, v) => s with { CursorBlinkRate = v })),

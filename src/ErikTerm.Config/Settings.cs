@@ -204,6 +204,8 @@ public sealed record Settings
     }
     public bool BoldBrightensAnsiColors { get; init; } = true;
     public double WindowBackgroundOpacity { get; init; } = 1.0;
+    /// <summary>The opacity while another window has the keyboard; null: solid where Windows takes the blur away then, else as in the foreground.</summary>
+    public double? WindowUnfocusedOpacity { get; init; }
     public double TextBackgroundOpacity { get; init; } = 1.0;
 
     public CursorStyle DefaultCursorStyle { get; init; } = CursorStyle.SteadyBlock;
