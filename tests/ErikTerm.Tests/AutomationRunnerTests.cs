@@ -174,6 +174,29 @@ public class AutomationRunnerTests
     }
 
     [Test]
+    public async Task ACardSaysWhereTheRunIs()
+    {
+        // Arrange
+        using var h = new Harness();
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Working, 0.5, null);
+        h.At(Monday0700);
+        var before = h.Runner.Cards().Single();
+
+        // Act
+        h.At(Monday0700.AddMinutes(30));
+        h.Tick();
+        var working = h.Runner.Cards().Single().Run;
+        h.Host.Panes[7] = new AutomationPaneView(true, AgentState.Waiting, 0.5, null);
+        h.Tick();
+        var waiting = h.Runner.Cards().Single().Run;
+
+        // Assert
+        await Assert.That((before.Settings.Name, before.Run)).IsEqualTo(("deps", (AutomationProgress?)null));
+        await Assert.That((working!.Step, working.Says, working.PaneId, working.NeedsYou)).IsEqualTo((AutomationDiagram.Work, "Working", (int?)7, false));
+        await Assert.That((waiting!.Says, waiting.NeedsYou)).IsEqualTo(("Waits for you", true));
+    }
+
+    [Test]
     public async Task NothingStartsBeforeItIsDue()
     {
         // Arrange

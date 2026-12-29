@@ -328,6 +328,7 @@ internal sealed class TabBarController(
         {
             if (p.LayoutHidden || (tab.Zoomed is not null && p != tab.Zoomed)) continue;
             if (p.Run?.Todo is not null) TodoRenderer.Draw(dl, theme, p, p.Rect.Value(now), focused: false, now);
+            else if (p.Automations is not null) AutomationsRenderer.Draw(dl, theme, p, p.Rect.Value(now), focused: false, now);
             else renderer.Draw(dl, p, p.Rect.Value(now), theme, p == tab.Focused, windowFocused, now);
         }
     }
@@ -408,7 +409,7 @@ internal sealed class TabBarController(
         if (ReferenceEquals(tab, tabs.Active)) pane = window.Temporary is { Root: not null, Home: { } home } ? home : window.Focused;
         string label = AutoLabel(pane);
         bool automated = false;
-        foreach (var leaf in tab.Layout.LeafList) automated |= leaf.Agent.AutomatedBy is not null;
+        foreach (var leaf in tab.Layout.LeafList) automated |= leaf.Agent.AutomatedBy is not null || leaf.Automations is not null;
         if (automated != tab.Automated) { tab.Automated = automated; window.Redraw(); }
         bool inContainer = window.TabInContainer(tab);
         if (inContainer != tab.InContainer) { tab.InContainer = inContainer; window.Redraw(); }

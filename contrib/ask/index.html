@@ -9,13 +9,53 @@
 <h1>What this is about</h1>
 <p>One or two sentences: what changed, and what you need to know from the user.</p>
 
-<!-- One article per question. data-key: a short name for the answer. data-choices: the buttons (default Yes|No). -->
+<!-- One article per question; data-key is a short name for its answer. Keep the kinds you need and delete the others.
+     Every question also gets a note and "Add image". Every picture opens large when it is clicked. -->
+
+<!-- Buttons: data-choices="Yes|No" (the default), or a few others. -->
 <article data-key="first-question" data-choices="Yes|No">
   <h2>The question, as one the user can answer with a button</h2>
   <p>What they need to know to decide.</p>
   <div class="pics">
-    <figure><img src="before.png" alt="What the picture shows"><figcaption>Today</figcaption></figure>
-    <figure><img src="after.png" alt="What the picture shows"><figcaption>New</figcaption></figure>
+    <figure><img src="before.png" alt="What the picture shows"><figcaption>Before</figcaption></figure>
+    <figure><img src="after.png" alt="What the picture shows"><figcaption>After</figcaption></figure>
   </div>
+</article>
+
+<!-- One of several, each with a line that explains it. data-recommended: what you would choose; say why.
+     An <img> in an <li> makes it a choice between pictures. -->
+<article data-key="which-one">
+  <h2>Which of these?</h2>
+  <ul data-options>
+    <li data-name="The first" data-recommended>What it gives, and why you would take it.</li>
+    <li data-name="The second">What is better about it, and what it costs.</li>
+  </ul>
+</article>
+
+<!-- data-multiple: any number of them. -->
+<article data-key="what-to-include" data-multiple>
+  <h2>What should be in it?</h2>
+  <ul data-options>
+    <li data-name="This">What it does.</li>
+    <li data-name="That">What it does.</li>
+  </ul>
+</article>
+
+<!-- data-point: the user marks spots in the picture. You get it back with numbered marks, and a note for each. -->
+<article data-key="picture">
+  <h2>What would you change?</h2>
+  <p>Click a spot or drag a box, and say what should be different.</p>
+  <figure data-point><img src="after.png" alt="What the picture shows"></figure>
+</article>
+
+<!-- A Mermaid diagram, in the colours of the terminal. Write &lt; for < in it. -->
+<article data-key="flow">
+  <h2>Is this the right order?</h2>
+  <pre class="mermaid" data-alt="What the diagram shows">
+flowchart LR
+  start[Start] --> check{Is it right?}
+  check -->|yes| done[Done]
+  check -->|no| start
+  </pre>
 </article>
 </html>

@@ -250,6 +250,16 @@ internal sealed class ProcessConfig : IDisposable
         if (!ShowProblems() && !quiet) _owner.ToastAll(ToastKind.Success, "Configuration reloaded", Path.GetFileName(_configPath));
     }
 
+    /// <summary>What the last load says about the automations, or why the file couldn't be read, without the file's folder; null: nothing.</summary>
+    public string? AutomationProblem
+    {
+        get
+        {
+            string? first = Kept ? _lastDiagnostics.FirstOrDefault() : _lastDiagnostics.FirstOrDefault(d => d.Contains("automation", StringComparison.Ordinal));
+            return first?.Replace(_configPath, Path.GetFileName(_configPath), StringComparison.Ordinal);
+        }
+    }
+
     /// <summary>Everything worth telling about the configuration: the last load's diagnostics, then each window's font warnings.</summary>
     public List<string> Problems()
     {

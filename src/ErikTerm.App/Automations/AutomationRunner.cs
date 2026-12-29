@@ -86,6 +86,16 @@ internal sealed record AutomationSummary(string Name, string Schedule, string Ag
 
 internal sealed record AutomationLine(string Name, string Schedule, string Next, string Last, string Missed, bool Enabled, bool Running);
 
+/// <summary>Where a run is now.</summary>
+/// <param name="Step">The step of <see cref="AutomationDiagram"/> it is at.</param>
+/// <param name="Says">In words: "Working".</param>
+/// <param name="Started">Unix ms.</param>
+/// <param name="PaneId">Its tab's pane; null while there is none in this erikterm.</param>
+internal sealed record AutomationProgress(string Step, string Says, bool NeedsYou, long Started, double? CostUsd, int? PaneId);
+
+/// <summary>An automation for the Automations tab: its settings (with <c>enabled</c> as it is now), its line of the Agents list and the run that goes on.</summary>
+internal sealed record AutomationCard(AutomationSettings Settings, AutomationLine Line, AutomationProgress? Run);
+
 /// <summary>
 /// Scheduled agent runs, for the whole process: each <c>[[automation]]</c> from the config starts when its schedule says,
 /// while erikterm runs. A slot that passed while erikterm wasn't running (or the computer slept) is not run late: the
@@ -901,6 +911,26 @@ internal sealed class AutomationRunner(IAutomationHost host, AutomationStore sto
             lines.Add(new AutomationLine(live.Settings.Name, live.Settings.When, next, AutomationText.Last(last, now, host.Zone), missed, enabled, Busy(live)));
         }
         return lines;
+    }
+
+    /// <summary>Each automation for the Automations tab, as in <see cref="Lines"/>.</summary>
+    public List<AutomationCard> Cards() =>
+        Lines().Select(line => (Line: line, Live: _live[line.Name]))
+            .Select(x => new AutomationCard(x.Live.Settings with { Enabled = x.Line.Enabled }, x.Line, Progress(x.Live))).ToList();
+
+    private static AutomationProgress? Progress(Live live)
+    {
+        var run = live.Record.LastRun;
+        if (live.Settle is { } settle) return new(AutomationDiagram.Work, "Finishing", false, run?.Started ?? 0, run?.CostUsd, settle.PaneId);
+        if (live.Deferred is { Reason: LimitReason } waiting) return new(AutomationDiagram.Limit + AutomationDiagram.HeldSuffix, "Waiting", false, waiting.Since.ToUnixTimeMilliseconds(), null, null);
+        if (run is not { InProgress: true } || !Running(live)) return null;
+        string says = run.State switch
+        {
+            AutomationRunState.Starting => "Starting",
+            AutomationRunState.Waiting => "Waits for you",
+            _ => "Working",
+        };
+        return new(AutomationDiagram.Work, says, run.State == AutomationRunState.Waiting, run.Started, run.CostUsd, live.PaneId);
     }
 
     private string NextText(Live live, DateTimeOffset now)

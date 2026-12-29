@@ -135,15 +135,10 @@ internal sealed class CommandCatalog(
     public void OpenConfigFile()
     {
         string configPath = window.ConfigPath;
-        if (!File.Exists(configPath))
+        if (WindowFeatures.WindowAutomations.Ensure(configPath) is { } problem)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(configPath)!);
-            try
-            {
-                using var f = new FileStream(configPath, FileMode.CreateNew, FileAccess.Write); // never through a planted symlink
-                f.Write("# erikterm configuration — changes apply when you save.\n"u8);
-            }
-            catch (IOException) when (File.Exists(configPath)) { /* created meanwhile */ }
+            window.Toast(ToastKind.Error, "Couldn't open the configuration file", problem);
+            return;
         }
         // As a file link opens one (WindowFeatures/WindowEditor.cs), and never through sh, which Windows doesn't have.
         var argv = EditorCommands.EditFileArgv(window.PreferredEditor(), configPath, OperatingSystem.IsWindows(),

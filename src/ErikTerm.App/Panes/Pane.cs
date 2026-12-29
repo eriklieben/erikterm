@@ -106,6 +106,10 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     public Teammate? Teammate { get; set; }
     /// <summary>As a lead: its teammates in this tab, in layout order (rebuilt by Teammates/WindowTeammates.cs; main thread).</summary>
     public readonly List<Pane> Teammates = [];
+    /// <summary>Set: it shows the automations instead of a terminal (WindowFeatures/WindowAutomations.cs).</summary>
+    public AutomationsView? Automations { get; set; }
+    /// <summary>erikterm draws what is in it, and nothing reads its input.</summary>
+    public bool IsDrawn => Run?.Todo is not null || Automations is not null;
     /// <summary>Pixels at the bottom of the pane's rectangle given to the teammate strip (the grid gets the rest).</summary>
     public int StripPx;
 
@@ -528,7 +532,7 @@ internal sealed class Pane : IDisposable, IVimPane, IWorktreePane, IAgentPane, I
     public string? SessionDirectory => StartDirectory(null);
 
     /// <summary>A short label: the foreground program, or the title the app set.</summary>
-    public string Label => Run?.Todo?.List.Title ?? Pty.ForegroundProcessName ?? Term.Title;
+    public string Label => Run?.Todo?.List.Title ?? (Automations is null ? null : AutomationsView.Title) ?? Pty.ForegroundProcessName ?? Term.Title;
 
     public void Dispose()
     {

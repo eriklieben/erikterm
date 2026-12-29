@@ -69,7 +69,7 @@ internal sealed partial class AskJson : JsonSerializerContext;
 internal static partial class AskCli
 {
     public const string Command = "ask";
-    private const string Page = "index.html", Script = "ask.js", Style = "ask.css", AnswersFile = "answers.json";
+    private const string Page = "index.html", Script = "ask.js", Style = "ask.css", Colours = "ask-theme.css", Mermaid = "ask-mermaid.js", Round = "ask-round", AnswersFile = "answers.json";
 
     /// <summary>--new: nothing that exists is overwritten.</summary>
     public static int New(string dir, TextWriter stdout, TextWriter stderr)
@@ -103,14 +103,72 @@ internal static partial class AskCli
         using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, OnSignal);
 
         string title = CommandLineText.Clean(request.Title ?? TitleOf(File.ReadAllText(Path.Combine(root, page))) ?? Path.GetFileName(root));
-        byte[] style = Resource(Style);
-        using var server = new AskServer(root, page, name => name switch { Script => Resource(Script), Style => Volatile.Read(ref style), _ => null });
+        var look = new Look();
+        var mermaid = AskMermaid.Default();
+        var addresses = new AskAddress(IpcPaths.Directory(), socket, TimeProvider.System);
+        byte[] round = System.Text.Encoding.ASCII.GetBytes(Guid.NewGuid().ToString("N")); // tells the page a next one from itself
+        using var server = new AskServer(root, page, name => name switch
+        {
+            Script => Resource(Script),
+            Style => look.StyleSheet(),
+            Colours => look.Theme(),
+            Mermaid => Diagrams(mermaid),
+            Round => round,
+            _ => null,
+        }, mermaid.Allow, addresses.Take(request.PaneId));
         var shown = Tell(socket, request, title, server.Url, null, out string? problem);
         if (shown is null) return Fail(stderr, problem!);
-        if (shown.Css is { } css) Volatile.Write(ref style, [.. style, .. Encoding.UTF8.GetBytes(css)]);
+        look.Start(shown.Css, shown.CssFollows == true ? () => Tell(socket, request, title, server.Url, ThemeState, out _)?.Css : null);
         stderr.WriteLine($"Waiting for the user's answers to \"{title}\": {server.Url}");
         if (shown.Output is { } note) stderr.Write(note);
-        return Wait(server, new Asked(request, socket, title, root), stop.Token, stdout, stderr);
+        int exit = Wait(server, new Asked(request, socket, title, root), stop.Token, stdout, stderr);
+        if (exit == CliExit.Ok) addresses.Keep(request.PaneId, server.Spot); // the user's tab is still there
+        return exit;
+    }
+
+    /// <summary>The <see cref="IpcRequest.State"/> that only asks for the colours.</summary>
+    public const string ThemeState = "theme";
+
+    private static byte[] Diagrams(AskMermaid mermaid)
+    {
+        byte[] script = mermaid.Script();
+        _ = Task.Run(mermaid.Update);
+        return script;
+    }
+
+    /// <summary>The page's colours: those of the window's theme, asked for again when the page does and the last answer is over a second old.</summary>
+    internal sealed class Look
+    {
+        private readonly Lock _gate = new();
+        private Func<string?>? _ask;
+        private string _css = "";
+        private long _asked;
+
+        /// <param name="ask">The theme's colours now, null when erikterm doesn't answer; null: this erikterm doesn't know the question.</param>
+        public void Start(string? css, Func<string?>? ask)
+        {
+            lock (_gate) (_css, _ask, _asked) = (css ?? "", ask, Environment.TickCount64);
+        }
+
+        public byte[] StyleSheet()
+        {
+            lock (_gate) return [.. Resource(AskCli.Style), .. Encoding.UTF8.GetBytes(_css)];
+        }
+
+        /// <summary>Null: they don't follow, and the page stops asking.</summary>
+        public byte[]? Theme()
+        {
+            lock (_gate)
+            {
+                if (_ask is null) return null;
+                if (Environment.TickCount64 - _asked >= 1000)
+                {
+                    _css = _ask() ?? _css;
+                    _asked = Environment.TickCount64;
+                }
+                return Encoding.UTF8.GetBytes(_css);
+            }
+        }
     }
 
     private sealed record Asked(IpcRequest Request, string Socket, string Title, string Root);

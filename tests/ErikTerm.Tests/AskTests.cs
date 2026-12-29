@@ -251,6 +251,105 @@ public sealed class AskTests : IDisposable
     }
 
     [Test]
+    public async Task A_page_hears_why_there_are_no_diagrams()
+    {
+        // Arrange
+        using var server = new AskServer(_dir, "index.html", name => name == "ask-mermaid.js" ? throw new MermaidMissingException("no network") : null);
+
+        // Act
+        var reply = await _http.GetAsync(server.Url + "ask-mermaid.js");
+
+        // Assert
+        await Assert.That((reply.StatusCode, await reply.Content.ReadAsStringAsync())).IsEqualTo((HttpStatusCode.ServiceUnavailable, "no network"));
+    }
+
+    [Test]
+    [Retry(4)] // another program can take the freed port, and then the page gets an address of its own
+    public async Task The_next_page_of_a_pane_takes_the_address_of_the_one_that_was_answered()
+    {
+        // Arrange
+        var addresses = new AskAddress(_dir, "/run/erikterm-1.sock", TimeProvider.System);
+        string first;
+        using (var server = new AskServer(_dir, "index.html", _ => "1"u8.ToArray()))
+        {
+            first = server.Url;
+            await _http.GetStringAsync(server.Url + "ask-round");
+            addresses.Keep(7, server.Spot);
+        }
+
+        // Act
+        var other = addresses.Take(8);
+        var instance = new AskAddress(_dir, "/run/erikterm-2.sock", TimeProvider.System).Take(7);
+        using var next = new AskServer(_dir, "index.html", _ => "2"u8.ToArray(), spot: addresses.Take(7));
+        string round = await _http.GetStringAsync(first + "ask-round");
+        using var beside = new AskServer(_dir, "index.html", _ => null, spot: next.Spot); // taken: one of its own
+
+        // Assert
+        await Assert.That((next.Url, round)).IsEqualTo((first, "2"));
+        await Assert.That((other, instance)).IsEqualTo((null, null));
+        await Assert.That(addresses.Take(7)).IsNull();
+        await Assert.That(beside.Url).IsNotEqualTo(first);
+    }
+
+    [Test]
+    [Arguments("99999 0123456789abcdef0123456789abcdef")]
+    [Arguments("4000 ../../../../../../../../../etc/pa")]
+    [Arguments("4000")]
+    public async Task An_address_that_makes_no_sense_isnt_used(string text)
+    {
+        // Arrange
+        await File.WriteAllTextAsync(Path.Combine(_dir, "ask-erikterm-1-7"), text);
+
+        // Act
+        var spot = new AskAddress(_dir, "/run/erikterm-1.sock", TimeProvider.System).Take(7);
+
+        // Assert
+        await Assert.That(spot).IsNull();
+    }
+
+    [Test]
+    public async Task Only_the_page_itself_can_allow_the_download()
+    {
+        // Arrange
+        var said = new List<bool>();
+        using var server = new AskServer(_dir, "index.html", _ => throw new MermaidMissingException("ask") { Asks = true }, said.Add);
+
+        // Act
+        var asks = await _http.GetAsync(server.Url + "ask-mermaid.js");
+        var other = await _http.SendAsync(Post(server.Url + "mermaid", "https://example.com", "yes", "text/plain"));
+        var none = await _http.SendAsync(Post(server.Url + "mermaid", null, "yes", "text/plain"));
+        var own = await _http.SendAsync(Post(server.Url + "mermaid", OriginOf(server), "yes", "text/plain"));
+        await _http.SendAsync(Post(server.Url + "mermaid", OriginOf(server), "no", "text/plain"));
+
+        // Assert
+        await Assert.That((asks.StatusCode, other.StatusCode, none.StatusCode, own.StatusCode)).IsEqualTo((HttpStatusCode.Forbidden, HttpStatusCode.Forbidden, HttpStatusCode.Forbidden, HttpStatusCode.OK));
+        await Assert.That(said).IsEquivalentTo([true, false]);
+    }
+
+    [Test]
+    public async Task The_page_follows_the_theme_when_erikterm_can_say_it()
+    {
+        // Arrange
+        int asked = 0;
+        var follows = new AskCli.Look();
+        var older = new AskCli.Look();
+        follows.Start(":root { --bg: #111111; }", () => { asked++; return ":root { --bg: #222222; }"; });
+        older.Start(":root { --bg: #111111; }", null);
+
+        // Act
+        string first = Encoding.UTF8.GetString(follows.Theme()!);
+        await Task.Delay(1100);
+        string later = Encoding.UTF8.GetString(follows.Theme()!);
+        follows.Theme();
+
+        // Assert
+        await Assert.That((first, later, asked)).IsEqualTo((":root { --bg: #111111; }", ":root { --bg: #222222; }", 1)); // a page asks often, erikterm hears it once a second
+        await Assert.That(Encoding.UTF8.GetString(follows.StyleSheet())).EndsWith(later);
+        await Assert.That(older.Theme()).IsNull();
+        await Assert.That(Encoding.UTF8.GetString(older.StyleSheet())).EndsWith("#111111; }");
+    }
+
+    [Test]
     public async Task A_new_page_has_its_script_and_style_and_nothing_is_overwritten()
     {
         // Arrange
@@ -323,6 +422,21 @@ public sealed class AskTests : IDisposable
         // Assert
         await Assert.That((ticked.State, ticked.Link)).IsEqualTo((TodoState.Done, Houses.Url));
         await Assert.That((unknown, removed, view.List.Lines.Count)).IsEqualTo((false, true, 0));
+    }
+
+    [Test]
+    public async Task A_follow_up_with_the_same_address_and_title_waits_again()
+    {
+        // Arrange
+        var view = new TodoView(TodoList.Empty, DateTime.UnixEpoch, [Houses]);
+        view.Answered(Houses, 1000, 0, DateTime.UnixEpoch);
+
+        // Act
+        view.Add(Houses, 1000, 0, DateTime.UnixEpoch);
+
+        // Assert
+        await Assert.That(view.WaitsOn).IsEqualTo(Houses);
+        await Assert.That(view.List.Lines[^1].State).IsNotEqualTo(TodoState.Done);
     }
 
     [Test]

@@ -119,6 +119,7 @@ internal sealed class TodoView
     public void Add(TodoPage page, long now, float ms, DateTime at)
     {
         if (!Pages.Contains(page)) Pages.Add(page);
+        Reviewed.Remove(page.Key); // a follow-up can have the address and title of the page before it
         Show(Base, now, ms, at);
     }
 

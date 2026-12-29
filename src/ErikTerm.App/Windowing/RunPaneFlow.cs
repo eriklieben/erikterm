@@ -49,7 +49,7 @@ internal sealed class RunPaneFlow(IWindowHost window, Lock gate, Action<Pane> ru
     private long _breathAt;
 
     /// <summary>A to-do list on screen has a step that is worked on or waits for the user.</summary>
-    private bool Breathing() => window.AnimationMs > 0 && window.VisiblePanes().Exists(p => p.Run?.Todo is { Breathes: true });
+    private bool Breathing() => window.AnimationMs > 0 && window.VisiblePanes().Exists(p => p.Run?.Todo is { Breathes: true } || p.Automations is { Breathes: true });
 
     private void TickTab(Tab tab, bool active, long now)
     {

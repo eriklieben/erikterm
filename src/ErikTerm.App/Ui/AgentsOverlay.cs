@@ -47,6 +47,12 @@ internal sealed class AgentsOverlay<TPane> where TPane : class
     /// <summary>The [[automation]]s, refreshed with the rows; none: no section.</summary>
     public Func<List<AutomationLine>>? Automations;
     private List<AutomationLine> _automations = [];
+    /// <summary>Enter or a click on an automation: opens it in the Automations tab.</summary>
+    public Action<string>? OpenAutomation;
+    private readonly List<(RectF Rect, int Index)> _automationHits = [];
+    /// <summary>The agents, then the automations: one list for the arrow keys.</summary>
+    private int Count => _rows.Count + _automations.Count;
+    private string EnterDoes => _selected < _rows.Count ? "jump to pane" : "open";
 
     private readonly List<(RectF Rect, int Row, AgentAnswer Answer)> _answerHits = [];
     private const int MaxBodyRows = 4;
@@ -74,10 +80,12 @@ internal sealed class AgentsOverlay<TPane> where TPane : class
     public void Refresh()
     {
         var current = _selected < _rows.Count ? _rows[_selected].Pane : null;
+        string? automation = current is null && _selected < Count ? _automations[_selected - _rows.Count].Name : null;
         _rows = Source?.Invoke() ?? [];
         _automations = Automations?.Invoke() ?? [];
         int i = current is null ? -1 : _rows.FindIndex(r => r.Pane == current);
-        _selected = Math.Clamp(i >= 0 ? i : _selected, 0, Math.Max(0, _rows.Count - 1));
+        if (automation is not null && _automations.FindIndex(a => a.Name == automation) is >= 0 and var at) i = _rows.Count + at;
+        _selected = Math.Clamp(i >= 0 ? i : _selected, 0, Math.Max(0, Count - 1));
         double total = 0;
         foreach (var r in _rows) total += r.Usage?.CostUsd ?? 0;
         _total = total > 0 ? $"{AgentUsage.Cost(total)} total" : "";
@@ -114,11 +122,20 @@ internal sealed class AgentsOverlay<TPane> where TPane : class
             int i = (int)((y - _list.Y) / _rowH);
             if (i >= 0 && i < _rows.Count) { Activate(i, now); return; }
         }
+        if (AutomationAt(x, y) is { } automation) { Activate(automation, now); return; }
         Close(now);
+    }
+
+    private int? AutomationAt(float x, float y)
+    {
+        foreach (var (rect, index) in _automationHits)
+            if (rect.Contains(x, y) && index < Count) return index;
+        return null;
     }
 
     public void HandleMouseMove(float x, float y, long now)
     {
+        if (AutomationAt(x, y) is { } automation && automation != _selected) Select(automation, now);
         if (!_list.Contains(x, y) || _rowH <= 0) return;
         int i = (int)((y - _list.Y) / _rowH);
         if (i >= 0 && i < _rows.Count && i != _selected) Select(i, now);
@@ -126,14 +143,21 @@ internal sealed class AgentsOverlay<TPane> where TPane : class
 
     private void Select(int i, long now)
     {
-        if (_rows.Count == 0) return;
-        _selected = (i % _rows.Count + _rows.Count) % _rows.Count;
-        _highlight.Set(_selected, now, _animMs * 0.6f);
+        if (Count == 0) return;
+        _selected = (i % Count + Count) % Count;
+        if (_selected < _rows.Count) _highlight.Set(_selected, now, _animMs * 0.6f);
     }
 
     private void Activate(int i, long now)
     {
-        if (i < 0 || i >= _rows.Count) return;
+        if (i < 0 || i >= Count) return;
+        if (i >= _rows.Count)
+        {
+            string name = _automations[i - _rows.Count].Name;
+            Close(now);
+            OpenAutomation?.Invoke(name);
+            return;
+        }
         var pane = _rows[i].Pane;
         Close(now);
         Jump?.Invoke(pane);
@@ -177,6 +201,7 @@ internal sealed class AgentsOverlay<TPane> where TPane : class
         _list = list;
         _rowH = rowH;
         _answerHits.Clear();
+        _automationHits.Clear();
         dl.PushClip(list);
         if (_rows.Count == 0)
         {
@@ -186,10 +211,10 @@ internal sealed class AgentsOverlay<TPane> where TPane : class
         }
         else
         {
-            int first = Math.Clamp(_selected - shown + 1, 0, Math.Max(0, _rows.Count - shown));
+            int first = Math.Clamp(Math.Min(_selected, _rows.Count - 1) - shown + 1, 0, Math.Max(0, _rows.Count - shown));
             float hy = list.Y + (_highlight.Value(now) - first) * rowH;
             var hl = new RectF(list.X + th.S(8), hy + th.S(2), list.W - th.S(16), rowH - th.S(4));
-            dl.RoundRect(hl, th.S(8), th.Accent, 0.14f * v);
+            if (_selected < _rows.Count) dl.RoundRect(hl, th.S(8), th.Accent, 0.14f * v);
             for (int i = first; i < Math.Min(_rows.Count, first + shown); i++)
                 DrawRow(dl, th, i, new RectF(list.X, list.Y + (i - first) * rowH, list.W, rowH), pad, v, now);
         }
@@ -202,7 +227,7 @@ internal sealed class AgentsOverlay<TPane> where TPane : class
         float fb = Widgets.Baseline(dl, px * 0.82f, fy, footerH);
         var hints = new FooterHints(dl, th, panel.X + pad, fy + footerH / 2, fb, v, th.S(18));
         hints.Add(AgentsOverlayKeys.Arrows, "navigate");
-        hints.Add(AgentsOverlayKeys.Enter, "jump to pane");
+        hints.Add(AgentsOverlayKeys.Enter, EnterDoes);
         hints.Add(AgentsOverlayKeys.Esc, "close");
         if (selectedPrompt is null) return;
         hints.Add(AgentsOverlayKeys.Yes, "yes, once");
@@ -275,11 +300,15 @@ internal sealed class AgentsOverlay<TPane> where TPane : class
         dl.Rect(new RectF(area.X, area.Y + th.S(4), area.W, MathF.Max(1, th.S(1))), th.Border, v);
         dl.Text("Automations", area.X, Widgets.Baseline(dl, small, area.Y + th.S(4), headH), small, th.Muted, v, FontStyle.Bold);
         float y = area.Y + headH;
-        foreach (var line in _automations)
+        for (int i = 0; i < _automations.Count; i++)
         {
+            var line = _automations[i];
+            var hit = new RectF(area.X - th.S(10), y, area.W + th.S(20), lineH);
+            _automationHits.Add((hit, _rows.Count + i));
+            if (_selected == _rows.Count + i) dl.RoundRect(hit with { Y = y + th.S(1) }, th.S(8), th.Accent, 0.14f * v);
             float l1 = MathF.Round(y + lineH * 0.42f), l2 = MathF.Round(y + lineH * 0.84f);
             float alpha = line.Enabled ? v : v * 0.55f;
-            string next = NextText(line);
+            string next = AgentsOverlayKeys.Next(line);
             float nextW = dl.Measure(next, small);
             dl.Text(next, area.Right - nextW, l1, small, line.Running ? th.Accent : th.Muted, alpha);
             float x = area.X + dl.Text(line.Name, area.X, l1, px, th.PanelFg, alpha, FontStyle.Bold) + th.S(10);
@@ -289,13 +318,6 @@ internal sealed class AgentsOverlay<TPane> where TPane : class
             dl.Text(dl.Ellipsize("last " + line.Last, small, area.Right - mx), mx, l2, small, Colors.Mix(th.PanelFg, th.Muted, 0.35f), alpha);
             y += lineH;
         }
-    }
-
-    /// <summary>When an automation runs next: "running now", "disabled", or "next" and the time.</summary>
-    internal static string NextText(AutomationLine line)
-    {
-        if (line.Running) return "running now";
-        return line.Next == "disabled" ? "disabled" : "next " + line.Next;
     }
 
     /// <summary>What the selected row's prompt asks about, so an answer isn't given blind.</summary>
@@ -311,8 +333,15 @@ internal sealed class AgentsOverlay<TPane> where TPane : class
 
 }
 
-/// <summary>Key names of the footer hints; outside the generic overlay so there is one instance of each.</summary>
+/// <summary>Key names of the footer hints, and texts others use too; outside the generic overlay so there is one instance of each.</summary>
 internal static class AgentsOverlayKeys
 {
     public static readonly string[] Arrows = ["↑", "↓"], Enter = ["↵"], Esc = ["esc"], Yes = ["y"], No = ["n"];
+
+    /// <summary>When an automation runs next: "running now", "disabled", or "next" and the time.</summary>
+    internal static string Next(AutomationLine line)
+    {
+        if (line.Running) return "running now";
+        return line.Next == "disabled" ? "disabled" : "next " + line.Next;
+    }
 }

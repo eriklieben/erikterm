@@ -1014,6 +1014,30 @@ public class AgentsOverlayTests
     }
 
     [Test]
+    public async Task TheAutomationsComeAfterTheAgentsAndOpen()
+    {
+        // Arrange
+        P a = new("a"), b = new("b");
+        var rows = new List<AgentRow<P>> { Row(a) };
+        var opened = new List<string>();
+        var overlay = new AgentsOverlay<P> { Source = () => rows, OpenAutomation = opened.Add, Automations = () => [Line("nightly"), Line("weekly")] };
+        overlay.Open(new Theme(), 0);
+
+        // Act: an agent starts while the second automation is selected
+        overlay.HandleKey(Sdl.K_DOWN, 0);
+        overlay.HandleKey(Sdl.K_DOWN, 0);
+        rows = [Row(b), Row(a)];
+        overlay.Refresh();
+        overlay.HandleKey(Sdl.K_RETURN, 0);
+
+        // Assert
+        await Assert.That(opened).IsEquivalentTo(["weekly"]);
+        await Assert.That(overlay.IsOpen).IsFalse();
+
+        static ErikTerm.App.Automations.AutomationLine Line(string name) => new(name, "daily 07:30", "today 07:30", "never run", "", true, false);
+    }
+
+    [Test]
     public async Task ARefreshKeepsTheSelectionOnItsPane()
     {
         // Arrange
@@ -1138,7 +1162,7 @@ public class AgentsOverlayTests
         var line = new ErikTerm.App.Automations.AutomationLine("deps", "daily 07:30", next, "", "", Enabled: true, running);
 
         // Act
-        string text = AgentsOverlay<P>.NextText(line);
+        string text = AgentsOverlayKeys.Next(line);
 
         // Assert
         await Assert.That(text).IsEqualTo(expected);

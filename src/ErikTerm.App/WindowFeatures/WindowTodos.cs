@@ -51,11 +51,11 @@ internal sealed class WindowTodos(IFeatureWindow window, IPaneLauncher launcher,
     /// <summary>`erikterm cli ask`: its page goes on the caller's list, which opens for it, and is ticked off once it is answered.</summary>
     public IpcResponse Ask(IpcRequest r, Func<IpcRequest, RunPane, IpcResponse> split)
     {
-        if (!Uri.TryCreate(r.Url, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttp || !url.IsLoopback) throw new IpcException("not a review page of this computer");
-        var page = new TodoPage(CommandLineText.Clean(r.Text ?? "") is { Length: > 0 } title ? title : "Review page", url.AbsoluteUri);
+        var page = PageOf(r);
         var (tab, target) = targets.Target(r);
         var (owner, ownerPane, shown) = Of(r, target);
         string css = AskTheme.Css(window.Theme);
+        if (r.State == Cli.AskCli.ThemeState) return new IpcResponse { Ok = true, Css = css };
         if (shown is var (_, pane))
         {
             var todo = pane.Run!.Todo!;
@@ -65,14 +65,20 @@ internal sealed class WindowTodos(IFeatureWindow window, IPaneLauncher launcher,
             if (todo.List.Lines.Count == 0) return Close(shown, ownerPane);
             if (todo is { ClosesLater: true, WaitsOn: null } && pane.LayoutAside) return CloseForUser(shown.Value.Tab, pane, todo, css);
             Write(pane, todo.List);
-            return new IpcResponse { Ok = true, PaneId = pane.Id, Css = css };
+            return new IpcResponse { Ok = true, PaneId = pane.Id, Css = css, CssFollows = true };
         }
         if (r.State is not null) return IpcResponse.Success();
         if (ownerPane?.TodoDismissed == TodoList.Empty.Title)
-            return new IpcResponse { Ok = true, Css = css, Output = "The user closed the list of reviews, so the page isn't in it: give them the address.\n" };
+            return new IpcResponse { Ok = true, Css = css, CssFollows = true, Output = "The user closed the list of reviews, so the page isn't in it: give them the address.\n" };
         var response = Open(r, tab, target, new RunPane { Caller = owner, Todo = new TodoView(TodoList.Empty, DateTime.Now, [page]) }, ownerPane, split);
-        response.Css = css;
+        (response.Css, response.CssFollows) = (css, true);
         return response;
+    }
+
+    private static TodoPage PageOf(IpcRequest r)
+    {
+        if (!Uri.TryCreate(r.Url, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttp || !url.IsLoopback) throw new IpcException("not a review page of this computer");
+        return new TodoPage(CommandLineText.Clean(r.Text ?? "") is { Length: > 0 } title ? title : "Review page", url.AbsoluteUri);
     }
 
     private IpcResponse Remove((Tab Tab, Pane Pane)? shown, Pane? owner, string item)

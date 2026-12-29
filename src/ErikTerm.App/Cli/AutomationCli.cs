@@ -10,6 +10,8 @@ namespace ErikTerm.App.Cli;
 /// <summary><c>erikterm cli automation</c>: the list as a table, and <c>log</c>, which reads automation-runs.jsonl itself.</summary>
 internal static class AutomationCli
 {
+    public const string Command = "automation";
+
     public static string FormatList(IReadOnlyList<AutomationInfo> automations)
     {
         if (automations.Count == 0) return "no automations ([[automation]] in the config)\n";
@@ -42,6 +44,22 @@ internal static class AutomationCli
         var entries = new AutomationLog(path).Read(limit: 2000).Where(e => e.Ended >= since).ToList();
         stdout.Write(entries.Count == 0 ? "no automation runs in the last 24 hours\n" : AutomationText.Digest(entries) + "\n");
         return CliExit.Ok;
+    }
+
+    /// <summary>automation diagram NAME: the automation in the config file as Mermaid text.</summary>
+    public static int Diagram(string name, TextWriter stdout, TextWriter stderr, string configPath)
+    {
+        var loaded = Config.SettingsLoader.Load(configPath);
+        if (loaded.Settings.Automations.FirstOrDefault(a => a.Name == name) is { } automation)
+        {
+            stdout.Write(AutomationDiagram.Mermaid(automation));
+            stdout.Flush();
+            return CliExit.Ok;
+        }
+        // A mistake in the file is the likelier reason that it isn't there.
+        foreach (string problem in loaded.Diagnostics) stderr.WriteLine(problem);
+        stderr.WriteLine($"erikterm cli: no automation named '{name}' in {configPath}");
+        return CliExit.Failed;
     }
 
     /// <summary>

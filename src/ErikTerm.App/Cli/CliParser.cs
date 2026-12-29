@@ -164,6 +164,8 @@ internal static class CliParser
                                                       prompt and the last lines its agent showed
           automation digest                           the runs of the last 24 hours in a few lines,
                                                       as automation_digest says them
+          automation diagram NAME                     the automation as a Mermaid diagram (agentflow), from
+                                                      the config file; needs no running erikterm
           statusline [--pane-id ID] [--passthrough CMD]
                                                       Claude Code status line: reads its JSON on stdin, tells erikterm
                                                       the model, cost and context use, prints a status line
@@ -234,6 +236,7 @@ internal static class CliParser
         ["wait"] = new([PaneIdOption, "text", TimeoutOption, FormatOption], 0, 0, false, FillWait),
         ["todo"] = new([PaneIdOption, "left", RightOption, "top", BottomOption, HorizontalOption, PercentOption, "close", "remove"], 0, 0, false, FillTodo),
         [AskCli.Command] = new([PaneIdOption, TitleOption, TimeoutOption, "new"], 1, 1, false, FillAsk),
+        [Panes.AutomationsView.PaneCommand] = new([], 0, 0, false, null), // the same, in the Automations tab
         [WindowFeatures.WindowTodos.PaneCommand] = new([], 0, 0, false, null), // not in --help: what runs in a to-do pane
         ["spawn"] = new([PaneIdOption, "cwd", WindowIdOption, "new-window"], 0, 0, true, FillSpawn),
         ["activate-window"] = new([WindowIdOption], 0, 0, false, FillActivateWindow),
@@ -382,9 +385,9 @@ internal static class CliParser
         r.Argv = line.Program;
     }
 
-    private const string AutomationUsage = "'automation' needs list, run NAME, enable NAME, disable NAME, log [NAME] or digest";
+    private const string AutomationUsage = "'automation' needs list, run NAME, enable NAME, disable NAME, log [NAME], digest or diagram NAME";
 
-    /// <summary>automation list | run NAME | enable NAME | disable NAME | log [NAME] [--limit N] [--full].</summary>
+    /// <summary>automation list | run NAME | enable NAME | disable NAME | log [NAME] [--limit N] [--full] | digest | diagram NAME.</summary>
     private static void FillAutomation(CommandLine line, IpcRequest r)
     {
         string action = line.Positionals[0].Trim().ToLowerInvariant();
@@ -392,7 +395,7 @@ internal static class CliParser
         switch (action)
         {
             case "list" when name is null: break;
-            case "run" or "enable" or "disable" when name is not null: break;
+            case "run" or "enable" or "disable" or "diagram" when name is not null: break;
             case "log": break;
             case "digest" when name is null: break;
             default: throw new CliUsageException(AutomationUsage);

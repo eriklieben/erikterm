@@ -118,10 +118,19 @@ When the user has to look at pictures or decide several things, make a page they
 erikterm cli ask --new questions
 ```
 
-That writes `questions/index.html` with the style and script beside it. Fill in `index.html`: one
-`<article data-key="NAME" data-choices="Yes|No">` per question, with a heading, what the user needs to know, and pictures
-from the same folder. The script adds the buttons, a note and "Send to agent". Then start this in the background, as the user
-may take hours:
+That writes `questions/index.html` with the style and script beside it, and an example of each kind of question. Fill it in and
+delete the kinds you don't need: one `<article data-key="NAME">` per question, with a heading, what the user needs to know, and
+pictures from the same folder. The script adds the controls, a note and "Send to agent":
+
+- `data-choices="Yes|No"` on the article: buttons.
+- `<ul data-options>` with `<li data-name="Blue">why</li>` items: the user chooses one, or any number with `data-multiple` on the
+  article. Put `data-recommended` on what you would choose, and say why. An `<img>` in an item makes it a choice between pictures.
+- `<figure data-point><img ...></figure>`: the user marks spots in the picture and says what about them.
+- `<pre class="mermaid">`: a Mermaid diagram, when a picture of a flow or a structure says it better than text. `agentflow` shows
+  what an agent or automation does. Write `&lt;` for `<`. It takes the terminal's colours: set none yourself.
+
+A click shows any picture large, and the arrow keys go to the next, so put a "before" and its "after" next to each other, in the
+same size. Then start this in the background, as the user may take hours:
 
 ```sh
 erikterm cli ask questions
@@ -132,13 +141,15 @@ question (`1. NAME: Yes (their note)`), and ends. They are also in `questions/an
 
 - The user can add images to a question, such as a screenshot of what they mean. Each comes on a line below the answer
   (`   image: /path/questions/answers/NAME-1.png`): look at it before you act on the answer.
+  A picture they marked comes back the same way, with the numbers of the marks in it that the note names.
 - The HTML is yours: change the layout and style, or write a page of your own. Only the way back is fixed. With controls of
   your own, load `ask.js` and call `erikterm.send({ NAME: "answer" })` once, with all the answers, or
   `erikterm.send([{ key: "NAME", answer: "No", note: "...", images: [file] }])`.
 - Tell the user in your reply that the page waits for them, and what it is about.
 - "no answer" is not a yes. Ask again about what you need.
 - When you have the answers and acted on them, take the page off the list: `erikterm cli todo --remove "PAGE TITLE"`.
-- For another round make a new page or change this one, and start it again.
+- For another round make a new page or change this one, and start it again. From the same pane it shows up in
+  the browser tab the user answered in, when that is still open. Ask only what is still open, and say what you made of the first answers.
 
 ## Open a pane
 
