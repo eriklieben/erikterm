@@ -6,6 +6,8 @@ PowerShell, inside erikterm and in any other terminal, a plain console or over s
 
 Every colour is one of the terminal's 16 ANSI colours, never a fixed RGB value. The prompt follows whatever colour
 scheme the terminal has: switch the scheme and the prompt recolours with it.
+Inside erikterm the dark blocks are a mix of the scheme's text and background colours, so they show in every scheme;
+other terminals draw them in their ANSI black.
 
 ## Setting it up
 

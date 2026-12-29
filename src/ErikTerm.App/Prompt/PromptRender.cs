@@ -59,22 +59,31 @@ internal sealed class Segment(string name, int color, bool surface, List<Segment
         new(name, color, surface, lead.Length > 0 ? [new SegmentRun(lead) { Lead = true }, new SegmentRun(text)] : [new SegmentRun(text)]);
 }
 
-/// <summary>How segments are drawn: the preset, the blocks' ends, Nerd Font glyphs, and soft fills (erikterm only).</summary>
-internal readonly record struct PromptLook(PromptPreset Preset, PromptCaps Caps, bool Nerd, bool Soft = false)
+/// <summary>How segments are drawn: the preset, the blocks' ends, Nerd Font glyphs, and in erikterm soft fills and a surface mixed from the scheme (<paramref name="Tints"/>).</summary>
+internal readonly record struct PromptLook(PromptPreset Preset, PromptCaps Caps, bool Nerd, bool Soft = false, bool Tints = false)
 {
+    /// <summary>
+    /// Behind the surface blocks and pills. ANSI black is the scheme's own background in some schemes and a black slab in
+    /// others; erikterm mixes a step from the background towards the text instead, which shows in every scheme.
+    /// </summary>
+    public int Surface => Tints ? AnsiLine.TextTint(PromptRender.SurfacePercent) : PromptRender.Black;
+
+    /// <summary>The empty part of a bar and the thin line between two surface blocks, a step further than <see cref="Surface"/>.</summary>
+    public int Track => Tints ? AnsiLine.TextTint(PromptRender.TrackPercent) : PromptRender.Gray;
+
     public bool Text => Preset is PromptPreset.Plain or PromptPreset.Compact;
 }
 
 /// <summary>
 /// Draws segments in a <see cref="PromptPreset"/> with <see cref="PromptCaps"/>. Only palette colours: a solid block is
-/// reverse video, so its text takes the scheme's background whatever the scheme; the surface is ANSI black (40), dim text
-/// bright black (90). The powerline separators (U+E0B0–E0BF) are drawn by erikterm itself to fill the cell exactly.
+/// reverse video, so its text takes the scheme's background whatever the scheme; the surface is ANSI black (40) or, in
+/// erikterm, a mix of the scheme's text and background (<see cref="PromptLook.Surface"/>), dim text bright black (90). The powerline separators (U+E0B0–E0BF) are drawn by erikterm itself to fill the cell exactly.
 /// </summary>
 internal static class PromptRender
 {
     public const int Black = 0, Red = 1, Green = 2, Yellow = 3, Blue = 4, Magenta = 5, Cyan = 6, White = 7, Gray = 8, BrightWhite = 15;
-    /// <summary>Behind the surface blocks and pills.</summary>
-    public const int Surface = Black;
+    /// <summary>How much of the text colour the surface and a bar's empty part take, in percent.</summary>
+    public const int SurfacePercent = 22, TrackPercent = 34;
 
     // Nerd Font powerline glyphs: right-pointing arrow, rounded left and right caps.
     public const string Arrow = "\uE0B0", ThinArrow = "\uE0B1", RoundLeft = "\uE0B6", RoundRight = "\uE0B4";
@@ -257,13 +266,10 @@ internal static class PromptRender
         }
     }
 
-    /// <summary>What a block is filled with: its colour when solid, else the surface.</summary>
-    public static int Fill(Segment s) => s.Surface ? Surface : s.Color;
-
     /// <summary>What a block is filled with in <paramref name="look"/>: the surface, its colour, or a soft tint of it.</summary>
     public static int Fill(Segment s, PromptLook look)
     {
-        if (s.Surface) return Surface;
+        if (s.Surface) return look.Surface;
         return look.Soft && s.Color is >= 0 and < 16 ? AnsiLine.Tint(s.Color, SoftPercent) : s.Color;
     }
 
@@ -281,7 +287,7 @@ internal static class PromptRender
             Body(line, blocks[i], look);
             if (!nerd) continue;
             int fill = Fill(blocks[i], look);
-            if (i + 1 < blocks.Count && fill == Fill(blocks[i + 1], look)) line.Style(Gray, fill).Text(ThinArrow); // two blocks of one fill: an arrow would vanish
+            if (i + 1 < blocks.Count && fill == Fill(blocks[i + 1], look)) line.Style(look.Track, fill).Text(ThinArrow); // two blocks of one fill: an arrow would vanish
             else if (i + 1 < blocks.Count) line.Style(fill, Fill(blocks[i + 1], look)).Text(Arrow);
             else if (look.Caps != PromptCaps.None) line.Style(fill).Text(look.Caps == PromptCaps.Round ? RoundRight : Arrow);
         }
@@ -322,13 +328,13 @@ internal static class PromptRender
     /// </summary>
     private static void Pill(AnsiLine line, Segment s, int fill, PromptLook look, bool onSurface)
     {
-        int bg = onSurface ? Surface : fill;
+        int bg = onSurface ? look.Surface : fill;
         if (look.Nerd && look.Caps == PromptCaps.Round) line.Style(bg).Text(RoundLeft);
         if (onSurface)
         {
-            line.Style(s.Color, Surface).Text(" ");
-            Runs(line, s, Surface, RunMode.Text);
-            line.Style(s.Color, Surface).Text(" ");
+            line.Style(s.Color, bg).Text(" ");
+            Runs(line, s, bg, RunMode.Text, look.Track);
+            line.Style(s.Color, bg).Text(" ");
         }
         else Body(line, s, look);
         if (!look.Nerd || look.Caps == PromptCaps.None) return;
@@ -341,8 +347,8 @@ internal static class PromptRender
         int fill = Fill(s, look);
         bool soft = !s.Surface && fill != s.Color;
         BlockStyle(line, s, fill, soft).Text(" ");
-        if (s.Surface) Runs(line, s, Surface, RunMode.Text);
-        else Runs(line, s, fill, soft ? RunMode.Soft : RunMode.Solid);
+        if (s.Surface) Runs(line, s, fill, RunMode.Text, look.Track);
+        else Runs(line, s, fill, soft ? RunMode.Soft : RunMode.Solid, look.Track);
         BlockStyle(line, s, fill, soft).Text(" ");
     }
 
@@ -367,9 +373,9 @@ internal static class PromptRender
 
     /// <summary>
     /// The segment's runs on <paramref name="bg"/> (a solid block: its own colour). A run with a colour of its own (an
-    /// icon, a count) keeps it in every mode. Bars are a row of cells.
+    /// icon, a count) keeps it in every mode. Bars are a row of cells, the empty ones in <paramref name="track"/>.
     /// </summary>
-    private static void Runs(AnsiLine line, Segment s, int bg, RunMode mode)
+    private static void Runs(AnsiLine line, Segment s, int bg, RunMode mode, int track = Gray)
     {
         foreach (var run in s.Runs)
         {
@@ -377,7 +383,7 @@ internal static class PromptRender
             int color = own ? run.Color : s.Color;
             if (run.Bar is { } fill)
             {
-                Bar(line, fill, color, Gray);
+                Bar(line, fill, color, track);
                 continue;
             }
             switch (mode)

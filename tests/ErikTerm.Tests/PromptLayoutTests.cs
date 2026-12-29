@@ -365,6 +365,61 @@ public partial class PromptLayoutTests
     private const string A = "\e]133;A\e\\", C = "\e]133;C\e\\", D = "\e]133;D;0\e\\", Gap = PromptBuilder.GapSequence;
 
     [Test]
+    public async Task A_text_tint_follows_the_scheme_and_survives_being_written_out_again()
+    {
+        // Arrange
+        var t = new Terminal(20, 4);
+        t.Palette.Background = 0x000000;
+        t.Palette.Foreground = 0xC8C8C8;
+
+        // Act
+        Feed(t, "\e[48:5:256:25mx");
+        uint bg = t.CellAt(0, 0).Bg;
+        uint dark = t.Palette.ResolveBackground(bg);
+        (t.Palette.Background, t.Palette.Foreground) = (0xFFFFFF, 0x000000); // a light scheme, chosen afterwards
+        uint light = t.Palette.ResolveBackground(bg);
+
+        // Assert
+        await Assert.That(dark).IsEqualTo(0x323232u);
+        await Assert.That(light).IsEqualTo(0xBFBFBFu);
+        await Assert.That(AnsiLine.TermTint(AnsiLine.TextTint(25))).IsEqualTo(bg);
+        await Assert.That(AnsiLine.Bg(AnsiLine.TextTint(25))).IsEqualTo("48:5:256:25");
+    }
+
+    [Test]
+    public async Task The_surface_shows_in_every_built_in_scheme()
+    {
+        // Arrange
+        var surface = AnsiLine.TermTint(new PromptLook(PromptPreset.Powerline, PromptCaps.Round, true, Tints: true).Surface);
+
+        // Act
+        var invisible = ColorSchemes.All.Where(scheme =>
+        {
+            var palette = new Palette { Background = scheme.Background, Foreground = scheme.Foreground };
+            return ErikTerm.App.Rendering.Contrast.Ratio(palette.ResolveBackground(surface), scheme.Background) < 1.25;
+        }).Select(scheme => scheme.Name);
+
+        // Assert
+        await Assert.That(invisible).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(true, "48:5:256:22")]
+    [Arguments(false, ";40m")] // another terminal draws only its own sixteen colours
+    public async Task Surface_blocks_are_mixed_from_the_scheme_only_in_erikterm(bool erikterm, string expected)
+    {
+        // Arrange
+        var line = new AnsiLine(PromptShell.None);
+        var look = new PromptLook(PromptPreset.Powerline, PromptCaps.Round, true, Tints: erikterm);
+
+        // Act
+        PromptRender.Segments(line, [Segment.Of("path", PromptRender.BrightWhite, true, "~/src")], look);
+
+        // Assert
+        await Assert.That(line.ToString()).Contains(expected);
+    }
+
+    [Test]
     public async Task A_tinted_palette_colour_is_that_colour_over_the_background()
     {
         // Arrange
