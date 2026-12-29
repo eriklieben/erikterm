@@ -154,7 +154,7 @@ internal sealed class IpcRequest
     [JsonIgnore] public bool NewPage { get; set; }
     /// <summary>The to-do command: take this item off the caller's list.</summary>
     public string? Remove { get; set; }
-    /// <summary>ask: the page's address, which <see cref="Text"/> names; <see cref="State"/>: null, "answered" or "gone".</summary>
+    /// <summary>ask: the page's address, which <see cref="Text"/> names; <see cref="State"/>: null, "answered", "gone", or "theme" for only its colours.</summary>
     public string? Url { get; set; }
     /// <summary>run: the caller's PATH, where the program is looked up.</summary>
     public string? SearchPath { get; set; }
@@ -313,6 +313,8 @@ internal sealed class IpcResponse
     public string? Output { get; set; }
     /// <summary>ask: the colours of the window's theme, for the page.</summary>
     public string? Css { get; set; }
+    /// <summary>ask: this erikterm also answers <see cref="IpcRequest.State"/> "theme" with the <see cref="Css"/> of that moment.</summary>
+    public bool? CssFollows { get; set; }
     /// <summary>The new pane (split-pane, spawn) or the neighbour (get-pane-direction).</summary>
     public int? PaneId { get; set; }
     /// <summary>The window a new tab / window went into (spawn, new-window).</summary>

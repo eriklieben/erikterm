@@ -33,7 +33,7 @@ namespace ErikTerm.App;
 /// </summary>
 #pragma warning disable S6640 // Native interop: the SDL event loop passes event structs by pointer (WaitEventTimeout, PushEvent).
 internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOwner, IDebugScriptOwner, INotificationProcess, IAgentProcess<Pane>,
-    Tabs.ITabSwitcherProcess, IVimProcess, IWorktreeProcess<Pane>, IUpgradeOwner
+    Tabs.ITabSwitcherProcess, IVimProcess, IWorktreeProcess<Pane>, IUpgradeOwner, WindowFeatures.IAutomationSource
 #pragma warning restore S6640
 {
     /// <summary>--new-process: don't hand this launch to a running erikterm (single_instance).</summary>
@@ -292,7 +292,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     public WindowSet<TermWindow, Tab> Windows { get; } = new();
 
     /// <summary>Where the windows go after a restart into a new version (Upgrade/WindowPlacing.cs).</summary>
-    public WindowPlacing Placing { get; } = new(global::ErikTerm.App.Notifications.HyprlandWorkspaces.SocketPath(Environment.GetEnvironmentVariable));
+    public WindowPlacing Placing { get; } = new(global::ErikTerm.App.Notifications.HyprlandWorkspaces.SocketPath(Environment.GetEnvironmentVariable), Sdl.PumpEvents);
 
     /// <summary>Hook from a window that has its renderer and needs its fonts and colours next: the first one waits for the system's preferences.</summary>
     public void BeforeWindowLook() => _accessibility.ApplyFirst(); // reduce motion, contrast, text size (Host/AccessibilityWatcher.cs)
@@ -628,7 +628,9 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             });
         if (Settings.Automations.Count > 0 || File.Exists(AutomationLog.Path))
             list.Add(new Command { Id = "automation-history", Category = AutomationCategory, Title = "Run History…", Icon = Icons.History, Run = () => ShowRunHistory(w) });
+        list.Add(new Command { Id = "automation-new", Category = AutomationCategory, Title = "New…", Icon = Icons.Add, Detail = "adds an example to the configuration file, switched off", Run = () => w.NewAutomation() });
         if (Settings.Automations.Count == 0) return;
+        list.Add(new Command { Id = "automation-open", Category = AutomationCategory, Title = "Open…", Icon = Icons.Robot, Detail = "the settings and a diagram of each", Run = () => OpenAutomations(w, null) });
         list.Add(new Command { Id = "automation-run", Category = AutomationCategory, Title = "Run Now…", Icon = Icons.Rerun, Run = () => PickAutomation(w, run: true) });
         list.Add(new Command { Id = "automation-toggle", Category = AutomationCategory, Title = "Enable or Disable…", Icon = Icons.History, Run = () => PickAutomation(w, run: false) });
     }
@@ -742,6 +744,22 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             Noun = list.Count == 1 ? "automation" : "automations",
         });
     }
+
+    /// <summary>The Automations tab with <paramref name="name"/> chosen: the one there is, in whichever window, or a new one in <paramref name="w"/>.</summary>
+    internal void OpenAutomations(TermWindow w, string? name)
+    {
+        for (int i = 0; i < Windows.Count; i++)
+        {
+            if (Windows[i].CloseRequested || Windows[i].ShowAutomations(name) is not { } pane) continue;
+            _panes.JumpToAgentPane(pane);
+            return;
+        }
+        w.OpenAutomations(name);
+    }
+
+    List<Automations.AutomationCard> WindowFeatures.IAutomationSource.AutomationCards() => _automations.Cards();
+    string? WindowFeatures.IAutomationSource.AutomationProblem => _config.AutomationProblem;
+    bool WindowFeatures.IAutomationSource.JumpToRun(int paneId) => _panes.JumpToPane(paneId);
 
     private void RunAutomationNow(TermWindow w, string name)
     {
@@ -901,6 +919,13 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     void IAgentProcess<Pane>.DrainAgentFocusRequests() => _panes.DrainFocusRequests();
     List<AgentRow<Pane>> IAgentProcess<Pane>.AgentRows() => _panes.AgentRows();
     List<Automations.AutomationLine> IAgentProcess<Pane>.AutomationLines() => _automations.Lines();
+    void IAgentProcess<Pane>.OpenAutomation(string name)
+    {
+        var window = Windows[0];
+        for (int i = 0; i < Windows.Count; i++)
+            if (((WindowFeatures.IFeatureWindow)Windows[i]).IsCurrentWindow) window = Windows[i];
+        OpenAutomations(window, name);
+    }
     List<Automations.AutomationSummary> IAgentProcess<Pane>.AutomationSummaries() => _automations.Summaries(12);
     void IAgentProcess<Pane>.JumpToAgentPane(Pane pane) => _panes.JumpToAgentPane(pane);
     List<AgentPaneRef<Pane>> IAgentProcess<Pane>.CollectAgentPanes() => _panes.CollectAgentPanes();

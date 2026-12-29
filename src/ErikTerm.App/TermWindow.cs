@@ -43,7 +43,7 @@ namespace ErikTerm.App;
 internal sealed unsafe class TermWindow
     : IWindowHost, ITabSwitcherWindow<Tab>, ITabColorWindow<Tab>, IPaneSearchWindow<Pane>, IVimWindow<Pane>, IAccessibleWindow,
       IAgentWindow<Pane>, IAgentResumeWindow<Pane>, IAgentSessionsWindow, ITeammateWindow<Pane>, IWorktreeWindow<Pane>, INotificationWindow, IOutputAlertWindow, // the feature classes' side: end of this file
-      ILinkWindow, ICommandBlockTools, IReviewWindow, IRecentWindow, ITmuxWindow, IIpcWindow, IPaneLauncher, IPaneInput, IScreensaverWindow, IInboxWindow, IServersWindow
+      ILinkWindow, ICommandBlockTools, IReviewWindow, IRecentWindow, ITmuxWindow, IIpcWindow, IPaneLauncher, IPaneInput, IScreensaverWindow, IInboxWindow, IServersWindow, Upgrade.IPlacedWindow
 #pragma warning restore S6640
 {
     private readonly App _app;
@@ -153,6 +153,7 @@ internal sealed unsafe class TermWindow
     private readonly WindowGitHub _github;
     private readonly WindowCi _ci; // the corner box's CI part (WindowFeatures/WindowCi.cs)
     private readonly WindowEditor _editor;
+    private readonly WindowAutomations _automations;
     private readonly WindowRepoPlans _repoPlans;
     private readonly WindowContainers _containers;
     private readonly WindowIntegrations _integrations;
@@ -323,6 +324,7 @@ internal sealed unsafe class TermWindow
         var git = new WindowGit(this, _jobs, _tracks, _launches);
         _github = new WindowGitHub(this, _jobs, _tracks, _launches, _lock);
         _editor = new WindowEditor(this, _jobs, _tracks, git, _github, _launches, _lock);
+        _automations = new WindowAutomations(this, this, _launches, _editor, _jobs, app);
         _repoPlans = new WindowRepoPlans(this, this, _jobs, _lock);
         var scan = new RepoScan(_jobs, _tracks, git);
         var gitOps = new WindowGitOperations(this, this, scan, _infoBar, _repoPlans, _editor, _launches);
@@ -609,6 +611,7 @@ internal sealed unsafe class TermWindow
         };
         pane.RunsMinimized = live.RunsMinimized;
         live.Run?.ApplyTo(pane); // still a command pane (Panes/RunPane.cs)
+        if (pane.LaunchArgv is [.., AutomationsView.PaneCommand]) pane.Automations = new AutomationsView();
         pane.TrustMarkKey(live.MarkKey); // its shell goes on sending the key it was started with
         if (live.ExitCode is int code) pane.PresetExitCode(code);
         pane.Agent.HandedOverAt = Now; // its status comes back without notifying again (Agents/WindowAgents.cs)
@@ -884,6 +887,7 @@ internal sealed unsafe class TermWindow
         _recording.Tick(now); // the REC pills' clocks, recorded programs that exited (Recording/WindowRecording.cs)
         _commandTimer.Tick(now); // the running commands' times (Panes/WindowCommandTimer.cs)
         _exitHold.Runs.Tick(now); // command panes' times and countdowns (Windowing/RunPaneFlow.cs)
+        _automations.Tick(now); // the Automations tab (WindowFeatures/WindowAutomations.cs)
         _worktrees.Tick(now); // Worktrees/WindowWorktrees.cs
         _servers.Tick(now); // while its list is open: another look at the ports (WindowFeatures/WindowServers.cs)
         _paneSearch.Tick(); // results of the search across panes (Search/WindowPaneSearch.cs)
@@ -1055,6 +1059,7 @@ internal sealed unsafe class TermWindow
             if (pane.BottomPx > 0) r = r with { H = MathF.Max(0, r.H - pane.BottomPx) }; // the teammate strip, a held pane's exit bar
             if (_paneRenderer.ExtendPadding) _paneRenderer.DrawPadding(_dl, pane, r, PaddingReach(pane, r), _theme, now); // window_padding_color (Rendering/PaddingFill.cs)
             if (pane.Run?.Todo is not null) TodoRenderer.Draw(_dl, _theme, pane, r, pane == _focused, now); // a list instead of a terminal
+            else if (pane.Automations is not null) AutomationsRenderer.Draw(_dl, _theme, pane, r, pane == _focused, now);
             else _paneRenderer.Draw(_dl, pane, r, _theme, pane == _focused, _windowFocused, now);
         }
         if (_zoomed is null) DrawDividers(now);
@@ -1350,7 +1355,7 @@ internal sealed unsafe class TermWindow
         if (_menu.IsOpen) { _menu.HandleKey(key, now); SuppressText = true; return true; }
         if (_vim.KeyDown(key, mod, now)) return true; // vim mode and its cheat sheet (Vim/WindowVim.cs)
         if (_chrome.KeyDown(key, mod, now)) return true; // tab rename, search bar (Chrome/WindowChrome.cs)
-        if (_exitHold.KeyDown(key, mod)) { SuppressText = true; return true; } // a held pane: Enter restarts, Esc closes (Windowing/ExitHoldFlow.cs)
+        if (_automations.KeyDown(_focused, key, mod) || _exitHold.KeyDown(key, mod)) { SuppressText = true; return true; } // a held pane: Enter restarts, Esc closes (Windowing/ExitHoldFlow.cs)
         return false;
     }
 
@@ -1398,7 +1403,7 @@ internal sealed unsafe class TermWindow
     /// </summary>
     private void WriteInput(Pane pane, ReadOnlySpan<byte> data)
     {
-        if (pane.Run?.Todo is not null) return; // a list reads nothing
+        if (pane.IsDrawn) return; // a list reads nothing
         pane.Recorder?.Input(data); // kept only with recording_input = true (Recording/WindowRecording.cs)
         if (pane.Pty.Write(data) || pane.Exited) return;
         long now = Now;
@@ -1516,6 +1521,7 @@ internal sealed unsafe class TermWindow
         if (_vim.MouseDrag(x, y)) return true; // a drag in vim mode selects (Vim/WindowVim.cs)
         if (BarsMouseMove(x, y)) return true; // the info and notification bars, then the agent-resume pill
         if (_exitHold.MouseMove(x, y)) return true; // Windowing/ExitHoldFlow.cs
+        if (WindowAutomations.Clickable(PaneAt(x, y), x, y)) { SetCursor(_cursorPointer); return true; }
         if (_chrome.MouseMove(x, y, now)) return true; // Chrome/WindowChrome.cs
         if (_broadcast.MouseMove(x, y)) return true; // the BROADCAST pills (Windowing/WindowBroadcast.cs)
         if (_recording.MouseMove(x, y)) return true; // the REC pills (Recording/WindowRecording.cs)
@@ -1678,6 +1684,7 @@ internal sealed unsafe class TermWindow
         if (AgentBoxMouseDown(button, x, y)) return true;
         if (button == Sdl.BUTTON_RIGHT && _gitTrust.PillMenu(x, y)) return true; // a git pill: trust its repository, or stop (WindowFeatures/WindowGitTrust.cs)
         if (left && _exitHold.MouseDown(x, y)) return true; // Windowing/ExitHoldFlow.cs
+        if (left && _automations.MouseDown(PaneAt(x, y), x, y)) return true; // WindowFeatures/WindowAutomations.cs
         if (_chrome.MouseDown(button, clicks, x, y, now)) return true; // Chrome/WindowChrome.cs
         return PanePillsMouseDown(button, x, y, now);
     }
@@ -1809,6 +1816,7 @@ internal sealed unsafe class TermWindow
         if (OverlayWheel(lines, precise, x, y, now)) return;
 
         var pane = PaneAt(x, y) ?? _focused;
+        if (_automations.Wheel(pane, precise)) return;
         bool tracking, alt, altScroll, appCursor;
         lock (_lock)
         {
@@ -2502,6 +2510,22 @@ internal sealed unsafe class TermWindow
         if (_notifications.NeedsUser(now)) return true; // a question bar, or a notification that needs the user (not "finished")
         return _tabs.Items.Select(tab => tab.Layout).OfType<LayoutTree<Pane>>()
             .Any(layout => layout.LeafList.Any(p => p.Agent.State == AgentState.Waiting));
+    }
+
+    /// <summary>The Automations tab of this window, when it has one: chooses <paramref name="name"/> in it.</summary>
+    internal Pane? ShowAutomations(string? name)
+    {
+        var pane = _automations.Shown;
+        if (pane?.Automations is { } view) _automations.Choose(view, name);
+        return pane;
+    }
+
+    internal void OpenAutomations(string? name) => _automations.Open(name);
+
+    /// <summary>Automation: New…: an example in the config file, shown in the Automations tab.</summary>
+    internal void NewAutomation()
+    {
+        if (_automations.Add(_focused.StartDirectory(null)) is { } name) _app.OpenAutomations(this, name);
     }
 
     void IWindowIntegrations.AddTmuxAndProcessCommands(List<Command> list)
@@ -3334,4 +3358,11 @@ internal sealed unsafe class TermWindow
     {
         if (!_windowFocused) Sdl.FlashWindow(_window, Sdl.FLASH_UNTIL_FOCUSED);
     }
+
+    // ---- IPlacedWindow (Upgrade/WindowPlacing.cs) ----
+
+    string Upgrade.IPlacedWindow.CompositorTitle => _compositorTitle;
+    bool Upgrade.IPlacedWindow.CloseRequested => _closeRequested;
+    void Upgrade.IPlacedWindow.HoldTitle(string title) => HoldTitle(title);
+    void Upgrade.IPlacedWindow.ReleaseTitle() => ReleaseTitle();
 }

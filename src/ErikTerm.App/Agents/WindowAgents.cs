@@ -140,6 +140,7 @@ internal sealed class WindowAgents<TPane>(IAgentWindow<TPane> window, IAgentProc
         _overlay.Jump = process.JumpToAgentPane;
         _overlay.Answer = Answer;
         _overlay.Automations = process.AutomationLines; // [[automation]]s (Automations/AutomationRunner.cs)
+        _overlay.OpenAutomation = process.OpenAutomation;
     }
 
     private void FocusChanged(long now)

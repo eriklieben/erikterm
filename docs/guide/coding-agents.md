@@ -700,6 +700,14 @@ A tab that a run opened has a **robot** before its title, also after the run is 
 Tab's Run…** (palette) lists what the run was: the automation, agent, schedule, when it started, the branch and the
 prompt, each copied when you pick it, with **Copy Prompt** and **Type Prompt Again** first to redo it by hand.
 
+**The Automations tab.** Pick an automation in the Agents list, or **Automation: Open…** in the palette, for a tab with your
+config file in your editor on the left (`$VISUAL`, `$EDITOR`, else Neovim) and all your automations on the right, with a
+diagram of the chosen one: when it runs, what can hold it back, the agent and its prompt, and what happens to the work.
+Save the file and the diagram follows. A mistake in the file is shown above it with its line, and the diagram stays as it
+was. `↑` and `↓` choose another one, and Neovim goes along to it. While one runs, the step it is at lights up, with its
+time and cost; click it, or press `Enter`, to go to its tab. **Automation: New…** adds an example to the config file,
+switched off, and shows it there.
+
 In the palette, **Automation: Run Now…** starts one at once (also a disabled one) and **Automation: Enable or
 Disable…** turns one off or on until you change its `enabled` in the config. erikterm keeps the last run and these
 choices in `automations.json` next to its other state (`$XDG_STATE_HOME/erikterm`, `%LOCALAPPDATA%\erikterm`).
@@ -719,6 +727,7 @@ erikterm cli automation disable nightly-deps # or enable, until enabled changes 
 erikterm cli automation log                  # recent runs; works without a running erikterm
 erikterm cli automation log nightly-deps --limit 5 --full   # with prompts and output
 erikterm cli automation digest               # the last 24 hours in a few lines
+erikterm cli automation diagram nightly-deps # it as a Mermaid diagram (agentflow), made from the config file
 ```
 
 **Safety.** Automations run only from your config file: `--set`, `:set` and a launch handed to a running erikterm

@@ -6,6 +6,8 @@ namespace ErikTerm.App.Automations;
 /// <summary>The words of the Agents list's Automations section: when, and how a run went.</summary>
 internal static class AutomationText
 {
+    public const string NeverRun = "never run";
+
     /// <summary>"today 09:30", "tomorrow 09:30", "Mon 09:30" within a week, else "12 Jan 09:30"; "never" for none.</summary>
     public static string Next(DateTimeOffset? next, DateTimeOffset now, TimeZoneInfo zone) => next is { } at ? When(at, now, zone) : "never";
 
@@ -25,10 +27,10 @@ internal static class AutomationText
         };
     }
 
-    /// <summary>"today 09:30 · done · $1.20", "yesterday 07:00 · skipped (… isn't a git repository)"; "never run" for none.</summary>
+    /// <summary>"today 09:30 · done · $1.20", "yesterday 07:00 · skipped (… isn't a git repository)"; <see cref="NeverRun"/> for none.</summary>
     public static string Last(AutomationRun? run, DateTimeOffset now, TimeZoneInfo zone)
     {
-        if (run is null) return "never run";
+        if (run is null) return NeverRun;
         string text = When(DateTimeOffset.FromUnixTimeMilliseconds(run.Started), now, zone) + " · "
             + Outcome(run);
         if (run.State is AutomationRunState.Failed or AutomationRunState.Skipped or AutomationRunState.Closed && run.Detail is { Length: > 0 } why) text += $" ({why})";

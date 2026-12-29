@@ -272,7 +272,7 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
     }
 
     /// <summary>Not saved: an agent-team teammate, and a command pane (`erikterm cli run`) the user didn't keep.</summary>
-    private static bool IsTemporary(Pane p) => p.Teammate is not null || p.Run is { Pinned: false };
+    private static bool IsTemporary(Pane p) => p.Teammate is not null || p.Run is { Pinned: false } || p.Automations is not null;
 
     /// <summary>The foreground program is the pane's profile itself (wsl, say): the profile brings it back, not restore_programs.</summary>
     internal static bool IsProfileProgram(Pane pane, string foreground) =>
@@ -335,7 +335,7 @@ internal sealed unsafe class WindowSession(IWindowHost window, Lock gate, TabLis
     {
         var settings = window.Settings;
         var saved = new SessionPane { Cwd = pane.SessionDirectory, Profile = pane.Profile?.Name };
-        if (pane.Run is { Pinned: false }) return saved; // the only pane left of its tab: the tab comes back, not the run or its output
+        if (pane.Run is { Pinned: false } || pane.Automations is not null) return saved; // the only pane left of its tab: the tab comes back, not the run or its output
         saved.Container = window.CaptureContainer(pane); // WindowFeatures/WindowContainers.cs
         if (saved.Container is null && pane.Pty.ForegroundProcessName is { } fg && !RestorePrograms.IsShell(fg) && !IsProfileProgram(pane, fg))
             saved.Program = RestorePrograms.Capture(fg, pane.Pty.ForegroundArguments(), settings.RestorePrograms, pane.LaunchedAgent); // Worktrees/WindowWorktrees.cs

@@ -390,7 +390,8 @@ public partial class SkillSetupTests : IDisposable
 
         // Act
         var unknownOptions = Option().Matches(guide).Select(m => m.Groups[1].Value).Where(o => !options.Contains(o));
-        var commands = spans.Where(s => Command().IsMatch(s)).Select(s => s.Split(' ')[0]).ToList();
+        var commands = spans.Where(s => Command().IsMatch(s) && !s.StartsWith("data-", StringComparison.Ordinal)) // an attribute in a page's HTML
+            .Select(s => s.Split(' ')[0]).ToList();
         var misused = spans.Select(s => s.Split(' ')).Where(w => w.Length > 1 && CliParser.CommandNames.Contains(w[0]))
             .Where(w => w.Skip(1).Any(o => o.StartsWith("--", StringComparison.Ordinal) && !CliParser.OptionsOf(w[0]).Contains(o[2..])));
 

@@ -103,10 +103,11 @@ internal static class CliMain
         CliParser.InstallStatusline => StatusLineCli.Run(inv, stdout, env, Environment.ProcessPath),
         CliParser.InstallSkill => SkillCli.Run(inv, stdin, stdout, env, Environment.ProcessPath),
         CliParser.Skill => SkillCli.PrintGuide(stdout, env, Environment.ProcessPath),
-        "automation" when inv.Request.AutomationAction == "log" => AutomationCli.Log(inv, stdout, Automations.AutomationLog.DefaultPath()),
-        "automation" when inv.Request.AutomationAction == "digest" => AutomationCli.Digest(stdout, Automations.AutomationLog.DefaultPath()),
+        AutomationCli.Command when inv.Request.AutomationAction == "log" => AutomationCli.Log(inv, stdout, Automations.AutomationLog.DefaultPath()),
+        AutomationCli.Command when inv.Request.AutomationAction == "digest" => AutomationCli.Digest(stdout, Automations.AutomationLog.DefaultPath()),
+        AutomationCli.Command when inv.Request.AutomationAction == "diagram" => AutomationCli.Diagram(inv.Request.AutomationName!, stdout, stderr, Config.SettingsLoader.DefaultPath()),
         AskCli.Command when inv.Request.NewPage => AskCli.New(inv.Request.Text!, stdout, stderr),
-        WindowFeatures.WindowTodos.PaneCommand => WaitForEnd(stdin),
+        WindowFeatures.WindowTodos.PaneCommand or Panes.AutomationsView.PaneCommand => WaitForEnd(stdin),
         "with-env" => AutomationCli.WithEnv(inv, stderr),
         _ => null,
     };
@@ -224,7 +225,7 @@ internal static class CliMain
                     ? JsonSerializer.Serialize(report, IpcJson.Pretty.InboxReport) + "\n"
                     : Integrations.InboxProviders.FormatText(report));
                 break;
-            case "automation":
+            case AutomationCli.Command:
                 stdout.Write(AutomationResult(inv, response));
                 break;
             case "agents":

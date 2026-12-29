@@ -218,9 +218,7 @@ internal sealed class ProcessPanes(WindowSet<TermWindow, Tab> windows)
         for (int i = 0; i < windows.Count; i++)
             if (!windows[i].CloseRequested) windows[i].CollectReviewPanes(panes);
         if (ErikTerm.Ui.Compare.ReviewTabs.Find(panes, root, OperatingSystem.IsWindows()) is not { } id) return false;
-        for (int i = 0; i < windows.Count; i++)
-            if (!windows[i].CloseRequested && windows[i].PaneById(id) is { } pane) { JumpToAgentPane(pane); return true; }
-        return false;
+        return JumpToPane(id);
     }
 
     /// <summary>

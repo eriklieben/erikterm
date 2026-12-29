@@ -41,6 +41,7 @@ erikterm cli wait-for-state --pane-id 4 --state done,waiting --timeout 10m   # p
 erikterm cli automation list|run NAME|enable NAME|disable NAME   # scheduled agent runs (see Coding agents)
 erikterm cli automation log [NAME] [--limit N] [--full]          # past runs; needs no running erikterm
 erikterm cli automation digest                                   # the last 24 hours in a few lines
+erikterm cli automation diagram NAME                             # it as Mermaid text; needs no running erikterm
 ```
 
 `erikterm cli --help` lists every flag. The exit status is 0 on success and 1 on error, with a message on stderr;
@@ -285,10 +286,33 @@ the question. They are saved in the `answers` folder next to the page, and the p
 
 PNG, JPEG, GIF and WebP stay as they are, and the browser turns another kind into a PNG. An image can be up to 20 MB, and 40 can go along.
 
-The answers are also saved as `answers.json` next to the page. A page has one `<article data-key="NAME" data-choices="Yes|No">` per
-question; the rest of its HTML is free. A page with controls of its own calls `erikterm.send({ NAME: "answer" })` from
+Click a picture to see it large. The arrow keys go to the next one, a click or `Z` zooms in, and `Esc` closes it. Zoomed in, the
+next picture of the same size shows the same spot, so you can compare a before and an after.
+
+The answers are also saved as `answers.json` next to the page. A page has one `<article data-key="NAME">` per question; the rest
+of its HTML is free. What is in the article says how you answer:
+
+| In the article | You get |
+|---|---|
+| `data-choices="Yes\|No"` on it | a button for each (*Yes* and *No* when nothing else is there) |
+| `<ul data-options>` with `<li data-name="Blue">why</li>` items | one to choose, each with its explanation; an item can hold a picture |
+| `data-multiple` on it, with such a list | any number to choose |
+| `data-recommended` on an `<li>` | a mark on that choice, and *Accept recommended* for all questions you haven't answered |
+| `<figure data-point><img …></figure>` | a picture to mark: click a spot or drag a box, and add a note; the program gets the picture with the marks on it |
+| `<pre class="mermaid">` | a [Mermaid](https://mermaid.js.org) diagram |
+
+ A page with controls of its own calls `erikterm.send({ NAME: "answer" })` from
 `ask.js`; for a note or images it sends `[{ key: "NAME", answer: "No", note: "like this", images: [file] }]`. The page has the
-colours of your theme.
+colours of your theme, and follows when you change it.
+
+**Follow-ups.** The next page from the same pane shows up in the tab you answered in, when that is still open, within two
+hours. It is in the todo list as well.
+
+**Diagrams.** Mermaid isn't part of erikterm. The first page with a diagram asks you once, on a bar at its top, whether erikterm
+may download it from the npm registry (5 MB, with `curl`). After *Not now*, pages show a diagram's text and a button to draw it
+after all. The download is checked and kept in the `mermaid` folder of erikterm's state folder, so later diagrams work without a network. When you
+open a page with a diagram and the last look was over a week ago, erikterm looks for a newer version. It takes one of the same
+major version that has been out for at least a week. Without Mermaid the page shows the diagram's text.
 
 `--title` names the page in the list (its `<title>` by default), and `--timeout 2h` stops waiting after that time, with exit
 status 124. The page opens only on this computer, at an address with a secret in it, for as long as the command runs. Hidden

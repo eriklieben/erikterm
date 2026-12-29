@@ -59,7 +59,7 @@ internal sealed class WindowReopen(IWindowHost window, TabList<Tab> tabs, TabBar
     }
 
     /// <summary>A pane that a shell in its folder can stand in for: not a teammate, a command pane or one of erikterm's own tool splits.</summary>
-    private static bool IsReopened(Pane pane) => pane.Teammate is null && pane.Run is not { Pinned: false } && !pane.CloseOnExit;
+    private static bool IsReopened(Pane pane) => pane.Teammate is null && pane.Run is not { Pinned: false } && pane.Automations is null && !pane.CloseOnExit;
 
     /// <summary>"zsh in ~/src/shop": the program in front and the pane's folder.</summary>
     private static string Label(Pane pane)

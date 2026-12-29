@@ -108,7 +108,7 @@ internal sealed class ExitHoldFlow(IWindowHost window, Lock gate, CloseConfirmFl
     /// <summary>RestartPane (palette, keys): asks first when something other than a shell still runs there.</summary>
     public void RequestRestartPane(Pane pane)
     {
-        if (pane.Run?.Todo is not null) return; // nothing runs there that could start again
+        if (pane.IsDrawn) return; // nothing runs there that could start again
         if (pane.Teammate is not null)
         {
             window.Toast(ToastKind.Info, "Teammates restart through Claude Code", "This pane belongs to an agent team");

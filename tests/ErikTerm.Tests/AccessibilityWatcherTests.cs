@@ -34,9 +34,10 @@ public class AccessibilityWatcherTests
         // Arrange
         var system = new SlowPreferences(new SystemAccessibility { ReduceMotion = true });
         system.Answer.Set();
-        var owner = new Owner();
+        var owner = new Owner { LoopRunning = true };
         var watcher = new AccessibilityWatcher(owner, system);
         watcher.StartRead();
+        await owner.Woken.Task.WaitAsync(TimeSpan.FromSeconds(30)); // the read is in: on a busy machine it can take longer than the window waits
         watcher.ApplyFirst();
 
         // Act
@@ -64,8 +65,9 @@ public class AccessibilityWatcherTests
     private sealed class Owner : IAccessibilityOwner
     {
         public int Changes;
-        public void Wake() { }
-        public bool LoopRunning => false;
+        public TaskCompletionSource Woken { get; } = new();
+        public void Wake() => Woken.TrySetResult();
+        public bool LoopRunning { get; init; }
         public bool IsWayland => true;
         public void SystemAccessibilityChanged() => Changes++;
     }
