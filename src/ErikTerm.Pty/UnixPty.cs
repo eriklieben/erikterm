@@ -251,10 +251,46 @@ internal sealed unsafe partial class UnixPty : IPtyBackend
             }
             if (idle()) return true; // one step of idle work, then look for output again
         }
+        if (WaitForOutputOrExit(fd)) return true;
         int waited = Wait(fd, POLLIN, ChildCheckDelay(checks++), out short revents);
         if (WaitFailed(waited, revents)) return false;
         // Normally the child's exit shows up as EIO; not while something it left behind still holds the terminal open.
         return waited != 0 || !TryGetExitCode(out _);
+    }
+
+    /// <summary>
+    /// How long one wait for output or the child's exit takes at most. A pty disposed meanwhile is noticed then, and only
+    /// then really closed: the wait keeps it open for a child that ignores SIGHUP.
+    /// </summary>
+    private const int LongWaitMs = 15_000;
+
+    /// <summary>
+    /// Linux: sleeps until there is output (true: look for it) or the child has exited, without waking up now and then
+    /// to check on it. False when the child is gone or can't be watched: the checks with a timeout take over, which give
+    /// what it left behind a moment to write its last output.
+    /// </summary>
+    private bool WaitForOutputOrExit(int fd)
+    {
+        if (!OperatingSystem.IsLinux()) return false;
+        int child;
+        lock (_exitLock)
+        {
+            if (_exitCode != int.MinValue) return false; // collected: its process id may be another's
+            child = (int)syscall(SYS_pidfd_open, ProcessId, 0);
+        }
+        if (child < 0) return false; // a kernel before 5.3
+        try
+        {
+            PollFd* fds = stackalloc PollFd[2];
+            fds[0] = new PollFd { Fd = fd, Events = POLLIN };
+            fds[1] = new PollFd { Fd = child, Events = POLLIN };
+            int ready = poll(fds, 2, LongWaitMs);
+            return ready == 0 || (ready > 0 && fds[0].Revents != 0 && (fds[0].Revents & POLLNVAL) == 0);
+        }
+        finally
+        {
+            _ = close(child);
+        }
     }
 
     private static bool WaitFailed(int ready, short revents) =>

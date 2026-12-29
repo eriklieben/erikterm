@@ -382,6 +382,48 @@ public class PtyTests
         await Assert.That(pty.ForegroundProcessName).IsNull();
     }
 
+    /// <summary>How often this thread has gone to sleep (Linux).</summary>
+    private static int SleepsOfThisThread() => int.Parse(File.ReadLines("/proc/thread-self/status")
+        .First(l => l.StartsWith("voluntary_ctxt_switches:", StringComparison.Ordinal)).Split('\t')[1],
+        System.Globalization.CultureInfo.InvariantCulture);
+
+    [Test]
+    [RunOn(OS.Linux)]
+    public async Task AReadIsNotWokenWhileTheChildIsQuiet()
+    {
+        // Arrange
+        using var pty = Shell("printf a; sleep 3.5; printf b");
+        var buf = new byte[16];
+        while (pty.Read(buf) == 1 && buf[0] != 'a') { }
+
+        // Act
+        int before = SleepsOfThisThread();
+        int n = pty.Read(buf);
+        int sleeps = SleepsOfThisThread() - before;
+
+        // Assert
+        await Assert.That(Encoding.UTF8.GetString(buf, 0, n)).IsEqualTo("b");
+        await Assert.That(sleeps).IsLessThan(3); // one for the output; looking at the child every second made it four
+    }
+
+    [Test]
+    public async Task ReadingEndsAfterTheChildEvenWhenSomethingItLeftBehindHoldsTheTerminal()
+    {
+        // Arrange
+        using var pty = Shell("trap '' HUP; (printf a; exec sleep 20) & sleep 0.3; exit 3");
+        var time = Stopwatch.StartNew();
+
+        // Act
+        string output = RunToEnd(pty);
+        time.Stop();
+        int exitCode = pty.WaitForExit();
+
+        // Assert
+        await Assert.That(output).IsEqualTo("a");
+        await Assert.That(exitCode).IsEqualTo(3);
+        await Assert.That(time.Elapsed).IsLessThan(TimeSpan.FromSeconds(12)); // not when the sleep is done
+    }
+
     [Test]
     [Arguments(0, 1000)]
     [Arguments(4, 1000)]
