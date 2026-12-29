@@ -42,6 +42,10 @@ script points `bin/erikterm` at a new build), the window you come back to says *
 running: the same processes, the same windows, tabs and splits, the screen and scrollback as they were. Nothing
 restarts by itself; Later hides the offer until the next update.
 
+On Hyprland (0.55 and later) every window also goes back to its place: its workspace and monitor, its size, its position
+when it floats, and its place among the tiled windows; you stay on the workspace you were on. Wayland gives programs no
+way to ask for this, so on other Wayland desktops the window manager decides where the windows open.
+
 The palette's *Restart erikterm (Keep Shells)* does the same at any time (bind it with the `RestartKeepShells` action).
 
 ```toml

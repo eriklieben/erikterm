@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace ErikTerm.App.Notifications;
 
-/// <summary>A Hyprland workspace as its JSON names it.</summary>
+/// <summary>A Hyprland workspace as its JSON names it; <see cref="HyprlandWorkspaces.NoNumber"/> for a named or special one, which has no number there.</summary>
 internal readonly record struct HyprlandWorkspace(int Id, string Name);
 
 /// <summary>The fields of one entry of <c>j/clients</c> that the matching needs.</summary>
@@ -46,10 +46,12 @@ internal sealed class HyprlandWorkspaces(string? socketPath, Action? changed = n
     private const int MaxNameChars = 32;
     /// <summary>Hyprland's id for "no workspace".</summary>
     private const int InvalidWorkspaceId = -1;
+    /// <summary>For a workspace without an id: Hyprland 0.57 leaves it out for named and special ones, so the name tells them apart.</summary>
+    public const int NoNumber = int.MinValue;
     private const string SpecialName = "special", SpecialPrefix = "special:";
     private const string ClientsRequest = "j/clients", ActiveWorkspaceRequest = "j/activeworkspace";
 
-    private static readonly JsonDocumentOptions JsonOptions = new() { AllowTrailingCommas = true };
+    internal static readonly JsonDocumentOptions JsonOptions = new() { AllowTrailingCommas = true };
 
     private HyprlandSnapshot? _latest;
     private int _stamp, _busy;
@@ -115,11 +117,11 @@ internal sealed class HyprlandWorkspaces(string? socketPath, Action? changed = n
     }
 
     /// <summary>One request per connection: Hyprland answers and closes.</summary>
-    private static async Task<string> RequestAsync(string path, string request, CancellationToken token)
+    internal static async Task<string> RequestAsync(string path, string request, CancellationToken token)
     {
         using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         await socket.ConnectAsync(new UnixDomainSocketEndPoint(path), token).ConfigureAwait(false);
-        await socket.SendAsync(Encoding.ASCII.GetBytes(request), SocketFlags.None, token).ConfigureAwait(false);
+        await socket.SendAsync(Encoding.UTF8.GetBytes(request), SocketFlags.None, token).ConfigureAwait(false);
         using var reply = new MemoryStream();
         var buffer = new byte[16 * 1024];
         int read;
@@ -168,7 +170,7 @@ internal sealed class HyprlandWorkspaces(string? socketPath, Action? changed = n
         }
     }
 
-    private static HyprlandClient? ReadClient(JsonElement e)
+    internal static HyprlandClient? ReadClient(JsonElement e)
     {
         if (e.ValueKind != JsonValueKind.Object) return null;
         if (ReadInt(e, "pid") is not { } pid || ReadString(e, "class") is not { } cls || ReadString(e, "title") is not { } title) return null;
@@ -180,13 +182,15 @@ internal sealed class HyprlandWorkspaces(string? socketPath, Action? changed = n
     private static HyprlandWorkspace? ReadWorkspace(JsonElement e)
     {
         if (e.ValueKind != JsonValueKind.Object) return null;
-        return ReadInt(e, "id") is { } id && ReadString(e, "name") is { } name ? new HyprlandWorkspace(id, name) : null;
+        if (ReadString(e, "name") is not { } name) return null;
+        if (!e.TryGetProperty("id", out _)) return name.Length > 0 ? new HyprlandWorkspace(NoNumber, name) : null;
+        return ReadInt(e, "id") is { } id ? new HyprlandWorkspace(id, name) : null;
     }
 
-    private static int? ReadInt(JsonElement e, string key) =>
+    internal static int? ReadInt(JsonElement e, string key) =>
         e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n) ? n : null;
 
-    private static string? ReadString(JsonElement e, string key) =>
+    internal static string? ReadString(JsonElement e, string key) =>
         e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
     // ---- Matching ---------------------------------------------------------------------------------
@@ -207,7 +211,7 @@ internal sealed class HyprlandWorkspaces(string? socketPath, Action? changed = n
             own++;
             only = c.Workspace;
             if (!string.Equals(c.Title, window.Title, StringComparison.Ordinal)) continue;
-            titleClash |= titled is { } seen && seen.Id != c.Workspace.Id;
+            titleClash |= titled is { } seen && seen != c.Workspace;
             titled = c.Workspace;
         }
         if (own == 1 && window.WindowsInProcess == 1) return only;
@@ -218,7 +222,7 @@ internal sealed class HyprlandWorkspaces(string? socketPath, Action? changed = n
     public static HyprlandWorkspace? Elsewhere(HyprlandSnapshot snapshot, in HyprlandWindowIdentity window)
     {
         if (snapshot.Active.Id == InvalidWorkspaceId || Find(snapshot.Clients, window) is not { } workspace) return null;
-        return workspace.Id != snapshot.Active.Id ? workspace : null;
+        return workspace != snapshot.Active ? workspace : null;
     }
 
     // ---- Wording ----------------------------------------------------------------------------------

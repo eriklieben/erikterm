@@ -360,6 +360,8 @@ internal sealed unsafe class TermWindow
     internal sealed class OpenOptions
     {
         public SessionWindow? Restore;
+        /// <summary>The title until <see cref="ReleaseTitle"/>: the window is still to be put in its place.</summary>
+        public string? HeldTitle;
         public string[]? Command;
         public string? Cwd;
         public Tab? Adopt;
@@ -387,6 +389,7 @@ internal sealed unsafe class TermWindow
             if (!_settings.WindowDecorations) flags |= Sdl.WINDOW_BORDERLESS;
             _window = Sdl.CreateWindow(AboutInfo.Product, 1000, 640, flags);
             if (_window == 0) throw new InvalidOperationException("SDL_CreateWindow: " + Sdl.GetError());
+            if (o.HeldTitle is { } held) HoldTitle(held);
             WindowIcon.Apply(_window); // Native/WindowIcon.cs
             _renderer = RendererChoice.Create(_window, _settings.Renderer); // Native/RendererChoice.cs
             if (_renderer == 0) throw new InvalidOperationException("SDL_CreateRenderer: " + Sdl.GetError());
@@ -652,7 +655,27 @@ internal sealed unsafe class TermWindow
     /// <summary>The title the compositor has for this window: what tells it from the process's other windows on Hyprland.</summary>
     internal string CompositorTitle => _compositorTitle;
 
-    private void SetCompositorTitle(string title) => _compositorTitle = Sdl.SetWindowTitle(_window, title); // as set: cut when too long
+    private string? _heldTitle, _ownTitle; // the title meanwhile, and the one that waits for its release
+
+    private void SetCompositorTitle(string title)
+    {
+        _ownTitle = title;
+        title = _heldTitle ?? title;
+        _compositorTitle = Sdl.SetWindowTitle(_window, title); // as set: cut when too long
+    }
+
+    /// <summary>Gives the compositor <paramref name="title"/> instead of the window's own, which waits for <see cref="ReleaseTitle"/> (Upgrade/WindowPlacing.cs).</summary>
+    internal void HoldTitle(string title)
+    {
+        _heldTitle = title;
+        SetCompositorTitle(_ownTitle ?? _compositorTitle);
+    }
+
+    internal void ReleaseTitle()
+    {
+        _heldTitle = null;
+        SetCompositorTitle(_ownTitle ?? _compositorTitle);
+    }
 
     /// <summary>
     /// A split next to the focused pane. Without a command it runs <paramref name="profile"/> (else the default one), in

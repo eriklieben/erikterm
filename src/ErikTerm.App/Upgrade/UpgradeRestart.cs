@@ -12,6 +12,8 @@ internal interface IUpgradeOwner
     WindowSet<TermWindow, Tab> Windows { get; }
     Lock TerminalLock { get; }
     Settings Settings { get; }
+    /// <summary>Remembers where the windows are and puts them back.</summary>
+    WindowPlacing Placing { get; }
     /// <summary>Saves session.json now, while the panes still answer what runs in them (the fallback if the new process can't start).</summary>
     void SaveSessionBeforeUpgrade();
     /// <summary>Ends the event loop: Run cleans up the windows (keeping their panes) and Program execs the new binary.</summary>
@@ -116,6 +118,7 @@ internal sealed class UpgradeRestart(IUpgradeOwner owner)
         for (int i = 0; i < owner.Windows.Count; i++) if (!owner.Windows[i].CloseRequested) windows.Add(owner.Windows[i]);
         var panes = windows.SelectMany(w => w.AllPanes()).ToList();
 
+        var desktop = owner.Placing.Capture(windows); // while the panes still run as usual: it may take a moment
         var fds = new Dictionary<Pane, int>();
         try
         {
@@ -135,11 +138,8 @@ internal sealed class UpgradeRestart(IUpgradeOwner owner)
         string path = HandoffStore.PathFor(dir, Environment.ProcessId);
         try
         {
-            var file = new HandoffFile { Pid = Environment.ProcessId };
-            foreach (var w in windows)
-                if (w.CaptureHandoff(fds) is { } saved) file.Windows.Add(new HandoffWindow { Window = saved, SavesSession = w.SavesSession });
             IpcPaths.EnsureDirectory(dir);
-            HandoffStore.Write(path, file);
+            HandoffStore.Write(path, Describe(windows, fds, desktop));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
         {
@@ -150,6 +150,15 @@ internal sealed class UpgradeRestart(IUpgradeOwner owner)
         Pending = new PendingExec(binary, path, [.. fds.Where(kv => kv.Value >= 0).Select(kv => (kv.Value, kv.Key.Pty.ProcessId))]);
         owner.QuitForUpgrade();
         return null;
+    }
+
+    private static HandoffFile Describe(List<TermWindow> windows, Dictionary<Pane, int> fds, HandoffDesktop? desktop)
+    {
+        var file = new HandoffFile { Pid = Environment.ProcessId };
+        foreach (var w in windows)
+            if (w.CaptureHandoff(fds) is { } saved) file.Windows.Add(new HandoffWindow { Window = saved, SavesSession = w.SavesSession });
+        if (file.Windows.Count == windows.Count) file.Desktop = desktop; // its places go by the windows' order
+        return file;
     }
 
     /// <summary>The handoff couldn't be written: every pane reads its pty again, through the copy.</summary>

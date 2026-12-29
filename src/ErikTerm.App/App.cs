@@ -251,13 +251,16 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
     /// <summary>The windows the previous process handed over, with their running panes; one that fails to open is skipped.</summary>
     private void OpenHandedOver(HandoffFile handoff)
     {
+        var marked = new List<TermWindow>();
         for (int i = 0; i < handoff.Windows.Count; i++)
         {
             var saved = handoff.Windows[i];
             try
             {
-                var w = CreateWindow(new TermWindow.OpenOptions { Restore = saved.Window, Handoff = true, Quiet = i > 0 });
+                string? mark = Placing.MarkFor(handoff.Desktop, i);
+                var w = CreateWindow(new TermWindow.OpenOptions { Restore = saved.Window, Handoff = true, Quiet = i > 0, HeldTitle = mark });
                 w.SavesSession = saved.SavesSession;
+                if (mark is not null) marked.Add(w);
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException)
             {
@@ -265,6 +268,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             }
         }
         if (Windows.Count == 0) CreateWindow(new TermWindow.OpenOptions());
+        Placing.Restore(handoff.Desktop, marked, Wake);
     }
 
     /// <summary>Run's cleanup, while the windows are still open: the signals go, then the session is saved (or forgotten).</summary>
@@ -286,6 +290,9 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
 
     /// <summary>The open windows, which owns which tab, and focus order (ErikTerm.Ui/WindowSet.cs).</summary>
     public WindowSet<TermWindow, Tab> Windows { get; } = new();
+
+    /// <summary>Where the windows go after a restart into a new version (Upgrade/WindowPlacing.cs).</summary>
+    public WindowPlacing Placing { get; } = new(global::ErikTerm.App.Notifications.HyprlandWorkspaces.SocketPath(Environment.GetEnvironmentVariable));
 
     /// <summary>Hook from a window that has its renderer and needs its fonts and colours next: the first one waits for the system's preferences.</summary>
     public void BeforeWindowLook() => _accessibility.ApplyFirst(); // reduce motion, contrast, text size (Host/AccessibilityWatcher.cs)
@@ -448,6 +455,7 @@ internal sealed unsafe class App : IConfigOwner, IAccessibilityOwner, ITearOffOw
             _config.ReloadIfDue();
             _accessibility.Tick();
             _tearOff.Tick(Now);
+            Placing.Tick(); // after a restart into a new version (Upgrade/WindowPlacing.cs)
             TickClipboard();
             TickWindows();
             _ipc.CheckPaneWaits(Now); // wait-for-state, wait

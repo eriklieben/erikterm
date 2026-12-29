@@ -21,6 +21,8 @@ internal sealed class HandoffFile
     /// <summary>The process that wrote it: the same pid reads it (exec keeps the pid), anyone else ignores it.</summary>
     public int Pid { get; set; }
     public List<HandoffWindow> Windows { get; set; } = [];
+    /// <summary>Where the windows were on the desktop; null where that can't be asked (only Hyprland answers).</summary>
+    public HandoffDesktop? Desktop { get; set; }
 }
 
 internal sealed class HandoffWindow
