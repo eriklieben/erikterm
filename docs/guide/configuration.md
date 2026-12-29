@@ -20,6 +20,7 @@ Use `--config-file PATH` or `$ERIKTERM_CONFIG_FILE` to read another file. If tha
 ```toml
 color_scheme = "Catppuccin Macchiato"
 window_background_opacity = 0.75   # transparent window; blur is up to the compositor
+window_unfocused_opacity = 1.0     # solid while another window has the keyboard
 window_decorations = "NONE"
 default_cursor_style = "BlinkingBar"
 cursor_blink_style = "phase"       # a smooth, breathing blink instead of on/off

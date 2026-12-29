@@ -978,8 +978,7 @@ internal sealed unsafe class TermWindow
             _dl.CapturePath = _screenshotPath;
             _screenshotPath = null;
         }
-        float opacity = _backdrop.Opaque ? 1 : _theme.WindowOpacity;
-        _dl.Present(Scheme.Background, opacity); // blocks on vsync
+        _dl.Present(Scheme.Background, _backdrop.Opacity(_windowFocused)); // blocks on vsync
         if (_dl.RecordSkipped) _redraw = true;
     }
 
