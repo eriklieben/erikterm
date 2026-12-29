@@ -42,6 +42,25 @@ internal static class NativeLibraries
         _ => [],
     };
 
+    /// <summary>
+    /// Loads one of our libraries the way a P/Invoke into it is resolved: this resolver first, then the runtime's
+    /// default probing. <see cref="NativeLibrary.TryLoad(string, Assembly, DllImportSearchPath?)"/> alone skips the
+    /// resolver, so on macOS it never looked in Homebrew's prefixes and missed a library the P/Invokes were using.
+    /// </summary>
+    internal static bool TryLoad(string logicalName, Assembly assembly, out nint handle)
+    {
+        try
+        {
+            handle = Resolve(logicalName, assembly, null);
+        }
+        catch (DllNotFoundException)
+        {
+            handle = 0;
+            return false; // Windows: not in the application directory, and nowhere else is allowed
+        }
+        return handle != 0 || NativeLibrary.TryLoad(logicalName, assembly, null, out handle);
+    }
+
     /// <summary>Windows: the full paths a library may be loaded from (only the application directory). Empty if not ours.</summary>
     internal static string[] WindowsPaths(string logicalName, string appDirectory) =>
         [.. Candidates(logicalName, windows: true, macOS: false).Select(name => Path.Combine(appDirectory, name))];
