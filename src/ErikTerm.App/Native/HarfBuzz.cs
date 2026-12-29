@@ -83,8 +83,9 @@ internal static unsafe partial class HarfBuzz
     /// </summary>
     private static bool HasFreeTypeSupport()
     {
-        // The handle goes through NativeLibraries' resolver and belongs to the runtime's cache: it is not freed.
-        return NativeLibrary.TryLoad(Lib, typeof(HarfBuzz).Assembly, null, out nint handle)
+        // Found the way the P/Invokes find it, so this checks the library they use. Not freed: dlopen counts
+        // references and the runtime holds the same library for the P/Invokes.
+        return NativeLibraries.TryLoad(Lib, typeof(HarfBuzz).Assembly, out nint handle)
             && NativeLibrary.TryGetExport(handle, "hb_ft_font_create_referenced", out _);
     }
 

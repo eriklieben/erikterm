@@ -729,3 +729,25 @@ public class MacOsKeyTests
         await Assert.That(result.Diagnostics).Contains(d => d.Contains("macos_option_as_alt", StringComparison.Ordinal));
     }
 }
+
+/// <summary>HarfBuzz's hb-ft check finds the same library as the P/Invokes (on macOS, Homebrew's).</summary>
+[ExcludeOn(OS.Windows)]
+[NotInParallel(Isolation.Natives)]
+public class HarfBuzzFreeTypeCheckTests
+{
+    [Test]
+    public async Task HomebrewOrSystemHarfBuzzIsUsable()
+    {
+        // Arrange
+        // CI installs HarfBuzz with FreeType support on Linux (apt) and macOS (brew). On macOS it lives in
+        // /opt/homebrew/lib, which only NativeLibraries' resolver searches: the check used to miss it there and
+        // turned ligatures off, although every P/Invoke into the same library worked.
+        NativeLibraries.Register();
+
+        // Act
+        bool available = HarfBuzz.Available;
+
+        // Assert
+        await Assert.That(available).IsTrue();
+    }
+}
