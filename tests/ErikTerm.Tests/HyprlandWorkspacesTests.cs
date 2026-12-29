@@ -44,6 +44,23 @@ public class HyprlandParsingTests
     }
 
     [Test]
+    public async Task NamedAndSpecialWorkspacesHaveNoNumber()
+    {
+        // Arrange: Hyprland 0.57 leaves the id out for these
+        const string json = """
+            [{"workspace":{"address":"dev","type":"normal","name":"dev"},"class":"a","title":"t","pid":1},
+             {"workspace":{"address":"special:notes","type":"special","name":"special:notes"},"class":"a","title":"u","pid":1}]
+            """;
+
+        // Act
+        var clients = HyprlandWorkspaces.ParseClients(json);
+
+        // Assert
+        await Assert.That(clients!.Select(c => HyprlandWorkspaces.Describe(c.Workspace) ?? "")).IsEquivalentTo(["workspace dev", "special workspace notes"]);
+        await Assert.That(clients![0].Workspace).IsNotEqualTo(clients[1].Workspace);
+    }
+
+    [Test]
     public async Task AClientWithoutAMappedFieldCountsAsMapped()
     {
         // Arrange
@@ -88,7 +105,7 @@ public class HyprlandParsingTests
     [Test]
     [Arguments("unknown request")]
     [Arguments("[]")]
-    [Arguments("""{"name":"web"}""")]
+    [Arguments("""{"id":3}""")]
     public async Task AnActiveWorkspaceThatCantBeReadGivesNothing(string json)
     {
         // Act

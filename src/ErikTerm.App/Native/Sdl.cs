@@ -233,6 +233,10 @@ internal static unsafe partial class Sdl
     [LibraryImport(Lib, EntryPoint = "SDL_GetWindowFromID")]
     public static partial nint GetWindowFromID(uint id);
 
+    /// <summary>Sends what is waiting for the compositor and queues what it sent; the events stay for the loop.</summary>
+    [LibraryImport(Lib, EntryPoint = "SDL_PumpEvents")]
+    public static partial void PumpEvents();
+
     [LibraryImport(Lib, EntryPoint = "SDL_ShowWindow")]
     [return: MarshalAs(UnmanagedType.U1)]
     public static partial bool ShowWindow(nint window);
