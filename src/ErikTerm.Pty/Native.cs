@@ -122,6 +122,12 @@ internal static unsafe partial class Native
     [LibraryImport(Libc, SetLastError = true)]
     public static partial int poll(PollFd* fds, nuint nfds, int timeout);
 
+    /// <summary>The same number on every architecture. Through syscall(2), as glibc has its own function only since 2.36.</summary>
+    public const int SYS_pidfd_open = 434;
+
+    [LibraryImport(Libc, SetLastError = true)]
+    public static partial nint syscall(nint number, nint pid, nint flags);
+
     [LibraryImport(Libc, SetLastError = true)]
     public static partial int tcgetpgrp(int fd);
 
