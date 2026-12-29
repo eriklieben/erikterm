@@ -4,7 +4,8 @@ namespace ErikTerm.App.Host;
 /// Which windows draw a frame on a pass of the event loop, and how soon they need the next one. Only the focused window
 /// waits for vsync: a window on another workspace may get no frame callback from the compositor, and waiting for it
 /// here would hold up the keys typed in the visible one. The others present without waiting, at most every
-/// <see cref="UnpacedFrameMs"/>. A frame that throws is dropped; the window and the process carry on (<see cref="WindowErrors"/>).
+/// <see cref="UnpacedFrameMs"/>. A window with a <see cref="FrameClock"/> never waits: the compositor says when it draws.
+/// A frame that throws is dropped; the window and the process carry on (<see cref="WindowErrors"/>).
 /// </summary>
 internal sealed class FramePacer(ErikTerm.Ui.WindowSet<TermWindow, Tab> windows, WindowErrors errors, TabTearOff tearOff)
 {
@@ -35,7 +36,8 @@ internal sealed class FramePacer(ErikTerm.Ui.WindowSet<TermWindow, Tab> windows,
         {
             var w = windows[i];
             _animating[i] = w.IsAnimating(now);
-            animating |= _animating[i];
+            if (w.Clock is not { } clock) animating |= _animating[i];
+            else if (_animating[i]) timeout = Math.Min(timeout, clock.WaitMs(now));
             sync |= w.WaitsForSynchronizedOutput;
             screenshot |= w._screenshotPath is not null;
             timeout = Math.Min(timeout, WindowWakeMs(w, now));
@@ -82,7 +84,7 @@ internal sealed class FramePacer(ErikTerm.Ui.WindowSet<TermWindow, Tab> windows,
             w.ReportFrameStats(now);
             w.CheckScreenshot(now);
             if (!w.WantsFrame(_animating[i])) continue;
-            if (ReferenceEquals(w, focused)) paced = i;
+            if (w.Clock is null && ReferenceEquals(w, focused)) paced = i;
         }
         tearOff.DrawGhost(); // the dragged tab's popup outside its window; never waits
         _pacedLastFrame = paced >= 0;
@@ -92,9 +94,10 @@ internal sealed class FramePacer(ErikTerm.Ui.WindowSet<TermWindow, Tab> windows,
             if (i == paced) continue;
             var w = windows[i];
             if (!w.WantsFrame(_animating[i])) continue;
-            if (!w.UnpacedFrameDue(now, UnpacedFrameMs))
+            int wait = NextFrameMs(w, now);
+            if (wait > 0)
             {
-                UnpacedWakeMs = UnpacedFrameMs / 2;
+                UnpacedWakeMs = Math.Min(UnpacedWakeMs, wait);
                 continue;
             }
             w.SetVSync(false);
@@ -104,6 +107,10 @@ internal sealed class FramePacer(ErikTerm.Ui.WindowSet<TermWindow, Tab> windows,
         windows[paced].SetVSync(true);
         Render(windows[paced], _animating[paced]);
     }
+
+    /// <summary>How long a window that doesn't wait for vsync has to wait for its next frame; 0: it draws now.</summary>
+    private static int NextFrameMs(TermWindow w, long now) =>
+        w.Clock?.WaitMs(now) ?? (w.UnpacedFrameDue(now, UnpacedFrameMs) ? 0 : UnpacedFrameMs / 2);
 
     /// <summary>
     /// One frame. Every frame goes through here, which is what lets the resize event watch tell whether one is already

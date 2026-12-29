@@ -180,6 +180,9 @@ internal sealed unsafe class TermWindow
     private string _title = "";
     private string _compositorTitle = AboutInfo.Product; // what SDL last told the compositor; the name passed to CreateWindow
     private bool _vsync = true;
+    private WaylandFrames? _waylandFrames;
+    /// <summary>Says when this window may draw; null: vsync does (Host/FramePacer.cs).</summary>
+    internal Host.FrameClock? Clock => _waylandFrames?.Clock;
 
     // Mouse state. The cursors are process-wide: SDL has one current cursor.
     private nint _cursorText => _app.CursorText;
@@ -390,7 +393,9 @@ internal sealed unsafe class TermWindow
             WindowIcon.Apply(_window); // Native/WindowIcon.cs
             _renderer = RendererChoice.Create(_window, _settings.Renderer); // Native/RendererChoice.cs
             if (_renderer == 0) throw new InvalidOperationException("SDL_CreateRenderer: " + Sdl.GetError());
-            Sdl.SetRenderVSync(_renderer, 1);
+            _waylandFrames = WaylandFrames.For(_window, _renderer, Wake); // Native/WaylandFrames.cs
+            _vsync = _waylandFrames is null;
+            Sdl.SetRenderVSync(_renderer, _vsync ? 1 : 0);
             Id = Sdl.GetWindowID(_window);
             (_scale, _density) = (UiScale(), WindowDensity());
             _hitTest.Apply(); // borderless: name the drag/resize regions ourselves (Chrome/WindowHitTest.cs)
@@ -491,6 +496,7 @@ internal sealed unsafe class TermWindow
         _hitTest.Release(); // before the window goes (Chrome/WindowHitTest.cs)
         _accessibility?.Dispose();
         _accessibility = null;
+        _waylandFrames?.Dispose();
         if (_renderer != 0) Sdl.DestroyRenderer(_renderer);
         if (_window != 0) Sdl.DestroyWindow(_window);
         _renderer = _window = 0;
@@ -941,6 +947,7 @@ internal sealed unsafe class TermWindow
             DrawOverlays(now);
         }
         _frames.Stats?.EndFrame(_dl.QuadCount, _paneRenderer, Id);
+        Clock?.Presenting(now);
 
         _redraw = false;
         if (_screenshotPath is not null && now >= _screenshotAt)
