@@ -175,10 +175,10 @@ public sealed class Palette
         return color & 0xFFFFFF;
     }
 
-    /// <summary>A tint (<see cref="TermColor.Tint"/>): its palette colour over the background, at its percentage.</summary>
+    /// <summary>A tint (<see cref="TermColor.Tint"/>): its palette colour (or the text's) over the background, at its percentage.</summary>
     private uint Tinted(uint color)
     {
-        uint over = _colors[TermColor.Index(color)], under = Background;
+        uint over = TermColor.IsTextTint(color) ? Foreground : _colors[TermColor.Index(color)], under = Background;
         int percent = TermColor.TintPercent(color);
         return Channel(16) | Channel(8) | Channel(0);
 

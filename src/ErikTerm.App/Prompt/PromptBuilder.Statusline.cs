@@ -29,8 +29,8 @@ internal sealed partial class PromptBuilder
         var segments = Collect(s.Segments, s.Spec, (name, spec, style) => StatusSegment(name, spec, style, c), s.Preset, statusline: true);
         if (segments.Count == 0) return usage.Line();
         var look = new PromptLook(s.Preset == PromptPreset.Full ? PromptPreset.Powerline : s.Preset, s.Caps, s.NerdGlyphs,
-            Soft: s.Fill == BlockFill.Soft && palette is not null);
-        var line = new AnsiLine(PromptShell.None) { TintColor = palette is null ? null : tint => palette.ResolveBackground(TermColor.Tint(tint & 0xF, tint >> 8)) };
+            Soft: s.Fill == BlockFill.Soft && palette is not null, Tints: palette is not null);
+        var line = new AnsiLine(PromptShell.None) { TintColor = palette is null ? null : tint => palette.ResolveBackground(AnsiLine.TermTint(tint)) };
         foreach (var row in StatusRows(segments, look, width))
         {
             if (line.Width > 0) line.NewLine();

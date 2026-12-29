@@ -1940,9 +1940,10 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         i = last;
         if (kind == 5 && values >= 1)
         {
-            // 38:5:N:P and 48:5:N:P, erikterm's own: palette colour N at P percent over the background (TermColor.Tint).
+            // 38:5:N:P and 48:5:N:P, erikterm's own: palette colour N (256: the text's) at P percent over the background (TermColor.Tint).
             bool tint = values >= 2 && p[first + 2] is > 0 and < 100;
-            color = tint ? TermColor.Tint(p[first + 1], p[first + 2]) : TermColor.Indexed(p[first + 1]);
+            if (!tint) color = TermColor.Indexed(p[first + 1]);
+            else color = p[first + 1] == TermColor.TextIndex ? TermColor.TextTint(p[first + 2]) : TermColor.Tint(p[first + 1], p[first + 2]);
             return true;
         }
         if (kind != 2 || values < 3) return false;

@@ -87,7 +87,8 @@ public struct Cell
 
 /// <summary>
 /// Packed color: 0 = default, 0x01_0000ii = palette index, 0x02_rrggbb = true color, 0x03_00ppii = palette index ii at
-/// pp percent over the background (a tint: erikterm's own, for the soft blocks of its shell prompt).
+/// pp percent over the background (a tint: erikterm's own, for the blocks of its shell prompt), 0x03_01pp00 = the default
+/// text colour at pp percent over it.
 /// </summary>
 public static class TermColor
 {
@@ -111,6 +112,15 @@ public static class TermColor
     /// mixed when it is drawn, so it follows the colour scheme like any palette colour.
     /// </summary>
     public static uint Tint(int index, int percent) => TintTag | (uint)(Math.Clamp(percent, 1, 99) << 8) | (uint)(index & 0xFF);
+
+    /// <summary>The palette index that stands for the default text colour in a tint's SGR form: 48:5:256:P.</summary>
+    public const int TextIndex = 256;
+    private const uint TextFlag = 0x0001_0000;
+
+    /// <summary>The default text colour at <paramref name="percent"/> (1–99) over the background: a step away from it in any scheme, dark or light.</summary>
+    public static uint TextTint(int percent) => Tint(0, percent) | TextFlag;
+
+    public static bool IsTextTint(uint c) => IsTint(c) && (c & TextFlag) != 0;
 
     public static bool IsTint(uint c) => (c & 0xFF00_0000) == TintTag;
     public static int TintPercent(uint c) => (int)((c >> 8) & 0xFF);

@@ -38,6 +38,16 @@ internal sealed class AnsiLine(PromptShell shell, StringBuilder? sb = null)
     /// </summary>
     public static int Tint(int index, int percent) => (Math.Clamp(percent, 1, 100) << 8) | (index & 0xF);
 
+    private const int TextFlag = 0x10;
+
+    /// <summary>The terminal's own text colour at <paramref name="percent"/> over its background, like <see cref="Tint"/>.</summary>
+    public static int TextTint(int percent) => Tint(0, percent) | TextFlag;
+
+    /// <summary>The terminal's form of a <see cref="Tint"/> or <see cref="TextTint"/>.</summary>
+    public static uint TermTint(int tint) => (tint & TextFlag) != 0 ? Core.TermColor.TextTint(tint >> 8) : Core.TermColor.Tint(tint & 0xF, tint >> 8);
+
+    private static int SgrIndex(int tint) => (tint & TextFlag) != 0 ? Core.TermColor.TextIndex : tint & 0xF;
+
     /// <summary>
     /// What a <see cref="Tint"/> looks like, as 0xRRGGBB, for a line that another program draws again (an agent's status
     /// line): it is then written as an ordinary RGB colour, which such a program passes on. Null: erikterm's own code.
@@ -176,7 +186,7 @@ internal sealed class AnsiLine(PromptShell shell, StringBuilder? sb = null)
         < 0 => "39",
         < 8 => (30 + index).ToString(System.Globalization.CultureInfo.InvariantCulture),
         < 16 => (90 + (index & 7)).ToString(System.Globalization.CultureInfo.InvariantCulture),
-        _ => $"38:5:{index & 0xF}:{index >> 8}",
+        _ => $"38:5:{SgrIndex(index)}:{index >> 8}",
     };
 
     internal static string Bg(int index) => index switch
@@ -184,7 +194,7 @@ internal sealed class AnsiLine(PromptShell shell, StringBuilder? sb = null)
         < 0 => "49",
         < 8 => (40 + index).ToString(System.Globalization.CultureInfo.InvariantCulture),
         < 16 => (100 + (index & 7)).ToString(System.Globalization.CultureInfo.InvariantCulture),
-        _ => $"48:5:{index & 0xF}:{index >> 8}",
+        _ => $"48:5:{SgrIndex(index)}:{index >> 8}",
     };
 
     public override string ToString() => _sb.ToString();

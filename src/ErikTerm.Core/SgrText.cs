@@ -61,7 +61,8 @@ public static class SgrText
         else if (TermColor.IsTint(color))
         {
             // erikterm's own: always in the colon form, which is the one the parser reads it from.
-            sb.Append(';').Append(extended).Append(":5:").Append(TermColor.Index(color)).Append(':').Append(TermColor.TintPercent(color));
+            int index = TermColor.IsTextTint(color) ? TermColor.TextIndex : TermColor.Index(color);
+            sb.Append(';').Append(extended).Append(":5:").Append(index).Append(':').Append(TermColor.TintPercent(color));
         }
         else if (TermColor.IsRgb(color))
         {

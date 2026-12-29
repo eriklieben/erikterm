@@ -113,7 +113,7 @@ internal sealed partial class PromptBuilder(IGitSource git, Func<string, string?
         var all = Collect(s.Segments, s.Spec, (name, spec, _) => PromptSegment(name, spec, input, folder, s), s.Preset, statusline: false);
         var left = all.Where(x => x.Align == SegmentAlign.Left).ToList();
         var right = all.Where(x => x.Align == SegmentAlign.Right).ToList();
-        var look = new PromptLook(s.Preset, s.Caps, s.NerdGlyphs, Soft: s.Fill == BlockFill.Soft && input.Facts.Erikterm);
+        var look = new PromptLook(s.Preset, s.Caps, s.NerdGlyphs, Soft: s.Fill == BlockFill.Soft && input.Facts.Erikterm, Tints: input.Facts.Erikterm);
         string? key = s.Actions && input.Facts.Erikterm ? input.ActionKey : null;
         var line = new AnsiLine(input.Shell) { ActionKey = key };
         bool gap = s.BlankLine && !input.First;
