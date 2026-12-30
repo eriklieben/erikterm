@@ -1089,18 +1089,26 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
             byte b = text[i];
             if (b < 0x80)
             {
-                int n = ScanPrintableAscii(text[i..]);
-                if (n == 0) break;
-                PrintAscii(text.Slice(i, n));
-                i += n;
-                row = RowForRun(out cells);
+                if (!IsShortAscii(text[i..]))
+                {
+                    int n = ScanPrintableAscii(text[i..]);
+                    if (n == 0) break;
+                    PrintAscii(text.Slice(i, n));
+                    i += n;
+                    row = RowForRun(out cells);
+                    continue;
+                }
+                WrapPendingForRun(ref row, ref cells);
+                PutRunCell(row, cells, b, 1, fg, rest);
+                AdvanceAfterPrint(b, 1);
+                i++;
                 continue;
             }
             int len = VtUtf8.Decode(text[i..], out int cp);
             if (len == 0) break;
             i += len;
             int width = 1;
-            if (cp >= 0x300 && !IsSimpleWidth(cp, out width))
+            if (cp >= 0x300 && !IsSimpleWidth(cp, cells, out width))
             {
                 Print(cp);
                 row = RowForRun(out cells);
@@ -1134,6 +1142,14 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
         else WriteCell(cp, width);
     }
 
+    /// <summary>
+    /// Whether the printable ASCII at the start of <paramref name="text"/> ends within four bytes: a space between words,
+    /// a few letters between accents. Starting a block copy for those costs more than printing them one by one.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsShortAscii(ReadOnlySpan<byte> text) =>
+        text.Length >= 4 && text[0] is >= 0x20 and <= 0x7E && ((text[1] | text[2] | text[3]) & 0x80) != 0;
+
     /// <summary>The length of the printable ASCII at the start of <paramref name="text"/>.</summary>
     private static int ScanPrintableAscii(ReadOnlySpan<byte> text)
     {
@@ -1151,11 +1167,15 @@ public sealed partial class Terminal : ISynchronizedOutputTarget, ILinkedRows, I
 
     /// <summary>The width of a code point at or above U+0300, or false for one that joins the previous cell or takes no cell.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool IsSimpleWidth(int cp, out int width)
+    private bool IsSimpleWidth(int cp, Cell[] cells, out int width)
     {
         byte props = CharWidth.Props(cp);
         width = props & CharWidth.WidthMask;
-        return width != 0 && (props & JoinCandidate) == 0;
+        if (width == 0) return false;
+        int joins = props & JoinCandidate;
+        // A pictograph joins only a cluster (one that ends with ZWJ), which a plain cell before the cursor isn't.
+        return joins == 0 || (joins == CharWidth.ExtendedPictographic && !_pendingWrap
+            && (_x == 0 || (cells[_x - 1].Flags & (CellAttributes.Cluster | CellAttributes.WideTrail)) == 0));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

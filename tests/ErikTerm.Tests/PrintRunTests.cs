@@ -127,6 +127,52 @@ public class PrintRunTests
         await AssertSameAsPerByte(Utf8("\U0001F469‍\U0001F4BB\U0001F44D\U0001F3FD\U0001F1F3\U0001F1F1☁️⚡️"), 9, 3);
 
     [Test]
+    [Arguments("\u00e9 \u00e9 a\u00e9ab\u00e9abc\u00e9abcd\u00e9")] // one to four letters between accents
+    [Arguments("\u00e9abc\u00e9 ab")] // short words at and over the margin
+    [Arguments("\u65e5\u672c\u001b[1;2Ha \u00e9")] // a short word over halves of wide characters
+    [Arguments("\u00e9a\u001b[31mb\u00e9 \r\n\u00e9")] // a control byte right after a short word
+    public async Task ShortWordsBetweenOtherCharactersMatchThePerBytePath(string input) =>
+        await AssertSameAsPerByte(Utf8(input), 5, 4);
+
+    [Test]
+    [Arguments("a\U0001F680b\U0001F642 \U0001F680")] // after a plain cell, after a wide one
+    [Arguments("e\u0301\U0001F680")] // after a cluster that doesn't end with a joiner
+    [Arguments("a\u200d\U0001F680")] // after a letter with a joiner
+    [Arguments("\U0001F469\u200d\U0001F4BB\U0001F680")]
+    [Arguments("abcd\U0001F680")] // two columns needed, one left
+    [Arguments("abcde\U0001F680")] // after a full line
+    [Arguments("abc\U0001F469\u200d\U0001F4BB")] // the joiner waits at the margin
+    [Arguments("\U0001F469\u200d\r\U0001F4BB\u001b[1;3H\U0001F4BB")] // back at the joiner's cell, and right after it
+    public async Task PictographsJoinOnlyWhatThePerBytePathJoins(string input) =>
+        await AssertSameAsPerByte(Utf8(input), 5, 4);
+
+    [Test]
+    public async Task MixedTextMatchesThePerBytePath()
+    {
+        // Arrange: a fixed seed, so a failure repeats
+        string[] pieces =
+        [
+            "a", " ", "ab", "abc", "abcdefg", "\u00e9", "\u0301", "\u200d", "\ufe0f", "\u65e5", "\U0001F680", "\U0001F469\u200d\U0001F4BB",
+            "\U0001F44D\U0001F3FD", "\U0001F1F3", "\u2601", "\r", "\n", "\b", "\u001b[C", "\u001b[D", "\u001b[A", "\u001b[1;1H", "\u001b[K", "\u001b[31;1m", "\u001b[m",
+            "\u001b[4h", "\u001b[4l", "\u001b[?7l", "\u001b[?7h", "\u001b[2b",
+        ];
+        var random = new Random(120);
+        var different = new List<string>();
+
+        // Act
+        for (int round = 0; round < 3000; round++)
+        {
+            string text = string.Concat(Enumerable.Range(0, 24).Select(_ => pieces[random.Next(pieces.Length)]));
+            int cols = random.Next(2, 9);
+            byte[] bytes = Utf8(text);
+            if (State(Whole(bytes, cols, 3)) != State(ByteByByte(bytes, cols, 3))) different.Add($"{cols}: {Convert.ToHexString(bytes)}");
+        }
+
+        // Assert
+        await Assert.That(different).IsEmpty();
+    }
+
+    [Test]
     public async Task ZeroWidthCharacterInARunJoinsAcrossThePendingWrap() =>
         await AssertSameAsPerByte(Utf8("ééé́é"), 3, 2);
 
